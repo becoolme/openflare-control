@@ -305,6 +305,9 @@ maybe('container migration management API e2e', () => {
       expect(created.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
       expect(created.body.error.message).toContain('target preparation')
       expect(created.body.error.message).toContain('no migration was created')
+      const retried = await call('POST', `${fixture.path}/migrations`, body)
+      expect(retried.status, JSON.stringify(retried.body)).toBe(501)
+      expect(retried.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
       const count = await pool.query(
         'select count(*)::int as n from plane_container_migrations where container_id=$1',
         [fixture.containerId]

@@ -897,7 +897,6 @@ maybe('container migration cutover/rollback e2e', () => {
           pool,
           migrationStore,
           executors,
-          batchSize: 100,
         })
       const first = await scan()
       expect(first.errors).toEqual([])

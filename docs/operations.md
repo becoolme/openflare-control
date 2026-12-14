@@ -1097,12 +1097,12 @@ acknowledgements. The plane scans active migrations in `quiescing`,
 still waits for target preparation, which is not implemented, so the public
 creation route is fail-closed: an otherwise valid request answers 501
 `OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing a migration row or
-freezing container mutations. Existing migration rows remain readable and
-can still be read, rolled back, or advanced as far as the installed
-executors allow. Manual migrations in `awaiting-cutover` are excluded from the scan and advance
-only through the operator confirm-cutover API call; migrations created with
-`cutoverMode: automatic` are confirmed by the same reconciler. See the
-migration runbook below.
+freezing container mutations. Existing migration rows remain available:
+operators can read them, roll them back, or advance them as far as the
+installed executors allow. Manual migrations in `awaiting-cutover` are
+excluded from the scan and advance only through the operator confirm-cutover
+API call; migrations created with `cutoverMode: automatic` are confirmed by
+the same reconciler. See the migration runbook below.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

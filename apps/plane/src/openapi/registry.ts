@@ -3572,8 +3572,8 @@ export const contracts: Record<string, OperationContract> = {
     // Keep the pre-refusal success contract visible for compatibility: 201 is
     // the creation shape this operation returns when creation is re-enabled,
     // while 200 is the existing-row resume currently reachable.
-    status: 201,
-    alsoStatus: [200],
+    status: 200,
+    alsoStatus: [201],
     response: z.looseObject({
       migration: ContainerMigration,
       resumed: z.boolean().optional(),
