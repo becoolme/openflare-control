@@ -96,6 +96,10 @@ async function sweepAfterAttempt() {
       pruneOffsite,
       log,
     })
+    // sweepRetention used to pair victim selection with stale cleanup. The
+    // durable prune path is split now, but failed jobs still leave plaintext
+    // work dirs and tmp artifacts that must not wait for the next restart.
+    await sweepStale({ backupDir: config.backupDir })
     if (!settings) {
       console.error('[backup-runner] retention sweep skipped: settings unconfirmed')
       return

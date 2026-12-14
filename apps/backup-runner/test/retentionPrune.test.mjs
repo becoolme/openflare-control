@@ -124,7 +124,7 @@ test('a row-delete failure leaves a journal that retries even though the artifac
     if (method === 'GET') return { job: { uploads: RECORDED } }
     deletes += 1
     if (rowDeleteFails) throw new Error('plane timeout')
-    return { deleted: false, uploads: [] }
+    return { deleted: true, uploads: [] }
   }
   const pruneOffsite = async () => ({ failed: false })
   try {
@@ -149,6 +149,48 @@ test('a row-delete failure leaves a journal that retries even though the artifac
     })
     assert.deepEqual(second, { completed: 1, failed: 0, pending: 0 })
     assert.equal(deletes, 2, 'row delete is retried idempotently')
+    assert.deepEqual(await readdir(dir), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('an unconfirmed row delete keeps the journal for a later retry', async () => {
+  const dir = await fixture()
+  let deletes = 0
+  let gets = 0
+  const api = async (method) => {
+    if (method === 'GET') {
+      gets += 1
+      return { job: { uploads: RECORDED } }
+    }
+    deletes += 1
+    // The plane can answer deleted:false for a row outside its deletable
+    // states. That is not proof of deletion and must be retried.
+    return { deleted: deletes > 1, uploads: [] }
+  }
+  const pruneOffsite = async () => ({ failed: false })
+  try {
+    const first = await pruneRetainedArtifacts({
+      backupDir: dir,
+      api,
+      names: [ARTIFACT],
+      pruneOffsite,
+      log: () => {},
+    })
+    assert.equal(first.failed, 1)
+    assert.ok((await readdir(dir)).some((name) => name.startsWith('.retention-prune-')))
+
+    const second = await pruneRetainedArtifacts({
+      backupDir: dir,
+      api,
+      names: [],
+      pruneOffsite,
+      log: () => {},
+    })
+    assert.deepEqual(second, { completed: 1, failed: 0, pending: 0 })
+    assert.equal(deletes, 2)
+    assert.equal(gets, 2, 'the first false answer is verified against the row')
     assert.deepEqual(await readdir(dir), [])
   } finally {
     await rm(dir, { recursive: true, force: true })

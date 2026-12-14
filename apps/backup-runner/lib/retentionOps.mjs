@@ -95,6 +95,7 @@ export async function pruneOffsite({
     return { destinations: 0, orphans: 0, failed: true }
   }
   const liveIds = new Set(destinations.map((dest) => dest.id))
+  const objectBase = (key) => key.slice(key.lastIndexOf('/') + 1)
   const orphaned = recorded.filter((rec) => !liveIds.has(rec.destinationId))
   if (orphaned.length > 0) {
     log(
@@ -105,8 +106,7 @@ export async function pruneOffsite({
   }
   const sidecarKeyOf = (key) => {
     const slash = key.lastIndexOf('/')
-    const base = slash < 0 ? key : key.slice(slash + 1)
-    return `${slash < 0 ? '' : key.slice(0, slash + 1)}${checksumSidecarName(base)}`
+    return `${slash < 0 ? '' : key.slice(0, slash + 1)}${checksumSidecarName(objectBase(key))}`
   }
   let failed = false
   const deletePair = async (target, key, label, remove) => {
@@ -135,6 +135,8 @@ export async function pruneOffsite({
       region: dest.region,
       prefix: dest.prefix,
     }
+    // Bare names remain the fallback for rows that predate key recording and
+    // for uncertain copies whose upload outcome never reached the runner.
     for (const name of names) await deletePair(s3Target, name, dest.name, deleteImpl)
     const seen = new Set()
     for (const rec of recorded) {

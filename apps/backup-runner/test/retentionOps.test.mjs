@@ -155,7 +155,8 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
         d.object !== 'old-prefix/backup-2026-01-10-job1.tar.age'
     )
   )
-  // Legacy fallback still applies the current prefix for rows without records.
+  // The bare-name fallback still applies the current prefix for legacy rows
+  // and uncertain copies whose upload outcome never reached the runner.
   assert.ok(
     deleted.some(
       (d) =>

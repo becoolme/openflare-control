@@ -67,6 +67,25 @@ const missingJob = (error) =>
   error?.status === 404 && error?.body?.error?.code === 'OF_BACKUP_JOB_NOT_FOUND'
 
 /**
+ * Drop the row only when the plane confirms deletion. The internal DELETE is
+ * idempotent and answers deleted:false both for an already-absent row and for
+ * a row outside the deletable states; only the former is completion. A live
+ * row keeps the journal so a later sweep retries instead of silently
+ * stranding backup history.
+ */
+async function dropJobRow(api, jobId) {
+  const result = await api('DELETE', `/api/internal/backup/jobs/${jobId}`)
+  if (result?.deleted === true) return
+  try {
+    await api('GET', `/api/internal/backup/jobs/${jobId}`)
+  } catch (error) {
+    if (missingJob(error)) return
+    throw error
+  }
+  throw new Error('plane row delete was not confirmed')
+}
+
+/**
  * Capture, execute and retry retention pruning. `names` are newly selected
  * victims; journals already present in backupDir are always retried first,
  * even when their local artifact disappeared in an earlier partial pass.
@@ -178,7 +197,7 @@ export async function pruneRetainedArtifacts({
 
     if (entry.jobId) {
       try {
-        await api('DELETE', `/api/internal/backup/jobs/${entry.jobId}`)
+        await dropJobRow(api, entry.jobId)
       } catch (error) {
         if (!missingJob(error)) {
           failed += 1

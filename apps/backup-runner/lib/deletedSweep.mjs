@@ -18,7 +18,7 @@ import { scrubUrlCredentials } from './s3.mjs'
  * @param {string} input.backupDir
  * @param {(method: string, path: string) => Promise<any>} input.api plane internal API caller
  * @param {typeof defaultPruneOffsite} [input.pruneOffsite] offsite-copy deletion
- *   (retentionOps' pruneOffsite; best effort inside)
+ *   (retentionOps' pruneOffsite; per-object failures are reported in its result)
  * @param {{ error: (msg: string) => void, warn?: (msg: string) => void }} [input.logger]
  */
 export async function sweepDeletedBackups({
