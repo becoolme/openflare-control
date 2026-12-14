@@ -513,6 +513,23 @@ async function movePlacement(
   }
 }
 
+function plannedPublicTcpAddresses(migration: ContainerMigrationRecord): {
+  sourceAddress: string | null
+  targetAddress: string | null
+  addressChanged: boolean
+} {
+  const plan = migration.publicTcpPlan as { sourceAddress?: unknown; targetAddress?: unknown }
+  const sourceAddress = typeof plan.sourceAddress === 'string' ? plan.sourceAddress : null
+  const targetAddress = typeof plan.targetAddress === 'string' ? plan.targetAddress : null
+  const ports = migration.publicTcpPlan.ports
+  return {
+    sourceAddress,
+    targetAddress,
+    addressChanged:
+      Array.isArray(ports) && ports.length > 0 && plan.sourceAddress !== plan.targetAddress,
+  }
+}
+
 function plannedPortByName(migration: ContainerMigrationRecord): Map<string, number> {
   const ports = migration.publicTcpPlan.ports
   const out = new Map<string, number>()
@@ -688,6 +705,9 @@ async function executeCutover(
   }
 
   allocations ??= await readTargetAllocations(deps, migration)
+  const plannedAddresses = plannedPublicTcpAddresses(migration)
+  if (plannedAddresses.addressChanged)
+    allocations = allocations.map((allocation) => ({ ...allocation, endpointChanged: true }))
   const sourcePublication = await publishSourceRetention(deps, migration, context.idempotencyKey)
   const [migrationRow] = await queryRows(
     deps.pool,
@@ -700,6 +720,12 @@ async function executeCutover(
       portName: allocation.portName,
       sourceHostPort: allocation.sourceHostPort,
       targetHostPort: allocation.hostPort,
+      ...(plannedAddresses.addressChanged
+        ? {
+            sourceAddress: plannedAddresses.sourceAddress,
+            targetAddress: plannedAddresses.targetAddress,
+          }
+        : {}),
     }))
   return {
     status: 'DONE',

@@ -44,6 +44,7 @@ const TOKEN = 'container-migration-cutover-e2e-token'
 const DIGEST_HEX = 'b'.repeat(64)
 const DIGEST = `sha256:${DIGEST_HEX}`
 const PUBLIC_TCP_ADDRESS = '192.0.2.10'
+const TARGET_PUBLIC_TCP_ADDRESS = '192.0.2.30'
 const PUBLIC_TCP_POOL: [number, number] = [40000, 40010]
 const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 
@@ -346,7 +347,20 @@ maybe('container migration cutover/rollback e2e', () => {
       await pool.query(
         `insert into plane_cells (cell_id, cluster_id, capabilities)
          values ($1,$1,$2::jsonb) on conflict (cell_id) do nothing`,
-        [cellId, JSON.stringify(capabilities)]
+        [
+          cellId,
+          JSON.stringify(
+            cellId === target
+              ? {
+                  ...capabilities,
+                  standaloneContainersPublicTcp: {
+                    address: TARGET_PUBLIC_TCP_ADDRESS,
+                    portRange: PUBLIC_TCP_POOL,
+                  },
+                }
+              : capabilities
+          ),
+        ]
       )
       await pool.query(
         `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
@@ -430,9 +444,17 @@ maybe('container migration cutover/rollback e2e', () => {
 
     const step = await latestStep(fixture.migrationId, 'cutover')
     expect(step.status).toBe('DONE')
-    expect(step.output.endpointChanges).toEqual([])
+    expect(step.output.endpointChanges).toEqual([
+      {
+        portName: 'raw',
+        sourceHostPort: 40003,
+        targetHostPort: 40003,
+        sourceAddress: PUBLIC_TCP_ADDRESS,
+        targetAddress: TARGET_PUBLIC_TCP_ADDRESS,
+      },
+    ])
     expect(step.output.publicPorts).toEqual([
-      { portName: 'raw', sourceHostPort: 40003, hostPort: 40003, endpointChanged: false },
+      { portName: 'raw', sourceHostPort: 40003, hostPort: 40003, endpointChanged: true },
     ])
     expect(step.output.sourcePublication).toBe('minted')
 
