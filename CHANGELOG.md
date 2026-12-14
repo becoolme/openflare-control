@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-14 — 0.16.1: first published 0.16 release
+
+0.16.1 is the first 0.16 release with published images: the `v0.16.0` tag was cut but its release validation failed before any image was pushed, so no `v0.16.0` images exist. Upgrade straight to 0.16.1 and read the 0.16.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`).
+
+### Fixes
+
+- **Build cache reuse ratio:** the base-image `FROM` step is no longer counted as a cacheable step. BuildKit never reports it as cached, so a fully reused rebuild was shown as `7/8 steps reused` instead of 100% (#1337).
+- **Build runner cache mode on all-in-one:** the build runner's workspace and cache roots are mounted at the same absolute path inside and outside the container, so BuildKit workers started through the host Docker daemon find their state (#1337).
+- **Build secrets with a private-CA registry:** `BUILD_RUNNER_REGISTRY_CA_FILE` is now trusted by the build runner process too, not only by the BuildKit daemon. Before, the post-push secret-leak scan could not verify such a registry, and every build carrying a secret failed with `BUILD_SECRET_SCAN_FAILED` (#1337).
+- **Generated builds with the build cache:** auto and generated builds no longer fail with `BUILD_CACHE_IDENTITY_INVALID` when per-project caching is on. The cache identity now uses the strategy and template the runner resolved, not the unresolved claim (#1337).
+- **Backup downloads:** the 0.16 change that creates backup artifacts with private permissions (#1075) made them unreadable to the plane, so every download from the console or API would have failed with 409. No published release had this. Artifacts are now readable by the plane's group as well (mode 0640, `BACKUP_ARTIFACT_GID`), and still not by other users (#1337).
+- Release validation now builds the git runner from source with the pinned CLI, gives it a private workspace root, and routes the contract provider's PostgreSQL fixture through the tenant gateway endpoint required by Runtime `10e3f08`, and accepts cell-router's held 503 + `Retry-After` answer for a dead upstream (#1337).
+
 ## 2026-12-14 — 0.16.0: staged volume restores, container migration cutover, runtime policy settings, and a security hardening sweep
 
 0.16.0 moves the Runtime pin to OpenFlare `10e3f08` (`of-v0.1.21`) and bundles about 200 reviewed changes since 0.15.2, most of them security hardening from an audit pass. Read the upgrade notes before updating: backups without an encryption recipient now fail closed, and re-running the remote worker node installer needs an explicit ingress bind.
