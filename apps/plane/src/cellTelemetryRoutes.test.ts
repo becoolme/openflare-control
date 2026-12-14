@@ -3,6 +3,7 @@ import { OfControlError } from 'openflare-control'
 import { describe, expect, it, vi } from 'vitest'
 import { registerCellTelemetryRoutes } from './internal/cellTelemetryRoutes.js'
 import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from './cellReportScope.js'
+import type { CellReport } from './cellReport.js'
 import type { AppDeps } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
 
@@ -39,19 +40,32 @@ interface QueryCall {
 }
 
 interface HarnessOptions {
+  cellId?: string
   ownedWorkers?: string[]
   ownedTeams?: string[]
   ownedDatabases?: string[]
   ownedContainers?: Array<{ container_id: string; team_id: string }>
+  placementSpans?: Array<{ worker_id: string; placed_at: unknown; removed_at: unknown }>
 }
 
 function harness(options: HarnessOptions = {}) {
+  const cellId = options.cellId ?? CELL
   const app = new Hono()
   const metrics = testMetricsStore()
   const poolCalls: QueryCall[] = []
   const clientCalls: QueryCall[] = []
   const query = vi.fn(async (text: string, values: unknown[] = []) => {
     poolCalls.push({ text, values })
+    if (text.includes('plane_worker_placements') && text.includes('split_part')) {
+      const spans =
+        options.placementSpans ??
+        (options.ownedWorkers ?? []).map((worker_id) => ({
+          worker_id,
+          placed_at: new Date(0),
+          removed_at: null,
+        }))
+      return { rows: spans }
+    }
     if (text.includes('plane_worker_placements')) {
       return { rows: (options.ownedWorkers ?? []).map((worker_id) => ({ worker_id })) }
     }
@@ -78,7 +92,7 @@ function harness(options: HarnessOptions = {}) {
   registerCellTelemetryRoutes(
     app,
     deps,
-    async () => CELL,
+    async () => cellId,
     (c, error) => {
       const status = error instanceof OfControlError ? error.status : 500
       return c.json(
@@ -90,11 +104,11 @@ function harness(options: HarnessOptions = {}) {
       )
     }
   )
-  return { app, connect, query, poolCalls, clientCalls, metrics }
+  return { app, connect, query, poolCalls, clientCalls, metrics, cellId }
 }
 
 async function post(report: Record<string, unknown>, h: ReturnType<typeof harness> = harness()) {
-  const res = await h.app.request(`/api/internal/clusters/${CELL}/of/metrics`, {
+  const res = await h.app.request(`/api/internal/clusters/${h.cellId}/of/metrics`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(report),
@@ -175,7 +189,7 @@ const instances = (workerId: string, sampledAtMs: number) => ({
   sampledAtMs,
 })
 
-function scopingReport(sampledAtMs: number) {
+function scopingReport(sampledAtMs: number): CellReport {
   return {
     schemaVersion: 1 as const,
     cellId: CELL,
@@ -279,9 +293,13 @@ describe('cell telemetry metrics report validation', () => {
 
   it('drops identities the authenticated cell does not own before storage', async () => {
     const sampledAtMs = Date.now()
+    const cellId = `${CELL}-scoping`
+    const report = scopingReport(sampledAtMs)
+    report.cellId = cellId
     const res = await post(
-      scopingReport(sampledAtMs),
+      report,
       harness({
+        cellId,
         ownedWorkers: ['team-a:api'],
         ownedTeams: ['team-a'],
         ownedDatabases: [OWNED_D1],
@@ -301,20 +319,20 @@ describe('cell telemetry metrics report validation', () => {
         containers: 1,
       },
     })
-    expect(res.metrics.latestTs('container', { cell: CELL, container_id: 'ctr-owned' })).toBe(
+    expect(res.metrics.latestTs('container', { cell: cellId, container_id: 'ctr-owned' })).toBe(
       sampledAtMs
     )
     expect(
-      res.metrics.latestTs('container', { cell: CELL, container_id: 'ctr-foreign' })
+      res.metrics.latestTs('container', { cell: cellId, container_id: 'ctr-foreign' })
     ).toBeNull()
 
     // Only the owned tenant and worker reach the metrics store.
-    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-a' })).toBe(sampledAtMs)
-    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-b' })).toBeNull()
-    expect(res.metrics.latestTs('worker', { cell: CELL, worker_id: 'team-a:api' })).toBe(
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-a' })).toBe(sampledAtMs)
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-b' })).toBeNull()
+    expect(res.metrics.latestTs('worker', { cell: cellId, worker_id: 'team-a:api' })).toBe(
       sampledAtMs
     )
-    expect(res.metrics.latestTs('worker', { cell: CELL, worker_id: 'team-b:api' })).toBeNull()
+    expect(res.metrics.latestTs('worker', { cell: cellId, worker_id: 'team-b:api' })).toBeNull()
 
     // Billing CPU is written from the filtered report only.
     const cpu = res.clientCalls.find((call) => call.text.includes('plane_team_cpu_usage'))
@@ -336,11 +354,107 @@ describe('cell telemetry metrics report validation', () => {
     expect(shape?.values[1]).toBe(OWNED_D1)
   })
 
+  it('does not treat a current worker row as tenant ownership without a covering placement', async () => {
+    const sampledAtMs = Date.now()
+    const cellId = `${CELL}-placement-current`
+    const report = scopingReport(sampledAtMs)
+    report.cellId = cellId
+    report.windowMs = 300_000
+    report.pods[0]!.windowMs = 300_000
+    const res = await post(
+      report,
+      harness({
+        cellId,
+        ownedWorkers: ['team-a:api'],
+        ownedTeams: ['team-a', 'team-b'],
+        ownedDatabases: [OWNED_D1],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+        placementSpans: [
+          { worker_id: 'team-a:api', placed_at: new Date(0), removed_at: null },
+          { worker_id: 'team-b:api', placed_at: new Date(sampledAtMs), removed_at: null },
+        ],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.dropped.tenants).toBe(1)
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-a' })).toBe(sampledAtMs)
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-b' })).toBeNull()
+    expect(res.poolCalls.some((call) => call.text.includes('from plane_workers'))).toBe(false)
+  })
+
+  it('accepts tenant usage covered by placement history after the worker row leaves', async () => {
+    const sampledAtMs = Date.now() - 60_000
+    const cellId = `${CELL}-placement-late`
+    const report = scopingReport(sampledAtMs)
+    report.cellId = cellId
+    report.pods[0]!.workers = []
+    report.pods[0]!.tenants = [tenant('team-a', 0.25)]
+    report.containers = []
+    report.resources = {
+      sampledAtMs,
+      d1: {},
+      queues: {},
+      workflows: {},
+      durableObjects: {},
+      errors: [],
+    }
+    const res = await post(
+      report,
+      harness({
+        cellId,
+        placementSpans: [
+          {
+            worker_id: 'team-a:api',
+            placed_at: new Date(sampledAtMs - 60_000),
+            removed_at: new Date(sampledAtMs + 1_000),
+          },
+        ],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.dropped.tenants).toBe(0)
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-a' })).toBe(sampledAtMs)
+  })
+
+  it('does not let container ownership authorize worker-tenant metrics', async () => {
+    const sampledAtMs = Date.now()
+    const cellId = `${CELL}-container-only`
+    const report = scopingReport(sampledAtMs)
+    report.cellId = cellId
+    report.pods[0]!.workers = []
+    report.pods[0]!.tenants = [tenant('team-a', 0.25)]
+    report.containers = [
+      { containerId: 'ctr-owned', teamId: 'team-a', instance: 'i-0', sampledAtMs, cpuSeconds: 1 },
+    ]
+    report.resources = {
+      sampledAtMs,
+      d1: {},
+      queues: {},
+      workflows: {},
+      durableObjects: {},
+      errors: [],
+    }
+    const res = await post(
+      report,
+      harness({
+        cellId,
+        placementSpans: [],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.dropped.tenants).toBe(1)
+    expect(res.metrics.latestTs('tenant', { cell: cellId, tenant_id: 'team-a' })).toBeNull()
+    expect(res.metrics.latestTs('container', { cell: cellId, container_id: 'ctr-owned' })).toBe(
+      sampledAtMs
+    )
+  })
+
   it('derives an owned container team instead of trusting the report label', async () => {
     const sampledAtMs = Date.now()
     const report = scopingReport(sampledAtMs)
-    report.containers[0]!.containerId = 'ctr-derived'
-    report.containers[0]!.teamId = 'team-victim'
+    report.containers![0]!.containerId = 'ctr-derived'
+    report.containers![0]!.teamId = 'team-victim'
     const res = await post(
       report,
       harness({
