@@ -265,6 +265,7 @@ export async function sweepLegacyR2PublicDomainClaims(
       result.downgraded += outcome.downgraded
       if (outcome.published) result.published += 1
     } catch (error) {
+      // ignore: the per-cell failure is counted and handed to onError so one cell cannot stop the sweep
       result.failed += 1
       deps.onError?.(error, cell)
     }
