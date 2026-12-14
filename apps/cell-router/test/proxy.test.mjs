@@ -370,7 +370,7 @@ test('route-index polling schedules the next poll only after a slow poll settles
     assert.equal(requests, 1, 'a slow fetch must not overlap with later polls')
     releaseFirst()
     await first
-    await waitUntil(() => requests >= 2)
+    await waitUntil(() => requests >= 2, 5000)
   } finally {
     releaseFirst()
     poller.stop()

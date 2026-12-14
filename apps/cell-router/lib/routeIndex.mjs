@@ -67,45 +67,14 @@ export class RouteIndexPoller {
   tick() {
     if (this.stopped) return Promise.resolve()
     if (!this.inflight) {
-      // tick() is documented as never rejecting: runTick() catches poll
+      // tick() is documented as never rejecting: runPollerTick() catches poll
       // errors itself, and this finally-only chain only drops the in-flight
       // marker after the settled poll has been applied or logged.
-      this.inflight = this.runTick().finally(() => {
+      this.inflight = runPollerTick(this).finally(() => {
         this.inflight = null
       })
     }
     return this.inflight
-  }
-
-  async runTick() {
-    try {
-      const result = await this.fetchOnce()
-      // A route-input revision must never move backwards. Concurrent polls
-      // are already coalesced, but this check is the fail-closed boundary if
-      // a plane/cache anomaly still hands us an older snapshot.
-      if (result !== null && routeIndexRevisionNotOlder(result.etag, this.etag)) {
-        if (result.table !== null) this.table = result.table
-        this.etag = result.etag
-      }
-      if (this.consecutiveFailures > 0) {
-        this.logger.log(
-          `[cell-router] route-index recovered after ${this.consecutiveFailures} failed poll(s)`
-        )
-      }
-      this.consecutiveFailures = 0
-    } catch (error) {
-      this.consecutiveFailures += 1
-      // Log the first failure and then every 30th; a plane outage must be
-      // visible without flooding the log of the component that is still
-      // serving its last good table.
-      if (this.consecutiveFailures === 1 || this.consecutiveFailures % 30 === 0) {
-        this.logger.error(
-          `[cell-router] route-index poll failed (${this.consecutiveFailures}x): ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
-    }
   }
 
   /** Fetch and parse one index without mutating the served table.
@@ -130,6 +99,39 @@ export class RouteIndexPoller {
       return { table, etag }
     } finally {
       clearTimeout(timeout)
+    }
+  }
+}
+
+/** Apply one poll to a poller. Kept outside the exported class so callers
+ *  cannot bypass the in-flight guard and race table replacement. */
+async function runPollerTick(poller) {
+  try {
+    const result = await poller.fetchOnce()
+    // A route-input revision must never move backwards. Concurrent polls
+    // are already coalesced, but this check is the fail-closed boundary if
+    // a plane/cache anomaly still hands us an older snapshot.
+    if (result !== null && routeIndexRevisionNotOlder(result.etag, poller.etag)) {
+      if (result.table !== null) poller.table = result.table
+      poller.etag = result.etag
+    }
+    if (poller.consecutiveFailures > 0) {
+      poller.logger.log(
+        `[cell-router] route-index recovered after ${poller.consecutiveFailures} failed poll(s)`
+      )
+    }
+    poller.consecutiveFailures = 0
+  } catch (error) {
+    poller.consecutiveFailures += 1
+    // Log the first failure and then every 30th; a plane outage must be
+    // visible without flooding the log of the component that is still
+    // serving its last good table.
+    if (poller.consecutiveFailures === 1 || poller.consecutiveFailures % 30 === 0) {
+      poller.logger.error(
+        `[cell-router] route-index poll failed (${poller.consecutiveFailures}x): ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
     }
   }
 }
