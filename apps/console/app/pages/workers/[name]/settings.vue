@@ -1,0 +1,263 @@
+<script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
+import type {
+  GitBindingInput,
+  GitProviderId,
+  GitRepositoryBindingInfo,
+} from '~/composables/useConsoleApi'
+import type { ActionErrorInfo } from '~/composables/useAction'
+import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
+
+/** Real settings: vars, secrets and hostnames CRUD against the plane.
+ *  Secrets are write-only — the API never returns their values, only keys. */
+definePageMeta({
+  nav: 'Workers',
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+})
+const route = useRoute()
+const name = computed(() => String((route.params as { name?: string }).name))
+const { detail, pending, refresh } = useWorkerDetail(name)
+const { activeCell } = useCellSelection()
+const action = useAction()
+onMounted(() => void refresh())
+
+const worker = computed(() => detail.value?.worker ?? null)
+
+/* Git deployment binding (GitHub, or a GitLab/Gitea connection). The plane has no delete endpoint yet; disconnect
+ * writes the binding's DISABLED state through the existing PUT endpoint. */
+const git = useWorkerGitDeploy(worker)
+const gitEditing = ref(false)
+const gitError = ref<string | null>(null)
+const gitActionError = ref<ActionErrorInfo | null>(null)
+const gitForm = reactive({
+  provider: 'github' as GitProviderId,
+  installationId: '',
+  connectionId: '',
+  repository: '',
+  branch: 'main',
+  rootDirectory: '.',
+  watchPaths: '',
+  installCommand: '',
+  buildCommand: '',
+})
+
+function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.value) {
+  // Without a binding, default to GitHub when an installation exists and to
+  // the first active forge connection otherwise.
+  const firstConnection = git.activeConnections.value[0]
+  gitForm.provider =
+    binding?.provider ??
+    (binding || git.activeInstallations.value.length || !firstConnection
+      ? 'github'
+      : firstConnection.provider)
+  gitForm.installationId =
+    binding?.installationId ?? git.activeInstallations.value[0]?.installationId ?? ''
+  gitForm.connectionId =
+    binding?.connectionId ??
+    git.activeConnections.value.find((c) => c.provider === gitForm.provider)?.connectionId ??
+    ''
+  gitForm.repository = binding?.repository ?? ''
+  gitForm.branch = binding?.branch ?? 'main'
+  gitForm.rootDirectory = binding?.rootDirectory ?? '.'
+  gitForm.watchPaths = (binding?.watchPaths ?? []).join(' ')
+  gitForm.installCommand = binding?.installCommand ?? ''
+  gitForm.buildCommand = binding?.buildCommand ?? ''
+}
+
+watch(
+  () => git.binding.value,
+  (binding) => {
+    if (!gitEditing.value) fillGitForm(binding)
+  }
+)
+watch(
+  () => [git.activeInstallations.value, git.activeConnections.value],
+  () => {
+    if (!gitForm.installationId && !gitForm.connectionId) fillGitForm(git.binding.value)
+  }
+)
+
+function startGitEdit() {
+  fillGitForm(git.binding.value)
+  gitError.value = null
+  gitActionError.value = null
+  gitEditing.value = true
+}
+function cancelGitEdit() {
+  fillGitForm(git.binding.value)
+  gitError.value = null
+  gitActionError.value = null
+  gitEditing.value = false
+}
+
+const GIT_PROVIDER_NAMES: Record<GitProviderId, string> = {
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  gitea: 'Gitea',
+}
+
+function bindingInputFrom(
+  binding: GitRepositoryBindingInfo,
+  status: 'ACTIVE' | 'DISABLED'
+): GitBindingInput {
+  const scope =
+    binding.provider && binding.provider !== 'github'
+      ? { provider: binding.provider, connectionId: binding.connectionId ?? null }
+      : { installationId: binding.installationId }
+  return {
+    ...scope,
+    repository: binding.repository,
+    branch: binding.branch,
+    rootDirectory: binding.rootDirectory,
+    watchPaths: binding.watchPaths ?? [],
+    installCommand: binding.installCommand,
+    buildCommand: binding.buildCommand,
+    status,
+  }
+}
+
+async function saveGitBinding() {
+  const current = worker.value
+  if (!current) return
+  gitActionError.value = null
+  gitError.value = validateGitBindingDraft(gitForm)
+  if (gitError.value) return
+  const hadBinding = Boolean(git.binding.value)
+  const input: GitBindingInput = normalizeGitBindingDraft(gitForm)
+  const done = await action.run(
+    () => apiPutGitBinding(activeCell.value, current.teamId, current.name, input),
+    {
+      success: hadBinding
+        ? `${GIT_PROVIDER_NAMES[gitForm.provider]} binding updated`
+        : `${GIT_PROVIDER_NAMES[gitForm.provider]} repository connected`,
+    }
+  )
+  if (done !== undefined) {
+    gitEditing.value = false
+    await git.refresh()
+  } else {
+    gitActionError.value = action.errorDetail.value
+  }
+}
+
+async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
+  const current = worker.value
+  const binding = git.binding.value
+  if (!current || !binding) return
+  gitError.value = null
+  gitActionError.value = null
+  const done = await action.run(
+    () =>
+      apiPutGitBinding(
+        activeCell.value,
+        current.teamId,
+        current.name,
+        bindingInputFrom(binding, status)
+      ),
+    {
+      success: `${GIT_PROVIDER_NAMES[binding.provider ?? 'github']} repository ${
+        status === 'ACTIVE' ? 'connected' : 'disconnected'
+      }`,
+    }
+  )
+  if (done !== undefined) {
+    gitEditing.value = false
+    await git.refresh()
+  } else {
+    gitActionError.value = action.errorDetail.value
+  }
+}
+
+/* Actions refresh the binding+jobs even when the plane rejects them: a typed
+ * 409 means the local view is stale (the job turned terminal, the binding was
+ * disabled), and re-reading is the only honest response. */
+async function redeployGit() {
+  const current = worker.value
+  if (!current) return
+  gitError.value = null
+  gitActionError.value = null
+  const done = await action.run(
+    () => apiGitRedeploy(activeCell.value, current.teamId, current.name),
+    { success: 'Redeployment queued' }
+  )
+  await git.refresh()
+  if (done === undefined) gitActionError.value = action.errorDetail.value
+}
+
+async function cancelGitJob() {
+  const current = worker.value
+  const job = git.latestJob.value
+  if (!current || !job) return
+  gitError.value = null
+  gitActionError.value = null
+  const done = await action.run(
+    () =>
+      apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
+    {
+      success: (result) =>
+        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+    }
+  )
+  await git.refresh()
+  if (done === undefined) gitActionError.value = action.errorDetail.value
+}
+
+const gitInlineError = computed(
+  () => gitActionError.value?.message ?? gitError.value ?? git.error.value
+)
+
+</script>
+
+<template>
+  <UiSkeletonPage v-if="pending && !detail"/>
+  <div v-else style="display: flex; flex-direction: column; gap: 16px">
+
+    <WorkerGitDeploy
+      v-model:provider="gitForm.provider"
+      v-model:installation-id="gitForm.installationId"
+      v-model:connection-id="gitForm.connectionId"
+      v-model:repository="gitForm.repository"
+      v-model:branch="gitForm.branch"
+      v-model:root-directory="gitForm.rootDirectory"
+      v-model:watch-paths="gitForm.watchPaths"
+      v-model:install-command="gitForm.installCommand"
+      v-model:build-command="gitForm.buildCommand"
+      :installations="git.installations.value"
+      :connections="git.connections.value"
+      :binding="git.binding.value"
+      :jobs="git.jobs.value"
+      :latest-job="git.latestJob.value"
+      :loading="git.pending.value"
+      :unavailable="git.unavailable.value"
+      :error="gitInlineError"
+      :error-code="gitActionError?.code ?? null"
+      :pending="action.pending.value"
+      :editing="gitEditing"
+      @edit="startGitEdit"
+      @cancel="cancelGitEdit"
+      @save="saveGitBinding"
+      @disconnect="setGitBindingStatus('DISABLED')"
+      @reconnect="setGitBindingStatus('ACTIVE')"
+      @redeploy="redeployGit"
+      @cancel-job="cancelGitJob"
+    />
+    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <section v-if="detail?.activeCompatibility" class="card pnl" aria-label="Active compatibility">
+      <div class="pnl-h"><h2 class="pnl-t">Active compatibility</h2></div>
+      <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Compatibility date</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Flags</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || 'None' }}</span></div>
+        <div v-if="detail.versionMetadata" style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Version metadata binding</span><span class="mono">{{ detail.versionMetadata }}</span></div>
+      </div>
+    </section>
+    <WorkerExecutionLimits v-if="worker && activeCell" :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <WorkerApiTokens v-if="worker && activeCell" :key="'tokens:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <DoMigrations v-if="worker && activeCell" :key="'do:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <WorkerEnvironments v-if="worker && activeCell" :key="'env:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <CachePurges v-if="worker && activeCell" :key="activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+
+
+
+  </div>
+</template>

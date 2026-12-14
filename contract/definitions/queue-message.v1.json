@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "queue-message",
+  "version": 1,
+  "owner": "queues",
+  "pairwiseModels": [
+    {
+      "id": "queue.message.content-encoding",
+      "adapter": "queueMessageInput",
+      "layer": "structure",
+      "strength": 2,
+      "parameters": [
+        {
+          "id": "contentType",
+          "values": ["omit", "text", "json", "bytes"]
+        },
+        {
+          "id": "encoding",
+          "values": ["omit", "utf8", "base64"]
+        },
+        {
+          "id": "bodyKind",
+          "values": ["plain", "jsonText", "base64Valid", "base64Invalid"]
+        }
+      ],
+      "requiredTriples": [
+        {
+          "contentType": "bytes",
+          "encoding": "base64",
+          "bodyKind": "base64Valid"
+        },
+        {
+          "contentType": "bytes",
+          "encoding": "base64",
+          "bodyKind": "base64Invalid"
+        },
+        {
+          "contentType": "text",
+          "encoding": "base64",
+          "bodyKind": "base64Valid"
+        },
+        {
+          "contentType": "omit",
+          "encoding": "base64",
+          "bodyKind": "base64Valid"
+        }
+      ],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues"
+    }
+  ],
+  "operations": [
+    {
+      "id": "queue.messages.send",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "source": "admin/services/queues.ts#sendQueueMessagesInput",
+      "input": [],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues"
+    }
+  ]
+}

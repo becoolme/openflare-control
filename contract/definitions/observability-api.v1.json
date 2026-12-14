@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 1,
+  "id": "observability-api",
+  "version": 1,
+  "owner": "observability",
+  "inputCoverage": [
+    {
+      "operation": "observability.logs",
+      "method": "GET",
+      "path": "/api/v1/observability/logs",
+      "fields": [
+        "after",
+        "apps",
+        "before",
+        "clientIp",
+        "country",
+        "kind",
+        "level",
+        "limit",
+        "q",
+        "since",
+        "status",
+        "team",
+        "trigger",
+        "until",
+        "version",
+        "where",
+        "workers"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "observability.invocations",
+      "method": "GET",
+      "path": "/api/v1/observability/invocations",
+      "fields": [
+        "after",
+        "apps",
+        "before",
+        "clientIp",
+        "country",
+        "kind",
+        "level",
+        "limit",
+        "q",
+        "since",
+        "status",
+        "team",
+        "trigger",
+        "until",
+        "version",
+        "where",
+        "workers",
+        "cursor"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "observability.invocation",
+      "method": "GET",
+      "path": "/api/v1/observability/invocations/{id}",
+      "fields": ["team", "workers"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "observability.logs.stats",
+      "method": "GET",
+      "path": "/api/v1/observability/logs/stats",
+      "fields": [
+        "after",
+        "apps",
+        "before",
+        "clientIp",
+        "country",
+        "kind",
+        "level",
+        "limit",
+        "q",
+        "since",
+        "status",
+        "team",
+        "trigger",
+        "until",
+        "version",
+        "where",
+        "workers",
+        "groupBy",
+        "interval"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "observability.fields",
+      "method": "GET",
+      "path": "/api/v1/observability/fields",
+      "fields": ["hours", "team", "workers"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "observability.tail",
+      "method": "GET",
+      "path": "/api/v1/observability/tail",
+      "fields": ["level", "q", "status", "team", "workers"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
+      "io": "query"
+    },
+    {
+      "operation": "worker.requestBodyCapture",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "fields": [
+        "observability.requestBodyCapture",
+        "observability.requestBodyMaskContact",
+        "observability.requestBodyMaxBytes"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/workerVersionSchemas.ts"
+      },
+      "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
+      "io": "body"
+    },
+    {
+      "operation": "worker.requestBodyCapture",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "fields": [
+        "observability.requestBodyCapture",
+        "observability.requestBodyMaskContact",
+        "observability.requestBodyMaxBytes"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/workerVersionSchemas.ts"
+      },
+      "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
+      "io": "body"
+    },
+    {
+      "operation": "observability.operations",
+      "method": "GET",
+      "path": "/api/v1/observability/operations",
+      "fields": [
+        "apiKey",
+        "before",
+        "cell",
+        "kind",
+        "limit",
+        "resource",
+        "since",
+        "status",
+        "team",
+        "until"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts exercises the real endpoint against Postgres, including resource/kind/status/API-key/time filters and cursor pagination",
+      "io": "query"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "observability.logs",
+      "method": "GET",
+      "path": "/api/v1/observability/logs",
+      "fields": ["hasMore", "nextCursor"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.invocations",
+      "method": "GET",
+      "path": "/api/v1/observability/invocations",
+      "fields": ["hasMore", "nextCursor"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.invocation",
+      "method": "GET",
+      "path": "/api/v1/observability/invocations/{id}",
+      "fields": ["invocationId"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.logs.stats",
+      "method": "GET",
+      "path": "/api/v1/observability/logs/stats",
+      "fields": ["groupBy", "intervalMs"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.fields",
+      "method": "GET",
+      "path": "/api/v1/observability/fields",
+      "fields": ["fields[]", "hours"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.settings",
+      "method": "GET",
+      "path": "/api/v1/observability/settings",
+      "fields": ["logRetentionDays", "requestBody"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises the settings endpoint against the SQLite logstore; apps/plane/src/logstore.test.ts covers the env parsing"
+    },
+    {
+      "operation": "observability.operations",
+      "method": "GET",
+      "path": "/api/v1/observability/operations",
+      "fields": [
+        "hasMore",
+        "nextCursor",
+        "operations[].cellId",
+        "operations[].createdAt",
+        "operations[].error",
+        "operations[].expiresAt",
+        "operations[].finishedAt",
+        "operations[].id",
+        "operations[].kind",
+        "operations[].latencyMs",
+        "operations[].resource.id",
+        "operations[].resource.name",
+        "operations[].resource.type",
+        "operations[].status",
+        "operations[].submitter.id",
+        "operations[].submitter.kind",
+        "operations[].submitter.label",
+        "operations[].target.*",
+        "operations[].teamId"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts asserts the real response shape, submitter identity, latency, redacted targets and scoped key-name visibility through the management API"
+    }
+  ]
+}

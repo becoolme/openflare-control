@@ -1,0 +1,1068 @@
+<script setup lang="ts">
+interface LogRow {
+  id: string
+  cursor: string
+  workerId: string
+  teamId: string
+  tsMs: number
+  level: string
+  kind: string
+  message: string
+  outcome: string | null
+  status: number | null
+  invocationId: string | null
+  trigger: string | null
+  method: string | null
+  url: string | null
+  cpuMs: number | null
+  wallMs: number | null
+  scriptVersion: string | null
+  clientIp: string | null
+  country: string | null
+  asn: number | null
+  meta: Record<string, unknown> | null
+  fields: Record<string, unknown> | null
+}
+interface InvocationRow {
+  invocationId: string
+  workerId: string
+  teamId: string
+  startedAtMs: number
+  finishedAtMs: number
+  trigger: string | null
+  method: string | null
+  url: string | null
+  status: number | null
+  outcome: string | null
+  cpuMs: number | null
+  wallMs: number | null
+  scriptVersion: string | null
+  clientIp: string | null
+  country: string | null
+  asn: number | null
+  logCount: number
+  exceptions: number
+}
+interface StatsBucket {
+  startMs: number
+  total: number
+  groups: Record<string, number>
+  levels: Record<string, number>
+}
+
+const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
+const route = useRoute()
+const router = useRouter()
+const { activeTeam } = useTeamSelection()
+
+const keys = [
+  'view',
+  'q',
+  'workers',
+  'apps',
+  'level',
+  'status',
+  'trigger',
+  'version',
+  'country',
+  'since',
+  'until',
+  'where',
+] as const
+const form = reactive({
+  q: '',
+  workers: '',
+  apps: '',
+  level: '',
+  status: '',
+  trigger: '',
+  version: '',
+  country: '',
+  since: '',
+  until: '',
+  where: '',
+})
+const readForm = () => {
+  for (const key of keys) {
+    if (key === 'view') continue
+    const raw = route.query[key]
+    const value = typeof raw === 'string' ? raw : ''
+    if (key === 'since' || key === 'until') {
+      const date = new Date(Number(value))
+      form[key] = value && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 16) : ''
+    } else form[key] = value
+  }
+}
+watch(() => route.query, readForm, { immediate: true, deep: true })
+
+const view = computed(() => (route.query.view === 'invocations' ? 'invocations' : 'events'))
+const params = computed(() => {
+  const p = new URLSearchParams()
+  if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
+  if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
+  for (const key of keys) {
+    if (key === 'view' || key === 'since' || key === 'until') continue
+    const value = route.query[key]
+    if (typeof value === 'string' && value) p.set(key, value)
+  }
+  for (const key of ['since', 'until'] as const) {
+    const value = route.query[key]
+    if (typeof value === 'string' && value) p.set(key, value)
+  }
+  if (!p.has('since')) p.set('since', String(Date.now() - 3_600_000))
+  return p.toString()
+})
+
+const logs = ref<LogRow[]>([])
+const invocations = ref<InvocationRow[]>([])
+const nextCursor = ref<string | null>(null)
+const invocationCursor = ref<string | null>(null)
+const stats = ref<StatsBucket[]>([])
+const fieldKeys = ref<string[]>([])
+const pending = ref(false)
+const error = ref('')
+const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
+const drawerError = ref('')
+
+async function load() {
+  pending.value = true
+  error.value = ''
+  try {
+    if (view.value === 'events') {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '200')
+      const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/logs?${p}`
+      )
+      logs.value = data.logs
+      nextCursor.value = data.nextCursor
+    } else {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '100')
+      const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/invocations?${p}`
+      )
+      invocations.value = data.invocations
+      invocationCursor.value = data.nextCursor
+    }
+    const sp = new URLSearchParams(params.value)
+    sp.set('groupBy', 'level')
+    sp.set('interval', '300000')
+    const st = await consoleApi<{ buckets: StatsBucket[] }>(
+      `/api/v1/observability/logs/stats?${sp}`
+    )
+    stats.value = st.buckets
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    pending.value = false
+  }
+}
+async function loadMore() {
+  if (view.value === 'events' && nextCursor.value) {
+    const p = new URLSearchParams(params.value)
+    p.set('limit', '200')
+    p.set('before', nextCursor.value)
+    const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+      `/api/v1/observability/logs?${p}`
+    )
+    logs.value = [...logs.value, ...data.logs]
+    nextCursor.value = data.nextCursor
+  } else if (view.value === 'invocations' && invocationCursor.value) {
+    const p = new URLSearchParams(params.value)
+    p.set('limit', '100')
+    p.set('cursor', invocationCursor.value)
+    const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+      `/api/v1/observability/invocations?${p}`
+    )
+    invocations.value = [...invocations.value, ...data.invocations]
+    invocationCursor.value = data.nextCursor
+  }
+}
+async function loadFields() {
+  const p = new URLSearchParams()
+  if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
+  if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
+  p.set('hours', '24')
+  const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)
+  fieldKeys.value = data.fields
+}
+async function applyFilters() {
+  const query = { ...route.query }
+  for (const key of keys) {
+    if (key === 'view') continue
+    const value = form[key]
+    if (!value) delete query[key]
+    else if (key === 'since' || key === 'until') query[key] = String(Date.parse(value))
+    else query[key] = value
+  }
+  await router.push({ path: route.path, query })
+}
+async function setView(value: string) {
+  await router.push({ path: route.path, query: { ...route.query, view: value } })
+}
+async function loadInvocation(invocationId: string) {
+  drawerError.value = ''
+  drawer.value = { invocationId, logs: [] }
+  try {
+    const p = new URLSearchParams()
+    if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
+    if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
+    const data = await consoleApi<{ logs: LogRow[] }>(
+      `/api/v1/observability/invocations/${encodeURIComponent(invocationId)}?${p}`
+    )
+    if (drawer.value?.invocationId === invocationId)
+      drawer.value = { invocationId, logs: data.logs }
+  } catch (e) {
+    drawerError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+/** Open the drawer and mirror the selection in the URL, so a copied link
+ *  reopens the same invocation; the watcher below handles that case. */
+async function openInvocation(invocationId: string) {
+  await router.push({
+    path: route.path,
+    query: { ...route.query, invocation: invocationId },
+  })
+  if (drawer.value?.invocationId !== invocationId) await loadInvocation(invocationId)
+}
+async function closeInvocation() {
+  drawer.value = null
+  drawerError.value = ''
+  const query = { ...route.query }
+  delete query.invocation
+  await router.push({ path: route.path, query })
+}
+watch(
+  () => route.query.invocation,
+  (value) => {
+    const invocationId = typeof value === 'string' ? value : ''
+    if (!invocationId) {
+      drawer.value = null
+      drawerError.value = ''
+    } else if (drawer.value?.invocationId !== invocationId) void loadInvocation(invocationId)
+  },
+  { immediate: true }
+)
+watch([params, view], () => void load(), { immediate: true })
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && drawer.value) void closeInvocation()
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void loadFields().catch(() => {})
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+const summary = computed(() => {
+  const rows = drawer.value?.logs ?? []
+  const requestRow = rows.find((row) => row.method || row.url) ?? rows[0]
+  // The final outcome row carries the response status and total duration; the
+  // request row carries the request metadata. Prefer each field's owner and
+  // fall back to the other row when a runtime version omits it.
+  const outcomeRow = [...rows].reverse().find((row) => row.outcome != null)
+  const pick = <K extends keyof LogRow>(key: K): LogRow[K] =>
+    (outcomeRow?.[key] ?? requestRow?.[key]) as LogRow[K]
+  if (!requestRow) return null
+  // Pick headers and geo per key, not per row: the outcome row can carry its
+  // own meta (a captured request body, say) without repeating the request
+  // row's headers or geo.
+  const metaObject = (key: 'headers' | 'geo') => {
+    for (const row of [outcomeRow, requestRow]) {
+      const value = row?.meta?.[key]
+      if (value && typeof value === 'object' && !Array.isArray(value))
+        return value as Record<string, unknown>
+    }
+    return {}
+  }
+  const headers = metaObject('headers')
+  const geo = metaObject('geo')
+  const header = (name: string) =>
+    typeof headers[name] === 'string' && headers[name] ? String(headers[name]) : null
+  return {
+    method: pick('method'),
+    path: pick('url'),
+    status: pick('status') ?? pick('outcome'),
+    duration: pick('wallMs'),
+    cpu: pick('cpuMs'),
+    version: pick('scriptVersion'),
+    trigger: pick('trigger'),
+    clientIp: pick('clientIp'),
+    country: pick('country'),
+    city: typeof geo.city === 'string' ? geo.city : null,
+    asn: pick('asn'),
+    userAgent: header('user-agent'),
+    referer: header('referer'),
+    contentType: header('content-type'),
+  }
+})
+const instanceSettings = ref<{ requestBody?: string; logRetentionDays?: number } | null>(null)
+onMounted(async () => {
+  try {
+    instanceSettings.value = await consoleApi('/api/v1/observability/settings')
+  } catch {
+    instanceSettings.value = null
+  }
+})
+
+interface RequestBodySegment {
+  text: string
+  redacted: boolean
+}
+const segmentize = (text: string): RequestBodySegment[] =>
+  text
+    .split(/(\[REDACTED(?::[a-z_]+)?\])/g)
+    .filter((part) => part !== '')
+    .map((part) => ({ text: part, redacted: /^\[REDACTED(?::[a-z_]+)?\]$/.test(part) }))
+
+const MASK_KIND_LABELS: Record<string, string> = {
+  jwt: 'token',
+  bearer: 'token',
+  aws_key: 'AWS key',
+  github_key: 'GitHub token',
+  stripe_key: 'Stripe key',
+  slack_key: 'Slack token',
+  sk_key: 'API key',
+  card: 'card',
+  pem: 'private key',
+  email: 'email',
+  phone: 'phone',
+  high_entropy: 'token',
+}
+
+function maskedKeyNames(value: unknown, out: string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) maskedKeyNames(item, out)
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === 'string' && child.startsWith('[REDACTED')) out.push(key)
+      else maskedKeyNames(child, out)
+    }
+  }
+}
+
+interface RequestBodyView {
+  state: 'captured' | 'not-captured' | 'absent'
+  text?: string
+  segments: RequestBodySegment[]
+  formFields?: Array<{ name: string; segments: RequestBodySegment[] }>
+  summaryText?: string
+  truncated?: boolean
+  size?: number | null
+  contentType?: string | null
+  reason?: string
+  message: string
+  settingsUrl?: string
+}
+
+const requestBodyView = computed<RequestBodyView | null>(() => {
+  const rows = drawer.value?.logs ?? []
+  if (!rows.length) return null
+  const row = rows.find(
+    (candidate) =>
+      candidate.meta?.requestBody &&
+      typeof candidate.meta.requestBody === 'object' &&
+      !Array.isArray(candidate.meta.requestBody)
+  )
+  const workerParts = (row?.workerId ?? rows[0]?.workerId ?? '').split(':')
+  const settingsUrl =
+    workerParts.length === 2
+      ? `/workers/${encodeURIComponent(workerParts[1]!)}?team=${encodeURIComponent(workerParts[0]!)}&configure=observability`
+      : undefined
+  const instanceOff = instanceSettings.value?.requestBody === 'off'
+  if (!row) {
+    return {
+      state: 'absent',
+      segments: [],
+      message: instanceOff
+        ? 'Request body capture is turned off for this instance, so no bodies are recorded.'
+        : 'No request body was captured for this invocation.',
+      settingsUrl: instanceOff ? undefined : settingsUrl,
+    }
+  }
+  const rb = row.meta!.requestBody as Record<string, unknown>
+  const contentType = typeof rb.contentType === 'string' ? rb.contentType : null
+  const size = typeof rb.size === 'number' ? rb.size : null
+  if (rb.captured === true && typeof rb.body === 'string') {
+    const body = rb.body
+    const masked =
+      rb.masked && typeof rb.masked === 'object' && !Array.isArray(rb.masked)
+        ? (rb.masked as Record<string, unknown>)
+        : {}
+    const maskedTotal = Object.values(masked).reduce<number>(
+      (sum, count) => sum + (typeof count === 'number' ? count : 0),
+      0
+    )
+    const names: string[] = []
+    let parsed: unknown
+    let isJson = false
+    try {
+      parsed = JSON.parse(body)
+      isJson = true
+    } catch {
+      isJson = false
+    }
+    if (isJson) maskedKeyNames(parsed, names)
+    const formFields =
+      contentType === 'application/x-www-form-urlencoded'
+        ? [...new URLSearchParams(body).entries()].map(([name, value]) => {
+            if (/^\[REDACTED/.test(value)) names.push(name)
+            return { name, segments: segmentize(value) }
+          })
+        : undefined
+    for (const kind of Object.keys(masked)) {
+      const label = MASK_KIND_LABELS[kind]
+      if (label && !names.includes(label)) names.push(label)
+    }
+    const shown = names.slice(0, 4)
+    const summaryText =
+      maskedTotal > 0
+        ? `${maskedTotal} value${maskedTotal === 1 ? '' : 's'} masked (${shown.join(', ')}${
+            names.length > shown.length ? `, +${names.length - shown.length} more` : ''
+          })`
+        : 'No values were masked'
+    return {
+      state: 'captured',
+      text: isJson ? JSON.stringify(parsed, null, 2) : body,
+      segments: segmentize(isJson ? JSON.stringify(parsed, null, 2) : body),
+      formFields,
+      summaryText,
+      truncated: rb.truncated === true,
+      size,
+      contentType,
+      message: '',
+    }
+  }
+  const reason = typeof rb.reason === 'string' ? rb.reason : 'unknown'
+  const messages: Record<string, string> = {
+    disabled: 'Request body capture is disabled for this worker.',
+    too_large: `Request body was too large to capture${size != null ? ` (${size} bytes)` : ''}.`,
+    unsupported_content_type: `Request body was not captured: its content type (${contentType ?? 'unknown'}) is binary or unsupported.`,
+    mask_error: 'Request body was dropped because masking failed.',
+    read_error: 'Request body could not be read for capture.',
+    read_timeout: 'Request body capture timed out while reading.',
+  }
+  return {
+    state: 'not-captured',
+    segments: [],
+    size,
+    contentType,
+    reason,
+    message: messages[reason] ?? 'Request body was not captured.',
+    settingsUrl: instanceOff ? undefined : settingsUrl,
+  }
+})
+
+const bodyCopied = ref(false)
+async function copyRequestBody() {
+  const text = requestBodyView.value?.text
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    bodyCopied.value = true
+  } catch {
+    bodyCopied.value = false
+  }
+}
+
+function requestTarget(url: string | null) {
+  if (!url) return '—'
+  try {
+    const parsed = new URL(url, 'https://openflare.invalid')
+    return parsed.pathname + parsed.search
+  } catch {
+    return url
+  }
+}
+const maxBucket = computed(() => Math.max(1, ...stats.value.map((b) => b.total)))
+const fmt = (ms: number) => new Date(ms).toLocaleString()
+const hint =
+  'IP and country require [ingress.clientIp] in the cell configuration; values may be privacy-truncated by the plane.'
+const metaOf = (row: LogRow | InvocationRow) =>
+  [
+    row.method && row.url ? `${row.method} ${row.url}` : row.url,
+    row.clientIp ? `IP ${row.clientIp}` : null,
+    row.country ? `country ${row.country}` : null,
+    row.asn ? `ASN ${row.asn}` : null,
+    row.cpuMs != null ? `CPU ${row.cpuMs} ms` : null,
+    row.wallMs != null ? `wall ${row.wallMs} ms` : null,
+    row.scriptVersion ? `version ${row.scriptVersion}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+/** Timeline variant of metaOf: the outcome message already names the request, so drop that part. */
+const geoText = computed(() => {
+  const value = summary.value
+  if (!value) return ''
+  const place = [value.country, value.city].filter(Boolean).join(' · ') || '—'
+  return value.asn ? `${place} · AS${value.asn}` : place
+})
+const timelineMetaOf = (row: LogRow) => {
+  const request = row.method && row.url ? `${row.method} ${row.url}` : row.url
+  const meta = metaOf(row)
+  if (!request || !row.message.includes(request)) return meta
+  return meta
+    .split(' · ')
+    .filter((part) => part !== request)
+    .join(' · ')
+}
+</script>
+
+<template>
+  <div style="display: flex; flex-direction: column; gap: 14px">
+    <div
+      style="
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      "
+    >
+      <UiSegmented aria-label="Log view">
+        <UiSegment :pressed="view === 'events'" @click="setView('events')">Events</UiSegment>
+        <UiSegment :pressed="view === 'invocations'" @click="setView('invocations')"
+          >Invocations</UiSegment
+        >
+      </UiSegmented>
+      <UiButton variant="secondary" size="sm" @click="load"
+        ><UiIcon name="redo" :size="12" />Refresh</UiButton
+      >
+    </div>
+
+    <form
+      class="card"
+      style="
+        padding: 12px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 8px;
+      "
+      @submit.prevent="applyFilters"
+    >
+      <input
+        v-model="form.q"
+        class="tbar-q"
+        type="search"
+        placeholder="Search messages"
+        aria-label="Search messages"
+      />
+      <input
+        v-if="!lockedWorkerId"
+        v-model="form.workers"
+        placeholder="Workers, comma separated"
+        aria-label="Workers"
+      />
+      <input
+        v-if="!lockedWorkerId"
+        v-model="form.apps"
+        placeholder="Apps, comma separated"
+        aria-label="Apps"
+      />
+      <UiSelect v-model="form.level" aria-label="Level"
+        ><option value="">All levels</option><option>debug</option><option>info</option
+        ><option>warn</option><option>error</option></UiSelect
+      >
+      <input v-model="form.status" placeholder="Status or 5xx" aria-label="Status" />
+      <input v-model="form.trigger" placeholder="Trigger" aria-label="Trigger" />
+      <input v-model="form.version" placeholder="Version" aria-label="Version" />
+      <input v-model="form.country" placeholder="Country" aria-label="Country" :title="hint" />
+      <input v-model="form.since" type="datetime-local" aria-label="Since" />
+      <input v-model="form.until" type="datetime-local" aria-label="Until" />
+      <input
+        v-model="form.where"
+        placeholder="where: fields.cacheStatus = HIT"
+        aria-label="Where clause"
+        style="grid-column: span 2"
+      />
+      <UiButton type="submit" size="sm">Apply</UiButton>
+    </form>
+
+    <div class="card" style="padding: 10px 12px">
+      <div
+        style="display: flex; align-items: end; gap: 3px; height: 64px"
+        aria-label="Log volume histogram"
+      >
+        <div
+          v-for="b in stats"
+          :key="b.startMs"
+          :title="`${fmt(b.startMs)} · ${b.total}`"
+          style="flex: 1; min-width: 3px; background: var(--accent); border-radius: 2px 2px 0 0"
+          :style="{
+            height: `${Math.max(2, (b.total / maxBucket) * 62)}px`,
+            opacity: b.levels.error ? 0.95 : 0.55,
+          }"
+        />
+        <div v-if="!stats.length" class="muted" style="font-size: 12px"
+          >No events in the selected window</div
+        >
+      </div>
+    </div>
+
+    <div
+      style="
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 240px;
+        gap: 14px;
+        align-items: start;
+      "
+    >
+      <section class="card" style="padding: 0; min-width: 0">
+        <div
+          style="
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--b1);
+            display: flex;
+            gap: 8px;
+            align-items: center;
+          "
+        >
+          <span class="sec-t">{{ view === 'events' ? 'Events' : 'Invocations' }}</span>
+          <span class="mono dim" style="font-size: 12px">{{
+            view === 'events' ? logs.length : invocations.length
+          }}</span>
+          <UiSkeleton
+            v-if="pending && !logs.length && !invocations.length"
+            width="80px"
+            height="14px"
+            style="margin-left: auto"
+          />
+        </div>
+        <div v-if="error" style="padding: 14px; color: var(--err)" role="alert">{{ error }}</div>
+        <div v-else-if="view === 'events'" style="overflow: auto; max-height: 680px">
+          <table class="tbl" style="width: 100%; min-width: 840px"
+            ><thead
+              ><tr
+                ><th>Time</th><th>Level</th><th>Worker</th><th>Message</th
+                ><th :title="hint">IP / country</th><th>Status</th></tr
+              ></thead
+            ><tbody>
+              <tr
+                v-for="row in logs"
+                :key="row.id"
+                style="cursor: pointer"
+                @click="row.invocationId && openInvocation(row.invocationId)"
+              >
+                <td class="mono" style="white-space: nowrap">{{ fmt(row.tsMs) }}</td>
+                <td
+                  ><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{
+                    row.level
+                  }}</UiBadge></td
+                >
+                <td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                <td style="max-width: 520px"
+                  ><div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{
+                    row.message
+                  }}</div
+                  ><div v-if="row.invocationId" class="mono dim" style="font-size: 11px">{{
+                    row.invocationId
+                  }}</div></td
+                >
+                <td class="mono" style="font-size: 12px" :title="hint"
+                  >{{ row.clientIp || '—' }}
+                  <span v-if="row.country" class="dim">{{ row.country }}</span></td
+                >
+                <td class="mono">{{ row.status ?? row.outcome ?? '—' }}</td>
+              </tr>
+              <tr v-if="!pending && !logs.length"
+                ><td colspan="6" class="muted" style="padding: 18px"
+                  >No log events match these filters.</td
+                ></tr
+              >
+            </tbody></table
+          >
+        </div>
+        <div v-else style="overflow: auto; max-height: 680px">
+          <table class="tbl" style="width: 100%; min-width: 820px"
+            ><thead
+              ><tr
+                ><th>Started</th><th>Trigger</th><th>Worker</th><th>Request</th><th>Outcome</th
+                ><th>CPU/wall</th><th>Logs</th></tr
+              ></thead
+            ><tbody>
+              <tr
+                v-for="row in invocations"
+                :key="row.invocationId"
+                style="cursor: pointer"
+                @click="openInvocation(row.invocationId)"
+              >
+                <td class="mono">{{ fmt(row.startedAtMs) }}</td><td>{{ row.trigger || '—' }}</td
+                ><td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                <td
+                  style="
+                    max-width: 340px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                  "
+                  >{{ row.method }} {{ row.url || '' }}</td
+                >
+                <td
+                  ><UiBadge
+                    :tone="row.outcome === 'exception' || (row.status ?? 0) >= 500 ? 'err' : 'neu'"
+                    >{{ row.status ?? row.outcome ?? 'running' }}</UiBadge
+                  ></td
+                >
+                <td class="mono">{{ row.cpuMs ?? '—' }} / {{ row.wallMs ?? '—' }} ms</td
+                ><td class="mono">{{ row.logCount }}</td>
+              </tr>
+              <tr v-if="!pending && !invocations.length"
+                ><td colspan="7" class="muted" style="padding: 18px"
+                  >No invocations match these filters.</td
+                ></tr
+              >
+            </tbody></table
+          >
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid var(--b1)"
+          ><UiButton
+            v-if="nextCursor || invocationCursor"
+            variant="secondary"
+            size="sm"
+            @click="loadMore"
+            >Load older</UiButton
+          ></div
+        >
+      </section>
+
+      <aside class="card" style="padding: 12px">
+        <div class="sec-t" style="margin-bottom: 8px">Structured fields</div>
+        <p class="muted" style="font-size: 12px; margin: 0 0 8px"
+          >Use as <span class="mono">where: fields.key = value</span>.</p
+        >
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <button
+            v-for="key in fieldKeys"
+            :key="key"
+            class="mono"
+            style="
+              border: 1px solid var(--b1);
+              background: var(--s2);
+              border-radius: 999px;
+              padding: 3px 8px;
+              font-size: 11px;
+            "
+            @click="form.where = `fields.${key} = `"
+            >fields.{{ key }}</button
+          >
+          <span v-if="!fieldKeys.length" class="muted" style="font-size: 12px"
+            >No structured fields seen in the last 24 hours.</span
+          >
+        </div>
+        <p class="muted" style="font-size: 12px; margin-top: 14px">{{ hint }}</p>
+      </aside>
+    </div>
+
+    <div
+      v-if="drawer"
+      style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50"
+      @click.self="closeInvocation"
+    >
+      <aside class="card inv-drawer" role="dialog" aria-modal="true" aria-label="Invocation detail">
+        <div class="inv-head">
+          <div style="min-width: 0">
+            <div v-if="summary" class="inv-title">
+              <span class="mono">{{ summary.method || 'REQ' }}</span>
+              <span class="mono inv-path" :title="summary.path || ''">{{
+                requestTarget(summary.path)
+              }}</span>
+              <UiBadge :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'">{{
+                summary.status ?? 'running'
+              }}</UiBadge>
+              <span v-if="summary.duration != null" class="mono dim">{{ summary.duration }}ms</span>
+            </div>
+            <div v-else class="inv-title"><strong>Invocation</strong></div>
+            <div class="mono dim" style="font-size: 11px; margin-top: 3px">{{
+              drawer.invocationId
+            }}</div>
+          </div>
+          <UiButton size="sm" variant="secondary" @click="closeInvocation">Close</UiButton>
+        </div>
+
+        <dl v-if="summary" class="inv-meta">
+          <div v-if="summary.trigger" class="inv-kv"
+            ><dt>trigger</dt><dd class="mono">{{ summary.trigger }}</dd></div
+          >
+          <div v-if="summary.duration != null" class="inv-kv"
+            ><dt>wall</dt><dd class="mono">{{ `${summary.duration} ms` }}</dd></div
+          >
+          <div v-if="summary.cpu != null" class="inv-kv"
+            ><dt>cpu</dt><dd class="mono">{{ `${summary.cpu} ms` }}</dd></div
+          >
+          <div v-if="summary.version" class="inv-kv"
+            ><dt>version</dt><dd class="mono">{{ summary.version }}</dd></div
+          >
+          <div v-if="summary.clientIp" class="inv-kv"
+            ><dt>client IP</dt><dd class="mono">{{ summary.clientIp }}</dd></div
+          >
+          <div v-if="summary.country || summary.city || summary.asn" class="inv-kv"
+            ><dt>geo</dt><dd class="mono">{{ geoText }}</dd></div
+          >
+          <div v-if="summary.userAgent" class="inv-kv"
+            ><dt>user agent</dt><dd class="mono">{{ summary.userAgent }}</dd></div
+          >
+          <div v-if="summary.referer" class="inv-kv"
+            ><dt>referer</dt><dd class="mono">{{ summary.referer }}</dd></div
+          >
+          <div v-if="summary.contentType" class="inv-kv"
+            ><dt>content type</dt><dd class="mono">{{ summary.contentType }}</dd></div
+          >
+        </dl>
+
+        <section v-if="requestBodyView" class="inv-sec" aria-label="Request body">
+          <div class="rb-head">
+            <h3 class="inv-sec-t">Request body</h3>
+            <span v-if="requestBodyView.state === 'captured'" class="mono dim rb-summary">
+              {{ requestBodyView.summaryText }}
+              <template v-if="requestBodyView.truncated"> · truncated</template>
+              <template v-if="requestBodyView.size != null">
+                · {{ requestBodyView.size }} bytes</template
+              >
+            </span>
+            <UiButton
+              v-if="requestBodyView.state === 'captured'"
+              style="margin-left: auto"
+              size="sm"
+              variant="secondary"
+              @click="copyRequestBody"
+              >{{ bodyCopied ? 'Copied' : 'Copy body' }}</UiButton
+            >
+          </div>
+          <div v-if="requestBodyView.state === 'captured'" class="rb-body">
+            <div v-if="requestBodyView.formFields" class="rb-form">
+              <div v-for="field in requestBodyView.formFields" :key="field.name" class="rb-row">
+                <span class="mono rb-name">{{ field.name }}</span>
+                <span class="mono"
+                  ><template v-for="(seg, i) in field.segments" :key="i"
+                    ><mark v-if="seg.redacted" class="rb-redacted">{{ seg.text }}</mark
+                    ><span v-else>{{ seg.text }}</span></template
+                  ></span
+                >
+              </div>
+            </div>
+            <pre
+              v-else
+              class="mono rb-pre"
+            ><template v-for="(seg, i) in requestBodyView.segments" :key="i"
+                ><mark v-if="seg.redacted" class="rb-redacted">{{ seg.text }}</mark
+                ><span v-else>{{ seg.text }}</span></template
+              ></pre>
+          </div>
+          <div v-else class="rb-empty">
+            <span class="muted">{{ requestBodyView.message }}</span>
+            <NuxtLink
+              v-if="requestBodyView.settingsUrl"
+              class="rb-link"
+              :to="requestBodyView.settingsUrl"
+              >Enable request body capture →</NuxtLink
+            >
+          </div>
+        </section>
+
+        <div v-if="drawerError" style="color: var(--err)">{{ drawerError }}</div>
+        <section v-else-if="drawer.logs.length" class="inv-sec" aria-label="Log timeline">
+          <h3 class="inv-sec-t">Log timeline</h3>
+          <div class="inv-timeline">
+            <div v-for="row in drawer.logs" :key="row.id" class="inv-row">
+              <div class="inv-row-h"
+                ><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge
+                ><span class="mono dim">{{ fmt(row.tsMs) }} · {{ row.kind }}</span></div
+              >
+              <div class="inv-row-msg">{{ row.message }}</div>
+              <div v-if="timelineMetaOf(row)" class="muted inv-row-meta">{{
+                timelineMetaOf(row)
+              }}</div>
+              <pre
+                v-if="row.fields"
+                class="mono"
+                style="
+                  font-size: 11px;
+                  background: var(--s2);
+                  padding: 8px;
+                  border-radius: 6px;
+                  overflow: auto;
+                "
+                >{{ JSON.stringify(row.fields, null, 2) }}</pre>
+            </div>
+          </div>
+        </section>
+        <UiSkeleton v-else width="100%" height="120px" />
+        <p class="muted inv-hint"
+          >URL query values are redacted and request headers are limited to a fixed allowlist before
+          storage. Request bodies are only stored when the worker enables masked capture; sensitive
+          values are replaced with [REDACTED] before storage.</p
+        >
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.inv-drawer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(680px, 94vw);
+  border-radius: 0;
+  overflow: auto;
+  padding: 0 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.inv-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -24px;
+  padding: 18px 24px 14px;
+  background: var(--s1, var(--bg));
+  border-bottom: 1px solid var(--b1);
+}
+.inv-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  min-width: 0;
+}
+.inv-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 380px;
+}
+.inv-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+}
+.inv-kv {
+  min-width: 0;
+}
+.inv-kv dt {
+  font-size: 11px;
+  color: var(--t3, var(--t2));
+  margin-bottom: 3px;
+}
+.inv-kv dd {
+  margin: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.inv-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.inv-sec-t {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--t2);
+}
+.inv-timeline {
+  display: flex;
+  flex-direction: column;
+}
+.inv-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--b1);
+}
+.inv-row:first-child {
+  padding-top: 0;
+}
+.inv-row-h {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+}
+.inv-row-msg {
+  margin-top: 6px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inv-row-meta {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.inv-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  margin: auto 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--b1);
+}
+.rb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rb-summary {
+  font-size: 12px;
+}
+.rb-pre {
+  font-size: 12px;
+  background: var(--s2);
+  padding: 8px;
+  border-radius: 6px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rb-form {
+  display: grid;
+  gap: 4px;
+}
+.rb-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr;
+  gap: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rb-name {
+  color: var(--t2);
+}
+.rb-redacted {
+  background: var(--err, #b42318);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-weight: 700;
+}
+.rb-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border: 1px dashed var(--b1);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.rb-link {
+  color: var(--t1);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+</style>

@@ -1,0 +1,85 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers'
+import { startJobHeartbeat } from '../lib/heartbeat.mjs'
+
+function manualTimers() {
+  const timers = new Set()
+  return {
+    setIntervalImpl(fn) {
+      const t = { fn }
+      timers.add(t)
+      return t
+    },
+    clearIntervalImpl(t) {
+      timers.delete(t)
+    },
+    async tick() {
+      for (const t of [...timers]) t.fn()
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    get size() {
+      return timers.size
+    },
+  }
+}
+
+test('heartbeats the claimed job at the plane-provided interval until stopped', async () => {
+  const calls = []
+  const timers = manualTimers()
+  const hb = startJobHeartbeat({
+    api: async (method, path) => calls.push(`${method} ${path}`),
+    job: { id: 'job1', heartbeatIntervalMs: 60_000 },
+    log: () => {},
+    ...timers,
+  })
+  await timers.tick()
+  await timers.tick()
+  assert.deepEqual(calls, [
+    'POST /api/internal/backup/jobs/job1/heartbeat',
+    'POST /api/internal/backup/jobs/job1/heartbeat',
+  ])
+  hb.stop()
+  assert.equal(timers.size, 0)
+})
+
+test('a plane without leases (no heartbeatIntervalMs) gets no heartbeat traffic', async () => {
+  const timers = manualTimers()
+  let called = false
+  const hb = startJobHeartbeat({
+    api: async () => {
+      called = true
+    },
+    job: { id: 'job1', kind: 'manual' },
+    ...timers,
+  })
+  assert.equal(timers.size, 0)
+  await timers.tick()
+  hb.stop()
+  assert.equal(called, false)
+})
+
+test('a reaped job (404) logs lease loss once and stops heartbeating; other errors are logged and retried', async () => {
+  const logs = []
+  const timers = manualTimers()
+  let n = 0
+  const hb = startJobHeartbeat({
+    api: async () => {
+      n += 1
+      const error = new Error(n === 1 ? 'plane down' : 'gone')
+      error.status = n === 1 ? 503 : 404
+      throw error
+    },
+    job: { id: 'job1', heartbeatIntervalMs: 1_000 },
+    log: (m) => logs.push(m),
+    ...timers,
+  })
+  await timers.tick() // 503: transient, retried
+  await timers.tick() // 404: lease lost
+  await timers.tick() // no further calls
+  hb.stop()
+  assert.equal(n, 2)
+  assert.match(logs[0], /heartbeat failed: plane down/)
+  assert.match(logs[1], /lease lost/)
+  assert.equal(logs.length, 2)
+})

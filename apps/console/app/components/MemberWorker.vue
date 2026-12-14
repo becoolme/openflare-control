@@ -1,0 +1,169 @@
+<script setup lang="ts">
+import type { DeploySourceInput } from '~/composables/useConsoleApi'
+const props = defineProps<{
+  cell: string
+  team: string
+  name: string
+  role: 'viewer' | 'deployer'
+}>()
+const cellPath = '/api/v1/cells/' + encodeURIComponent(props.cell)
+const base =
+  cellPath +
+  '/teams/' +
+  encodeURIComponent(props.team) +
+  '/workers/' +
+  encodeURIComponent(props.name)
+const { data, error, refresh, pending } = useLazyAsyncData('member-status:' + base, async () => {
+  const [metrics, events] = await Promise.all([
+    consoleApi<{ requests: number; errors: number; windowMs: number }>(base + '/metrics'),
+    consoleApi<{ logs: { id: string; tsMs: number; message: string }[] }>(
+      cellPath + '/logs?workerId=' + encodeURIComponent(props.team + ':' + props.name) + '&limit=50'
+    ),
+  ])
+  return { metrics, logs: events.logs }
+})
+const modules = ref<DeploySourceInput['modules']>([])
+const main = ref('')
+const file = ref('')
+const active = computed(() => modules.value.find((m) => m.name === file.value))
+const baseline = ref<string | null>(null)
+const busy = ref(false)
+const uploading = ref(false)
+const failure = ref('')
+const result = ref('')
+async function edit() {
+  busy.value = true
+  modules.value = []
+  failure.value = ''
+  result.value = ''
+  try {
+    const state = await consoleApi<{ activeVersionId: string | null }>(base + '/deployment-state')
+    const src = state.activeVersionId
+      ? await consoleApi<Pick<DeploySourceInput, 'modules'> & { mainModule: string }>(
+          base + '/versions/' + encodeURIComponent(state.activeVersionId) + '/source'
+        )
+      : {
+          mainModule: 'main.js',
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule' as const,
+              text: 'export default { fetch() { return new Response("Hello") } }',
+            },
+          ],
+        }
+    baseline.value = state.activeVersionId
+    modules.value = src.modules
+    main.value = file.value = src.mainModule
+  } catch (e) {
+    failure.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function deploy() {
+  busy.value = true
+  failure.value = ''
+  try {
+    const response = await apiDeploySource(props.cell, props.team, props.name, {
+      baseVersionId: baseline.value,
+      mainModule: main.value,
+      modules: modules.value,
+      activate: true,
+      publish: true,
+    })
+    result.value = 'Published revision ' + response.revision
+    modules.value = []
+  } catch (e) {
+    failure.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+<template>
+  <section class="card pnl" aria-label="Worker activity">
+    <div class="pnl-h">
+      <div class="pnl-hd">
+        <h2 class="pnl-t">Recent activity</h2>
+        <p v-if="data" class="pnl-sub"
+          ><UiNum :value="data.metrics.requests" /> requests ·
+          <UiNum :value="data.metrics.errors" /> errors · last
+          {{ data.metrics.windowMs / 60000 }} min</p
+        >
+      </div>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="pending" @click="refresh()"
+          ><UiIcon name="redo" :size="12" /> Refresh activity</UiButton
+        ></div
+      >
+    </div>
+    <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
+    <template v-else-if="data"
+      ><p v-if="!data.logs.length" class="pnl-empty">No log entries</p>
+      <table v-else class="tbl"
+        ><thead
+          ><tr><th style="width: 200px">Time</th><th>Message</th></tr></thead
+        ><tbody
+          ><tr v-for="entry in data.logs" :key="entry.id"
+            ><td class="mono">{{ new Date(entry.tsMs).toLocaleString() }}</td
+            ><td>{{ entry.message }}</td></tr
+          ></tbody
+        ></table
+      ></template
+    >
+  </section>
+  <section v-if="role === 'deployer'" class="card pnl" aria-label="Worker source">
+    <div class="pnl-h">
+      <h2 class="pnl-t">Source</h2>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
+          >Open source editor</UiButton
+        ></div
+      >
+    </div>
+    <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
+      ><label class="control-field"
+        >Module
+        <UiSelect v-model="file"
+          ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
+        ></label
+      >
+      <label v-if="active && 'text' in active" class="control-field"
+        >Source <textarea v-model="active.text" rows="12" spellcheck="false" />
+      </label>
+      <WorkerModules
+        v-model="modules"
+        v-model:main="main"
+        v-model:selected="file"
+        v-model:loading="uploading"
+      />
+      <div class="pnl-form-acts"
+        ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
+      ></fieldset
+    >
+    <p v-else class="pnl-empty">Open the source editor to load the active modules.</p>
+    <UiBanner v-if="failure" tone="err" icon="warn" role="alert">{{ failure }}</UiBanner>
+    <p v-if="result" class="pnl-note" role="status">{{ result }}</p>
+  </section>
+</template>
+<style scoped>
+.mw-editor {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+}
+.mw-editor select,
+.mw-editor textarea {
+  width: 100%;
+}
+textarea {
+  display: block;
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+}
+td {
+  overflow-wrap: anywhere;
+}
+</style>

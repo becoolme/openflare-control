@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "id": "app-catalog",
+  "version": 1,
+  "owner": "containers",
+  "operations": [
+    {
+      "id": "app-catalog.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
+      "source": "admin/standaloneContainers.ts#registerStandaloneContainers",
+      "input": [],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/standaloneContainers.e2e.test.ts"],
+      "description": "Lists the operator-supplied application catalog with per-cell availability. Static compatibility remains verification=not-run and unsupported entries carry machine-readable reasons rather than being hidden or creatable."
+    },
+    {
+      "id": "app-catalog.detail",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}",
+      "source": "admin/standaloneContainers.ts#registerStandaloneContainers",
+      "input": [],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/standaloneContainers.e2e.test.ts",
+        "apps/plane/src/appCatalog.unit.test.ts"
+      ],
+      "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
+      "fields": [
+        "source.contentSha256",
+        "source.license",
+        "source.repository",
+        "source.revision",
+        "templates[].available",
+        "templates[].description",
+        "templates[].id",
+        "templates[].logo",
+        "templates[].multiService",
+        "templates[].name",
+        "templates[].reasons[].code",
+        "templates[].reasons[].directive",
+        "templates[].reasons[].message",
+        "templates[].reasons[].optional",
+        "templates[].reasons[].service",
+        "templates[].reasons[].severity",
+        "templates[].serviceCount",
+        "templates[].status",
+        "templates[].tags[]",
+        "templates[].unavailableReason",
+        "templates[].verification",
+        "templates[].version"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts exercises the real HTTP catalog and create path; apps/plane/src/appCatalog.unit.test.ts covers every compatible recipe in the test fixture bundle"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}",
+      "fields": [
+        "source.contentSha256",
+        "source.license",
+        "source.repository",
+        "source.revision",
+        "template.available",
+        "template.description",
+        "template.diagnostics[].code",
+        "template.diagnostics[].directive",
+        "template.diagnostics[].message",
+        "template.diagnostics[].optional",
+        "template.diagnostics[].service",
+        "template.diagnostics[].severity",
+        "template.features.activeServiceCount",
+        "template.features.multiService",
+        "template.features.serviceCount",
+        "template.id",
+        "template.logo",
+        "template.multiService",
+        "template.name",
+        "template.reasons[].code",
+        "template.reasons[].directive",
+        "template.reasons[].message",
+        "template.reasons[].optional",
+        "template.reasons[].service",
+        "template.reasons[].severity",
+        "template.recipe.autoDomain",
+        "template.recipe.domainRequests[].path",
+        "template.recipe.domainRequests[].portName",
+        "template.recipe.domainRequests[].requestedHost",
+        "template.recipe.image",
+        "template.recipe.ports[].containerPort",
+        "template.recipe.ports[].name",
+        "template.recipe.ports[].protocol",
+        "template.recipe.settings[].defaultValue",
+        "template.recipe.settings[].editable",
+        "template.recipe.settings[].generated",
+        "template.recipe.settings[].inputPlaceholder",
+        "template.recipe.settings[].key",
+        "template.recipe.settings[].kind",
+        "template.recipe.settings[].required",
+        "template.recipe.settings[].sensitive",
+        "template.recipe.volumes[].mountPath",
+        "template.recipe.volumes[].name",
+        "template.recipe.volumes[].readOnly",
+        "template.recipe.volumes[].sizeGb",
+        "template.serviceCount",
+        "template.status",
+        "template.tags[]",
+        "template.unavailableReason",
+        "template.verification",
+        "template.verificationEvidence[]",
+        "template.version"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts exercises the real HTTP catalog and create path; apps/plane/src/appCatalog.unit.test.ts covers every compatible recipe in the test fixture bundle"
+    }
+  ]
+}

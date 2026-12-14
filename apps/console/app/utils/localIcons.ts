@@ -1,0 +1,24 @@
+// Hand-maintained nav icons for sections the v3 console design does not have.
+// `icons.ts` is generated and must not be edited; add new icons here instead.
+import { NAV_ICONS } from './icons'
+
+export const LOCAL_NAV_ICONS = {
+  Apps: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><path d="M17.25 13.5v7.5M13.5 17.25H21"/>',
+  BrowserRun: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M8 8l-3 4 3 4M16 8l3 4-3 4"/>',
+  Audit:
+    '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 11h6M10 15h6M10 19h3"/><path d="M4 7v14"/>',
+  Hosts:
+    '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/>',
+  Tail: '<path d="M4 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M4 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><circle cx="18" cy="6" r="2"/>',
+  Operations:
+    '<rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="11" width="16" height="5" rx="1.5"/><path d="M8 6.5h.01M8 13.5h.01M12 19l2 2 4-4"/>',
+  Analytics:
+    '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="10" r="1"/><circle cx="14" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>',
+  Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  Alerts: '<path d="M12 3l10 17H2z"/><path d="M12 10v4M12 17.5v.5"/>',
+} as const
+
+/** Generated design icons plus the hand-maintained ones. */
+export const ALL_NAV_ICONS = { ...NAV_ICONS, ...LOCAL_NAV_ICONS }
+
+export type NavIconKey = keyof typeof ALL_NAV_ICONS

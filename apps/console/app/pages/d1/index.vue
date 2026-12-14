@@ -1,0 +1,229 @@
+<script setup lang="ts">
+import type { D1DatabaseInfo, D1StatsInfo } from '../../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+definePageMeta({
+  nav: 'D1',
+  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
+})
+const { t } = useI18n()
+const { activeCell } = useCellSelection()
+const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const action = useAction()
+onMounted(() => {
+  if (teams.value.length === 0) void refreshTeams()
+})
+const { data, pending, error, refresh } = useLazyAsyncData(
+  () => `d1:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<{ databases: D1DatabaseInfo[] }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
+        )
+      : Promise.resolve({ databases: [] }),
+  { watch: [activeCell] }
+)
+const databases = computed(() => data.value?.databases ?? [])
+const statsById = ref<Record<string, D1StatsInfo>>({})
+let statsSeq = 0
+const totalBytes = computed(() =>
+  Object.values(statsById.value).reduce((n, s) => n + (s.sizeBytes ?? 0), 0)
+)
+const totalTables = computed(() =>
+  Object.values(statsById.value).reduce((n, s) => n + (s.tableCount ?? 0), 0)
+)
+const pendingMigrations = computed(() =>
+  Object.values(statsById.value).reduce((n, s) => n + (s.pendingMigrations ?? 0), 0)
+)
+watch(
+  [activeCell, databases],
+  async () => {
+    const seq = ++statsSeq
+    if (!activeCell.value) {
+      statsById.value = {}
+      return
+    }
+    const entries = await Promise.all(
+      databases.value.slice(0, 100).map(async (db) => {
+        try {
+          const stats = await consoleApi<D1StatsInfo>(
+            `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${db.database_id}/stats`
+          )
+          return [db.database_id, stats] as const
+        } catch {
+          return [db.database_id, null] as const
+        }
+      })
+    )
+    if (seq !== statsSeq) return
+    statsById.value = Object.fromEntries(entries.filter(([, v]) => v)) as Record<string, D1StatsInfo>
+  },
+  { immediate: true }
+)
+
+/* real search */
+const query = ref('')
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return databases.value
+  return databases.value.filter(
+    (db) => db.name.toLowerCase().includes(q) || db.database_id.toLowerCase().includes(q)
+  )
+})
+
+/* real create */
+const createOpen = ref(false)
+const createName = ref('')
+const createError = ref<string | null>(null)
+const nameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
+async function submitCreate() {
+  createError.value = null
+  const name = createName.value.trim()
+  if (!nameRe.test(name)) {
+    createError.value = t('d1.nameHint')
+    return
+  }
+  if (!activeCell.value || !activeTeam.value) {
+    createError.value = t('workers.noSelection')
+    return
+  }
+  const done = await action.run(() => apiCreateD1(activeCell.value, activeTeam.value, name), {
+    success: t('d1.created', { name }),
+  })
+  if (done !== undefined) {
+    createOpen.value = false
+    createName.value = ''
+    await refresh()
+  } else {
+    createError.value = t('d1.createFailed')
+  }
+}
+
+/* real row menu: click on "more" + right-click */
+const rowMenu = reactive<{ open: boolean; x: number; y: number; db: D1DatabaseInfo | null }>({
+  open: false,
+  x: 0,
+  y: 0,
+  db: null,
+})
+function openRowMenu(event: MouseEvent, db: D1DatabaseInfo) {
+  event.preventDefault()
+  event.stopPropagation()
+  rowMenu.x = Math.min(event.clientX, window.innerWidth - 200)
+  rowMenu.y = Math.min(event.clientY, window.innerHeight - 150)
+  rowMenu.db = db
+  rowMenu.open = true
+}
+const rowActions = computed(() => [
+  { key: 'open', label: t('d1.open'), icon: 'chev' },
+  { key: 'delete', label: t('d1.deleteButton'), icon: 'trash', danger: true },
+])
+const router = useRouter()
+const confirmDelete = ref(false)
+async function pickRowAction(key: string) {
+  const db = rowMenu.db
+  rowMenu.open = false
+  if (!db) return
+  if (key === 'open') void router.push(`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`)
+  if (key === 'delete') confirmDelete.value = true
+}
+async function submitDelete() {
+  const db = rowMenu.db
+  if (!db) return
+  const done = await action.run(() => apiDeleteD1(activeCell.value, db.database_id), {
+    success: t('d1.deleted', { name: db.name }),
+  })
+  if (done !== undefined) {
+    confirmDelete.value = false
+    await refresh()
+  }
+}
+</script>
+
+<template><div class="wrap pg-d1-list" style="display: flex; flex-direction: column; gap: 20px">
+
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />{{ t('nav.group.storage') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('d1.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('d1.subtitle') }}</p>
+      </div>
+      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('d1.create') }}</UiButton>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard :label="t('d1.metric.databases')"><template #value>{{ databases.length }}</template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiNum :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiNum :value="totalTables" /></template><UiMetricFoot>{{ t('d1.foot.pending', { count: pendingMigrations, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.migrations')"><template #value>{{ pendingMigrations }}</template><UiMetricFoot>{{ t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
+    </div>
+
+    <section class="card" style="padding: 0">
+      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+        <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+          <UiIcon name="search" />
+          <input v-model="query" type="search" :placeholder="t('d1.filterPlaceholder')" :aria-label="t('d1.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+        </div>
+        <div style="flex: 1"></div>
+        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ databases.length }}</span>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>{{ t('d1.table.database') }}</th><th>{{ t('d1.table.boundBy') }}</th><th style="text-align: right">{{ t('d1.table.size') }}</th><th style="text-align: right">{{ t('d1.table.tables') }}</th><th>{{ t('d1.table.migrations') }}</th><th>{{ t('d1.table.node') }}</th><th>{{ t('d1.table.rows') }}</th><th></th></tr></thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('d1.loading')" />
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="databases.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr>
+          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
+            <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
+            <td><span class="wk">{{ db.team_id }}</span></td>
+            <td class="num dim" style="text-align: right"><UiNum :value="statsById[db.database_id]?.sizeBytes" kind="bytes" /></td>
+            <td class="num dim" style="text-align: right">{{ statsById[db.database_id]?.tableCount ?? '—' }}</td>
+            <td><UiBadge :tone="(statsById[db.database_id]?.pendingMigrations ?? 0) > 0 ? 'warn' : 'neu'" dot>{{ t('d1.pending', { count: statsById[db.database_id]?.pendingMigrations ?? 0 }) }}</UiBadge></td>
+            <td class="num muted">{{ db.cluster_id }}</td>
+            <td class="num dim">{{ statsById[db.database_id]?.ops ?? '—' }} ops</td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, db)" /></td>
+          </UiLinkRow>
+        </tbody>
+      </table>
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
+        <span>{{ filtered.length }} database{{ filtered.length === 1 ? '' : 's' }}</span>
+      </div>
+    </section>
+
+
+    <UiDialog :open="createOpen" :label="t('d1.createTitle')" width="420px" @close="createOpen = false">
+      <template #title>{{ t('d1.createTitle') }}</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
+              <span class="muted">{{ t('d1.databaseName') }}</span>
+              <input v-model="createName" placeholder="my-database" autofocus />
+            </label>
+            <p class="dlg-hint">{{ t('d1.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' }) }}</p>
+            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? t('common.creating') : t('d1.createButton') }}</UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+    <UiDialog :open="confirmDelete" :label="t('d1.deleteButton')" width="400px" alert @close="confirmDelete = false">
+      <template #title>{{ t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' }) }}</template>
+      <div class="dlg-body">
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1.deleteBody') }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('d1.deleteButton') }}</UiButton>
+            </div>
+          </div>
+    </UiDialog>
+
+    <RowMenu
+      v-if="rowMenu.open"
+      :actions="rowActions"
+      :x="rowMenu.x"
+      :y="rowMenu.y"
+      @pick="pickRowAction"
+      @close="rowMenu.open = false"
+    />
+
+  </div></template>

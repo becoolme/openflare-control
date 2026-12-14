@@ -1,0 +1,595 @@
+<script setup lang="ts">
+import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { workerPath } from "~/utils/workerPath"
+definePageMeta({
+  nav: 'Workers',
+  crumbs: () => [{ label: 'workers' }],
+})
+
+const { t } = useI18n()
+const overlays = useOverlays(['create', 'confirmDelete'] as const)
+const { activeCell, cells } = useCellSelection()
+const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+/** Placement lifecycle hint for the create dialog: the plane is the
+ *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
+ *  honest version of that same answer. */
+const activeCellDraining = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
+)
+const action = useAction()
+const { copy } = useCopy()
+
+const { data, pending, error, refresh } = useLazyAsyncData(
+  () => `workers:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<{ workers: WorkerInfo[] }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
+        )
+      : Promise.resolve({ workers: [] }),
+  { watch: [activeCell] }
+)
+const workers = computed(() => data.value?.workers ?? [])
+
+const { data: metrics, error: metricsError } = useLazyAsyncData(
+  () => `metrics:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<MetricsInfo>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/metrics`
+        )
+      : Promise.resolve(null),
+  { watch: [activeCell] }
+)
+const errorRate = computed(() => {
+  const r = metrics.value?.requests ?? 0
+  return r === 0 ? null : ((metrics.value?.errors ?? 0) / r) * 100
+})
+const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : t('workers.neverDeployed'))
+const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
+  Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
+)
+const metricsUnavailable = computed(() => Boolean(metricsError.value))
+const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
+
+/* ---------- real search / status filter / sort / pagination ---------- */
+const query = ref('')
+const statusFilter = ref<'ALL' | 'ACTIVE' | 'FAILED' | 'OTHER'>('ALL')
+const sortKey = ref<'deployed' | 'name' | 'requests' | 'errors' | 'p99'>('deployed')
+const page = ref(0)
+const pageSize = 20
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  let list = workers.value
+  if (statusFilter.value !== 'ALL') {
+    list = list.filter((w) =>
+      statusFilter.value === 'OTHER'
+        ? w.status !== 'ACTIVE' && w.status !== 'FAILED'
+        : w.status === statusFilter.value
+    )
+  }
+  if (q) {
+    list = list.filter(
+      (w) => w.name.toLowerCase().includes(q) || w.workerId.toLowerCase().includes(q)
+    )
+  }
+  const sorted = [...list]
+  const metric = (w: WorkerInfo) => workerMetrics.value[w.workerId]
+  if (sortKey.value === 'deployed') {
+    // Most recent deployment first; never-deployed workers last, ties by name.
+    const at = (w: WorkerInfo) => (w.deployedAt ? Date.parse(w.deployedAt) || 0 : 0)
+    sorted.sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name))
+  }
+  if (sortKey.value === 'name') sorted.sort((a, b) => a.name.localeCompare(b.name))
+  if (sortKey.value === 'requests')
+    sorted.sort((a, b) => (metric(b)?.requests ?? -1) - (metric(a)?.requests ?? -1))
+  if (sortKey.value === 'errors')
+    sorted.sort((a, b) => (metric(b)?.errors ?? -1) - (metric(a)?.errors ?? -1))
+  if (sortKey.value === 'p99')
+    sorted.sort(
+      (a, b) => (metric(b)?.latency.p99 ?? -1) - (metric(a)?.latency.p99 ?? -1)
+    )
+  return sorted
+})
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
+const pageRows = computed(() =>
+  filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize)
+)
+watch([query, statusFilter, sortKey], () => {
+  page.value = 0
+})
+const statusCounts = computed(() => {
+  const c = { ALL: workers.value.length, ACTIVE: 0, FAILED: 0, OTHER: 0 }
+  for (const w of workers.value) {
+    if (w.status === 'ACTIVE') c.ACTIVE++
+    else if (w.status === 'FAILED') c.FAILED++
+    else c.OTHER++
+  }
+  return c
+})
+const sortLabels = computed<Record<typeof sortKey.value, string>>(() => ({
+  deployed: t('workers.sort.deployed'),
+  name: t('workers.sort.name'),
+  requests: t('workers.sort.requests'),
+  errors: t('workers.sort.errors'),
+  p99: t('workers.sort.p99'),
+}))
+
+/* ---------- templates: real, working worker sources ---------- */
+interface WorkerTemplate {
+  key: string
+  titleKey: string
+  blurbKey: string
+  provision?: 'kv-d1'
+  /** Cell capabilities the template's first version needs. Mirrors
+   * templateRequiredCapabilities in the plane, which refuses the create. */
+  requires?: string[]
+  /** Opt-in cell feature: the template is hidden, not just disabled, unless
+   * the active cell reports it enabled. */
+  feature?: string
+}
+const allTemplates: WorkerTemplate[] = [
+  {
+    key: 'hello',
+    titleKey: 'workers.template.hello.title',
+    blurbKey: 'workers.template.hello.blurb',
+  },
+  {
+    key: 'json-api',
+    titleKey: 'workers.template.json.title',
+    blurbKey: 'workers.template.json.blurb',
+  },
+  {
+    key: 'redirect',
+    titleKey: 'workers.template.redirect.title',
+    blurbKey: 'workers.template.redirect.blurb',
+  },
+  {
+    key: 'cron',
+    titleKey: 'workers.template.cron.title',
+    blurbKey: 'workers.template.cron.blurb',
+    requires: ['cron'],
+  },
+  {
+    key: 'durable-object',
+    titleKey: 'workers.template.do.title',
+    blurbKey: 'workers.template.do.blurb',
+  },
+  {
+    key: 'container',
+    titleKey: 'workers.template.container.title',
+    blurbKey: 'workers.template.container.blurb',
+    requires: ['containers'],
+    feature: 'containers',
+  },
+  {
+    key: 'kv-d1',
+    titleKey: 'workers.template.kvd1.title',
+    blurbKey: 'workers.template.kvd1.blurb',
+    provision: 'kv-d1',
+    requires: ['kv', 'd1'],
+  },
+]
+
+const { has: cellHas } = useCellCapabilities()
+const templates = computed(() =>
+  allTemplates
+    .filter((template) => !template.feature || cellHas(template.feature))
+    .map((template) => ({
+      ...template,
+      title: t(template.titleKey),
+      blurb: t(template.blurbKey),
+    }))
+)
+
+/** Capabilities the active cell lacks for a template. A cell that has not
+ * reported capabilities yet is not gated, the same as the plane. */
+const cellCapabilities = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+)
+function templateMissing(t: WorkerTemplate): string[] {
+  const caps = cellCapabilities.value
+  if (!caps) return []
+  return (t.requires ?? []).filter((k) => caps[k] !== true)
+}
+function templateUnavailable(template: WorkerTemplate): string | null {
+  const missing = templateMissing(template)
+  return missing.length
+    ? t('workers.templateUnavailable', {
+        cell: activeCell.value,
+        missing: missing.join(', '),
+      })
+    : null
+}
+
+/* ---------- create worker (real) ---------- */
+const createName = ref('')
+const createTemplate = ref<string>('hello')
+/** Switching to a cell without an opt-in feature drops its template. */
+watch(templates, (list) => {
+  if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
+    createTemplate.value = 'hello'
+})
+const createError = ref<string | null>(null)
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const installId = ref('')
+const gitSource = ref<GitSource | null>(null)
+const gitDirectory = ref('.')
+const gitInstallCommand = ref('')
+const gitBuildCommand = ref('')
+const gitBuildEnvironment = ref<GitBuildVariable[]>([])
+const gitLoadError = ref('')
+watch(() => overlays.isOpen('create'), (open) => {
+  if (!open) gitBuildEnvironment.value = []
+})
+async function loadInstallations() {
+  gitLoadError.value = ''
+  try {
+    const { installations } = await apiGitInstallations()
+    gitInstallations.value = installations.filter(i => i.status === 'ACTIVE')
+    if (!gitInstallations.value.some(i => i.installationId === installId.value)) {
+      installId.value = gitInstallations.value[0]?.installationId ?? ''
+    }
+  } catch (e) {
+    gitLoadError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(createTemplate, (mode) => {
+  gitSource.value = null
+  if (mode === 'git') void loadInstallations()
+})
+const workerNameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+function openCreate(templateKey?: string) {
+  createName.value = ''
+  gitDirectory.value = '.'
+  gitBuildCommand.value = ''
+  gitBuildEnvironment.value = []
+  gitInstallCommand.value = ''
+  gitSource.value = null
+  createTemplate.value = templateKey ?? 'hello'
+  createError.value = null
+  overlays.toggle('create')
+}
+
+function createAttemptId() {
+  // getRandomValues is available on self-hosted HTTP origins as well.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-')
+}
+
+async function submitCreate() {
+  createError.value = null
+  const name = createName.value.trim()
+  if (!workerNameRe.test(name)) {
+    createError.value = t('workers.nameHint')
+    return
+  }
+  if (!activeCell.value || !activeTeam.value) {
+    createError.value = t('workers.noSelection')
+    return
+  }
+  const tpl = templates.value.find((t) => t.key === createTemplate.value) ?? templates.value[0]!
+  const unavailable = createTemplate.value === 'git' ? null : templateUnavailable(tpl)
+  if (unavailable) { createError.value = unavailable; return }
+  const cell = activeCell.value
+  const team = activeTeam.value
+  if (tpl.provision && name.length > 60) { createError.value = t('workers.tooLong'); return }
+  const importing = createTemplate.value === 'git'
+  if (importing && !gitSource.value) {
+    createError.value = t('workers.selectRepository')
+    return
+  }
+  const source = importing ? gitSource.value : null
+  const [repositoryOwner, repositoryName] = source?.repository.split('/') ?? []
+  const git = source && repositoryOwner && repositoryName ? {
+    repositoryOwner,
+    repositoryName,
+    branch: source.branch,
+    commitSha: source.commitSha,
+    installationId: installId.value,
+    rootDirectory: gitDirectory.value.trim() || '.',
+    installCommand: gitInstallCommand.value.trim() || undefined,
+    buildCommand: gitBuildCommand.value.trim() || undefined,
+  } : undefined
+  const draftKey = JSON.stringify(['of-create', cell, team, name, git ?? tpl.key])
+  const creationKey = sessionStorage.getItem(draftKey) ?? createAttemptId()
+  sessionStorage.setItem(draftKey, creationKey)
+  const created = await action.run(
+    () => apiCreateWorker(cell, team, name, creationKey, git ? {...git, buildEnvironment: gitBuildEnvironment.value} : undefined, importing ? undefined : tpl.key),
+    { silent: true }
+  )
+  if (!created) {
+    // The plane error is the honest cause — a taken name, a managed-hostname
+    // conflict (OF_HOSTNAME_TAKEN) or a reserved label all land here.
+    createError.value = action.error.value ?? t('workers.createFailed')
+    return
+  }
+  if (importing && created.gitDeploymentId) {
+    gitBuildEnvironment.value = []
+    sessionStorage.removeItem(draftKey)
+    overlays.close('create')
+    await navigateTo(workerPath(created.worker, '/settings'))
+    return
+  }
+  if (importing) {
+    createError.value = t('workers.planeNoBuild')
+    return
+  }
+  if (created.worker.activeVersionId) {
+    sessionStorage.removeItem(draftKey)
+    overlays.close('create')
+    await refresh()
+    return
+  }
+  if (!created.worker.pendingTemplate) {
+    createError.value = t('workers.templateMissing')
+    return
+  }
+  const deployed = await finishTemplate(cell, created.worker)
+  if (!deployed) {
+    createError.value = action.error.value ?? t('workers.templateFailed')
+    await refresh()
+    return
+  }
+  sessionStorage.removeItem(draftKey)
+  overlays.close('create')
+  createName.value = ''
+  await refresh()
+}
+
+const resumeError = ref<{workerId:string;message:string} | null>(null)
+async function finishTemplate(cell:string, w:WorkerInfo) {
+  const attempt = w.pendingTemplate
+  if (!attempt) return
+  return action.run(() => apiDeployTemplate(cell, w.teamId, w.name, attempt.attemptId),
+    {success:t('worker.deployed', { name: w.name })})
+}
+async function resumeTemplate(w:WorkerInfo) {
+  resumeError.value = null
+  const deployed = await finishTemplate(activeCell.value, w)
+  if (!deployed) resumeError.value = {workerId:w.workerId, message:action.error.value ?? t('workers.templateFailed')}
+  await refresh()
+}
+
+/* ---------- row menu: click on "more" AND right-click anywhere on the row ---------- */
+const rowMenu = reactive<{ open: boolean; x: number; y: number; worker: WorkerInfo | null }>({
+  open: false,
+  x: 0,
+  y: 0,
+  worker: null,
+})
+function openRowMenu(event: MouseEvent, worker: WorkerInfo) {
+  event.preventDefault()
+  event.stopPropagation()
+  rowMenu.x = Math.min(event.clientX, window.innerWidth - 200)
+  rowMenu.y = Math.min(event.clientY, window.innerHeight - 160)
+  rowMenu.worker = worker
+  rowMenu.open = true
+}
+const rowActions = computed(() => [
+  { key: 'open', label: t('workers.openDetails'), icon: 'chev' },
+  { key: 'copy-url', label: t('workers.copyUrl'), icon: 'copy' },
+  { key: 'delete', label: t('workers.deleteWorker'), icon: 'trash', danger: true },
+])
+const router = useRouter()
+async function pickRowAction(key: string) {
+  const w = rowMenu.worker
+  rowMenu.open = false
+  if (!w) return
+  if (key === 'open') {
+    void router.push(workerPath(w))
+  } else if (key === 'copy-url') {
+    await copyIngress(w)
+  } else if (key === 'delete') {
+    deleteTarget.value = w
+    overlays.toggle('confirmDelete')
+  }
+}
+
+/* canonical hostname lookup for copy: hostnames live on the worker detail
+ * aggregate — there is no standalone hostnames listing endpoint. */
+async function copyIngress(w: WorkerInfo) {
+  const detail = await action.run(
+    () =>
+      consoleApi<WorkerDetail>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}`
+      ),
+    { silent: true }
+  )
+  const host = canonicalHostname(detail?.hostnames ?? [])?.hostname
+  if (!host) {
+    useToasts().err(t('workers.noHostname', { name: w.name }))
+    return
+  }
+  await copy(workerUrl(host))
+}
+
+/* ---------- delete (real, confirmed) ---------- */
+const deleteTarget = ref<WorkerInfo | null>(null)
+async function submitDelete() {
+  const w = deleteTarget.value
+  if (!w) return
+  const done = await action.run(
+    () => apiDeleteWorker(activeCell.value, w.teamId, w.name),
+    { success: t('workers.deleted', { name: w.name }) }
+  )
+  if (done !== undefined) {
+    overlays.close('confirmDelete')
+    deleteTarget.value = null
+    await refresh()
+  }
+}
+
+onMounted(() => {
+  if (teams.value.length === 0) void refreshTeams()
+})
+</script>
+
+<template><div class="wrap pg-workers" style="display: flex; flex-direction: column; gap: 20px">
+
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('workers.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workers.subtitle') }}</p>
+      </div>
+      <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metrics ? t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.errors', { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.cpuWakes')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.launches', { launches: formatCount(metrics?.launches?.ready), wakes: formatCount(metrics?.coldStarts) }) }}</UiMetricFoot></UiMetricCard>
+    </div>
+
+    <section class="card" style="padding: 0; position: relative">
+      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+        <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+          <UiIcon name="search" />
+          <input
+            v-model="query"
+            type="search"
+            :placeholder="t('workers.filterPlaceholder')"
+            :aria-label="t('workers.filterAria')"
+            style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0"
+          />
+        </div>
+        <UiSegmented role="group" :aria-label="t('workers.statusAria')">
+          <UiSegment :pressed="statusFilter === 'ALL'" @click="statusFilter = 'ALL'">{{ t('workers.status.all') }} <span class="n">{{ statusCounts.ALL }}</span></UiSegment>
+          <UiSegment :pressed="statusFilter === 'ACTIVE'" @click="statusFilter = 'ACTIVE'">{{ t('workers.status.active') }} <span class="n">{{ statusCounts.ACTIVE }}</span></UiSegment>
+          <UiSegment :pressed="statusFilter === 'FAILED'" @click="statusFilter = 'FAILED'">{{ t('workers.status.errors') }} <span class="n">{{ statusCounts.FAILED }}</span></UiSegment>
+          <UiSegment :pressed="statusFilter === 'OTHER'" @click="statusFilter = 'OTHER'">{{ t('workers.status.other') }} <span class="n">{{ statusCounts.OTHER }}</span></UiSegment>
+        </UiSegmented>
+        <div style="flex: 1"></div>
+        <UiSelect v-model="sortKey" :aria-label="t('workers.sortAria')" style="min-width: 180px"><option v-for="(label, key) in sortLabels" :key="key" :value="key">{{ label }}</option></UiSelect>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.status') }}</th><th>{{ t('workers.table.deployment') }}</th><th>{{ t('workers.table.bindings') }}</th><th>{{ t('workers.table.requests') }}</th><th>{{ t('workers.table.errors') }}</th><th>{{ t('workers.table.p99') }}</th><th></th></tr></thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('workers.loading')" />
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="pageRows.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected') }) : t('workers.emptyFilter') }}</td></tr>
+          <UiLinkRow
+            v-for="w in pageRows"
+            :key="w.workerId"
+            v-else
+            :to="workerPath(w)"
+            @contextmenu="openRowMenu($event, w)"
+          >
+            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
+            <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
+            <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">{{ t('workers.resumeTemplate') }}</UiButton><div v-if="resumeError?.workerId === w.workerId" role="alert">{{ resumeError.message }}</div><div v-if="!w.pendingTemplate" class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
+            <td><span class="sm">{{ t('workers.entrypoint', { entrypoint: w.entrypoint }) }}</span></td>
+            <td class="num"><UiNum :value="workerMetrics[w.workerId]?.requests" /></td>
+            <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''"><UiNum :value="workerMetrics[w.workerId]?.errors" /></td>
+            <td class="num dim"><UiNum :value="workerMetrics[w.workerId]?.latency.p99" kind="duration" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('workers.moreActions')" @click.stop="openRowMenu($event, w)" /></td>
+          </UiLinkRow>
+        </tbody>
+      </table>
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
+        <span>{{ t('workers.pageSummary', { count: filtered.length, noun: filtered.length === 1 ? t('workers.worker') : t('workers.workers'), page: page + 1, pages: pageCount, sort: sortLabels[sortKey].toLowerCase() }) }}</span>
+        <div style="display: flex; gap: 6px">
+          <UiButton variant="secondary" size="sm" :disabled="page === 0" :style="page === 0 ? 'opacity:.5' : ''" @click="page--">{{ t('common.previous') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="page + 1 >= pageCount" :style="page + 1 >= pageCount ? 'opacity:.5' : ''" @click="page++">{{ t('common.next') }}</UiButton>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px">
+      <div class="ch-h"><span class="t">{{ t('workers.templateTitle') }}</span><span class="muted" style="font-size: 12.5px">{{ t('workers.templateSubtitle') }}</span></div>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+        <button
+          v-for="t in templates"
+          :key="t.key"
+          class="card tpl"
+          style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
+          :disabled="!!templateUnavailable(t)"
+          :title="templateUnavailable(t) ?? undefined"
+          @click="openCreate(t.key)"
+        >
+          <div class="nm" style="font-size: 13px">{{ t.title }}</div>
+          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
+        </button>
+      </div>
+    </section>
+
+    <!-- create dialog -->
+    <UiDialog :open="overlays.isOpen('create')" :label="t('workers.createTitle')" width="440px" @close="overlays.close('create')">
+      <template #title>{{ t('workers.createTitle') }}</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
+              <span class="muted">{{ t('workers.workerName') }}</span>
+              <input
+                v-model="createName"
+                class="mono"
+                placeholder="my-worker"
+                autofocus
+              />
+            </label>
+            <label>
+              <span class="muted">{{ t('workers.source') }}</span>
+              <UiSelect v-model="createTemplate" :aria-label="t('workers.source')">
+                <option v-for="tpl in templates" :key="tpl.key" :value="tpl.key" :disabled="!!templateUnavailable(tpl)">{{ tpl.title }} — {{ templateUnavailable(tpl) ?? tpl.blurb }}</option>
+                <option value="git">{{ t('workers.githubRepository') }}</option>
+              </UiSelect>
+            </label>
+            <template v-if="createTemplate === 'git'">
+              <label>{{ t('workers.githubInstallation') }}
+                <UiSelect v-model="installId" :aria-label="t('workers.githubInstallation')"><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></UiSelect>
+              </label>
+              <div v-if="gitLoadError" role="alert">{{ gitLoadError }} <UiButton size="sm" @click="loadInstallations">{{ t('workers.retry') }}</UiButton></div>
+              <NuxtLink v-else-if="!installId" to="/settings#github">{{ t('workers.manageGithub') }}</NuxtLink>
+              <GitSourcePicker v-if="installId" :installation-id="installId" @select="gitSource = $event" />
+              <span v-if="gitSource" class="dlg-hint mono">{{ t('workers.commit', { sha: gitSource.commitSha.slice(0, 12) }) }}</span>
+              <label>{{ t('workers.rootDirectory') }} <input v-model="gitDirectory"></label>
+              <label>{{ t('workers.installCommand') }} <input v-model="gitInstallCommand"></label>
+              <label>{{ t('workers.buildCommand') }} <input v-model="gitBuildCommand"></label>
+              <GitBuildVariables v-model="gitBuildEnvironment" />
+            </template>
+            <p v-else class="dlg-hint">{{ t('workers.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' }) }}</p>
+            <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
+            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="overlays.close('create')">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+    <!-- delete confirmation -->
+    <UiDialog :open="overlays.isOpen('confirmDelete')" :label="t('workers.deleteWorker')" width="400px" alert @close="overlays.close('confirmDelete')">
+      <template #title>{{ t('workers.deleteTitle', { name: deleteTarget?.name ?? '' }) }}</template>
+      <div class="dlg-body">
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('workers.deleteBody') }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="overlays.close('confirmDelete')">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('workers.deleteWorker') }}</UiButton>
+            </div>
+          </div>
+    </UiDialog>
+
+    <RowMenu
+      v-if="rowMenu.open"
+      :actions="rowActions"
+      :x="rowMenu.x"
+      :y="rowMenu.y"
+      @pick="pickRowAction"
+      @close="rowMenu.open = false"
+    />
+
+  </div></template>
+
+<style>
+.tpl:hover {
+  border-color: var(--t3) !important;
+}
+</style>

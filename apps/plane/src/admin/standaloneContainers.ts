@@ -1,0 +1,4502 @@
+/**
+ * Standalone containers management API (containers-unified-design §5.3).
+ *
+ * A standalone container lives in one project environment. Every change to
+ * what the cell runs — image, ports, env vars, secrets, instance, restart —
+ * becomes a new immutable deployment row and is published in the same cell
+ * transaction as the mutation (`mutateCellAndPublish`). The publication
+ * target is the container id, so a container the cell would exclude fails
+ * the request instead of silently not running.
+ */
+import type { Context, Hono } from 'hono'
+import {
+  validateOverrides,
+  type AppBuildDetection,
+  type AppBuildOverrides,
+  type AppBuildStrategyPreference,
+} from 'openflare-app-build'
+import { imageBuildStrategyVersionForPreference } from '../imageBuilds.js'
+import {
+  appBuildOverridesSchema,
+  appBuildStrategyPreferenceSchema,
+  containerBuildArgs,
+  containerDockerfilePath,
+} from '../appBuildSchemas.js'
+export { containerBuildArgs, containerDockerfilePath }
+import { recordAudit, type AuditActor } from '../audit.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { Resolver } from 'node:dns/promises'
+import type { PoolClient } from 'pg'
+import { z } from 'zod'
+import {
+  OfControlError,
+  cidrIsAnyAddress,
+  parseCidr,
+  publicTcpCapabilityOf,
+  type OfCellCapabilities,
+  type OfPublicTcpCapability,
+} from 'openflare-control'
+import { listLogs, logQuery } from './logs.js'
+import {
+  type AdminDeps,
+  type Row,
+  claimHostname,
+  defaultHostnameFor,
+  iso,
+  isUniqueViolation,
+  normalizeHostname,
+  parse,
+  readJson,
+  readJsonOrEmpty,
+  requireTeam,
+  rows,
+  s,
+  validateCustomHostname,
+  withAdvisoryLocks,
+  workerId,
+} from './context.js'
+import {
+  hostnameSquattableByOthers,
+  issueHostnameChallenge,
+  hostnamePreemptionChallenges,
+  preemptHostnameClaim,
+} from '../hostnames.js'
+import { mutateCellAndPublish } from '../publish.js'
+import { domainConnectOffer } from '../domainConnect.js'
+import { pruneDeploymentHistory } from '../containerDeploymentHistory.js'
+import { containerLock } from '../containerLocks.js'
+import { mapTlsWireFields, runManualTlsCheck } from '../tlsVerification.js'
+import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
+import { takePreDeployBackups, type PreDeployBackupResult } from '../preDeployBackups.js'
+import type { Series } from '../metrics/types.js'
+import {
+  emitImageBuildTerminals,
+  type ImageBuildTerminalMetricInput,
+} from '../metrics/imageBuilds.js'
+import {
+  attemptView,
+  cancelImageBuildWithClient,
+  insertBuildEvent,
+  lockImageBuildRow,
+} from '../imageBuilds.js'
+import {
+  CONTAINER_VOLUME_RETENTION_MS,
+  CUSTOM_DOMAIN_RATE_LIMIT_CODE,
+  CustomDomainBindRateLimiter,
+  type ContainerSpec,
+  type CreateContainerInput,
+  assertContainerSpec,
+  assertCustomDomainCapacity,
+  containerImageRef,
+  createContainerInput,
+  domainEntry,
+  envName,
+  envValue,
+  httpPortNames,
+  patchContainerInput,
+  type PatchContainerInput,
+  publicSpec,
+  specFromCreate,
+  specFromPatch,
+  tcpPortNames,
+} from '../containerSpec.js'
+import {
+  CONTAINER_UPLOAD_BUILD_GRACE_MS,
+  CONTAINER_UPLOAD_ID_SHAPE,
+} from '../containerUploadStore.js'
+import {
+  assertBuildEnqueueQuota,
+  estimateBuildMinutes,
+  lockTeamBuildQuota,
+} from '../imageBuildQuotas.js'
+import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
+import {
+  assertCredentialScope,
+  createImageDigestResolver,
+  type ResolveImageDigest,
+} from '../imageResolver.js'
+import {
+  composeProjectSlug,
+  composeServiceCreateInput,
+  diffComposeService,
+  foldCompose,
+  orderServices,
+  publicComposeService,
+} from '../composeImport.js'
+import { composeRevision, composeRevisionMatches } from '../composeRevision.js'
+import {
+  assertTemplateImage,
+  containerTemplate,
+  createFromTemplateInput,
+  expandTemplate,
+  templateCatalogEntry,
+  templateConnection,
+  templatePasswordEnv,
+  templateRetirement,
+  visibleContainerTemplates,
+  type ExpandedTemplate,
+} from '../containerTemplates.js'
+import {
+  catalogSource,
+  catalogTemplateById,
+  catalogTemplateDetail,
+  catalogTemplateSummary,
+  createFromCatalogTemplateInput,
+  expandCatalogTemplate,
+  listCatalogTemplates,
+  type ExpandedCatalogTemplate,
+} from '../appCatalog.js'
+import {
+  CONTAINER_EXEC_DEFAULT_TIMEOUT_MS,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_CELL,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_TEAM_PER_CELL,
+  CONTAINER_EXEC_OP_KIND,
+  CONTAINER_EXEC_OP_SLACK_MS,
+  containerExecInput,
+  expireContainerExecs,
+  validateContainerExecCommand,
+} from '../containerExec.js'
+import { loadRegistryCredential } from './registryCredentials.js'
+import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
+import {
+  DEFAULT_ROLLBACK_RETENTION,
+  planContainerRollback,
+  rollbackContainerInput,
+  rollbackRetentionInput,
+  sameEnvDiff,
+  type ContainerRollbackEnvDiff,
+} from '../containerRollbackPlanner.js'
+import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
+import {
+  buildEnvSnapshot,
+  currentEnvSnapshot,
+  decryptEnvSnapshot,
+  diffEnvironment,
+  encryptEnvSnapshot,
+  envSnapshotKeys,
+  specWithFrozenEnv,
+  type ContainerSecretValue,
+  type FrozenContainerEnvSnapshot,
+} from '../containerRollbackState.js'
+import {
+  DEFAULT_ENVIRONMENT,
+  assertEnvironmentNameFree,
+  ensureEnvironment,
+  extraResourceCounters,
+  graphContributors,
+  projectAudit,
+  projectLockKey,
+} from './projects.js'
+import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
+import {
+  mapGitDeployment,
+  mapGitRepositoryBinding,
+  normalizeRootDirectory,
+} from '../gitDeploymentModel.js'
+import { enqueueGitTargetDeployment } from '../gitWebhookIntake.js'
+import {
+  assertGitHubInstallationOwned,
+  assertRepositoryInInstallationAccount,
+  containerGitHubSourceInput,
+  insertAppGitBinding,
+  loadActiveGitHubInstallation,
+  newAppGitBindingId,
+  repositoryOf,
+} from './appGitBinding.js'
+import { verifyGitHubBindingRepository } from './githubBindingCheck.js'
+
+type Db = AdminDeps | PoolClient
+
+const DAY_MS = 86_400_000
+const MAX_METRICS_SPAN_MS = 365 * DAY_MS
+
+const metricsQuery = z.object({
+  instance: z.string().min(1).max(128).optional(),
+  from: z.coerce.number().int().nonnegative().safe().optional(),
+  to: z.coerce.number().int().nonnegative().safe().optional(),
+  step: z.coerce.number().int().min(1000).safe().optional(),
+})
+
+const CONTAINER_METRICS = [
+  'memory_bytes',
+  'memory_max_bytes',
+  'net_rx_bytes',
+  'net_tx_bytes',
+  'blk_read_bytes',
+  'blk_write_bytes',
+] as const
+
+/**
+ * Internal placeholder image for the first deployment of a container created
+ * from an upload. The deployment stays `BUILDING`/`FAILED`/`SUPERSEDED` and is
+ * never rendered; activation replaces this spec's image with the verified
+ * build digest. It only exists so ports, env, volumes and domains can be
+ * validated and stored before the first digest exists.
+ */
+export const CONTAINER_PENDING_BUILD_IMAGE = 'openflare-build-pending@sha256:' + '0'.repeat(64)
+
+const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
+const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
+const newBuildId = () => 'bld_' + randomBytes(12).toString('hex')
+const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
+const newEnvSnapshotId = () => 'env_' + randomBytes(10).toString('hex')
+
+const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
+
+/** Public TCP exposures (containers-public-tcp-design §4.3, §6.1). */
+export const MAX_PUBLIC_PORTS_PER_CONTAINER = 4
+export const MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL = 16
+/** A released host port is not handed to anyone for this long, so stale
+ * clients never reach another tenant's database. */
+export const PUBLIC_PORT_COOLDOWN_MS = DAY_MS
+
+const allowCidrsInput = z
+  .array(z.string().min(1).max(64))
+  .min(1)
+  .max(32)
+  .transform((list, ctx) => {
+    const out = [...new Set(list.map((v) => v.trim()))]
+    for (const cidr of out)
+      if (!parseCidr(cidr))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            `invalid CIDR '${cidr}'; use CIDR notation (address/prefix). ` +
+            'The address must be the first address in the range, for example 203.0.113.0/24; ' +
+            'for one IPv4 address use /32, for example 203.0.113.5/32',
+        })
+    return out
+  })
+
+export const exposePublicPortInput = z
+  .object({
+    portName: z.string().min(1).max(64),
+    allowCidrs: allowCidrsInput,
+    showUnverifiedConnection: z.boolean().optional(),
+    /** Required when the allow-list admits every address (0.0.0.0/0, ::/0). */
+    confirmOpenToInternet: z.boolean().optional(),
+  })
+  .strict()
+
+const composeText = z
+  .string()
+  .min(1)
+  .max(512 * 1024)
+  .refine((value) => !value.includes('\u0000'), 'NUL in compose file')
+
+const composeProject = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+
+export const composeImportInput = z
+  .object({
+    compose: composeText,
+    project: composeProject.optional(),
+    environment: composeProject.optional(),
+  })
+  .strict()
+export type ComposeImportInput = z.infer<typeof composeImportInput>
+
+export const composeDeployInput = z
+  .object({
+    compose: composeText,
+    project: composeProject.optional(),
+    environment: composeProject.optional(),
+    /** Revision shown by the review screen; deployment refuses on mismatch. */
+    revision: z.string().regex(/^[0-9a-f]{64}$/),
+    confirm: z.literal(true),
+  })
+  .strict()
+export type ComposeDeployInput = z.infer<typeof composeDeployInput>
+
+export const containerUploadBuildSourceInput = z
+  .object({
+    upload: z.string().min(1).max(128),
+    dockerfile: containerDockerfilePath.default('Dockerfile'),
+    target: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]{1,128}$/)
+      .optional(),
+    buildArgs: containerBuildArgs.default({}),
+    // Requested build strategy (image build pipeline §10). Omitted means
+    // `auto`: the runner resolves `dockerfile` vs `generated` and reports the
+    // resolution, detection and rendered Dockerfile back on the state endpoint.
+    strategy: appBuildStrategyPreferenceSchema.default('auto'),
+    // Framework/command overrides for generated builds, validated with the
+    // openflare-app-build `validateOverrides` rules at enqueue time.
+    overrides: appBuildOverridesSchema.optional(),
+  })
+  .strict()
+export type ContainerUploadBuildSourceInput = z.infer<typeof containerUploadBuildSourceInput>
+
+const uploadDeploymentInput = z.object({ source: containerUploadBuildSourceInput }).strict()
+
+export const containerDeploymentInput = z.union([
+  patchContainerInput.extend({ image: containerImageRef }),
+  uploadDeploymentInput,
+])
+export type ContainerDeploymentInput = z.infer<typeof containerDeploymentInput>
+
+/** Create one container from an uploaded build context instead of an image
+ * (image build pipeline §9.3). `image` and the image credential are image-only
+ * fields; the source branch rejects them through the strict schema. */
+export const createContainerFromUploadInput = createContainerInput
+  .omit({ image: true, imageCredentialRef: true })
+  .extend({ source: containerUploadBuildSourceInput })
+  .strict()
+export type CreateContainerFromUploadInput = z.infer<typeof createContainerFromUploadInput>
+
+/** Create one container from a GitHub repository instead of an image or an
+ * upload (app git sources §9.3). The `github` object carries the same source
+ * settings as connecting an existing app, plus an optional exact branch-head
+ * `commitSha`; `image` and the image credential are rejected by the strict
+ * schema, exactly as on the upload branch. */
+export const containerGitHubBuildSourceInput = z
+  .object({ github: containerGitHubSourceInput })
+  .strict()
+export type ContainerGitHubBuildSourceInput = z.infer<typeof containerGitHubBuildSourceInput>
+
+export const createContainerFromGitHubInput = createContainerInput
+  .omit({ image: true, imageCredentialRef: true })
+  .extend({ source: containerGitHubBuildSourceInput })
+  .strict()
+export type CreateContainerFromGitHubInput = z.infer<typeof createContainerFromGitHubInput>
+
+export const containerCreateInput = z.union([
+  createContainerInput,
+  createContainerFromUploadInput,
+  createContainerFromGitHubInput,
+])
+export type ContainerCreateInput = z.infer<typeof containerCreateInput>
+
+export const updatePublicPortInput = z
+  .object({
+    allowCidrs: allowCidrsInput,
+    showUnverifiedConnection: z.boolean().optional(),
+    confirmOpenToInternet: z.boolean().optional(),
+  })
+  .strict()
+
+/** Public-port CIDR issues carry user-written examples; keep them instead of
+ * reducing the failure to the generic field-path error. */
+function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
+  const result = schema.safeParse(value)
+  if (result.success) return result.data
+  const issue = result.error.issues[0]
+  if (issue?.code === z.ZodIssueCode.custom)
+    throw new OfControlError(400, `Invalid request: ${issue.message}`)
+  const path = issue?.path.join('.') || 'body'
+  throw new OfControlError(400, `Invalid request: ${path}`)
+}
+
+function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boolean | undefined) {
+  if (allowCidrs.some(cidrIsAnyAddress) && confirmed !== true)
+    throw new OfControlError(
+      400,
+      'allowCidrs opens the port to everyone on the internet; ' +
+        'acknowledge this by sending confirmOpenToInternet: true in the request body',
+      'OF_CONFIRMATION_REQUIRED'
+    )
+}
+
+export function actorOf(c: Context): string {
+  const member = c.get('member') as { login?: string } | undefined
+  if (member?.login) return member.login
+  const apiKey = c.get('apiKey') as { id?: string } | undefined
+  if (apiKey?.id) return `apikey:${apiKey.id}`
+  return 'admin'
+}
+
+export async function writeAudit(
+  db: Db,
+  c: Context,
+  event: {
+    teamId: string
+    action: string
+    targetKind: string
+    targetId: string
+    detail?: Record<string, unknown>
+    actor?: AuditActor
+  }
+): Promise<void> {
+  // Same transaction as the mutation when `db` is a client.
+  await recordAudit(
+    c,
+    {
+      action: event.action,
+      teamId: event.teamId,
+      resourceKind: event.targetKind,
+      resourceId: event.targetId,
+      details: event.detail,
+      ...(event.actor ? { actor: event.actor } : {}),
+    },
+    'pool' in db ? db.pool : db
+  )
+}
+
+/** Refuse before writing anything when the cell never ACKed the feature. The
+ * publication path re-checks (store.standaloneState), but tests and planes
+ * without signing never publish, so the API enforces it directly. */
+async function assertCapability(db: Db, cell: string): Promise<void> {
+  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  if ((row?.capabilities as OfCellCapabilities | null)?.standaloneContainers !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: standaloneContainers',
+      'standalone_containers_unsupported'
+    )
+}
+
+/** Stopping renders the signed `stopped` field, which an older cell
+ * rejects wholesale (`deny_unknown_fields`); refuse before mutating so
+ * the container never enters a state the cell cannot render. */
+async function assertStoppedStateCapability(db: Db, cell: string): Promise<void> {
+  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  if ((row?.capabilities as OfCellCapabilities | null)?.containerStoppedState !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: containerStoppedState',
+      'container_stopped_state_unsupported'
+    )
+}
+
+/** A non-terminal cross-cell migration owns the container's placement,
+ * stopped state, frozen deployment and endpoint inventory, so operator
+ * mutations are refused while one is active. */
+async function assertNoActiveContainerMigration(db: Db, containerId: string): Promise<void> {
+  const [row] = await rows(
+    db,
+    `select migration_id from plane_container_migrations
+      where container_id=$1 and state not in ('done','rolled-back') limit 1`,
+    [containerId]
+  )
+  if (row)
+    throw new OfControlError(
+      409,
+      'Container has an active cross-cell migration; mutations are frozen until it finishes',
+      'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+    )
+}
+
+async function cellCapabilities(db: Db, cell: string): Promise<OfCellCapabilities | null> {
+  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  return (row?.capabilities as OfCellCapabilities | null) ?? null
+}
+
+/** `tcp` ports render only onto cells that understand the protocol. */
+async function assertTcpPortsSupported(db: Db, cell: string, spec: ContainerSpec): Promise<void> {
+  if (!spec.ports.some((p) => p.protocol === 'tcp')) return
+  if ((await cellCapabilities(db, cell))?.containerTcpPorts !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: containerTcpPorts',
+      'container_tcp_ports_unsupported'
+    )
+}
+
+async function loadContainer(
+  db: Db,
+  team: string,
+  cell: string,
+  name: string,
+  lock = false
+): Promise<Row> {
+  const [row] = await rows(
+    db,
+    `select c.*, d.spec, e.name as environment_name, p.name as project_name, e.environment_id
+       from plane_containers c
+       left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+       join plane_project_environments e on e.environment_id=c.environment_id
+       join plane_projects p on p.project_id=e.project_id
+      where c.team_id=$1 and c.cluster_id=$2 and c.name=$3 and c.deleted_at is null
+      ${lock ? 'for update of c' : ''}`,
+    [team, cell, name]
+  )
+  if (!row) throw notFound()
+  return row
+}
+
+async function secretKeys(db: Db, containerId: string): Promise<Row[]> {
+  return rows(
+    db,
+    'select key, as_file from plane_container_secrets where container_id=$1 order by key',
+    [containerId]
+  )
+}
+
+async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, Row[]>> {
+  const out = new Map<string, Row[]>()
+  if (containerIds.length === 0) return out
+  const list = await rows(
+    db,
+    `select container_id, hostname, container_port, status, kind,
+            verification_token, verification_expires_at,
+            tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+            tls_action_required, tls_next_retry_at
+       from plane_hostnames where container_id = any($1::text[]) order by hostname`,
+    [containerIds]
+  )
+  for (const r of list) {
+    const id = s(r.container_id)
+    out.set(id, [...(out.get(id) ?? []), r])
+  }
+  const challengeDb = 'pool' in db ? db.pool : db
+  for (const challenge of await hostnamePreemptionChallenges(challengeDb, {
+    containerId: containerIds,
+  })) {
+    const id = s(challenge.containerId)
+    const existing = out.get(id) ?? []
+    if (!existing.some((host) => s(host.hostname) === challenge.hostname)) {
+      existing.push({
+        container_id: challenge.containerId,
+        hostname: challenge.hostname,
+        container_port: challenge.containerPort,
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification_token: challenge.token,
+        verification_expires_at: challenge.expiresAt,
+        preemption: challenge.competing ? true : undefined,
+      })
+      existing.sort((a, b) => {
+        const left = s(a.hostname)
+        const right = s(b.hostname)
+        return left < right ? -1 : left > right ? 1 : 0
+      })
+      out.set(id, existing)
+    }
+  }
+  return out
+}
+
+/**
+ * Serialize custom-domain allocation for one team. The per-container lock
+ * alone cannot enforce the per-team budget: two containers of the same team
+ * could both observe headroom and both insert. Every path that allocates a
+ * CUSTOM container hostname takes this transaction-scoped lock — always
+ * after the container lock, never before it — then counts, then claims.
+ */
+async function lockTeamCustomDomainQuota(client: PoolClient, team: string): Promise<void> {
+  await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+    `plane-container-custom-domains:${team}`,
+  ])
+}
+
+async function customDomainCounts(
+  db: Db,
+  team: string,
+  containerId: string
+): Promise<{ perContainer: number; perTeam: number }> {
+  const [row] = await rows(
+    db,
+    `select (select count(*)::int from plane_hostnames
+              where container_id=$1 and kind='CUSTOM') as per_container,
+            (select count(*)::int from plane_hostnames h
+               join plane_containers c on c.container_id=h.container_id
+              where c.team_id=$2 and h.kind='CUSTOM' and c.deleted_at is null) as per_team`,
+    [containerId, team]
+  )
+  return {
+    perContainer: Number(row?.per_container ?? 0),
+    perTeam: Number(row?.per_team ?? 0),
+  }
+}
+
+/**
+ * Gate for the incremental bind route, called under the container lock
+ * before `claimHostname`. Re-claiming a hostname this container already
+ * owns allocates no row, so it stays allowed at the cap and keeps the
+ * existing idempotent semantics (port move, taken-by-another-owner 409).
+ * Any genuinely new hostname must fit both budgets.
+ */
+async function assertCanBindCustomDomain(
+  client: PoolClient,
+  team: string,
+  containerId: string,
+  hostname: string
+): Promise<void> {
+  await lockTeamCustomDomainQuota(client, team)
+  const [existing] = await rows(
+    client,
+    'select 1 from plane_hostnames where container_id=$1 and hostname=$2',
+    [containerId, hostname]
+  )
+  if (existing) return
+  assertCustomDomainCapacity(await customDomainCounts(client, team, containerId), 1)
+}
+
+/**
+ * Gate for the create paths, which allocate a batch of custom domains for a
+ * container that has none yet. The create schema already caps the batch at
+ * the per-container budget; this enforces the per-team budget against the
+ * stored rows (counting distinct hostnames, since a repeated entry claims
+ * one row) under the same team lock as the incremental route.
+ */
+async function assertCanCreateCustomDomains(
+  client: PoolClient,
+  team: string,
+  containerId: string,
+  hostnames: readonly string[]
+): Promise<void> {
+  if (hostnames.length === 0) return
+  await lockTeamCustomDomainQuota(client, team)
+  assertCustomDomainCapacity(
+    await customDomainCounts(client, team, containerId),
+    new Set(hostnames).size
+  )
+}
+
+async function publicPortsOf(db: Db, containerIds: string[]): Promise<Map<string, Row[]>> {
+  const out = new Map<string, Row[]>()
+  if (containerIds.length === 0) return out
+  const list = await rows(
+    db,
+    `select container_id, port_name, host_port, allow_cidrs, show_unverified_connection, created_by, created_at, updated_at
+       from plane_container_public_ports
+      where container_id = any($1::text[]) and released_at is null
+      order by port_name`,
+    [containerIds]
+  )
+  for (const r of list) {
+    const id = s(r.container_id)
+    out.set(id, [...(out.get(id) ?? []), r])
+  }
+  return out
+}
+
+/** `ACTIVE` while the cell serves the pool and the port is inside it;
+ * `SUSPENDED` (kept, not rendered) otherwise. */
+function mapPublicPort(
+  r: Row,
+  pool: OfPublicTcpCapability | null,
+  runtime: ContainerRuntimeView | null
+) {
+  const hostPort = Number(r.host_port)
+  const portName = s(r.port_name)
+  const active = !!pool && hostPort >= pool.portRange[0] && hostPort <= pool.portRange[1]
+  const observed = runtime?.publicTcp.find(
+    (p) => p.portName === portName && p.hostPort === hostPort
+  )
+  return {
+    portName,
+    hostPort,
+    address: pool?.address ?? null,
+    showUnverifiedConnection: r.show_unverified_connection === true,
+    allowCidrs: (r.allow_cidrs as string[]) ?? [],
+    openToInternet: ((r.allow_cidrs as string[]) ?? []).some(cidrIsAnyAddress),
+    status: active ? ('ACTIVE' as const) : ('SUSPENDED' as const),
+    /** Ingress listener state the cell last reported (`listening`,
+     * `bind_failed:<errno>`, …); null until reported. */
+    listener: observed ? { state: observed.state, error: observed.error } : null,
+    createdBy: r.created_by == null ? null : s(r.created_by),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  }
+}
+
+const mapHostname = (r: Row, tlsIntervalMs?: number) => ({
+  hostname: s(r.hostname),
+  portName: s(r.container_port),
+  status: s(r.status),
+  kind: s(r.kind),
+  ...(r.preemption === true ? { preemption: true } : {}),
+  ...(r.verification_token && r.status === 'PENDING'
+    ? {
+        verification: {
+          name: `_openflare.${s(r.hostname)}`,
+          value: s(r.verification_token),
+          expiresAt: iso(r.verification_expires_at),
+        },
+      }
+    : {}),
+  ...mapTlsWireFields(
+    {
+      tls_status: r.tls_status,
+      tls_error: r.tls_error,
+      tls_error_kind: r.tls_error_kind,
+      tls_checked_at: r.tls_checked_at,
+      cert_expires_at: r.cert_expires_at,
+      tls_action_required: r.tls_action_required,
+      tls_next_retry_at: r.tls_next_retry_at,
+    },
+    tlsIntervalMs
+  ),
+})
+
+function mapContainer(
+  r: Row,
+  hostnames: Row[],
+  secrets: Row[],
+  runtime: ContainerRuntimeView | null,
+  publicPorts: Row[] = [],
+  pool: OfPublicTcpCapability | null = null,
+  tlsIntervalMs?: number
+) {
+  const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
+  const spec = r.spec ? (r.spec as ContainerSpec) : null
+  const secretNames = secrets.map((x) => s(x.key))
+  const migration =
+    r.template_id == null ? null : templateRetirement(s(r.template_id), s(r.template_major))
+  return {
+    containerId: s(r.container_id),
+    name: s(r.name),
+    teamId: s(r.team_id),
+    cellId: s(r.cluster_id),
+    projectName: s(r.project_name),
+    environmentName: s(r.environment_name),
+    environmentId: s(r.environment_id),
+    status: s(r.status),
+    activeDeploymentId: r.active_deployment_id == null ? null : s(r.active_deployment_id),
+    rollbackRetention:
+      r.rollback_retention == null ? DEFAULT_ROLLBACK_RETENTION : Number(r.rollback_retention),
+    spec: spec ? publicSpec(spec) : null,
+    /** Set when created from a template; `connection` masks the password. */
+    template:
+      r.template_id == null
+        ? null
+        : {
+            id: s(r.template_id),
+            major: s(r.template_major),
+            unverifiedConnectionPort: unverifiedConnectionPort(s(r.template_id)),
+            passwordEnv:
+              (spec && templatePasswordEnv(s(r.template_id), spec, secretNames)) ||
+              containerTemplate(s(r.template_id))?.passwordSecret ||
+              null,
+            ...(migration ? { migration } : {}),
+            connection: spec
+              ? templateConnectionOf(
+                  s(r.template_id),
+                  s(r.name),
+                  spec,
+                  mappedPorts,
+                  undefined,
+                  secretNames
+                )
+              : null,
+          },
+    hostnames: hostnames.map((host) => mapHostname(host, tlsIntervalMs)),
+    publicPorts: mappedPorts,
+    secrets: secrets.map((x) => s(x.key)),
+    /** Runner-reported state; null until the cell first reports it. */
+    runtime,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  }
+}
+
+function unverifiedConnectionPort(id: string) {
+  const template = containerTemplate(id)
+  return template?.outputs.url.unverifiedPublic ? template.port.name : null
+}
+
+function assertHintSupported(row: Row, portName: string, enabled?: boolean) {
+  if (
+    enabled &&
+    (row.template_id == null || unverifiedConnectionPort(s(row.template_id)) !== portName)
+  )
+    throw new OfControlError(
+      400,
+      'This port does not support unverified connection hints',
+      'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+}
+
+function templateConnectionOf(
+  templateId: string,
+  name: string,
+  spec: ContainerSpec,
+  ports: ReturnType<typeof mapPublicPort>[],
+  password?: string,
+  secretNames: readonly string[] = []
+) {
+  const portName = containerTemplate(templateId)?.port.name
+  const exposed = ports.find(
+    (p) => p.portName === portName && p.status === 'ACTIVE' && p.address !== null
+  )
+  return templateConnection(
+    templateId,
+    name,
+    spec,
+    exposed ? { address: exposed.address!, hostPort: exposed.hostPort } : null,
+    password,
+    exposed?.showUnverifiedConnection,
+    secretNames
+  )
+}
+
+/** Public summary of one `plane_image_builds` row: strategy (requested and
+ * resolved), framework/template evidence and the validated overrides. The
+ * effective Dockerfile itself is served by the download route, never inline. */
+export function mapContainerBuild(r: Row) {
+  const detection = (r.detection as AppBuildDetection | null) ?? null
+  return {
+    buildId: s(r.build_id),
+    status: s(r.status),
+    strategy: s(r.strategy),
+    strategyVersion: s(r.strategy_version),
+    strategyPreference: r.strategy_preference == null ? s(r.strategy) : s(r.strategy_preference),
+    framework: r.framework == null ? null : s(r.framework),
+    templateId: r.template_id == null ? null : s(r.template_id),
+    detection,
+    evidence: detection?.evidence ?? [],
+    overrides: (r.build_overrides as AppBuildOverrides | null) ?? {},
+    dockerfilePath: s(r.dockerfile_path),
+    target: r.target == null ? null : s(r.target),
+    buildArgs: (r.build_args as Record<string, string> | null) ?? {},
+    sourceKind: s(r.source_kind),
+    sourceRef: s(r.source_ref),
+    sourceCommit: r.source_commit == null ? null : s(r.source_commit),
+    sourceBytes: Number(r.source_bytes),
+  }
+}
+
+/** Source-checkout provenance for one git-built deployment. The immutable
+ *  source job carries the commit message and author; a configuration-only
+ *  deployment inherits the commit but has no job of its own. */
+function mapDeploymentGit(r: Row) {
+  const owner = s(r.repo_owner)
+  const name = s(r.repo_name)
+  return {
+    provider: s(r.provider ?? 'github'),
+    repository: `${owner}/${name}`,
+    branch: s(r.branch),
+    commitSha: s(r.commit_sha),
+    commitMessage: r.commit_message == null ? null : s(r.commit_message),
+    authorLogin: r.commit_author_login == null ? null : s(r.commit_author_login),
+    actorLogin: r.actor_login == null ? null : s(r.actor_login),
+    sourceJobId: s(r.deployment_id),
+    rootDirectory: s(r.root_directory),
+    dockerfilePath: r.dockerfile_path == null ? null : s(r.dockerfile_path),
+  }
+}
+
+const mapDeployment = (r: Row, activeId: string | null, build?: Row | null, git?: Row | null) => ({
+  deploymentId: s(r.deployment_id),
+  cause: s(r.cause),
+  createdBy: r.created_by == null ? null : s(r.created_by),
+  createdAt: iso(r.created_at),
+  active: s(r.deployment_id) === activeId,
+  status: s(r.status ?? 'ACTIVE'),
+  source: s(r.source ?? 'image'),
+  sourceRef: r.source_ref == null ? null : s(r.source_ref),
+  buildId: r.build_id == null ? null : s(r.build_id),
+  error:
+    r.error_code == null && r.error_message == null
+      ? null
+      : {
+          code: r.error_code == null ? null : s(r.error_code),
+          message: r.error_message == null ? null : s(r.error_message),
+        },
+  freezeState: s(r.freeze_state) === 'frozen' ? 'frozen' : 'legacy',
+  imageDigest: r.image_digest == null ? null : s(r.image_digest),
+  envKeys: Array.isArray(r.env_keys) ? r.env_keys.map((key) => s(key)) : [],
+  sourceCommit: r.source_commit == null ? null : s(r.source_commit),
+  // A non-ACTIVE deployment can reserve a pending spec for the first build
+  // (create-from-upload). That spec carries an internal placeholder image and
+  // is never a deployable view until activation replaces it with a digest.
+  spec:
+    s(r.status ?? 'ACTIVE') === 'ACTIVE' && r.spec != null
+      ? publicSpec(r.spec as ContainerSpec)
+      : null,
+  tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
+  preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
+  build: build ? mapContainerBuild(build) : null,
+  git: git ? mapDeploymentGit(git) : null,
+})
+
+const newExecId = () => 'cex_' + randomBytes(10).toString('hex')
+
+/** Exec operation without its output: the list response never carries
+ * `result`, which can be about 768 KiB of base64 per row. */
+function mapContainerExecSummary(r: Row) {
+  return {
+    execId: s(r.id),
+    opId: s(r.op_id),
+    containerId: s(r.container_id),
+    containerName: s(r.container_name),
+    command: r.command,
+    replica: r.replica == null ? null : Number(r.replica),
+    timeoutMs: Number(r.timeout_ms),
+    status: s(r.status),
+    error: r.error == null ? null : s(r.error),
+    createdBy: r.created_by == null ? null : s(r.created_by),
+    createdAt: iso(r.created_at),
+    startedAt: iso(r.started_at),
+    finishedAt: iso(r.finished_at),
+  }
+}
+
+function mapContainerExec(r: Row) {
+  return { ...mapContainerExecSummary(r), result: r.result ?? null }
+}
+
+async function loadContainerExec(db: Db, containerId: string, execId: string): Promise<Row> {
+  const [row] = await rows(
+    db,
+    `select * from plane_container_execs
+      where container_id=$1 and id=$2 and created_by is distinct from 'system:container-migration-driver'`,
+    [containerId, execId]
+  )
+  if (!row) throw new OfControlError(404, 'Exec operation not found', 'OF_CONTAINER_EXEC_NOT_FOUND')
+  return row
+}
+
+async function viewOf(db: Db, team: string, cell: string, name: string, tlsIntervalMs?: number) {
+  const row = await loadContainer(db, team, cell, name)
+  const id = s(row.container_id)
+  // Sequential: `db` may be a single PoolClient.
+  const hosts = await hostnamesOf(db, [id])
+  const secrets = await secretKeys(db, id)
+  const runtime = await containerRuntimeOf(db, [id])
+  const ports = await publicPortsOf(db, [id])
+  const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
+  return mapContainer(
+    row,
+    hosts.get(id) ?? [],
+    secrets,
+    runtime.get(id) ?? null,
+    ports.get(id) ?? [],
+    pool,
+    tlsIntervalMs
+  )
+}
+
+async function secretValues(
+  client: Db,
+  cipher: AdminDeps['secrets'],
+  containerId: string
+): Promise<ContainerSecretValue[]> {
+  const list = await rows(
+    client,
+    'select key, value, as_file from plane_container_secrets where container_id=$1 order by key',
+    [containerId]
+  )
+  return list.map((row) => ({
+    name: s(row.key),
+    value: cipher.decrypt(s(row.value)),
+    asFile: row.as_file === true,
+  }))
+}
+
+const bareImageDigest = (image: string): string | null => {
+  const match = image.match(/@(sha256:[0-9a-f]{64})$/)
+  return match?.[1] ?? null
+}
+
+async function insertDeployment(
+  client: PoolClient,
+  cipher: AdminDeps['secrets'],
+  containerId: string,
+  spec: ContainerSpec,
+  cause: string,
+  actor: string,
+  preDeployBackups: PreDeployBackupResult['backups'] = []
+): Promise<Row> {
+  const deploymentId = newDeploymentId()
+  const snapshotId = newEnvSnapshotId()
+  const snapshot = buildEnvSnapshot(spec, await secretValues(client, cipher, containerId))
+  await client.query(
+    `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
+     values ($1,$2,$3)`,
+    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot)]
+  )
+  const [dep] = await rows(
+    client,
+    `insert into plane_container_deployments
+       (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
+        env_snapshot_id, env_keys, source_commit, pre_deploy_backups, status, source, activated_at)
+     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10,'ACTIVE','image',now()) returning *`,
+    [
+      deploymentId,
+      containerId,
+      JSON.stringify(spec),
+      cause,
+      actor,
+      bareImageDigest(spec.image),
+      snapshotId,
+      JSON.stringify(envSnapshotKeys(snapshot)),
+      null,
+      JSON.stringify(preDeployBackups.map((backup) => ({ ...backup }))),
+    ]
+  )
+  await client.query(
+    'update plane_containers set active_deployment_id=$2, updated_at=now() where container_id=$1',
+    [containerId, dep!.deployment_id]
+  )
+  await pruneDeploymentHistory(client, containerId)
+  return dep!
+}
+
+async function loadRollbackTarget(
+  db: Db,
+  containerId: string,
+  deploymentId: string
+): Promise<Row | undefined> {
+  const [target] = await rows(
+    db,
+    `select dep.*, snap.ciphertext as env_snapshot_ciphertext
+       from plane_container_deployments dep
+       left join plane_container_env_snapshots snap on snap.snapshot_id=dep.env_snapshot_id
+      where dep.deployment_id=$1 and dep.container_id=$2`,
+    [deploymentId, containerId]
+  )
+  return target
+}
+
+function frozenSnapshotOf(
+  cipher: AdminDeps['secrets'],
+  target: Row
+): FrozenContainerEnvSnapshot | null {
+  if (typeof target.env_snapshot_ciphertext !== 'string' || !target.env_snapshot_ciphertext)
+    return null
+  try {
+    return decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext)
+  } catch {
+    return null
+  }
+}
+
+async function rollbackPreviewOf(
+  db: Db,
+  cipher: AdminDeps['secrets'],
+  container: Row,
+  target: Row
+): Promise<{
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: string | null
+  reason: string | null
+  explanation: string
+  envDiff: ContainerRollbackEnvDiff
+  frozen: FrozenContainerEnvSnapshot | null
+}> {
+  const frozen = frozenSnapshotOf(cipher, target)
+  const current = currentEnvSnapshot(
+    (container.spec as ContainerSpec | null) ?? { env: [] },
+    await secretValues(db, cipher, s(container.container_id))
+  )
+  const envDiff = frozen
+    ? diffEnvironment(frozen, current)
+    : { frozenWins: [], removedSince: [], addedSince: [] }
+  const deploymentId = s(target.deployment_id)
+  const present = await rows(
+    db,
+    `select 1 from plane_container_runtime
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
+     union
+     select 1 from plane_container_instances
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
+     limit 1`,
+    [container.container_id, deploymentId, container.cluster_id]
+  )
+  const imageDigest = target.image_digest == null ? null : s(target.image_digest)
+  // Build-image GC records every tag it deletes (§12.2). Consulting the
+  // ledger here keeps an already-collected digest from being planned as a
+  // registry re-pull; local restarts and rebuild-from-commit stay valid
+  // planner modes because they never touch the registry tag.
+  const specImage = (target.spec as ContainerSpec | null)?.image
+  const collectedRef = specImage
+    ? collectedBuildImageRef({ image: specImage, digest: imageDigest })
+    : null
+  const collectedRunner = 'pool' in db ? db.pool : db
+  const imageCollected = collectedRef
+    ? await isBuildImageCollected(collectedRunner, collectedRef)
+    : false
+  const plan = planContainerRollback(
+    {
+      status: s(target.status ?? 'ACTIVE') as
+        'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED',
+      hasSpec: target.spec != null,
+      frozen: s(target.freeze_state) === 'frozen' && frozen !== null,
+      imageDigest,
+      sourceCommit: target.source_commit == null ? null : s(target.source_commit),
+    },
+    {
+      containerPresent: present.length > 0,
+      // Runtime cache/registry evidence is not reported to the plane yet. A
+      // frozen registry image is therefore planned as a digest re-pull; the
+      // runner still uses its local cache when the digest happens to be there.
+      imageCached: false,
+      registryDigestAvailable: imageDigest !== null,
+      imageCollected,
+    }
+  )
+  return {
+    activeDeploymentId:
+      container.active_deployment_id == null ? null : s(container.active_deployment_id),
+    targetDeploymentId: deploymentId,
+    rollbackable: plan.rollbackable,
+    mode: plan.mode,
+    reason: plan.reason,
+    explanation: plan.explanation,
+    envDiff,
+    frozen,
+  }
+}
+
+async function restoreFrozenSecrets(
+  client: PoolClient,
+  cipher: AdminDeps['secrets'],
+  containerId: string,
+  frozen: FrozenContainerEnvSnapshot
+): Promise<void> {
+  const keys = frozen.secrets.map((entry) => entry.name)
+  await client.query(
+    'delete from plane_container_secrets where container_id=$1 and not (key = any($2::text[]))',
+    [containerId, keys]
+  )
+  for (const entry of frozen.secrets) {
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,$4)
+       on conflict (container_id, key) do update
+         set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
+      [containerId, entry.name, cipher.encrypt(entry.value), entry.asFile]
+    )
+  }
+}
+
+/** Ports a routed hostname points at may not disappear from the spec. */
+async function assertRoutedPortsKept(
+  client: PoolClient,
+  containerId: string,
+  spec: ContainerSpec
+): Promise<void> {
+  const names = httpPortNames(spec)
+  const used = await rows(
+    client,
+    'select hostname, container_port from plane_hostnames where container_id=$1',
+    [containerId]
+  )
+  const orphan = used.find((h) => !names.has(s(h.container_port)))
+  if (orphan)
+    throw new OfControlError(
+      409,
+      `Port '${s(orphan.container_port)}' is routed by ${s(orphan.hostname)}; it must stay an http port — remove the domain first`,
+      'OF_CONTAINER_PORT_IN_USE'
+    )
+}
+
+/** Publicly exposed ports may not disappear or stop being `tcp`. */
+async function assertPublicPortsKept(
+  client: PoolClient,
+  containerId: string,
+  spec: ContainerSpec
+): Promise<void> {
+  const names = tcpPortNames(spec)
+  const used = await rows(
+    client,
+    `select port_name, host_port from plane_container_public_ports
+      where container_id=$1 and released_at is null`,
+    [containerId]
+  )
+  const orphan = used.find((p) => !names.has(s(p.port_name)))
+  if (orphan)
+    throw new OfControlError(
+      409,
+      `Port '${s(orphan.port_name)}' is exposed publicly on host port ${Number(orphan.host_port)}; it must stay a tcp port — turn off public access first`,
+      'OF_CONTAINER_PORT_IN_USE'
+    )
+}
+
+/** Release every active exposure of a container (24h cooldown). */
+async function releasePublicPorts(
+  client: PoolClient,
+  containerId: string,
+  portName?: string
+): Promise<Row[]> {
+  return rows(
+    client,
+    `update plane_container_public_ports
+        set released_at=now(), reusable_after=now() + ($3::bigint * interval '1 millisecond'), updated_at=now()
+      where container_id=$1 and released_at is null and ($2::text is null or port_name=$2)
+      returning port_name, host_port`,
+    [containerId, portName ?? null, PUBLIC_PORT_COOLDOWN_MS]
+  )
+}
+
+async function issueChallenge(client: PoolClient, hostnameId: string) {
+  const [challenge] = (
+    await client.query(
+      `update plane_hostnames set
+         verification_token=case when verification_expires_at > now() then verification_token else $2 end,
+         verification_expires_at=case when verification_expires_at > now() then verification_expires_at else now()+interval '24 hours' end
+       where id=$1 and verified_at is null and kind='CUSTOM'
+       returning hostname, verification_token, verification_expires_at`,
+      [hostnameId, randomBytes(24).toString('base64url')]
+    )
+  ).rows as Row[]
+  return challenge
+    ? {
+        name: `_openflare.${s(challenge.hostname)}`,
+        value: s(challenge.verification_token),
+        expiresAt: iso(challenge.verification_expires_at),
+      }
+    : null
+}
+
+/** Container rows and hostnames created atomically with the first build. */
+export interface CreateContainerWithBuild {
+  containerId: string
+  /** Validated create spec; `image` is the internal pending-build placeholder. */
+  spec: ContainerSpec
+  secrets: { name: string; value: string; asFile?: boolean }[]
+  project: string
+  environment: string
+  template: { templateId: string; major: string } | null
+  domains: { hostname: string; portName: string }[]
+  managed: { hostname: string; portName: string } | null
+}
+
+export interface EnqueueContainerBuildInput {
+  team: string
+  cell: string
+  name: string
+  /** Stored build-context upload this build consumes (user upload or a
+   * git-packed context handed off by the git-runner). */
+  uploadId: string
+  sourceKind: 'upload' | 'github'
+  /** Exact commit the context was packed from; required for github builds. */
+  sourceCommit: string | null
+  dockerfile: string
+  target: string | null
+  buildArgs: Record<string, string>
+  /** Requested strategy; omitted means `auto` (runner resolves). */
+  strategyPreference?: AppBuildStrategyPreference
+  /** App-build overrides, validated with `validateOverrides` at enqueue. */
+  overrides?: AppBuildOverrides | null
+  createdBy: string
+  auditActor?: AuditActor
+  /** Create the container with this build in the same transaction instead of
+   * requiring an existing container (§9.3). */
+  create?: CreateContainerWithBuild
+}
+
+/**
+ * Validate deployment-source overrides with the package's own rules and return
+ * the normalized override set the build row stores. Invalid input is a typed
+ * `400 OF_BUILD_OVERRIDES_INVALID` carrying the package validator's message.
+ */
+export function normalizeBuildOverrides(
+  overrides: AppBuildOverrides | null | undefined
+): AppBuildOverrides {
+  const validated = validateOverrides(overrides ?? null)
+  if (!validated.ok) {
+    throw new OfControlError(400, validated.message, 'OF_BUILD_OVERRIDES_INVALID')
+  }
+  return validated.value
+}
+
+export interface EnqueueContainerBuildOutcome {
+  deployment: Row
+  build: Row
+  upload: Row
+  /** True when a github handoff replayed an already-queued build for the
+   * same context and commit instead of inserting a second one. */
+  replayed: boolean
+}
+
+export interface EnqueueContainerBuildTransactionResult {
+  outcome: EnqueueContainerBuildOutcome
+  supersededTerminals: ImageBuildTerminalMetricInput[]
+}
+
+/**
+ * Insert the container row, its volumes/secrets and its hostnames for a
+ * create-from-upload. Runs inside the enqueue transaction so a rejected
+ * upload, quota refusal or domain conflict leaves no container behind.
+ */
+async function insertContainerForBuild(
+  client: PoolClient,
+  deps: AdminDeps,
+  team: string,
+  cell: string,
+  name: string,
+  create: CreateContainerWithBuild
+): Promise<void> {
+  // Callers hold the per-team project lock, which the team deletion also
+  // takes before recounting and removing the team — so under the lock the
+  // team either still exists or never will again. Re-prove it here: the
+  // route-level requireTeam ran before this transaction began, and without
+  // the recheck a creation whose critical section starts after a committed
+  // deletion would orphan the container into the reusable team id.
+  const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+  if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+  await assertTcpPortsSupported(client, cell, create.spec)
+  await assertCanCreateCustomDomains(
+    client,
+    team,
+    create.containerId,
+    create.domains.map((domain) => domain.hostname)
+  )
+  const [worker] = await rows(
+    client,
+    `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
+    [workerId(team, name), cell]
+  )
+  if (worker)
+    throw new OfControlError(
+      409,
+      `A worker named '${name}' already exists on this cell`,
+      'OF_CONTAINER_EXISTS'
+    )
+  const env = await ensureEnvironment(client, team, create.project, create.environment)
+  await assertEnvironmentNameFree(client, env.environmentId, name)
+  try {
+    await client.query('savepoint ctr_insert')
+    await client.query(
+      `insert into plane_containers
+         (container_id, team_id, cluster_id, environment_id, name, template_id, template_major, status)
+       values ($1,$2,$3,$4,$5,$6,$7,'BUILDING')`,
+      [
+        create.containerId,
+        team,
+        cell,
+        env.environmentId,
+        name,
+        create.template?.templateId ?? null,
+        create.template?.major ?? null,
+      ]
+    )
+    await client.query('release savepoint ctr_insert')
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+    await client.query('rollback to savepoint ctr_insert')
+    throw new OfControlError(409, `Container '${name}' already exists`, 'OF_CONTAINER_EXISTS')
+  }
+  for (const volume of create.spec.volumes)
+    await client.query(
+      `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [newVolumeId(), create.containerId, team, cell, volume.name, volume.sizeGb]
+    )
+  for (const secret of create.secrets)
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,$4)`,
+      [create.containerId, secret.name, deps.secrets.encrypt(secret.value), secret.asFile === true]
+    )
+  if (create.managed) {
+    await claimHostname(client, {
+      containerId: create.containerId,
+      containerPort: create.managed.portName,
+      hostname: create.managed.hostname,
+      kind: 'MANAGED',
+      status: 'VERIFIED',
+    })
+  }
+  for (const domain of create.domains) {
+    const claim = await claimHostname(client, {
+      containerId: create.containerId,
+      containerPort: domain.portName,
+      hostname: domain.hostname,
+      kind: 'CUSTOM',
+      status: 'PENDING',
+    })
+    await issueChallenge(client, claim.id)
+  }
+}
+
+/**
+ * The one transaction that turns a stored build context into a queued image
+ * build plus its BUILDING deployment: per-container lock, capability and
+ * feature-flag gates, older queued builds superseded, deployment and build
+ * rows inserted, the context upload grace-extended while the build is
+ * non-terminal, and the enqueue audit event — all atomic. Enqueueing never
+ * moves `active_deployment_id`; the previous deployment keeps serving.
+ */
+export async function enqueueContainerBuildWithClient(
+  deps: AdminDeps,
+  c: Context,
+  input: EnqueueContainerBuildInput,
+  client: PoolClient
+): Promise<EnqueueContainerBuildTransactionResult> {
+  const strategyPreference: AppBuildStrategyPreference = input.strategyPreference ?? 'auto'
+  if (
+    strategyPreference !== 'auto' &&
+    strategyPreference !== 'dockerfile' &&
+    strategyPreference !== 'generated'
+  ) {
+    throw new OfControlError(
+      400,
+      `Unsupported build strategy: ${String(strategyPreference)}`,
+      'OF_BUILD_OVERRIDES_INVALID'
+    )
+  }
+  const overrides = normalizeBuildOverrides(input.overrides)
+  const strategyVersion = imageBuildStrategyVersionForPreference(strategyPreference)
+  if (deps.imageBuilds?.enabled !== true) {
+    throw new OfControlError(
+      409,
+      'Image builds are disabled on this control plane',
+      'OF_IMAGE_BUILDS_DISABLED'
+    )
+  }
+  const { team, cell, name } = input
+  // Create and deploy share this transaction. A create resolves its project
+  // and environment first, using the same lock order as the image path.
+  if (input.create) {
+    await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      projectLockKey(team),
+    ])
+  }
+  await containerLock(team, cell, name)(client)
+  await assertCapability(client, cell)
+  if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
+  const row = await loadContainer(client, team, cell, name, true)
+  const containerId = s(row.container_id)
+
+  if (!CONTAINER_UPLOAD_ID_SHAPE.test(input.uploadId)) {
+    throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+  }
+  const uploadRows = await client.query(
+    `select upload_id, sha256, bytes, storage_key, status, expires_at
+         from plane_container_uploads
+        where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4
+        for update`,
+    [input.uploadId, team, cell, name]
+  )
+  const upload = uploadRows.rows[0] as Row | undefined
+  if (!upload) {
+    throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+  }
+  if (
+    s(upload.status) === 'EXPIRED' ||
+    new Date(String(upload.expires_at)).getTime() <= Date.now()
+  ) {
+    throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
+  }
+
+  // A public build argument may never reuse a sealed build-secret name:
+  // build arguments are visible in image metadata (image build pipeline
+  // §6, §9.2). Refuse before superseding or inserting anything, so a
+  // rejected enqueue leaves the queue and active deployment untouched.
+  const buildArgNames = Object.keys(input.buildArgs)
+  if (buildArgNames.length > 0) {
+    const secretNames = secretBuildVariableNames(
+      readBuildEnvironment(
+        deps.secrets,
+        row.build_environment == null ? null : s(row.build_environment)
+      )
+    )
+    const colliding = buildArgNames.find((argName) => secretNames.has(argName))
+    if (colliding) {
+      throw new OfControlError(
+        400,
+        `Build argument ${colliding} collides with a sealed build secret`,
+        'OF_BUILD_ARG_SECRET_COLLISION'
+      )
+    }
+  }
+
+  if (input.sourceKind === 'github' && input.sourceCommit) {
+    const existing = await client.query(
+      `select b.*
+           from plane_image_builds b
+          where b.container_id=$1 and b.source_kind='github'
+            and b.source_ref=$2 and b.source_commit=$3
+            and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+          order by b.created_at desc, b.build_id desc
+          limit 1`,
+      [containerId, s(upload.sha256), input.sourceCommit]
+    )
+    const existingBuild = existing.rows[0] as Row | undefined
+    if (existingBuild) {
+      const deploymentRows = await client.query(
+        'select * from plane_container_deployments where deployment_id=$1',
+        [s(existingBuild.deployment_id)]
+      )
+      return {
+        outcome: {
+          deployment: deploymentRows.rows[0] as Row,
+          build: existingBuild,
+          upload,
+          replayed: true,
+        },
+        supersededTerminals: [],
+      }
+    }
+  }
+
+  // Quota admission is per team, not per app: serialize it so two
+  // concurrent enqueues cannot both observe the last free slot. Supersede
+  // first so a replacement for the same app never consumes an extra slot.
+  await lockTeamBuildQuota(client, team)
+  const superseded = await client.query(
+    `update plane_image_builds
+          set status='SUPERSEDED', finished_at=now(), updated_at=now()
+        where container_id=$1 and status='QUEUED'
+        returning build_id, deployment_id, cell_id, strategy, created_at, claimed_at`,
+    [containerId]
+  )
+  // Collected now, emitted after commit: a quota refusal below rolls the
+  // supersede back with the rest of the transaction.
+  const supersededTerminals: ImageBuildTerminalMetricInput[] = superseded.rows.map((build) => ({
+    cellId: s(build.cell_id),
+    strategy: s(build.strategy),
+    state: 'SUPERSEDED',
+    createdAtMs: new Date(String(build.created_at)).getTime(),
+    claimedAtMs: build.claimed_at == null ? null : new Date(String(build.claimed_at)).getTime(),
+  }))
+  const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
+  const runningSuperseded = await client.query(
+    `select build_id, deployment_id, status
+         from plane_image_builds
+        where container_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+        order by created_at, build_id`,
+    [containerId]
+  )
+  if (supersededDeploymentIds.length > 0) {
+    await client.query(
+      `update plane_container_deployments
+            set status='SUPERSEDED', finished_at=coalesce(finished_at, now()),
+                spec=coalesce(spec, $2::jsonb)
+          where deployment_id = any($1::text[]) and status='BUILDING'`,
+      [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
+    )
+  }
+  await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
+
+  // A container with no active deployment still needs a spec that the
+  // first successful build can activate. Create carries the validated
+  // create spec; a retry after a failed first build reuses the spec the
+  // previous pending deployment reserved (pipeline §4.4, §9.3).
+  let pendingSpec: string | null = null
+  if (row.active_deployment_id == null) {
+    if (input.create) pendingSpec = JSON.stringify(input.create.spec)
+    else {
+      const [prior] = await rows(
+        client,
+        `select spec from plane_container_deployments
+            where container_id=$1 and spec is not null
+            order by created_at desc, deployment_id desc
+            limit 1`,
+        [containerId]
+      )
+      pendingSpec = prior?.spec == null ? null : JSON.stringify(prior.spec)
+    }
+  }
+
+  // A container created from GitHub reserved its first BUILDING deployment
+  // (carrying the pending spec) at create time, before any context existed.
+  // The handoff that delivers the first context reuses that row — stamping
+  // the github source, context digest and exact commit onto it — instead of
+  // inserting a second pending deployment with no spec of its own.
+  let deploymentId = newDeploymentId()
+  let reusedReservedDeployment = false
+  if (input.sourceKind === 'github' && row.active_deployment_id == null && pendingSpec != null) {
+    const [reserved] = await rows(
+      client,
+      `select deployment_id from plane_container_deployments
+        where container_id=$1 and status='BUILDING' and build_id is null and spec is not null
+        order by created_at desc, deployment_id desc
+        limit 1`,
+      [containerId]
+    )
+    if (reserved) {
+      deploymentId = s(reserved.deployment_id)
+      reusedReservedDeployment = true
+      await client.query(
+        `update plane_container_deployments
+            set source='github', source_ref=$2, source_commit=$3
+          where deployment_id=$1`,
+        [deploymentId, s(upload.sha256), input.sourceCommit]
+      )
+    }
+  }
+  const buildId = newBuildId()
+  if (!reusedReservedDeployment) {
+    await client.query(
+      `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
+         values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING',$5,$6,$7)`,
+      [
+        deploymentId,
+        containerId,
+        pendingSpec,
+        input.createdBy,
+        input.sourceKind,
+        s(upload.sha256),
+        input.sourceCommit,
+      ]
+    )
+  }
+  const buildRows = await client.query(
+    `insert into plane_image_builds
+         (build_id, team_id, cell_id, container_id, deployment_id,
+          strategy, strategy_version, strategy_preference, framework, build_overrides,
+          dockerfile_path, target, build_args,
+          source_kind, source_ref, source_commit, source_bytes, cache_policy, status)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED')
+       returning *`,
+    [
+      buildId,
+      team,
+      cell,
+      containerId,
+      deploymentId,
+      strategyPreference,
+      strategyVersion,
+      strategyPreference,
+      overrides.framework ?? null,
+      JSON.stringify(overrides),
+      input.dockerfile,
+      input.target,
+      JSON.stringify(input.buildArgs),
+      input.sourceKind,
+      s(upload.sha256),
+      input.sourceCommit,
+      Number(upload.bytes),
+      JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
+    ]
+  )
+  const deploymentRows = await client.query(
+    `update plane_container_deployments
+          set build_id=$2
+        where deployment_id=$1
+        returning *`,
+    [deploymentId, buildId]
+  )
+  for (const running of runningSuperseded.rows as Row[]) {
+    await insertBuildEvent(client, s(running.build_id), {
+      state: s(running.status),
+      step: 'supersede',
+      message: 'newer build enqueued; runner is requested to abort this build',
+      metadata: {
+        supersededByBuildId: buildId,
+        supersededByDeploymentId: deploymentId,
+      },
+    })
+  }
+  const uploadRowsUpdated = await client.query(
+    `update plane_container_uploads
+          set used_at=now(),
+              expires_at=greatest(
+                expires_at,
+                now() + ($2::bigint * interval '1 millisecond')
+              )
+        where upload_id=$1
+        returning upload_id, sha256, bytes, expires_at`,
+    [input.uploadId, CONTAINER_UPLOAD_BUILD_GRACE_MS]
+  )
+  await writeAudit(client, c, {
+    teamId: team,
+    action: 'container.build.enqueue',
+    targetKind: 'container.build',
+    targetId: buildId,
+    ...(input.auditActor ? { actor: input.auditActor } : {}),
+    detail: {
+      containerId,
+      containerName: name,
+      deploymentId,
+      buildId,
+      uploadId: input.uploadId,
+      sha256: s(upload.sha256),
+      bytes: Number(upload.bytes),
+      strategy: strategyPreference,
+      strategyVersion,
+      strategyPreference,
+      // Override values (commands included) are never audited; only which
+      // fields were set.
+      ...(overrides.framework ? { framework: overrides.framework } : {}),
+      overrideFields: Object.keys(overrides),
+      dockerfilePath: input.dockerfile,
+      target: input.target,
+      buildArgCount: Object.keys(input.buildArgs).length,
+      supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
+      supersedeRequestedBuildIds: runningSuperseded.rows.map((build) => s(build.build_id)),
+      ...(input.sourceKind === 'github'
+        ? { sourceKind: 'github', commitSha: input.sourceCommit }
+        : {}),
+    },
+  })
+  if (input.create) {
+    await writeAudit(client, c, {
+      teamId: team,
+      action: 'container.create',
+      targetKind: 'container',
+      targetId: containerId,
+      detail: {
+        name,
+        project: input.create.project,
+        environment: input.create.environment,
+        deploymentId,
+        buildId,
+        source: 'upload',
+        uploadId: input.uploadId,
+        sourceRef: s(upload.sha256),
+        ...(input.create.template
+          ? {
+              template: {
+                id: input.create.template.templateId,
+                major: input.create.template.major,
+              },
+            }
+          : {}),
+        secrets: input.create.secrets.map((secret) => secret.name),
+        domains: [
+          ...(input.create.managed ? [input.create.managed.hostname] : []),
+          ...input.create.domains.map((domain) => domain.hostname),
+        ],
+      },
+    })
+  }
+  const outcome: EnqueueContainerBuildOutcome = {
+    deployment: deploymentRows.rows[0] as Row,
+    build: buildRows.rows[0] as Row,
+    upload: uploadRowsUpdated.rows[0] as Row,
+    replayed: false,
+  }
+  return { outcome, supersededTerminals }
+}
+
+/** Owns the enqueue transaction for ordinary operator and create uploads. */
+export async function enqueueContainerBuild(
+  deps: AdminDeps,
+  c: Context,
+  input: EnqueueContainerBuildInput
+): Promise<EnqueueContainerBuildOutcome> {
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    const result = await enqueueContainerBuildWithClient(deps, c, input, client)
+    await client.query('commit')
+    emitImageBuildTerminals(deps.metrics, result.supersededTerminals)
+    return result.outcome
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+function catalogManagedHostname(
+  deps: AdminDeps,
+  name: string,
+  portName: string,
+  total: number
+): string | null {
+  if (total === 1) return defaultHostnameFor(deps, name)
+  const raw = `${portName}-${name}`
+  let label = raw
+  if (raw.length > 63) {
+    const hash = createHash('sha256').update(raw).digest('hex').slice(0, 8)
+    const prefix = raw.slice(0, 63 - hash.length - 1).replace(/-+$/, '')
+    label = `${prefix}-${hash}`
+  }
+  return defaultHostnameFor(deps, label)
+}
+
+export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
+  const base = '/api/v1/cells/:cellId/teams/:teamId/containers'
+  const resolveDigest: ResolveImageDigest = deps.resolveImageDigest ?? createImageDigestResolver()
+  /** Resolve with the team's own credential (422 when the ref is foreign or
+   * unknown, or the image is outside its scope). */
+  const resolveImage = async (team: string, image: string, credentialRef?: string | null) =>
+    resolveDigest(
+      image,
+      credentialRef
+        ? {
+            credentialRef,
+            credential: await loadRegistryCredential(deps, deps, team, credentialRef),
+          }
+        : undefined
+    )
+  const customHost = (hostname: string) =>
+    validateCustomHostname(hostname, {
+      workerBaseDomain: deps.defaultWorkerDomain,
+      reservedWorkerLabels: deps.reservedWorkerLabels,
+      previewDomain: deps.previewDomain,
+    })
+  /** Per-team attempt budget for the incremental domain bind route. */
+  const customDomainBindLimiter = new CustomDomainBindRateLimiter()
+
+  const scheduleTlsAudit = (containerId: string, deploymentId: string) => {
+    const tls = deps.tlsVerification
+    if (!tls) return
+    scheduleContainerTlsAudit(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+        limiter: tls.limiter,
+      },
+      containerId,
+      deploymentId
+    )
+  }
+
+  /**
+   * Run a mutation of one existing container: per-container xact lock, row
+   * lock, capability check, publication targeted at the container.
+   */
+  async function mutateContainer<T>(
+    c: Context,
+    cause: string,
+    fn: (client: PoolClient, row: Row, revision: number | null) => Promise<T>,
+    opts: { allocateRevisionFirst?: boolean; lockKeys?: readonly string[] } = {}
+  ): Promise<{ result: T; revision: number | null }> {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const [pre] = await rows(
+      deps,
+      `select container_id from plane_containers
+        where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
+      [team, cell, name]
+    )
+    if (!pre) throw notFound()
+    const run = (lockClient?: PoolClient) =>
+      mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause,
+          target: opts.allocateRevisionFirst
+            ? { requestTeamId: team }
+            : { workerId: s(pre.container_id), requestTeamId: team },
+          beforeCellLock: containerLock(team, cell, name),
+          allocateRevisionFirst: opts.allocateRevisionFirst,
+          client: lockClient,
+        },
+        async (client, _tx, revision) => {
+          await assertCapability(client, cell)
+          const row = await loadContainer(client, team, cell, name, true)
+          await assertNoActiveContainerMigration(client, s(row.container_id))
+          return fn(client, row, revision)
+        }
+      )
+    if (opts.lockKeys?.length)
+      return withAdvisoryLocks(deps, opts.lockKeys, (client) => run(client))
+    return run()
+  }
+
+  /** New deployment from a spec transform; validates against current secrets. */
+  async function redeploy(
+    c: Context,
+    cause: string,
+    next: (
+      spec: ContainerSpec,
+      client: PoolClient,
+      row: Row
+    ) => Promise<ContainerSpec> | ContainerSpec,
+    audit: { action: string; detail?: (spec: ContainerSpec) => Record<string, unknown> },
+    opts: { preDeploy?: PreDeployBackupResult | null } = {}
+  ) {
+    const team = c.req.param('teamId')!
+    return mutateContainer(c, cause, async (client, row) => {
+      const id = s(row.container_id)
+      // Restart means "replace the running deployment"; a stopped
+      // container has nothing to restart — start it first. Other
+      // redeploys (patch/deploy/rollback) stay allowed while stopped
+      // and keep the stopped desired state.
+      if (cause === 'RESTART' && s(row.status) === 'STOPPED')
+        throw new OfControlError(
+          409,
+          'Container is stopped; start it before restarting',
+          'OF_CONTAINER_STOPPED'
+        )
+      const spec = await next(row.spec as ContainerSpec, client, row)
+      // Rollback and retained-image patches re-sign a spec without passing
+      // the admission-time resolveImage path — re-prove the credential
+      // scope against the current credential, which may have narrowed or
+      // been deleted since the spec was first admitted (#915).
+      if (typeof spec.imageCredentialRef === 'string' && spec.imageCredentialRef) {
+        const credential = await loadRegistryCredential(deps, client, team, spec.imageCredentialRef)
+        assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
+      }
+      const secrets = await secretKeys(client, id)
+      assertContainerSpec(
+        spec,
+        secrets.map((x) => s(x.key))
+      )
+      await assertTcpPortsSupported(client, s(row.cluster_id), spec)
+      await assertRoutedPortsKept(client, id, spec)
+      await assertPublicPortsKept(client, id, spec)
+      const dep = await insertDeployment(
+        client,
+        deps.secrets,
+        id,
+        spec,
+        cause,
+        actorOf(c),
+        opts.preDeploy?.backups ?? []
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: audit.action,
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          deploymentId: s(dep.deployment_id),
+          ...(opts.preDeploy
+            ? {
+                preDeployBackups: opts.preDeploy.backups,
+                preDeployDurationMs: opts.preDeploy.durationMs,
+              }
+            : {}),
+          ...(audit.detail?.(spec) ?? {}),
+        },
+      })
+      return dep
+    })
+  }
+
+  /**
+   * Take the pre-deploy backups a policy requires before this deployment.
+   * Runs before the mutation transaction so a long-running backup never
+   * holds the container's database locks or a pool connection.
+   */
+  async function preDeployBackupsFor(
+    c: Context,
+    row: Row,
+    currentImage: string | null | undefined,
+    nextImage: string | null | undefined
+  ): Promise<PreDeployBackupResult | null> {
+    const actor = c.get('auditActor') ?? { kind: 'system' as const, id: 'pre-deploy-backup' }
+    return takePreDeployBackups({
+      deps,
+      containerId: s(row.container_id),
+      teamId: s(row.team_id),
+      currentImage,
+      nextImage,
+      timeoutMs: deps.preDeployBackupTimeoutMs,
+      actor,
+      log: (message) => console.warn(`[openflare-plane] ${message}`),
+    })
+  }
+
+  // ------------------------------------------------------------- templates
+  app.get('/api/v1/cells/:cellId/teams/:teamId/container-templates', async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    await requireTeam(deps, team)
+    const caps = await cellCapabilities(deps, cell)
+    const tcp = caps?.containerTcpPorts === true && caps.standaloneContainers === true
+    return c.json({
+      data: {
+        templates: visibleContainerTemplates().map((t) => ({
+          ...templateCatalogEntry(t),
+          available: tcp,
+          ...(tcp ? {} : { unavailableReason: 'container_tcp_ports_unsupported' }),
+        })),
+        publicTcp: publicTcpCapabilityOf(caps) !== null,
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/teams/:teamId/app-catalog', async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    await requireTeam(deps, team)
+    const caps = await cellCapabilities(deps, cell)
+    const capabilities = {
+      standaloneContainers: caps?.standaloneContainers === true,
+      containerTcpPorts: caps?.containerTcpPorts === true,
+    }
+    return c.json({
+      data: {
+        source: catalogSource(),
+        templates: listCatalogTemplates().map((template) =>
+          catalogTemplateSummary(template, capabilities)
+        ),
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/teams/:teamId/app-catalog/:templateId', async (c) => {
+    const { cellId: cell, teamId: team, templateId } = c.req.param()
+    await requireTeam(deps, team)
+    const template = catalogTemplateById(templateId)
+    if (!template)
+      throw new OfControlError(404, 'Catalog template not found', 'OF_TEMPLATE_NOT_FOUND')
+    const caps = await cellCapabilities(deps, cell)
+    return c.json({
+      data: {
+        source: catalogSource(),
+        template: catalogTemplateDetail(template, {
+          standaloneContainers: caps?.standaloneContainers === true,
+          containerTcpPorts: caps?.containerTcpPorts === true,
+        }),
+      },
+    })
+  })
+
+  // ---------------------------------------------------------------- create
+  /**
+   * Create one standalone container. Shared by the create endpoint and
+   * compose import, which runs the same validations and publication path for
+   * every service in the file.
+   */
+  async function createStandaloneContainer(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerInput,
+    opts: { template?: ExpandedTemplate | ExpandedCatalogTemplate | null } = {}
+  ) {
+    const template = opts.template ?? null
+    const image = await resolveImage(team, body.image, body.imageCredentialRef)
+    const spec = specFromCreate(body, image)
+    const secrets = body.secrets ?? []
+    const secretNames = secrets.map((x) => x.name)
+    if (new Set(secretNames).size !== secretNames.length)
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
+    assertContainerSpec(spec, secretNames)
+    const portNames = httpPortNames(spec)
+    const domains = (body.domains ?? []).map((d) => {
+      if (!portNames.has(d.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${d.portName}' must name an http port`
+        )
+      return { hostname: customHost(d.hostname), portName: d.portName }
+    })
+    const autoDomainPort = spec.ports.find((p) => p.protocol === 'http')?.name
+    let managed: string | null = null
+    if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
+      managed = defaultHostnameFor(deps, body.name)
+      if (!managed)
+        throw new OfControlError(
+          400,
+          'autoDomain requires a configured default domain and a non-reserved name'
+        )
+    }
+    const templateManagedDomains =
+      template && 'managedDomains' in template ? template.managedDomains : []
+    for (const managedDomain of templateManagedDomains) {
+      if (!portNames.has(managedDomain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: managed domain port '${managedDomain.portName}' must name an http port`
+        )
+    }
+    const containerId = newContainerId()
+    const project = body.project ?? body.name
+    const environment = body.environment ?? DEFAULT_ENVIRONMENT
+    const mutation = await withAdvisoryLocks(deps, [projectLockKey(team)], (lockClient) =>
+      mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause: 'CONTAINER_DEPLOY',
+          target: { workerId: containerId, requestTeamId: team },
+          client: lockClient,
+          beforeCellLock: containerLock(team, cell, body.name),
+        },
+        async (client) => {
+          // Same team-deletion race proof as insertContainerForBuild: this
+          // runs under the per-team project lock the deletion holds while
+          // recounting, so a committed deletion must surface here instead of
+          // leaving an orphaned container behind.
+          const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+          if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+          await assertCapability(client, cell)
+          await assertTcpPortsSupported(client, cell, spec)
+          await assertCanCreateCustomDomains(
+            client,
+            team,
+            containerId,
+            domains.map((domain) => domain.hostname)
+          )
+          const [worker] = await rows(
+            client,
+            `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
+            [workerId(team, body.name), cell]
+          )
+          if (worker)
+            throw new OfControlError(
+              409,
+              `A worker named '${body.name}' already exists on this cell`,
+              'OF_CONTAINER_EXISTS'
+            )
+          const env = await ensureEnvironment(client, team, project, environment)
+          await assertEnvironmentNameFree(client, env.environmentId, body.name)
+          try {
+            await client.query('savepoint ctr_insert')
+            await client.query(
+              `insert into plane_containers
+                 (container_id, team_id, cluster_id, environment_id, name, template_id, template_major)
+               values ($1,$2,$3,$4,$5,$6,$7)`,
+              [
+                containerId,
+                team,
+                cell,
+                env.environmentId,
+                body.name,
+                template?.templateId ?? null,
+                template?.major ?? null,
+              ]
+            )
+            await client.query('release savepoint ctr_insert')
+          } catch (error) {
+            if (!isUniqueViolation(error)) throw error
+            await client.query('rollback to savepoint ctr_insert')
+            throw new OfControlError(
+              409,
+              `Container '${body.name}' already exists`,
+              'OF_CONTAINER_EXISTS'
+            )
+          }
+          for (const v of spec.volumes)
+            await client.query(
+              `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
+               values ($1,$2,$3,$4,$5,$6)`,
+              [newVolumeId(), containerId, team, cell, v.name, v.sizeGb]
+            )
+          for (const sec of secrets)
+            await client.query(
+              `insert into plane_container_secrets (container_id, key, value, as_file)
+               values ($1,$2,$3,$4)`,
+              [containerId, sec.name, deps.secrets.encrypt(sec.value), sec.asFile === true]
+            )
+          const deployment = await insertDeployment(
+            client,
+            deps.secrets,
+            containerId,
+            spec,
+            'CREATE',
+            actorOf(c)
+          )
+          if (managed)
+            await claimHostname(client, {
+              containerId,
+              containerPort: autoDomainPort!,
+              hostname: managed,
+              kind: 'MANAGED',
+              status: 'VERIFIED',
+            })
+          for (const managedDomain of templateManagedDomains)
+            await claimHostname(client, {
+              containerId,
+              containerPort: managedDomain.portName,
+              hostname: managedDomain.hostname,
+              kind: 'MANAGED',
+              status: 'VERIFIED',
+            })
+          for (const d of domains) {
+            const claim = await claimHostname(client, {
+              containerId,
+              containerPort: d.portName,
+              hostname: d.hostname,
+              kind: 'CUSTOM',
+              status: 'PENDING',
+            })
+            await issueChallenge(client, claim.id)
+          }
+          await writeAudit(client, c, {
+            teamId: team,
+            action: 'container.create',
+            targetKind: 'container',
+            targetId: containerId,
+            detail: {
+              name: body.name,
+              project: env.projectName,
+              environment: env.name,
+              deploymentId: s(deployment.deployment_id),
+              source: 'image',
+              image: spec.image,
+              ...(template ? { template: { id: template.templateId, major: template.major } } : {}),
+              secrets: secretNames,
+              domains: [
+                ...(managed ? [managed] : []),
+                ...templateManagedDomains.map((d) => d.hostname),
+                ...domains.map((d) => d.hostname),
+              ],
+            },
+          })
+          return deployment
+        }
+      )
+    )
+    scheduleTlsAudit(containerId, s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    return {
+      container,
+      deployment: mapDeployment(mutation.result, container.activeDeploymentId),
+      revision: mutation.revision,
+      // Shown once: container secrets are write-only afterwards.
+      ...(template
+        ? {
+            generatedSecrets:
+              'generatedSecrets' in template ? template.generatedSecrets : [template.password],
+            connection:
+              'password' in template
+                ? templateConnection(
+                    template.templateId,
+                    body.name,
+                    spec,
+                    null,
+                    template.password.value
+                  )
+                : null,
+          }
+        : {}),
+    }
+  }
+
+  /**
+   * Create a container from an uploaded build context (pipeline §9.3).
+   * Ports, env, volumes and domains are validated before the shared enqueue
+   * transaction starts; the container row and first BUILDING deployment are
+   * committed atomically with the queued build, and the cell receives nothing
+   * until the first build activates a digest.
+   */
+  async function createStandaloneContainerFromUpload(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerFromUploadInput
+  ) {
+    const { source: _source, ...create } = body
+    const spec = specFromCreate(
+      { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
+      CONTAINER_PENDING_BUILD_IMAGE
+    )
+    const secrets = body.secrets ?? []
+    const secretNames = secrets.map((secret) => secret.name)
+    if (new Set(secretNames).size !== secretNames.length)
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
+    assertContainerSpec(spec, secretNames)
+    const portNames = httpPortNames(spec)
+    const domains = (body.domains ?? []).map((domain) => {
+      if (!portNames.has(domain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${domain.portName}' must name an http port`
+        )
+      return { hostname: customHost(domain.hostname), portName: domain.portName }
+    })
+    const autoDomainPort = spec.ports.find((port) => port.protocol === 'http')?.name
+    let managed: { hostname: string; portName: string } | null = null
+    if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
+      const hostname = defaultHostnameFor(deps, body.name)
+      if (!hostname)
+        throw new OfControlError(
+          400,
+          'autoDomain requires a configured default domain and a non-reserved name'
+        )
+      managed = { hostname, portName: autoDomainPort }
+    }
+    const outcome = await enqueueContainerBuild(deps, c, {
+      team,
+      cell,
+      name: body.name,
+      uploadId: body.source.upload,
+      sourceKind: 'upload',
+      sourceCommit: null,
+      dockerfile: body.source.dockerfile,
+      target: body.source.target ?? null,
+      buildArgs: body.source.buildArgs,
+      strategyPreference: body.source.strategy,
+      overrides: (body.source.overrides ?? null) as AppBuildOverrides | null,
+      createdBy: actorOf(c),
+      create: {
+        containerId: newContainerId(),
+        spec,
+        secrets,
+        project: body.project ?? body.name,
+        environment: body.environment ?? DEFAULT_ENVIRONMENT,
+        template: null,
+        domains,
+        managed,
+      },
+    })
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    return {
+      container,
+      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId, outcome.build),
+      build: {
+        ...mapContainerBuild(outcome.build),
+        expiresAt: iso(outcome.upload.expires_at),
+      },
+      revision: null,
+    }
+  }
+
+  /**
+   * Create a container from a GitHub repository (app git sources §9.3). The
+   * container row, its volumes/secrets/hostnames, the ACTIVE app binding and
+   * the first QUEUED source job commit in one transaction, so a rejected
+   * source, a binding conflict or an invalid domain leaves nothing behind.
+   * The first job is the exact branch-head commit (supplied from the provider
+   * catalog, or resolved through the GitHub API here); the git-runner then
+   * checks it out, packs it and hands it off to the image build queue exactly
+   * like a webhook push, and the container stays BUILDING — unrendered —
+   * until that build activates. A source job or image build failure before
+   * the first activation leaves the container ERROR with the binding ACTIVE,
+   * so the next push retries it.
+   */
+  async function createStandaloneContainerFromGitHub(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerFromGitHubInput
+  ) {
+    const github = body.source.github
+    const repository = repositoryOf(github.repository)
+    if (deps.imageBuilds?.enabled !== true) {
+      throw new OfControlError(
+        409,
+        'Image builds are disabled on this control plane',
+        'OF_IMAGE_BUILDS_DISABLED'
+      )
+    }
+    const overrides = normalizeBuildOverrides(
+      (github.overrides ?? null) as AppBuildOverrides | null
+    )
+    const root = normalizeRootDirectory(github.rootDirectory)
+    const dockerfilePath = github.dockerfilePath ?? `${root === '.' ? '' : `${root}/`}Dockerfile`
+
+    const { source: _source, ...create } = body
+    const spec = specFromCreate(
+      { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
+      CONTAINER_PENDING_BUILD_IMAGE
+    )
+    const secrets = body.secrets ?? []
+    const secretNames = secrets.map((secret) => secret.name)
+    if (new Set(secretNames).size !== secretNames.length)
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
+    assertContainerSpec(spec, secretNames)
+    const portNames = httpPortNames(spec)
+    const domains = (body.domains ?? []).map((domain) => {
+      if (!portNames.has(domain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${domain.portName}' must name an http port`
+        )
+      return { hostname: customHost(domain.hostname), portName: domain.portName }
+    })
+    const autoDomainPort = spec.ports.find((port) => port.protocol === 'http')?.name
+    let managed: { hostname: string; portName: string } | null = null
+    if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
+      const hostname = defaultHostnameFor(deps, body.name)
+      if (!hostname)
+        throw new OfControlError(
+          400,
+          'autoDomain requires a configured default domain and a non-reserved name'
+        )
+      managed = { hostname, portName: autoDomainPort }
+    }
+
+    // Ask GitHub about the repository and branch before opening the
+    // transaction, mirroring the app binding route: the local installation
+    // and ownership checks run first so GitHub is never asked about an
+    // installation this team cannot use, and the branch-head resolution
+    // rides on the same verified round trip.
+    const installation = await loadActiveGitHubInstallation(deps, github.installationId)
+    await assertGitHubInstallationOwned(deps, team, installation)
+    assertRepositoryInInstallationAccount(repository.owner, installation)
+    const branchHead = await verifyGitHubBindingRepository(deps, {
+      installationId: github.installationId,
+      appId: s(installation.app_id),
+      privateKeySecretRef: s(installation.private_key_secret_ref),
+      owner: repository.owner,
+      name: repository.name,
+      branch: github.branch,
+    })
+    const commitSha = github.commitSha ?? branchHead
+    if (!commitSha) {
+      throw new OfControlError(
+        502,
+        'GitHub branch head could not be resolved for this repository',
+        'OF_GITHUB_API_UNAVAILABLE'
+      )
+    }
+
+    const containerId = newContainerId()
+    const project = body.project ?? body.name
+    const environment = body.environment ?? DEFAULT_ENVIRONMENT
+    const client = await deps.pool.connect()
+    let binding: Row
+    let reservedDeploymentRow: Row
+    let sourceJobId: string
+    try {
+      await client.query('begin')
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        projectLockKey(team),
+      ])
+      await containerLock(team, cell, body.name)(client)
+      // Serialize the first-use claim of an installation across teams, then
+      // repeat the ownership checks under the lock (the binding route does
+      // the same, so a concurrent claim cannot slip between the pre-checks
+      // above and the insert below).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-git-installation:${github.installationId}`,
+      ])
+      const lockedInstallation = await loadActiveGitHubInstallation(
+        client,
+        github.installationId,
+        true
+      )
+      await assertGitHubInstallationOwned(client, team, lockedInstallation)
+      assertRepositoryInInstallationAccount(repository.owner, lockedInstallation)
+
+      await insertContainerForBuild(client, deps, team, cell, body.name, {
+        containerId,
+        spec,
+        secrets,
+        project,
+        environment,
+        template: null,
+        domains,
+        managed,
+      })
+      // Reserve the first BUILDING deployment with the pending spec, exactly
+      // as create-from-upload does inside its enqueue transaction. No image
+      // build can point at it yet — the checkout handoff reuses this row and
+      // stamps the github source and exact commit onto it — but the spec is
+      // durable from the start, so a handoff build always has a base spec to
+      // activate and the failure state is visible before any context exists.
+      const reservedDeploymentId = newDeploymentId()
+      const [reservedDeployment] = await rows(
+        client,
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source)
+         values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING','github')
+         returning *`,
+        [reservedDeploymentId, containerId, JSON.stringify(spec), actorOf(c)]
+      )
+      reservedDeploymentRow = reservedDeployment!
+      binding = await insertAppGitBinding(client, {
+        bindingId: newAppGitBindingId(),
+        installationId: github.installationId,
+        team,
+        cell,
+        containerId,
+        containerName: body.name,
+        repository,
+        branch: github.branch,
+        rootDirectory: root,
+        watchPaths: github.watchPaths,
+        strategy: github.strategy,
+        dockerfilePath,
+        buildTarget: github.buildTarget ?? null,
+        buildArgs: github.buildArgs,
+        overrides,
+      })
+      const queued = await enqueueGitTargetDeployment(client, {
+        binding,
+        targetType: 'app',
+        targetId: containerId,
+        targetName: body.name,
+        branch: github.branch,
+        deliveryId: `container-create:${containerId}`,
+        ref: `refs/heads/${github.branch}`,
+        commitSha,
+        metadata: { trigger: 'CONTAINER_CREATE' },
+        buildEnvironment: null,
+      })
+      sourceJobId = queued.deploymentId
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.git.bind',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          containerName: body.name,
+          provider: 'github',
+          installationId: github.installationId,
+          repository: `${repository.owner}/${repository.name}`,
+          branch: github.branch,
+          rootDirectory: root,
+          strategy: github.strategy,
+          watchPathCount: github.watchPaths.length,
+          initialCommitSha: commitSha,
+          sourceJobId,
+        },
+      })
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.create',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          name: body.name,
+          project,
+          environment,
+          deploymentId: s(reservedDeploymentRow.deployment_id),
+          source: 'github',
+          installationId: github.installationId,
+          repository: `${repository.owner}/${repository.name}`,
+          branch: github.branch,
+          rootDirectory: root,
+          commitSha,
+          bindingId: s(binding.binding_id),
+          sourceJobId,
+          secrets: secretNames,
+          domains: [
+            ...(managed ? [managed.hostname] : []),
+            ...domains.map((domain) => domain.hostname),
+          ],
+        },
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    const [job] = await rows(deps, 'select * from plane_git_deployments where deployment_id=$1', [
+      sourceJobId!,
+    ])
+    return {
+      container,
+      deployment: mapDeployment(reservedDeploymentRow!, container.activeDeploymentId),
+      // No `build` member yet: the image build is enqueued at handoff and is
+      // then readable from the deployment. Omitting it keeps the create
+      // response compatible with the upload branch's optional build.
+      binding: mapGitRepositoryBinding(binding!),
+      job: job ? mapGitDeployment(job) : null,
+      revision: null,
+    }
+  }
+
+  app.post(base, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const raw = await readJson(c)
+    // A template request expands server-side into a plain create body.
+    let template: ExpandedTemplate | ExpandedCatalogTemplate | null = null
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw) {
+      const templateField = (raw as { template?: unknown }).template
+      if (
+        templateField &&
+        typeof templateField === 'object' &&
+        !Array.isArray(templateField) &&
+        (templateField as { source?: unknown }).source === 'catalog'
+      ) {
+        const catalogInput = parse(createFromCatalogTemplateInput, raw)
+        template = expandCatalogTemplate(catalogInput, {
+          managedHostnameFor: (portName, index, total) =>
+            catalogManagedHostname(deps, catalogInput.name, portName, total),
+          canonicalHostname: customHost,
+        })
+      } else template = expandTemplate(parse(createFromTemplateInput, raw))
+    }
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    if (template) {
+      const body = parse(createContainerInput, template.body)
+      return c.json(
+        { data: await createStandaloneContainer(c, cell, team, body, { template }) },
+        201
+      )
+    }
+    const body = parse(containerCreateInput, raw)
+    const isGitHubCreate = (value: ContainerCreateInput): value is CreateContainerFromGitHubInput =>
+      'source' in value && 'github' in value.source
+    const isUploadCreate = (value: ContainerCreateInput): value is CreateContainerFromUploadInput =>
+      'source' in value && 'upload' in value.source
+    if (isGitHubCreate(body))
+      return c.json({ data: await createStandaloneContainerFromGitHub(c, cell, team, body) }, 201)
+    if (isUploadCreate(body))
+      return c.json({ data: await createStandaloneContainerFromUpload(c, cell, team, body) }, 201)
+    return c.json({ data: await createStandaloneContainer(c, cell, team, body) }, 201)
+  })
+
+  // ------------------------------------------------------------ compose import
+  const composeBase = '/api/v1/cells/:cellId/teams/:teamId/compose'
+
+  interface ComposeTarget {
+    project: string
+    environment: string
+  }
+
+  function composeTarget(
+    input: Pick<ComposeImportInput, 'project' | 'environment'>,
+    composeName: string | null
+  ): ComposeTarget {
+    const project = input.project ?? composeProjectSlug(composeName ?? '') ?? 'compose'
+    const environment = input.environment ?? DEFAULT_ENVIRONMENT
+    if (composeProjectSlug(project) !== project)
+      throw new OfControlError(400, 'Invalid request: project must be a lowercase project slug')
+    if (composeProjectSlug(environment) !== environment)
+      throw new OfControlError(400, 'Invalid request: environment must be a lowercase slug')
+    return { project, environment }
+  }
+
+  interface ExistingComposeTarget {
+    containerId: string | null
+    projectName: string
+    environmentName: string
+    spec: ContainerSpec | null
+    secretKeys: string[]
+  }
+
+  async function existingComposeTargets(
+    cell: string,
+    team: string,
+    names: readonly string[]
+  ): Promise<Map<string, ExistingComposeTarget>> {
+    const out = new Map<string, ExistingComposeTarget>()
+    if (names.length === 0) return out
+    const list = await rows(
+      deps,
+      `select c.container_id, c.name, d.spec, p.name as project_name, e.name as environment_name,
+              coalesce((select jsonb_agg(s.key order by s.key)
+                          from plane_container_secrets s where s.container_id=c.container_id),
+                       '[]'::jsonb) as secret_keys
+         from plane_containers c
+         left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+         join plane_project_environments e on e.environment_id=c.environment_id
+         join plane_projects p on p.project_id=e.project_id
+        where c.team_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+          and c.name = any($3::text[])`,
+      [team, cell, names]
+    )
+    for (const row of list)
+      out.set(s(row.name), {
+        containerId: row.container_id == null ? null : s(row.container_id),
+        projectName: s(row.project_name),
+        environmentName: s(row.environment_name),
+        spec: (row.spec as ContainerSpec | null) ?? null,
+        secretKeys: (row.secret_keys as string[] | null) ?? [],
+      })
+    return out
+  }
+
+  async function workerNamesInUse(
+    cell: string,
+    team: string,
+    names: readonly string[]
+  ): Promise<Set<string>> {
+    if (names.length === 0) return new Set()
+    const list = await rows(
+      deps,
+      `select name from plane_workers
+        where team_id=$1 and cluster_id=$2 and status<>'DELETED' and name = any($3::text[])`,
+      [team, cell, names]
+    )
+    return new Set(list.map((row) => s(row.name)))
+  }
+
+  app.post(`${composeBase}/import`, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const input = parse(composeImportInput, await readJson(c))
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const folded = foldCompose(input.compose)
+    const target = composeTarget(input, folded.name)
+    const names = folded.services.map((service) => service.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const issues = [...folded.issues]
+    const services = folded.services.map((service) => {
+      const current = existing.get(service.name)
+      const changes = current ? diffComposeService(service, current) : []
+      if (current) {
+        issues.push({
+          severity: 'error',
+          code: 'compose_service_exists',
+          service: service.composeName,
+          path: `services.${service.composeName}`,
+          message: `A container named '${service.name}' already exists in ${current.projectName}/${current.environmentName}; compose import only creates new services. Rename the service or delete the container first.`,
+        })
+      }
+      if (workers.has(service.name)) {
+        issues.push({
+          severity: 'error',
+          code: 'compose_name_in_use',
+          service: service.composeName,
+          path: `services.${service.composeName}`,
+          message: `A worker named '${service.name}' already exists on this cell; rename the service.`,
+        })
+      }
+      return {
+        name: service.name,
+        composeName: service.composeName,
+        action: current ? ('conflict' as const) : ('create' as const),
+        changes,
+        service: publicComposeService(service),
+      }
+    })
+    return c.json({
+      data: {
+        revision: composeRevision(deps.secrets, input.compose, target),
+        compose: { name: folded.name, ...target },
+        services,
+        skippedServices: folded.skipNames,
+        issues,
+        canDeploy: !issues.some((issue) => issue.severity === 'error'),
+      },
+    })
+  })
+
+  app.post(`${composeBase}/deploy`, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const input = parse(composeDeployInput, await readJson(c))
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const folded = foldCompose(input.compose)
+    const target = composeTarget(input, folded.name)
+    const revision = composeRevision(deps.secrets, input.compose, target)
+    if (!composeRevisionMatches(input.revision, revision))
+      throw new OfControlError(
+        409,
+        'The compose file or target changed since it was reviewed; review the new revision before deploying',
+        'OF_COMPOSE_REVISION_MISMATCH'
+      )
+    const errors = folded.issues.filter((issue) => issue.severity === 'error')
+    if (errors.length > 0)
+      throw new OfControlError(
+        400,
+        `Compose import has blocking issues: ${errors.map((issue) => issue.code).join(', ')}`,
+        'OF_COMPOSE_IMPORT_BLOCKED'
+      )
+    const names = folded.services.map((service) => service.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const conflicts = names.filter((name) => existing.has(name) || workers.has(name))
+    if (conflicts.length > 0)
+      throw new OfControlError(
+        409,
+        `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
+        'OF_COMPOSE_NAME_CONFLICT'
+      )
+
+    // Every derived body goes through the same schema as a direct create, and
+    // all of them are validated before the first container is created.
+    const planned = orderServices(folded.services).map((service) => ({
+      service,
+      body: parse(createContainerInput, composeServiceCreateInput(service, target)),
+    }))
+    const created = []
+    for (const { service, body } of planned) {
+      const result = await createStandaloneContainer(c, cell, team, body)
+      created.push({
+        name: service.name,
+        composeName: service.composeName,
+        container: result.container,
+        deployment: result.deployment,
+        revision: result.revision,
+      })
+    }
+    return c.json(
+      {
+        data: {
+          revision,
+          compose: { name: folded.name, ...target },
+          services: created,
+          skippedServices: folded.skipNames,
+          issues: folded.issues,
+        },
+      },
+      201
+    )
+  })
+
+  // ----------------------------------------------------------------- read
+  app.get(base, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const list = await rows(
+      deps,
+      `select c.*, d.spec, e.name as environment_name, p.name as project_name
+         from plane_containers c
+         left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+         join plane_project_environments e on e.environment_id=c.environment_id
+         join plane_projects p on p.project_id=e.project_id
+        where c.team_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+        order by c.name`,
+      [team, cell]
+    )
+    const ids = list.map((r) => s(r.container_id))
+    const [hosts, runtime, publicPorts, caps] = await Promise.all([
+      hostnamesOf(deps, ids),
+      containerRuntimeOf(deps, ids),
+      publicPortsOf(deps, ids),
+      cellCapabilities(deps, cell),
+    ])
+    const pool = publicTcpCapabilityOf(caps)
+    const secrets = ids.length
+      ? await rows(
+          deps,
+          'select container_id, key from plane_container_secrets where container_id = any($1::text[]) order by key',
+          [ids]
+        )
+      : []
+    return c.json({
+      data: {
+        containers: list.map((r) =>
+          mapContainer(
+            r,
+            hosts.get(s(r.container_id)) ?? [],
+            secrets.filter((x) => x.container_id === r.container_id),
+            runtime.get(s(r.container_id)) ?? null,
+            publicPorts.get(s(r.container_id)) ?? [],
+            pool,
+            deps.tlsVerification?.intervalMs
+          )
+        ),
+      },
+    })
+  })
+
+  app.get(`${base}/:name`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    return c.json({
+      data: { container: await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs) },
+    })
+  })
+
+  async function deployFromUpload(c: Context, source: ContainerUploadBuildSourceInput) {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const outcome = await enqueueContainerBuild(deps, c, {
+      team,
+      cell,
+      name,
+      uploadId: source.upload,
+      sourceKind: 'upload',
+      sourceCommit: null,
+      dockerfile: source.dockerfile,
+      target: source.target ?? null,
+      buildArgs: source.buildArgs,
+      strategyPreference: source.strategy,
+      // The wire schema keeps framework permissive so the package validator
+      // (run at enqueue) produces the typed rejection message.
+      overrides: (source.overrides ?? null) as AppBuildOverrides | null,
+      createdBy: actorOf(c),
+    })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    const build = outcome.build
+    return {
+      container,
+      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId, build),
+      build: {
+        ...mapContainerBuild(build),
+        expiresAt: iso(outcome.upload.expires_at),
+      },
+      revision: null,
+    }
+  }
+
+  // ---------------------------------------------------------------- update
+  async function deployFromPatch(
+    c: Context,
+    cause: string,
+    action: string,
+    input?: PatchContainerInput
+  ) {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const patch = input ?? parse(patchContainerInput, await readJsonOrEmpty(c))
+    const current = await loadContainer(deps, team, cell, name)
+    const currentSpec = current.spec as ContainerSpec | null
+    if (
+      patch.image !== undefined &&
+      current.template_id != null &&
+      (currentSpec?.volumes.length ?? 0) > 0
+    )
+      assertTemplateImage(s(current.template_id), s(current.template_major), patch.image)
+    const credentialRef =
+      patch.imageCredentialRef === undefined
+        ? currentSpec?.imageCredentialRef
+        : patch.imageCredentialRef
+    // A new image or a new credential re-checks ownership and scope against
+    // the image the deployment will run.
+    const image =
+      patch.image === undefined && patch.imageCredentialRef === undefined
+        ? undefined
+        : await resolveImage(team, patch.image ?? currentSpec?.image ?? '', credentialRef)
+    const nextImage = patch.image ?? currentSpec?.imageRef ?? currentSpec?.image ?? null
+    const preDeploy = await preDeployBackupsFor(
+      c,
+      current,
+      currentSpec?.imageRef ?? currentSpec?.image,
+      nextImage
+    )
+    const mutation = await redeploy(
+      c,
+      cause,
+      (spec) => specFromPatch(spec, patch, image),
+      {
+        action,
+        detail: () => ({ fields: Object.keys(patch) }),
+      },
+      { preDeploy }
+    )
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return {
+      container,
+      deployment: mapDeployment(mutation.result, container.activeDeploymentId),
+      revision: mutation.revision,
+    }
+  }
+
+  app.patch(`${base}/:name`, async (c) =>
+    c.json({ data: await deployFromPatch(c, 'UPDATE', 'container.update') })
+  )
+
+  // ----------------------------------------------------------- deployments
+  app.post(`${base}/:name/deployments`, async (c) => {
+    const body = parse(containerDeploymentInput, await readJsonOrEmpty(c))
+    if ('source' in body) {
+      return c.json({ data: await deployFromUpload(c, body.source) }, 202)
+    }
+    return c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy', body) }, 201)
+  })
+
+  async function cancelDeploymentBuild(c: Context) {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+      deploymentId,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+      deploymentId: string
+    }
+    const client = await deps.pool.connect()
+    const terminal: ImageBuildTerminalMetricInput[] = []
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      await containerLock(team, cell, name)(client)
+      const container = await loadContainer(client, team, cell, name, true)
+      const deploymentRows = await client.query(
+        `select * from plane_container_deployments
+          where deployment_id=$1 and container_id=$2
+          for update`,
+        [deploymentId, container.container_id]
+      )
+      const deployment = deploymentRows.rows[0] as Row | undefined
+      if (!deployment) {
+        throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+      }
+      const buildId = deployment.build_id == null ? null : s(deployment.build_id)
+      if (!buildId) {
+        throw new OfControlError(404, 'Deployment has no linked image build', 'OF_BUILD_NOT_FOUND')
+      }
+      const build = await lockImageBuildRow(client, buildId, terminal)
+      if (s(build.deployment_id) !== deploymentId) {
+        throw new OfControlError(404, 'Deployment has no linked image build', 'OF_BUILD_NOT_FOUND')
+      }
+      const status = s(build.status)
+      if (['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED'].includes(status)) {
+        throw new OfControlError(
+          409,
+          status === 'SUCCEEDED'
+            ? 'Build activation already committed; roll back instead'
+            : `cannot cancel build in terminal state ${status}`,
+          'OF_BUILD_TERMINAL'
+        )
+      }
+
+      let outcome: 'CANCELED' | 'CANCEL_REQUESTED'
+      if (status === 'QUEUED') {
+        const canceled = await cancelImageBuildWithClient(
+          client,
+          build,
+          {
+            errorMessage: 'canceled by operator',
+            step: 'cancel',
+            message: 'canceled by operator',
+            metadata: { deploymentId },
+            fromStatuses: ['QUEUED'],
+          },
+          terminal
+        )
+        if (!canceled) {
+          throw new OfControlError(409, 'Build is no longer queued', 'OF_BUILD_STATE_INVALID')
+        }
+        outcome = 'CANCELED'
+      } else {
+        if (build.cancel_requested_at == null) {
+          await client.query(
+            `update plane_image_builds
+                set cancel_requested_at=now(), updated_at=now()
+              where build_id=$1`,
+            [buildId]
+          )
+          await insertBuildEvent(client, buildId, {
+            state: status,
+            step: 'cancel',
+            message: 'cancellation requested; waiting for the runner to reach a terminal outcome',
+            metadata: {
+              deploymentId,
+              runnerId: build.runner_id == null ? null : s(build.runner_id),
+            },
+          })
+        }
+        outcome = 'CANCEL_REQUESTED'
+      }
+
+      const updatedBuildRows = await client.query(
+        'select * from plane_image_builds where build_id=$1',
+        [buildId]
+      )
+      const updatedDeploymentRows = await client.query(
+        'select * from plane_container_deployments where deployment_id=$1',
+        [deploymentId]
+      )
+      const updatedBuild = updatedBuildRows.rows[0] as Row
+      const updatedDeployment = updatedDeploymentRows.rows[0] as Row
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.build.cancel',
+        targetKind: 'container.build',
+        targetId: buildId,
+        detail: {
+          containerId: s(container.container_id),
+          containerName: name,
+          deploymentId,
+          buildId,
+          outcome,
+          sha256: s(updatedBuild.source_ref),
+          strategy: s(updatedBuild.strategy),
+          status: s(updatedBuild.status),
+        },
+      })
+      const job = await attemptView(client, updatedBuild)
+      await client.query('commit')
+      inTransaction = false
+      emitImageBuildTerminals(deps.metrics, terminal)
+      const activeId =
+        container.active_deployment_id == null ? null : s(container.active_deployment_id)
+      return c.json(
+        {
+          data: {
+            outcome,
+            deployment: mapDeployment(updatedDeployment, activeId),
+            build: {
+              buildId: job.buildId,
+              deploymentId: job.deploymentId,
+              status: job.status,
+              attempt: job.attempt,
+              cancelRequested: job.cancelRequested,
+              supersedeRequested: job.supersedeRequested,
+            },
+          },
+        },
+        202
+      )
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  app.post(`${base}/:name/deployments/:deploymentId/cancel`, cancelDeploymentBuild)
+
+  app.get(`${base}/:name/deployments`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const list = await rows(
+      deps,
+      `select d.*, b.build_id as joined_build_id, b.status as build_status,
+              b.strategy as build_strategy, b.strategy_version as build_strategy_version,
+              b.strategy_preference as build_strategy_preference, b.framework as build_framework,
+              b.template_id as build_template_id, b.detection as build_detection,
+              b.build_overrides as build_overrides, b.dockerfile_path as build_dockerfile_path,
+              b.target as build_target, b.build_args as build_build_args,
+              b.source_kind as build_source_kind, b.source_ref as build_source_ref,
+              b.source_commit as build_source_commit, b.source_bytes as build_source_bytes
+         from plane_container_deployments d
+         left join plane_image_builds b on b.build_id=d.build_id
+        where d.container_id=$1
+        order by d.created_at desc, d.deployment_id desc limit 100`,
+      [row.container_id]
+    )
+    const active = row.active_deployment_id == null ? null : s(row.active_deployment_id)
+    // A git-built deployment points at the exact source job that handed off
+    // its context. Configuration-only deployments inherit `source_commit` but
+    // have no job; fall back to the newest job for that same commit so the
+    // message and author stay visible without claiming a new checkout.
+    const sourceJobs = await rows(
+      deps,
+      `select * from plane_git_deployments
+        where container_id=$1
+        order by created_at desc, deployment_id desc limit 200`,
+      [row.container_id]
+    )
+    const jobByDeployment = new Map(
+      sourceJobs
+        .filter((job) => job.container_deployment_id != null)
+        .map((job) => [s(job.container_deployment_id), job])
+    )
+    const jobByCommit = new Map<string, Row>()
+    for (const job of sourceJobs) {
+      const commit = s(job.commit_sha)
+      if (!jobByCommit.has(commit)) jobByCommit.set(commit, job)
+    }
+    const deployments = list.map((d) => {
+      const git =
+        jobByDeployment.get(s(d.deployment_id)) ??
+        (d.source_commit == null ? undefined : jobByCommit.get(s(d.source_commit)))
+      const build: Row | null =
+        d.joined_build_id == null
+          ? null
+          : {
+              build_id: d.joined_build_id,
+              status: d.build_status,
+              strategy: d.build_strategy,
+              strategy_version: d.build_strategy_version,
+              strategy_preference: d.build_strategy_preference,
+              framework: d.build_framework,
+              template_id: d.build_template_id,
+              detection: d.build_detection,
+              build_overrides: d.build_overrides,
+              dockerfile_path: d.build_dockerfile_path,
+              target: d.build_target,
+              build_args: d.build_build_args,
+              source_kind: d.build_source_kind,
+              source_ref: d.build_source_ref,
+              source_commit: d.build_source_commit,
+              source_bytes: d.build_source_bytes,
+            }
+      return mapDeployment(d, active, build, git ?? null)
+    })
+    return c.json({ data: { deployments } })
+  })
+
+  // Download the exact Dockerfile the builder used for one build-backed
+  // deployment (image build pipeline §10). The bytes are tenant-scoped build
+  // metadata: container read authorization applies, like the deployment list.
+  app.get(`${base}/:name/deployments/:deploymentId/dockerfile`, async (c) => {
+    const { cellId: cell, teamId: team, name, deploymentId } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const [deployment] = await rows(
+      deps,
+      `select b.effective_dockerfile, b.build_id
+         from plane_container_deployments d
+         left join plane_image_builds b on b.build_id=d.build_id
+        where d.deployment_id=$1 and d.container_id=$2`,
+      [deploymentId, row.container_id]
+    )
+    if (!deployment) {
+      throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    }
+    if (deployment.effective_dockerfile == null) {
+      throw new OfControlError(
+        404,
+        'No effective Dockerfile has been reported for this build yet',
+        'OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND'
+      )
+    }
+    const dockerfile = s(deployment.effective_dockerfile)
+    return new Response(dockerfile, {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': 'attachment; filename="Dockerfile"',
+        'content-length': String(Buffer.byteLength(dockerfile, 'utf8')),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    })
+  })
+
+  app.get(`${base}/:name/rollback/:deploymentId/plan`, async (c) => {
+    const { cellId: cell, teamId: team, name, deploymentId } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const target = await loadRollbackTarget(deps, s(row.container_id), deploymentId)
+    if (!target) throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    const preview = await rollbackPreviewOf(deps, deps.secrets, row, target)
+    return c.json({
+      data: {
+        plan: {
+          activeDeploymentId: preview.activeDeploymentId,
+          targetDeploymentId: preview.targetDeploymentId,
+          rollbackable: preview.rollbackable,
+          mode: preview.mode,
+          reason: preview.reason,
+          explanation: preview.explanation,
+        },
+        envDiff: preview.envDiff,
+      },
+    })
+  })
+
+  app.post(`${base}/:name/rollback`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(rollbackContainerInput, await readJson(c))
+    // Resolve the target first so the pre-deploy backup decision can compare
+    // the image majors before entering the mutation transaction.
+    const pending = await loadContainer(deps, team, cell, name)
+    const [pendingTarget] = await rows(
+      deps,
+      'select spec, status from plane_container_deployments where deployment_id=$1 and container_id=$2',
+      [body.deploymentId, pending.container_id]
+    )
+    if (!pendingTarget) {
+      throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    }
+    const targetSpec = pendingTarget.spec as ContainerSpec | null
+    const preDeploy =
+      pendingTarget.status === 'ACTIVE' && targetSpec
+        ? await preDeployBackupsFor(
+            c,
+            pending,
+            (pending.spec as ContainerSpec | null)?.imageRef ??
+              (pending.spec as ContainerSpec | null)?.image,
+            targetSpec.imageRef ?? targetSpec.image
+          )
+        : null
+    const mutation = await redeploy(
+      c,
+      'ROLLBACK',
+      async (_spec, client, row) => {
+        const target = await loadRollbackTarget(client, s(row.container_id), body.deploymentId)
+        if (!target)
+          throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+        const preview = await rollbackPreviewOf(client, deps.secrets, row, target)
+        if (preview.reason === 'image-gone')
+          throw new OfControlError(409, preview.explanation, 'OF_DEPLOYMENT_IMAGE_GONE')
+        if (!preview.rollbackable || !preview.mode || !preview.frozen)
+          throw new OfControlError(
+            409,
+            `Deployment is not rollback-able: ${preview.explanation}`,
+            'OF_ROLLBACK_UNAVAILABLE'
+          )
+        const confirmation = body.confirmation
+        if (
+          confirmation.activeDeploymentId !== preview.activeDeploymentId ||
+          confirmation.mode !== preview.mode ||
+          !sameEnvDiff(confirmation.envDiff, preview.envDiff)
+        )
+          throw new OfControlError(
+            409,
+            'Rollback confirmation does not match the current plan; fetch the rollback plan again',
+            'OF_ROLLBACK_CONFIRMATION_REQUIRED'
+          )
+        await restoreFrozenSecrets(client, deps.secrets, s(row.container_id), preview.frozen)
+        return specWithFrozenEnv(target.spec as ContainerSpec, preview.frozen)
+      },
+      {
+        action: 'container.rollback',
+        detail: () => ({
+          from: body.deploymentId,
+          mode: body.confirmation.mode,
+          envDiff: body.confirmation.envDiff,
+        }),
+      },
+      { preDeploy }
+    )
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({
+      data: {
+        container,
+        deployment: mapDeployment(mutation.result, container.activeDeploymentId),
+        revision: mutation.revision,
+      },
+    })
+  })
+
+  app.put(`${base}/:name/rollback-settings`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(rollbackRetentionInput, await readJson(c))
+    const client = await deps.pool.connect()
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-container:${team}:${cell}:${name}`,
+      ])
+      const row = await loadContainer(client, team, cell, name, true)
+      await client.query(
+        'update plane_containers set rollback_retention=$2, updated_at=now() where container_id=$1',
+        [row.container_id, body.retention]
+      )
+      const pruned = await pruneDeploymentHistory(client, s(row.container_id))
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.rollbackSettings.set',
+        targetKind: 'container',
+        targetId: s(row.container_id),
+        detail: { retention: body.retention, prunedDeployments: pruned },
+      })
+      await client.query('commit')
+      inTransaction = false
+      return c.json({ data: { rollbackRetention: body.retention, prunedDeployments: pruned } })
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  })
+
+  app.post(`${base}/:name/restart`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const mutation = await redeploy(c, 'RESTART', (spec) => spec, { action: 'container.restart' })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({
+      data: {
+        container,
+        deployment: mapDeployment(mutation.result, container.activeDeploymentId),
+        revision: mutation.revision,
+      },
+    })
+  })
+
+  // Stop flips only the container status: the same deployment keeps
+  // rendering with `stopped: true`, so volumes, secrets, hostnames,
+  // public-port allocations and deployment history are all retained,
+  // and start restores exactly that deployment.
+  app.post(`${base}/:name/stop`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONTAINER_STOP', async (client, row) => {
+      await assertStoppedStateCapability(client, cell)
+      const id = s(row.container_id)
+      const status = s(row.status)
+      if (status === 'STOPPED')
+        throw new OfControlError(
+          409,
+          'Container is already stopped',
+          'OF_CONTAINER_ALREADY_STOPPED'
+        )
+      if (status !== 'ACTIVE')
+        throw new OfControlError(
+          409,
+          `Container is ${status}; only an available container can be stopped`,
+          'OF_CONTAINER_NOT_ACTIVE'
+        )
+      await client.query(
+        `update plane_containers set status='STOPPED', updated_at=now() where container_id=$1`,
+        [id]
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.stop',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          deploymentId: row.active_deployment_id == null ? null : s(row.active_deployment_id),
+        },
+      })
+      return id
+    })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({ data: { container, revision: mutation.revision } })
+  })
+
+  app.post(`${base}/:name/start`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONTAINER_START', async (client, row) => {
+      const id = s(row.container_id)
+      if (s(row.status) !== 'STOPPED')
+        throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
+      await client.query(
+        `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
+        [id]
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.start',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          deploymentId: row.active_deployment_id == null ? null : s(row.active_deployment_id),
+        },
+      })
+      return id
+    })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({ data: { container, revision: mutation.revision } })
+  })
+
+  // Runner spools stdout/stderr per instance; cell-controller ships them into
+  // plane_logs under worker id `ctr:<containerId>` (one boot id per instance).
+  app.get(`${base}/:name/logs`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    // The owner is pinned to this container; a workerId query param is ignored.
+    const q = parse(logQuery, c.req.query())
+    const row = await loadContainer(deps, team, cell, name)
+    return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
+  })
+
+  // ------------------------------------------------------------ exec ops
+  // Mediated read-only exec. The command is a fixed template, never a shell
+  // string; output returns through the plane only after the cell-op ack is
+  // verified against the strict bounded result shape.
+  app.post(`${base}/:name/exec`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(containerExecInput, await readJson(c))
+    try {
+      validateContainerExecCommand(body.command)
+    } catch (error) {
+      throw new OfControlError(400, error instanceof Error ? error.message : 'Invalid exec command')
+    }
+    await requireTeam(deps, team)
+    const container = await loadContainer(deps, team, cell, name)
+    if (s(container.status) === 'STOPPED')
+      throw new OfControlError(
+        409,
+        'Container is stopped; start it before running exec',
+        'OF_CONTAINER_STOPPED'
+      )
+    if ((await cellCapabilities(deps, cell))?.containerExec !== true)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: containerExec',
+        'OF_CONTAINER_EXEC_UNSUPPORTED'
+      )
+    const containerId = s(container.container_id)
+    const timeoutMs = body.timeoutMs ?? CONTAINER_EXEC_DEFAULT_TIMEOUT_MS
+    const execId = newExecId()
+    const opId = randomUUID()
+    const command = body.command
+    const payload = {
+      execId,
+      tenant: team,
+      containerId,
+      ...(body.replica === undefined ? {} : { replica: body.replica }),
+      command,
+      timeoutMs,
+    }
+    const client = await deps.pool.connect()
+    let created: Row
+    try {
+      await client.query('begin')
+      await containerLock(team, cell, name)(client)
+      // The cell-wide count is only meaningful serialized against every
+      // other admission on the cell: without this lock two concurrent execs
+      // on different containers both count 31/32 and both admit (#891).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-container-execs:${cell}`,
+      ])
+      await expireContainerExecs(client)
+      const [active] = await rows(
+        client,
+        `select count(*) filter (where container_id=$1)::int as per_container,
+                count(*)::int as per_cell,
+                count(*) filter (where team_id=$3)::int as per_team
+           from plane_container_execs
+          where cluster_id=$2 and status in ('PENDING','RUNNING')`,
+        [containerId, cell, team]
+      )
+      if (Number(active?.per_container ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active for this container',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      if (Number(active?.per_cell ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_CELL)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active on this cell',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      if (Number(active?.per_team ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_TEAM_PER_CELL)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active for this team on this cell',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      await client.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+         values ($1,$2,null,$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,
+        [
+          opId,
+          cell,
+          containerId,
+          CONTAINER_EXEC_OP_KIND,
+          payload,
+          timeoutMs + CONTAINER_EXEC_OP_SLACK_MS,
+        ]
+      )
+      const inserted = await rows(
+        client,
+        `insert into plane_container_execs
+           (id, op_id, team_id, cluster_id, container_id, container_name, command, replica, timeout_ms, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+        [
+          execId,
+          opId,
+          team,
+          cell,
+          containerId,
+          name,
+          JSON.stringify(command),
+          body.replica ?? null,
+          timeoutMs,
+          actorOf(c),
+        ]
+      )
+      created = inserted[0]!
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.exec',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          execId,
+          opId,
+          command,
+          replica: body.replica ?? null,
+          timeoutMs,
+        },
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    return c.json({ data: { exec: mapContainerExec(created!) } }, 202)
+  })
+
+  app.get(`${base}/:name/exec`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const container = await loadContainer(deps, team, cell, name)
+    await expireContainerExecs(deps.pool)
+    const list = await rows(
+      deps,
+      `select id, op_id, container_id, container_name, command, replica, timeout_ms, status,
+              error, created_by, created_at, started_at, finished_at
+         from plane_container_execs
+        where container_id=$1 and created_by is distinct from 'system:container-migration-driver'
+        order by created_at desc, id desc limit 50`,
+      [s(container.container_id)]
+    )
+    return c.json({ data: { execs: list.map(mapContainerExecSummary) } })
+  })
+
+  app.get(`${base}/:name/exec/:execId`, async (c) => {
+    const { cellId: cell, teamId: team, name, execId } = c.req.param()
+    const container = await loadContainer(deps, team, cell, name)
+    await expireContainerExecs(deps.pool)
+    const row = await loadContainerExec(deps, s(container.container_id), execId)
+    return c.json({ data: { exec: mapContainerExec(row) } })
+  })
+
+  // ------------------------------------------------------------------ vars
+  app.get(`${base}/:name/vars`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const env = (row.spec as ContainerSpec | null)?.env ?? []
+    return c.json({
+      data: {
+        vars: [...env]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((e) => ({ key: e.name, value: e.value })),
+      },
+    })
+  })
+
+  app.put(`${base}/:name/vars/:key`, async (c) => {
+    const k = parse(envName, c.req.param('key'))
+    const body = parse(z.object({ value: envValue }).strict(), await readJson(c))
+    const mutation = await redeploy(
+      c,
+      'CONFIG',
+      (spec) => ({
+        ...spec,
+        env: [...spec.env.filter((e) => e.name !== k), { name: k, value: body.value }],
+      }),
+      { action: 'container.vars.set', detail: () => ({ key: k }) }
+    )
+    return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
+  })
+
+  app.delete(`${base}/:name/vars/:key`, async (c) => {
+    const k = c.req.param('key')
+    const mutation = await redeploy(
+      c,
+      'CONFIG',
+      (spec) => ({ ...spec, env: spec.env.filter((e) => e.name !== k) }),
+      { action: 'container.vars.delete', detail: () => ({ key: k }) }
+    )
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
+  // --------------------------------------------------------------- secrets
+  app.get(`${base}/:name/secrets`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const keys = await secretKeys(deps, s(row.container_id))
+    return c.json({ data: { keys: keys.map((x) => s(x.key)) } })
+  })
+
+  app.post(`${base}/:name/secrets/:key/reveal`, async (c) => {
+    const { cellId: cell, teamId: team, name, key } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const templateId = row.template_id == null ? null : s(row.template_id)
+    const template = templateId ? containerTemplate(templateId) : undefined
+    const spec = row.spec as ContainerSpec | null
+    const id = s(row.container_id)
+    const secretRows = await secretKeys(deps, id)
+    const secretNames = secretRows.map((secret) => s(secret.key))
+    const passwordKey = template
+      ? templatePasswordEnv(template.id, spec ?? { env: [] }, secretNames)
+      : null
+    if (!template || key !== passwordKey) throw notFound()
+    const [secret] = await rows(
+      deps,
+      'select value from plane_container_secrets where container_id=$1 and key=$2',
+      [row.container_id, key]
+    )
+    if (!secret) throw notFound()
+    const runtime = await containerRuntimeOf(deps, [id])
+    const ports = await publicPortsOf(deps, [id])
+    const pool = publicTcpCapabilityOf(await cellCapabilities(deps, cell))
+    const mappedPorts = (ports.get(id) ?? []).map((port) =>
+      mapPublicPort(port, pool, runtime.get(id) ?? null)
+    )
+    const value = deps.secrets.decrypt(s(secret.value))
+    await recordAudit(
+      c,
+      {
+        action: 'container.secret.reveal',
+        teamId: team,
+        resourceKind: 'container',
+        resourceId: id,
+        details: { containerName: name, secretName: key },
+      },
+      deps.pool
+    )
+    c.header('cache-control', 'no-store')
+    return c.json({
+      data: {
+        name: key,
+        value,
+        connection: spec
+          ? templateConnectionOf(template.id, name, spec, mappedPorts, value, secretNames)
+          : null,
+      },
+    })
+  })
+
+  app.put(`${base}/:name/secrets/:key`, async (c) => {
+    const k = parse(envName, c.req.param('key'))
+    const body = parse(
+      z.object({ value: envValue, asFile: z.boolean().optional() }).strict(),
+      await readJson(c)
+    )
+    const mutation = await redeploy(
+      c,
+      'SECRETS',
+      async (spec, client, row) => {
+        await client.query(
+          `insert into plane_container_secrets (container_id, key, value, as_file) values ($1,$2,$3,$4)
+           on conflict (container_id, key) do update
+             set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
+          [row.container_id, k, deps.secrets.encrypt(body.value), body.asFile === true]
+        )
+        return spec
+      },
+      { action: 'container.secrets.set', detail: () => ({ keys: [k] }) }
+    )
+    return c.json({ data: { key: k, revision: mutation.revision } })
+  })
+
+  app.delete(`${base}/:name/secrets/:key`, async (c) => {
+    const k = c.req.param('key')
+    const mutation = await redeploy(
+      c,
+      'SECRETS',
+      async (spec, client, row) => {
+        await client.query('delete from plane_container_secrets where container_id=$1 and key=$2', [
+          row.container_id,
+          k,
+        ])
+        return spec
+      },
+      { action: 'container.secrets.delete', detail: () => ({ keys: [k] }) }
+    )
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
+  // --------------------------------------------------------------- domains
+  app.get(`${base}/:name/domains`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const hosts = await hostnamesOf(deps, [s(row.container_id)])
+    return c.json({
+      data: {
+        domains: (hosts.get(s(row.container_id)) ?? []).map((host) =>
+          mapHostname(host, deps.tlsVerification?.intervalMs)
+        ),
+      },
+    })
+  })
+
+  app.post(`${base}/:name/domains`, async (c) => {
+    const team = c.req.param('teamId')
+    const body = parse(domainEntry, await readJson(c))
+    const host = customHost(body.hostname)
+    const retryAfter = customDomainBindLimiter.take(team)
+    if (retryAfter > 0) {
+      return c.json(
+        {
+          data: null,
+          error: {
+            code: CUSTOM_DOMAIN_RATE_LIMIT_CODE,
+            message: 'Too many custom domain requests for this team; try again later',
+          },
+        },
+        429,
+        { 'Retry-After': String(retryAfter) }
+      )
+    }
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const spec = row.spec as ContainerSpec
+      if (!spec.ports.some((p) => p.name === body.portName && p.protocol === 'http'))
+        throw new OfControlError(
+          400,
+          `Invalid request: portName '${body.portName}' must name an http port`
+        )
+      // Under the container lock (taken by mutateContainer): enforce the
+      // per-container and per-team custom-domain budgets before any row is
+      // allocated, so the incremental route cannot outgrow the create cap.
+      await assertCanBindCustomDomain(client, team, id, host)
+      let claim
+      try {
+        claim = await claimHostname(client, {
+          containerId: id,
+          containerPort: body.portName,
+          hostname: host,
+          kind: 'CUSTOM',
+          status: 'PENDING',
+        })
+      } catch (error) {
+        // Same preemption contract as worker hostnames: an unverified custom
+        // pending claim is squatting collateral, not ownership. The caller
+        // receives its own challenge; whoever proves the TXT record first
+        // verifies. Verified or managed occupancy keeps the refusal.
+        const taken = error instanceof OfControlError && error.errorCode === 'OF_HOSTNAME_TAKEN'
+        if (!taken || !(await hostnameSquattableByOthers(client, host))) throw error
+        const challenge = await issueHostnameChallenge(client, {
+          hostname: host,
+          containerId: id,
+          containerPort: body.portName,
+          token: randomBytes(24).toString('base64url'),
+        })
+        await writeAudit(client, c, {
+          teamId: team,
+          action: 'container.domain.bind',
+          targetKind: 'container',
+          targetId: id,
+          detail: { hostname: host, portName: body.portName },
+        })
+        return {
+          status: 'PENDING' as const,
+          preemption: true,
+          verification: {
+            name: `_openflare.${host}`,
+            value: challenge.token,
+            expiresAt:
+              challenge.expiresAt instanceof Date
+                ? challenge.expiresAt.toISOString()
+                : String(challenge.expiresAt),
+          },
+        }
+      }
+      const verification =
+        claim.status === 'VERIFIED' ? null : await issueChallenge(client, claim.id)
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.domain.bind',
+        targetKind: 'container',
+        targetId: id,
+        detail: { hostname: host, portName: body.portName },
+      })
+      return { status: claim.status, ...(verification ? { verification } : {}) }
+    })
+    return c.json(
+      {
+        data: {
+          hostname: host,
+          portName: body.portName,
+          ...mutation.result,
+          revision: mutation.revision,
+        },
+      },
+      201
+    )
+  })
+
+  /** Additive to the contract: TXT verification of a custom domain, same
+   * challenge as worker hostnames (`_openflare.<host>`). */
+  app.post(`${base}/:name/domains/:hostname/verify`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const host = normalizeHostname(c.req.param('hostname'))
+    const row = await loadContainer(deps, team, cell, name)
+    const [challenge] = await rows(
+      deps,
+      `select id, verification_token, team_id from plane_hostnames
+        where container_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
+      [row.container_id, host]
+    )
+    // No claim of our own — a preemption challenge issued while another
+    // claimant squats the pending row proves the same DNS control.
+    let preemptionToken: string | null = null
+    if (!challenge?.verification_token) {
+      const [row2] = await rows(
+        deps,
+        `select token from plane_hostname_challenges
+           where hostname=$1 and container_id=$2 and expires_at > now()`,
+        [host, row.container_id]
+      )
+      preemptionToken = (row2?.token as string | undefined) ?? null
+      if (!preemptionToken)
+        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+    }
+    const expectedToken = (challenge?.verification_token as string | undefined) ?? preemptionToken
+    if (!expectedToken)
+      throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+    let records: string[][]
+    try {
+      const txtName = `_openflare.${host}`
+      records = deps.resolveHostnameTxt
+        ? await deps.resolveHostnameTxt(txtName)
+        : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(txtName)
+    } catch {
+      throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
+    }
+    if (!records.some((r) => r.join('') === expectedToken))
+      throw new OfControlError(409, 'TXT record does not match')
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
+      if (!challenge) {
+        // A preempting challenger becomes routable here too, so the release
+        // cooldown bites before the squatting claim is replaced.
+        await assertReleaseCooldownClear(client, host, team)
+        const won = await preemptHostnameClaim(client, {
+          hostname: host,
+          containerId: s(locked.container_id),
+          token: expectedToken,
+        })
+        if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+        return
+      }
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `plane-hostname:${host}`,
+      ])
+      // The claim was PENDING at insert, so it never faced the release
+      // cooldown: becoming routable is the moment the window must bite.
+      await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)
+      const updated = await client.query(
+        `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
+                verification_error=null, verification_token=null, verification_expires_at=null,
+                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null,
+        tls_action_required=false, tls_next_retry_at=null
+          where id=$1 and container_id=$2 and verification_token=$3 and verification_expires_at > now()`,
+        [challenge.id, locked.container_id, challenge.verification_token]
+      )
+      if (!updated.rowCount)
+        throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+      await client.query('delete from plane_hostname_challenges where hostname=$1', [host])
+    })
+    return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
+  })
+
+  /**
+   * One-click DNS setup for a pending custom hostname on a standalone
+   * container. This is the same discovery, template check and signed apply
+   * URL as the worker route: every non-actionable outcome is a normal
+   * `supported: false` answer and the manual TXT/CNAME instructions remain
+   * the fallback. Registered under both container hostname paths — `domains`
+   * follows the existing container verify/tls-check routes, while
+   * `hostnames` mirrors the worker route naming.
+   */
+  const domainConnectForContainer = async (c: Context) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+      hostname: rawHostname,
+    } = c.req.param() as { cellId: string; teamId: string; name: string; hostname: string }
+    const host = normalizeHostname(rawHostname)
+    // loadContainer pins the container to this team and cell, so a hostname
+    // on another cell or in another team answers 404 before any lookup runs.
+    const container = await loadContainer(deps, team, cell, name)
+    let [hostnameRow] = await rows(
+      deps,
+      `select verification_token, verification_expires_at from plane_hostnames
+         where container_id=$1 and hostname=$2 and kind='CUSTOM'`,
+      [container.container_id, host]
+    )
+    if (!hostnameRow) {
+      const [challenge] = await hostnamePreemptionChallenges(deps.pool, {
+        containerId: s(container.container_id),
+        hostname: host,
+        includeExpired: true,
+      })
+      hostnameRow = challenge
+        ? {
+            verification_token: challenge.token,
+            verification_expires_at: challenge.expiresAt,
+          }
+        : undefined
+    }
+    if (!hostnameRow) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+    if (!deps.domainConnect) {
+      return c.json({ data: { supported: false, reason: 'not_configured' } })
+    }
+    const cnameTarget = defaultHostnameFor(deps, name)
+    if (!cnameTarget) {
+      return c.json({ data: { supported: false, reason: 'no_cname_target' } })
+    }
+    const token =
+      typeof hostnameRow.verification_token === 'string' ? hostnameRow.verification_token : null
+    const expiresAt = hostnameRow.verification_expires_at
+    const expiresMs =
+      expiresAt instanceof Date
+        ? expiresAt.getTime()
+        : typeof expiresAt === 'string'
+          ? Date.parse(expiresAt)
+          : Number.NaN
+    if (!token || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      return c.json({ data: { supported: false, reason: 'verification_expired' } })
+    }
+    const offer = await domainConnectOffer({
+      hostname: host,
+      verificationToken: token,
+      cnameTarget,
+      config: deps.domainConnect.config,
+      ...(deps.resolveHostnameTxt ? { resolveTxt: deps.resolveHostnameTxt } : {}),
+      ...(deps.domainConnect.http ? { http: deps.domainConnect.http } : {}),
+    })
+    return c.json({ data: offer })
+  }
+  app.get(`${base}/:name/domains/:hostname/domain-connect`, domainConnectForContainer)
+  app.get(`${base}/:name/hostnames/:hostname/domain-connect`, domainConnectForContainer)
+
+  /** Manual retry for a container custom hostname. This is the same
+   * probe+persist pipeline as the worker endpoint and the sweep, including the
+   * per-host issuance lock. */
+  app.post(`${base}/:name/domains/:hostname/tls-check`, async (c) => {
+    const tls = deps.tlsVerification
+    if (!tls) {
+      throw new OfControlError(
+        503,
+        'TLS verification is not configured on this plane',
+        'OF_TLS_PROBE_NOT_CONFIGURED'
+      )
+    }
+    const host = normalizeHostname(c.req.param('hostname'))
+    const container = await loadContainer(
+      deps,
+      c.req.param('teamId'),
+      c.req.param('cellId'),
+      c.req.param('name')
+    )
+    const [row] = await rows(
+      deps,
+      `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
+         tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled, team_id
+         from plane_hostnames where container_id=$1 and hostname=$2`,
+      [container.container_id, host]
+    )
+    if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+    if (row.kind !== 'CUSTOM')
+      throw new OfControlError(
+        409,
+        'Managed hostnames use the platform wildcard certificate — there is no per-hostname TLS lifecycle to check'
+      )
+    if (row.status !== 'VERIFIED')
+      throw new OfControlError(
+        409,
+        'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
+      )
+    if (row.route_enabled === false)
+      throw new OfControlError(
+        409,
+        'Enable the hostname route first — the edge does not serve disabled routes, so there is nothing to probe'
+      )
+    const data = await runManualTlsCheck(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+        limiter: tls.limiter,
+      },
+      row
+    )
+    return c.json({ data })
+  })
+
+  app.delete(`${base}/:name/domains/:hostname`, async (c) => {
+    const team = c.req.param('teamId')
+    const host = normalizeHostname(c.req.param('hostname'))
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const deleted = await client.query(
+        'delete from plane_hostnames where container_id=$1 and hostname=$2',
+        [row.container_id, host]
+      )
+      const deletedChallenge = await client.query(
+        'delete from plane_hostname_challenges where container_id=$1 and hostname=$2',
+        [row.container_id, host]
+      )
+      if (!deleted.rowCount && !deletedChallenge.rowCount)
+        throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.domain.unbind',
+        targetKind: 'container',
+        targetId: s(row.container_id),
+        detail: { hostname: host },
+      })
+    })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
+  // --------------------------------------------------------------- volumes
+  app.get(`${base}/:name/volumes`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const spec = row.spec as ContainerSpec | null
+    const list = await rows(
+      deps,
+      `select volume_id, name, size_gb, created_at from plane_container_volumes
+        where container_id=$1 and deleted_at is null order by name`,
+      [row.container_id]
+    )
+    return c.json({
+      data: {
+        volumes: list.map((v) => {
+          const mount = spec?.volumes.find((m) => m.name === v.name)
+          return {
+            volumeId: s(v.volume_id),
+            name: s(v.name),
+            sizeGb: Number(v.size_gb),
+            mountPath: mount?.mountPath ?? null,
+            readOnly: mount?.readOnly === true,
+            createdAt: iso(v.created_at),
+          }
+        }),
+      },
+    })
+  })
+
+  // --------------------------------------------------------------- metrics
+  // Instances are summed unless `instance` narrows to one. `instances` comes
+  // from a by-instance query over the same window: the store cannot list
+  // label values.
+  app.get(`${base}/:name/metrics`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const q = parse(metricsQuery, c.req.query())
+    const to = q.to ?? Date.now()
+    const from = q.from ?? to - DAY_MS
+    if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')
+    if (to - from > MAX_METRICS_SPAN_MS) {
+      throw new OfControlError(400, 'Invalid request: time range is limited to 365 days')
+    }
+    const containerId = s(row.container_id)
+    // Cell-scoped like the route: while a container moves between cells both
+    // cells report it under the same id, and summing them double-counts.
+    const scope = { container_id: containerId, team_id: team, cell: s(row.cluster_id) }
+    const window = { from, to, ...(q.step ? { step: q.step } : {}) }
+    const stepMs = deps.metrics.stepFor('container', from, to, q.step)
+
+    const byInstance = deps.metrics.query('container', {
+      metric: 'memory_bytes',
+      match: scope,
+      ...window,
+      groupBy: ['instance'],
+    })
+    const instances = [
+      ...new Set(byInstance.map((x) => x.labels.instance).filter((i): i is string => !!i)),
+    ].sort()
+
+    const match = q.instance ? { ...scope, instance: q.instance } : scope
+    const stored = deps.metrics.query('container', {
+      metric: ['cpu_seconds', ...CONTAINER_METRICS],
+      match,
+      ...window,
+      groupBy: [],
+    })
+    const cpu = stored.find((x) => x.metric === 'cpu_seconds')
+    const series: Series[] = [
+      ...(cpu
+        ? [
+            {
+              metric: 'cpu_cores',
+              labels: cpu.labels,
+              points: cpu.points.map((p) => ({
+                t: p.t,
+                v: p.v === null ? null : p.v / (stepMs / 1000),
+              })),
+            },
+          ]
+        : []),
+      ...CONTAINER_METRICS.flatMap((m) => stored.filter((x) => x.metric === m)),
+    ]
+    return c.json({
+      data: {
+        instances: q.instance ? instances.filter((i) => i === q.instance) : instances,
+        series,
+      },
+    })
+  })
+
+  // --------------------------------------------------------- public ports
+  /** Refuse unless the cell serves public TCP; returns its pool. */
+  async function requirePublicTcpPool(db: Db, cell: string): Promise<OfPublicTcpCapability> {
+    const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
+    if (!pool)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: standaloneContainersPublicTcp',
+        'public_tcp_unsupported'
+      )
+    return pool
+  }
+
+  async function activePublicPort(client: Db, containerId: string, portName: string) {
+    const [row] = await rows(
+      client,
+      `select * from plane_container_public_ports
+        where container_id=$1 and port_name=$2 and released_at is null`,
+      [containerId, portName]
+    )
+    return row ?? null
+  }
+
+  app.get(`${base}/:name/public-ports`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({ data: { publicPorts: container.publicPorts } })
+  })
+
+  app.post(`${base}/:name/public-ports`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parsePublicPortInput(exposePublicPortInput, await readJson(c))
+    assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const pool = await requirePublicTcpPool(client, cell)
+      const spec = row.spec as ContainerSpec
+      if (!tcpPortNames(spec).has(body.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: portName '${body.portName}' must name a tcp port`
+        )
+      assertHintSupported(row, body.portName, body.showUnverifiedConnection)
+      if (await activePublicPort(client, id, body.portName))
+        throw new OfControlError(
+          409,
+          `Port '${body.portName}' is already exposed`,
+          'OF_PUBLIC_PORT_EXISTS'
+        )
+      // Serialize allocation per cell (the unique index is the backstop).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-public-ports:${cell}`,
+      ])
+      const [counts] = await rows(
+        client,
+        `select count(*) filter (where container_id=$2)::int as per_container,
+                count(*) filter (where team_id=$3)::int as per_team
+           from plane_container_public_ports
+          where cluster_id=$1 and released_at is null`,
+        [cell, id, team]
+      )
+      if (Number(counts?.per_container ?? 0) >= MAX_PUBLIC_PORTS_PER_CONTAINER)
+        throw new OfControlError(
+          409,
+          `A container may expose at most ${MAX_PUBLIC_PORTS_PER_CONTAINER} public ports`,
+          'OF_PUBLIC_PORT_LIMIT'
+        )
+      if (Number(counts?.per_team ?? 0) >= MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL)
+        throw new OfControlError(
+          409,
+          `A team may expose at most ${MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL} public ports per cell`,
+          'OF_PUBLIC_PORT_LIMIT'
+        )
+      const [free] = await rows(
+        client,
+        `select g.p as host_port from generate_series($2::int, $3::int) as g(p)
+          where not exists (
+            select 1 from plane_container_public_ports pp
+             where pp.cluster_id=$1 and pp.host_port=g.p
+               and (pp.released_at is null or pp.reusable_after > now()))
+          order by g.p limit 1`,
+        [cell, pool.portRange[0], pool.portRange[1]]
+      )
+      if (!free)
+        throw new OfControlError(
+          409,
+          "No free public port left in this cell's pool",
+          'OF_PUBLIC_PORT_POOL_EXHAUSTED'
+        )
+      const hostPort = Number(free.host_port)
+      const [inserted] = await rows(
+        client,
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by, show_unverified_connection)
+         values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+        [
+          cell,
+          team,
+          id,
+          body.portName,
+          hostPort,
+          JSON.stringify(body.allowCidrs),
+          actorOf(c),
+          body.showUnverifiedConnection ?? false,
+        ]
+      )
+      const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.expose',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          name,
+          portName: body.portName,
+          hostPort,
+          allowCidrs: body.allowCidrs,
+          showUnverifiedConnection: body.showUnverifiedConnection ?? false,
+          ...(openToInternet ? { openToInternet: true } : {}),
+        },
+      })
+      return mapPublicPort(inserted!, pool, null)
+    })
+    return c.json({ data: { publicPort: mutation.result, revision: mutation.revision } }, 201)
+  })
+
+  app.patch(`${base}/:name/public-ports/:portName`, async (c) => {
+    const { cellId: cell, teamId: team, name, portName } = c.req.param()
+    const body = parsePublicPortInput(updatePublicPortInput, await readJson(c))
+    assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const current = await activePublicPort(client, id, portName)
+      if (!current)
+        throw new OfControlError(
+          404,
+          `Port '${portName}' is not exposed`,
+          'OF_PUBLIC_PORT_NOT_FOUND'
+        )
+      assertHintSupported(row, portName, body.showUnverifiedConnection)
+      const [updated] = await rows(
+        client,
+        `update plane_container_public_ports set allow_cidrs=$2, show_unverified_connection=coalesce($3,show_unverified_connection), updated_at=now()
+          where id=$1 returning *`,
+        [current.id, JSON.stringify(body.allowCidrs), body.showUnverifiedConnection ?? null]
+      )
+      const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.update',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          name,
+          portName,
+          hostPort: Number(current.host_port),
+          previousAllowCidrs: current.allow_cidrs,
+          allowCidrs: body.allowCidrs,
+          showUnverifiedConnection: updated!.show_unverified_connection,
+          ...(openToInternet ? { openToInternet: true } : {}),
+        },
+      })
+      return mapPublicPort(
+        updated!,
+        publicTcpCapabilityOf(await cellCapabilities(client, cell)),
+        null
+      )
+    })
+    return c.json({ data: { publicPort: mutation.result, revision: mutation.revision } })
+  })
+
+  app.delete(`${base}/:name/public-ports/:portName`, async (c) => {
+    const { teamId: team, name, portName } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const released = await releasePublicPorts(client, id, portName)
+      if (released.length === 0)
+        throw new OfControlError(
+          404,
+          `Port '${portName}' is not exposed`,
+          'OF_PUBLIC_PORT_NOT_FOUND'
+        )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.unexpose',
+        targetKind: 'container',
+        targetId: id,
+        detail: { name, portName, hostPort: Number(released[0]!.host_port) },
+      })
+      return null
+    })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
+  // ---------------------------------------------------------------- delete
+  app.delete(`${base}/:name`, async (c) => {
+    const { teamId: team, name } = c.req.param()
+    const purge = c.req.query('purgeVolumes') === '1' || c.req.query('purgeVolumes') === 'true'
+    const mutation = await mutateContainer(
+      c,
+      'CONTAINER_DELETE',
+      async (client, row, revision) => {
+        const id = s(row.container_id)
+        const [ref] = await rows(
+          client,
+          `select w.name from plane_workers w
+             join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+            where w.team_id=$1 and w.cluster_id=$2 and w.status<>'DELETED'
+              and jsonb_typeof(v.row->'bindings')='array'
+              and exists (select 1 from jsonb_array_elements(v.row->'bindings') b
+                           where b->>'type'='SERVICE' and b->>'resourceId'=$3)
+            limit 1`,
+          [team, row.cluster_id, workerId(team, name)]
+        )
+        if (ref)
+          throw new OfControlError(
+            409,
+            `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
+            'OF_CONTAINER_REFERENCED'
+          )
+        // Clear the sealed build environment with the runtime secrets: a
+        // deleted container never builds again, and the row is retained for
+        // volume retention, so its ciphertext must not linger. The revision is
+        // cleared too, so a re-created container starts from its own identity.
+        await client.query(
+          `update plane_containers
+              set deleted_at=now(), status='DELETED',
+                  build_environment=null, build_env_revision=null, updated_at=now()
+            where container_id=$1`,
+          [id]
+        )
+        await client.query('delete from plane_hostnames where container_id=$1', [id])
+        await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
+        await client.query('delete from plane_container_secrets where container_id=$1', [id])
+        const releasedPorts = await releasePublicPorts(client, id)
+        const tombRevision = revision ?? 0
+        await client.query(
+          `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
+           values ($1,$2,$3,$4)`,
+          [team, row.cluster_id, id, tombRevision]
+        )
+        if (purge) {
+          const purged = await rows(
+            client,
+            `update plane_container_volumes set deleted_at=now(), purged_at=now()
+              where container_id=$1 and purged_at is null returning volume_id`,
+            [id]
+          )
+          for (const v of purged)
+            await client.query(
+              `insert into plane_container_deletions (team_id, cluster_id, container_id, volume_id, revision)
+               values ($1,$2,$3,$4,$5)`,
+              [team, row.cluster_id, id, v.volume_id, tombRevision]
+            )
+        } else {
+          await client.query(
+            `update plane_container_volumes set deleted_at=now(), retain_until=$2
+              where container_id=$1 and purged_at is null`,
+            [id, new Date(Date.now() + CONTAINER_VOLUME_RETENTION_MS)]
+          )
+        }
+        await writeAudit(client, c, {
+          teamId: team,
+          action: 'container.delete',
+          targetKind: 'container',
+          targetId: id,
+          detail: {
+            name,
+            purgeVolumes: purge,
+            ...(releasedPorts.length
+              ? { releasedPublicPorts: releasedPorts.map((p) => Number(p.host_port)) }
+              : {}),
+          },
+        })
+        return id
+      },
+      { allocateRevisionFirst: true, lockKeys: [projectLockKey(team)] }
+    )
+    // The metrics store is not transactional with Postgres: drop the series
+    // once the delete has committed, and never fail a committed delete on it.
+    try {
+      deps.metrics.deleteSeries('container', { container_id: mutation.result })
+    } catch (error) {
+      console.warn('container metrics cleanup failed', { container: mutation.result, error })
+    }
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+}
+
+/** Project hooks: counts, graph nodes/edges and the audit writer. Module
+ * scope so building several apps (tests) never registers them twice. */
+extraResourceCounters.push(async (db, column, id) => {
+  const [row] = await rows(
+    db,
+    column === 'environment_id'
+      ? 'select count(*)::int as n from plane_containers where environment_id=$1 and deleted_at is null'
+      : `select count(*)::int as n from plane_containers c
+           join plane_project_environments e using (environment_id)
+          where e.project_id=$1 and c.deleted_at is null`,
+    [id]
+  )
+  return Number(row?.n ?? 0)
+})
+
+graphContributors.push(async (db, environmentId) => {
+  const ctrs = await rows(
+    db,
+    `select container_id, name, cluster_id, team_id, active_deployment_id, status
+       from plane_containers where environment_id=$1 and deleted_at is null order by name`,
+    [environmentId]
+  )
+  const workers = await rows(
+    db,
+    `select w.name, w.team_id, coalesce(v.row->'bindings','[]'::jsonb) as bindings
+       from plane_workers w
+       left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+      where w.environment_id=$1`,
+    [environmentId]
+  )
+  const byId = new Map(ctrs.map((x) => [workerId(s(x.team_id), s(x.name)), s(x.name)]))
+  const edges = workers.flatMap((w) =>
+    ((w.bindings as Array<Record<string, unknown>> | null) ?? [])
+      .filter(
+        (b) => b.type === 'SERVICE' && typeof b.resourceId === 'string' && byId.has(b.resourceId)
+      )
+      .map((b) => ({
+        from: `worker:${s(w.name)}`,
+        to: `container:${byId.get(b.resourceId as string)!}`,
+        kind: 'containerService' as const,
+        binding: s(b.name),
+      }))
+  )
+  return {
+    nodes: ctrs.map((x) => ({
+      kind: 'container' as const,
+      id: s(x.container_id),
+      name: s(x.name),
+      cellId: s(x.cluster_id),
+      status: s(x.status),
+      activeDeploymentId: x.active_deployment_id == null ? null : s(x.active_deployment_id),
+    })),
+    edges,
+  }
+})
+
+projectAudit.write = async (db, event, c) => writeAudit(db, c, event)

@@ -1,0 +1,10 @@
+--- a/packages/control/src/ofCapabilities.ts
++++ b/packages/control/src/ofCapabilities.ts
+@@ -57,7 +57,6 @@
+   // (the cell is healthy; the control plane is simply older). Deploy gating
+   // for these features is added here when the corresponding desired fields
+   // are implemented.
+-  'analyticsEngine',
+   'flagship',
+   'email',
+   'images',

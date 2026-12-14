@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "git-source-discovery",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "io": "query",
+      "fields": ["page"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schemas gitSourceInstallationsQuery and gitSourceCatalogQuery in apps/plane/src/admin/gitCatalog.ts, imported by both the handlers and the OpenAPI registry; apps/plane/src/admin/gitCatalog.test.ts exercises page handling and repositoryId switching through the routes against a fake pool and a local runner-catalog server."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "io": "query",
+      "fields": ["page", "repositoryId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schemas gitSourceInstallationsQuery and gitSourceCatalogQuery in apps/plane/src/admin/gitCatalog.ts, imported by both the handlers and the OpenAPI registry; apps/plane/src/admin/gitCatalog.test.ts exercises page handling and repositoryId switching through the routes against a fake pool and a local runner-catalog server."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "io": "query",
+      "fields": ["branch", "repositoryName", "repositoryOwner", "rootDirectory"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schema appGitDetectionPreviewQuery in apps/plane/src/admin/gitDetectionPreview.ts (the operator gitDetectionPreviewQuery without installationId, which is a path parameter), imported by both the handler and the OpenAPI registry; apps/plane/src/gitDetectionPreview.test.ts covers owner/name/branch/root validation through the route."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "fields": [
+        "installations[].accountLogin",
+        "installations[].accountType",
+        "installations[].appId",
+        "installations[].installationId",
+        "installations[].status",
+        "nextPage"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema GitSourceInstallation in apps/plane/src/openapi/registry.ts; apps/plane/src/admin/gitCatalog.test.ts proves the first-team claim filter, pagination and that secret references never appear, and apps/plane/src/authz.e2e.test.ts pins the same filter through the real HTTP route with a real database."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "fields": [
+        "branches[].name",
+        "branches[].sha",
+        "nextPage",
+        "repositories[].defaultBranch",
+        "repositories[].id",
+        "repositories[].name"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schemas GitSourceRepository and GitSourceBranch in apps/plane/src/openapi/registry.ts; apps/plane/src/admin/gitCatalog.test.ts reads repositories and branches through the trusted runner catalog and proves an installation claimed by another team is refused before the runner is called."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "fields": [
+        "commitSha",
+        "dockerfilePresent",
+        "portHint",
+        "portHintSource",
+        "plan.error.checked[]",
+        "plan.error.code",
+        "plan.error.message",
+        "plan.ok",
+        "plan.plan.detection.build",
+        "plan.plan.detection.confidence",
+        "plan.plan.detection.evidence[]",
+        "plan.plan.detection.framework",
+        "plan.plan.detection.hasPublicDir",
+        "plan.plan.detection.install",
+        "plan.plan.detection.lockfile",
+        "plan.plan.detection.manifestFiles[]",
+        "plan.plan.detection.outputDir",
+        "plan.plan.detection.outputMode",
+        "plan.plan.detection.packageManager",
+        "plan.plan.detection.packageManagerVersion",
+        "plan.plan.detection.port",
+        "plan.plan.detection.runtimeVersion",
+        "plan.plan.detection.start",
+        "plan.plan.detection.templateId",
+        "plan.plan.dockerfile",
+        "plan.plan.dockerfilePath",
+        "plan.plan.dockerignore",
+        "plan.plan.dockerignorePath",
+        "plan.plan.evidence[]",
+        "plan.plan.port",
+        "plan.plan.strategy",
+        "plan.plan.strategyVersion",
+        "plan.plan.templateId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema GitDetectionPreview in apps/plane/src/openapi/registry.ts, shared with the operator detection preview; apps/plane/src/gitDetectionPreview.test.ts proves the first-team claim rule (an unclaimed installation is previewed, another team's claim is refused before GitHub is called) and apps/plane/src/authz.e2e.test.ts pins the containers write authorization through the real HTTP route with a real database."
+    }
+  ]
+}

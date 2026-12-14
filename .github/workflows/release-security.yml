@@ -1,0 +1,224 @@
+name: Release security gate
+
+# Release-only by design: the image and npm release workflows invoke this
+# reusable workflow before resolving or publishing any artifact. It deliberately has no pull-request or
+# manual trigger; ordinary development does not pay the cost of this matrix.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # Full resource behavior is release-only. Both artifact publishers already
+  # require this entire reusable workflow to succeed before publication.
+  resource-matrix:
+    uses: ./.github/workflows/release-matrix.yml
+
+  # A release tag must be self-certifying even when an operator cuts it before
+  # watching the main-branch CI run. Keep this aligned with ci.yml's quality
+  # job; it runs in parallel with the security lanes and blocks prepare.
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: contract-quality
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm check:version
+      - run: pnpm run typecheck
+      - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-runner-core test
+      - run: pnpm --filter openflare-updater test
+      - run: pnpm --filter openflare-git-runner test
+      - run: pnpm --filter openflare-cell-router test
+      - run: pnpm --filter openflare-backup-runner test
+      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
+      # harness must run explicitly because node --test does not discover it.
+      - run: bash scripts/install/test/run-tests.sh
+      # Repo script tests (compose statics, installer release packaging, k8s
+      # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
+      - run: pnpm test:scripts
+      # The counters' sensitivity lane reads the structural replay report, so
+      # materialize the pinned Runtime and run the contract matrix first, as
+      # ci.yml's quality job does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract-quality.outputs.sha }}
+      - name: Contract matrix and resource catalog
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-matrix
+      - run: node scripts/check-test-counters.mjs
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+      - run: pnpm check:config-inventory
+      - run: pnpm run check:package
+      - run: pnpm run check:sanitized
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
+
+  static-invariants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Static invariants: authentication middleware placement, scoped token
+      # boundaries, bounded ingress/egress, shell-free process execution,
+      # container isolation, SSRF pinning, path confinement, and streaming proxying.
+      - run: node scripts/release/security-static-gate.mjs
+      # Production dependency audit. Build-only console dependencies are
+      # devDependencies, so this lane is scoped to code that can actually ship
+      # in a runtime artifact instead of being drowned out by toolchain noise.
+      - run: pnpm audit --prod --audit-level=high
+
+  plane-authorization-matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
+          POSTGRES_DB: openflare_plane_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U of"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
+      - run: pnpm --filter openflare-plane build
+      # Focused negative/positive security matrix. These tests prove that:
+      # anonymous callers cannot use management or MCP surfaces; scoped API
+      # keys cannot widen through user-controlled path parameters; team
+      # members cannot cross team ownership; worker tokens cannot cross
+      # sibling workers; MCP execute preserves delegated API-key scopes;
+      # malformed/oversized OAuth and JSON-RPC inputs are rejected; and
+      # streaming bodies enforce size caps before memory allocation.
+      - run: >-
+          pnpm --filter openflare-plane exec vitest run
+          src/securityRelease.e2e.test.ts
+          src/authz.e2e.test.ts
+          src/apiKeys.e2e.test.ts
+          src/mcp.e2e.test.ts
+          src/mcp.unit.test.ts
+          src/readBody.test.ts
+          src/httpResponse.test.ts
+          src/opContracts.test.ts
+          src/imageResolver.test.ts
+          src/cliAuth.e2e.test.ts
+          src/hostnames.test.ts
+          src/gitDeployments.test.ts
+          src/gitDeployRunner.e2e.test.ts
+          src/meterIngest.e2e.test.ts
+          src/routes.test.ts
+          src/adminRoutes.test.ts
+          src/backup.e2e.test.ts
+          src/edgeMultiServer.e2e.test.ts
+      # Exercise the same OAuth/MCP flow once through the compiled plane over
+      # real HTTP, as a post-deploy smoke test rather than an in-process
+      # router test. The client registration created by the smoke test is test
+      # data in the disposable Postgres service; its grant is revoked before
+      # the script exits.
+      - name: Run post-deploy MCP OAuth smoke test
+        env:
+          PLANE_ADMIN_TOKEN: smoke-admin-token-0123456789abcdef012345
+          PLANE_SIGNING_SECRET: smoke-signing-secret-0123456789abcdef01
+          PLANE_SECRETS_KEY: smoke-secrets-key-0123456789abcdef012
+        run: |
+          tmpdir="$(mktemp -d)"
+          export PORT=18787
+          export PLANE_ASSET_DIR="$tmpdir/assets"
+          export PLANE_BROWSER_ARTIFACT_DIR="$tmpdir/browser-artifacts"
+          export PLANE_D1_TRANSFER_ARTIFACT_DIR="$tmpdir/d1-transfer-artifacts"
+          export PLANE_METRICS_DIR="$tmpdir/metrics"
+          export PLANE_LOGS_DIR="$tmpdir/logs"
+          node apps/plane/dist/main.js >"$tmpdir/plane.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            rm -rf "$tmpdir"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18787/.well-known/oauth-authorization-server >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != 1 ]; then
+            cat "$tmpdir/plane.log"
+            exit 1
+          fi
+          export OPENFLARE_MCP_SMOKE_CREDENTIAL="$PLANE_ADMIN_TOKEN"
+          node scripts/mcp-oauth-smoke.mjs --base-url http://127.0.0.1:18787
+
+  execution-and-proxy-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # The git-runner lane pins the Dokploy/Coolify-shaped risks this project
+      # deliberately avoids: no host shell interpretation of repository input,
+      # no docker socket in untrusted builds, hard CPU/memory/pids/output
+      # bounds, artifact path confinement, no credential inheritance, and
+      # cancellation/timeouts that cannot orphan unbounded work.
+      - run: pnpm --filter openflare-git-runner test
+      # The updater lane pins the Docker-bearing control surface: fixed
+      # release operations only, token authentication, bounded JSON, digest
+      # evidence, no arbitrary shell/compose input, bounded subprocess output,
+      # and deadlines for wedged children.
+      - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-updater test
+      # Backup artifacts contain the control-plane database and state. These
+      # tests pin archive naming, encryption, redaction, retention and exact
+      # artifact metadata so backup/restore cannot become a secret-leak or
+      # path-confusion channel.
+      - run: pnpm --filter openflare-backup-runner test
+      # Console server/proxy tests pin anonymous-access rejection, admin-token
+      # confinement, scoped bearer forwarding, CSRF headers for ambient auth,
+      # update-sidecar scoping, path normalization, and streaming proxying.
+      - run: >-
+          pnpm --filter openflare-console exec vitest run
+          test/server.test.ts
+          test/http-response.test.ts
+          test/proxy.test.ts
+          test/proxyPath.test.ts
+          test/updatePath.test.ts
+      # Compose/installer tests include the host-boundary contract: no
+      # operator-owned symlink overwrite, no accidental secret materialization,
+      # no docker-socket exposure to untrusted workloads, memory/health
+      # constraints, and fail-closed rendering.
+      - run: node --test scripts/test/all-in-one-compose.test.mjs scripts/test/all-in-one-reconcile.test.mjs scripts/test/image-pinning.test.mjs scripts/test/installer-release.test.mjs

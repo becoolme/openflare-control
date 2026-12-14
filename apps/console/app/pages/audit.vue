@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import {
+  AUDIT_OUTCOMES,
+  auditActorLabel,
+  auditOutcomeTone,
+  auditQuery,
+  auditResourceLabel,
+  type AuditEvent,
+  type AuditFilters,
+  type AuditPage,
+} from '~/utils/audit'
+import { useI18n } from '~/composables/useI18n'
+
+definePageMeta({
+  nav: 'Audit',
+  crumbs: () => [{ label: 'audit log' }],
+})
+
+const { t } = useI18n()
+
+const PAGE_SIZE = 100
+
+const route = useRoute()
+const queryValue = (key: string) =>
+  typeof route.query[key] === 'string' ? (route.query[key] as string) : ''
+
+const filters = reactive<AuditFilters>({
+  since: queryValue('since'),
+  until: queryValue('until'),
+  team: queryValue('team'),
+  action: queryValue('action'),
+  actor: queryValue('actor'),
+  resource: queryValue('resource'),
+  outcome: queryValue('outcome'),
+})
+const events = ref<AuditEvent[]>([])
+const nextCursor = ref<string | null>(null)
+const pending = ref(false)
+const error = ref<string | null>(null)
+const expanded = ref<string | null>(null)
+
+async function load(append = false) {
+  pending.value = true
+  error.value = null
+  try {
+    const page = await consoleApi<AuditPage>(
+      '/api/v1/audit-events' +
+        auditQuery(filters, { limit: PAGE_SIZE, cursor: append ? nextCursor.value : null })
+    )
+    events.value = append ? [...events.value, ...page.events] : page.events
+    nextCursor.value = page.nextCursor
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    pending.value = false
+  }
+}
+
+function reset() {
+  for (const key of Object.keys(filters) as (keyof AuditFilters)[]) filters[key] = ''
+  void load()
+}
+
+const exportHref = (format: 'csv' | 'json') =>
+  '/api/v1/audit-events' + auditQuery(filters, { format })
+
+// Reading the audit log is a step-up action: a plain download link cannot
+// carry the confirmation, so the export goes through stepUpDownload.
+async function exportAudit(format: 'csv' | 'json') {
+  error.value = null
+  try {
+    await stepUpDownload(exportHref(format), `audit-events.${format}`)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+const fmtTime = (value: string) => new Date(value).toLocaleString()
+const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
+
+onMounted(() => load())
+</script>
+
+<template>
+  <div class="wrap pg-audit" style="display: flex; flex-direction: column; gap: 20px">
+    <div class="pg-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Access</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('audit.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          {{ t('audit.subtitle') }}
+        </p>
+      </div>
+      <div style="display: flex; gap: 8px">
+        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
+        <UiButton size="sm" data-export="json" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
+      </div>
+    </div>
+
+    <section class="card pnl">
+      <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
+        <label class="control-field">Since<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
+        <label class="control-field">Until<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
+        <label class="control-field">Team<input v-model="filters.team" class="inp" name="team" placeholder="team id"></label>
+        <label class="control-field">Action<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
+        <label class="control-field">Actor<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
+        <label class="control-field">Resource<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
+        <label class="control-field">Outcome
+          <UiSelect v-model="filters.outcome" aria-label="Outcome">
+            <option value="">any</option>
+            <option v-for="o in AUDIT_OUTCOMES" :key="o" :value="o">{{ o }}</option>
+          </UiSelect>
+        </label>
+        <div class="pnl-form-acts span-all">
+          <UiButton size="sm" type="button" @click="reset">Clear</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">Apply</UiButton>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" style="padding: 0; overflow-x: auto">
+      <table class="tbl audit-tbl">
+        <thead>
+          <tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th><th>Team</th><th>Outcome</th><th>Source</th></tr>
+        </thead>
+        <tbody v-if="error || events.length === 0">
+          <UiSkeletonRows v-if="pending && events.length === 0" :cols="7" />
+          <tr v-else-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
+          <tr v-else-if="events.length === 0">
+            <td colspan="7" class="muted" style="padding: 18px">No audit events match these filters.</td>
+          </tr>
+        </tbody>
+        <template v-else>
+          <tbody v-for="event in events" :key="event.id" class="tbl-grp">
+            <tr class="audit-row" style="cursor: pointer" @click="toggle(event.id)">
+              <td class="sm" style="white-space: nowrap">{{ fmtTime(event.occurredAt) }}</td>
+              <td class="sm mono">{{ auditActorLabel(event.actor) }}</td>
+              <td class="sm mono">{{ event.action }}</td>
+              <td class="sm mono" style="max-width: 260px; word-break: break-all">{{ auditResourceLabel(event) }}</td>
+              <td class="sm mono">{{ event.teamId ?? '—' }}</td>
+              <td><UiBadge :tone="auditOutcomeTone(event.outcome)" dot>{{ event.outcome }}</UiBadge></td>
+              <td class="sm mono">{{ event.sourceIp ?? '—' }}</td>
+            </tr>
+            <tr v-if="expanded === event.id" class="audit-detail tbl-sub">
+              <td colspan="7">
+                <div class="sm muted">request {{ event.requestId ?? '—' }} · event {{ event.id }}</div>
+                <pre class="mono sm" style="margin: 6px 0 0; white-space: pre-wrap; word-break: break-all">{{ JSON.stringify(event.details, null, 2) }}</pre>
+              </td>
+            </tr>
+          </tbody>
+        </template>
+      </table>
+    </section>
+
+    <div v-if="nextCursor" style="display: flex; justify-content: center">
+      <UiButton size="sm" :disabled="pending" data-more @click="load(true)">Load more</UiButton>
+    </div>
+  </div>
+</template>

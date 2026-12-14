@@ -1,0 +1,229 @@
+import type { Pool } from 'pg'
+import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
+import { expireGitDeploymentLeases } from './gitDeployments.js'
+import {
+  cancelQueuedImageBuilds,
+  expireImageBuildLeases,
+  type ImageBuildMetricsSink,
+} from './imageBuilds.js'
+import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
+import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
+import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
+import { runWithJobContext } from './observability.js'
+
+/**
+ * B5 job sweeper: every plane-tracked job reaches a visible terminal state
+ * even when the actor that owns it (runner, cell) disappears and nothing
+ * else ever touches the row again.
+ *
+ * Before this existed, lease expiry for git deployments ran only inside a
+ * later claim/cancel/redeploy, backup jobs had no lease at all, and an
+ * unacknowledged publication stayed PENDING forever. Notification deliveries
+ * ride along: a `sending` row whose plane died mid-send is reclaimed, rows
+ * past the 24h delivery deadline are failed and old terminal rows pruned,
+ * even when the delivery loop itself is disabled. The sweeper runs once
+ * immediately at plane startup (recovering jobs orphaned by a plane restart)
+ * and then periodically. Every step is idempotent and fenced by row state,
+ * so overlapping sweeps (several plane replicas, or a sweep racing a claim)
+ * are harmless.
+ */
+
+export const PUBLICATION_EXPIRED_REASON =
+  'cell did not acknowledge this revision before its signature expired (cell offline or unreachable); ' +
+  'a newer revision carries the desired state once the cell reconnects'
+
+export interface PublicationExpiryResult {
+  expired: number
+  superseded: number
+}
+
+/**
+ * A publication is signed with an `expiresAt`; a cell refuses an expired
+ * envelope, so a PENDING row past its expiry can never be applied as-is.
+ * Resolve it visibly:
+ *  - SUPERSEDED when the cell already acknowledged a newer revision (the
+ *    cell only ever applies its latest desired state — this one was skipped,
+ *    not lost);
+ *  - EXPIRED with a reason otherwise (the cell never answered: offline).
+ * A late genuine ack may still overwrite either (see recordPublicationAck).
+ */
+export async function expireUnacknowledgedPublications(
+  pool: Pool
+): Promise<PublicationExpiryResult> {
+  const res = await pool.query(
+    `update plane_publications p set
+       ack_status = case when newer.revision is null then 'EXPIRED' else 'SUPERSEDED' end,
+       ack_reason = case when newer.revision is null then $1
+                    else 'superseded by revision ' || newer.revision || ', which the cell acknowledged' end
+      from plane_publications stale
+      left join lateral (
+        select max(n.revision) as revision from plane_publications n
+         where n.cell_id = stale.cell_id and n.revision > stale.revision
+           and n.ack_status in ('APPLIED','REJECTED','PARTIAL')
+      ) newer on true
+     where p.id = stale.id
+       and stale.ack_status = 'PENDING' and stale.expires_at <= now()
+       and p.ack_status = 'PENDING'
+     returning p.ack_status`,
+    [PUBLICATION_EXPIRED_REASON]
+  )
+  let expired = 0
+  let superseded = 0
+  for (const row of res.rows as { ack_status: string }[]) {
+    if (row.ack_status === 'EXPIRED') expired += 1
+    else superseded += 1
+  }
+  return { expired, superseded }
+}
+
+export interface SweepResult {
+  git: Awaited<ReturnType<typeof expireGitDeploymentLeases>>
+  imageBuilds: Awaited<ReturnType<typeof expireImageBuildLeases>>
+  backups: BackupExpiryResult
+  publications: PublicationExpiryResult
+  notifications: OutboxSweepResult
+  commitStatuses: CommitStatusSweepResult
+}
+
+export async function sweepStuckJobs(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink; imageBuildsEnabled?: boolean } = {}
+): Promise<SweepResult> {
+  const git = await expireGitDeploymentLeases(pool)
+  const disabledCancellation =
+    options.imageBuildsEnabled === false
+      ? await cancelQueuedImageBuilds(pool, { metrics: options.metrics })
+      : { canceledBuildIds: [] }
+  const leaseExpiry = await expireImageBuildLeases(pool, { metrics: options.metrics })
+  const imageBuilds = {
+    ...leaseExpiry,
+    canceledBuildIds: [...disabledCancellation.canceledBuildIds, ...leaseExpiry.canceledBuildIds],
+  }
+  const backups = await expireStaleBackupJobs(pool)
+  const publications = await expireUnacknowledgedPublications(pool)
+  const notifications = await sweepNotificationOutbox(pool)
+  const commitStatuses = await sweepGitCommitStatusOutbox(pool)
+  return { git, imageBuilds, backups, publications, notifications, commitStatuses }
+}
+
+export const DEFAULT_JOB_SWEEP_MS = 60_000
+
+export interface JobSweeper {
+  /** Resolves after the startup sweep (errors are logged, never thrown). */
+  readonly firstSweep: Promise<void>
+  stop(): void
+}
+
+/**
+ * Run one sweep now (startup recovery) and then every `intervalMs`
+ * (0 = startup sweep only). Failures are logged and retried next tick.
+ */
+export function startJobSweeper(opts: {
+  pool: Pool
+  intervalMs: number
+  metrics?: ImageBuildMetricsSink
+  imageBuildsEnabled?: boolean
+  /**
+   * Optional single-flight/leadership wrapper (the plane job runner in
+   * main.ts, issue #679). When supplied, each tick's work runs through it
+   * under the `job-sweeper` name: an overlapping tick or a tick on a replica
+   * that does not hold leadership is skipped instead of re-running every
+   * fenced step. Without it the sweeper keeps only its own in-process guard.
+   */
+  runGuard?: <T>(
+    jobName: string,
+    work: () => Promise<T>,
+    opts?: { intervalMs?: number }
+  ) => Promise<T | undefined>
+  log: (msg: string) => void
+  /** Container volume backups: expiry, scheduling and retention ride the
+   * same tick (independently guarded — a failure there never blocks the
+   * job sweep). */
+  volumeBackups?: VolumeBackupDeps
+  reportError?: (error: unknown) => void
+}): JobSweeper {
+  let running = false
+  let stopped = false
+  const body = async (): Promise<void> => {
+    try {
+      const r = await sweepStuckJobs(opts.pool, {
+        metrics: opts.metrics,
+        imageBuildsEnabled: opts.imageBuildsEnabled,
+      })
+      const touched =
+        r.git.requeuedDeploymentIds.length +
+        r.git.failedDeploymentIds.length +
+        r.git.canceledDeploymentIds.length +
+        r.imageBuilds.requeuedBuildIds.length +
+        r.imageBuilds.failedBuildIds.length +
+        r.imageBuilds.canceledBuildIds.length +
+        r.imageBuilds.supersededBuildIds.length +
+        r.backups.failedJobIds.length +
+        r.publications.expired +
+        r.publications.superseded +
+        r.notifications.reclaimed +
+        r.notifications.expired +
+        r.commitStatuses.reclaimed +
+        r.commitStatuses.expired
+      if (touched > 0) {
+        opts.log(
+          `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
+            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+            `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length} ` +
+            `canceled=${r.imageBuilds.canceledBuildIds.length} superseded=${r.imageBuilds.supersededBuildIds.length}; ` +
+            `backups failed=${r.backups.failedJobIds.length}; ` +
+            `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
+            `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
+            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`
+        )
+      }
+    } catch (err) {
+      if (opts.reportError) opts.reportError(err)
+      else opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      if (opts.volumeBackups) {
+        const v = await runVolumeBackupTick(opts.volumeBackups)
+        if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
+          opts.log(
+            `volume backups: expired=${v.expired} released=${v.released} ` +
+              `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
+          )
+        }
+      }
+    } catch (err) {
+      if (opts.reportError) opts.reportError(err)
+      else
+        opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const tick = (): Promise<void> => {
+    if (running || stopped) return Promise.resolve()
+    running = true
+    const execute = async (): Promise<void> => {
+      if (opts.runGuard) {
+        await opts.runGuard('job-sweeper', body, { intervalMs: opts.intervalMs })
+        return
+      }
+      await runWithJobContext('job-sweeper', body)
+    }
+    return execute().finally(() => {
+      running = false
+    })
+  }
+  const firstSweep = tick()
+  const timer =
+    opts.intervalMs > 0
+      ? setInterval(() => {
+          void tick()
+        }, opts.intervalMs)
+      : null
+  timer?.unref()
+  return {
+    firstSweep,
+    stop() {
+      stopped = true
+      if (timer) clearInterval(timer)
+    },
+  }
+}

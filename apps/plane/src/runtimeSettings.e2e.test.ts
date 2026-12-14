@@ -1,0 +1,154 @@
+import { readFile } from 'node:fs/promises'
+import { Pool } from 'pg'
+import { expect, it } from 'vitest'
+import { createApp } from './routes.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { createPlaneStore } from './store.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { testLogStore, logStoreConfigFromEnv } from './logstore/index.js'
+import { alertConfigFromEnv } from './metrics/alerts.js'
+import { retentionFromEnv } from './retention.js'
+import { RuntimeSettings, settingsResponse } from './runtimeSettings.js'
+import { settingGroups } from './settingGroups.js'
+import type { NotificationsConfig } from './notifications/outbox.js'
+
+it.skipIf(!process.env.DATABASE_URL)(
+  'applies settings, protects SMTP secrets and rejects conflicting writes',
+  async () => {
+    const schema = 'runtime_settings_' + Date.now()
+    const pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      options: '-c search_path=' + schema + ',public',
+    })
+    const secrets = createSecretsCipher('runtime-settings-test-secrets-key-0001')
+    const token = 'runtime-settings-test-token'
+    await pool.query('create schema ' + schema)
+    try {
+      await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+      function replica() {
+        const logs = testLogStore()
+        const sessions = { idleTtlMs: 600000, absoluteTtlMs: 900000 }
+        const alerts = { ...alertConfigFromEnv({}), certExpiryWarnDays: 7 }
+        const retention = retentionFromEnv({})
+        const notifications: NotificationsConfig = { smtp: null }
+        const runtimeSettings = new RuntimeSettings(
+          pool,
+          secrets,
+          settingGroups({
+            metrics: testMetricsStore(),
+            logDefaults: logStoreConfigFromEnv({}),
+            logs,
+            sessions,
+            alerts,
+            retention,
+            notifications,
+          })
+        )
+        return { runtimeSettings, sessions, alerts, retention, notifications, logs }
+      }
+      const a = replica(),
+        b = replica()
+      const app = createApp({
+        pool,
+        secrets,
+        adminToken: token,
+        store: createPlaneStore(pool),
+        metrics: testMetricsStore(),
+        bundleStore: {
+          async put() {
+            throw Error()
+          },
+          async get() {
+            return null
+          },
+        },
+        runtimeSettings: a.runtimeSettings,
+      })
+      const path = '/api/v1/system/settings'
+      const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+      const save = (group: string, changes: Record<string, unknown>, revision = 0) =>
+        app.request(path, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ group, changes, revision }),
+        })
+      expect((await app.request(path)).status).toBe(401)
+      expect((await save('privacy', { adminToken: 'oops' })).status).toBe(400)
+      expect((await save('sessions', { idle: 1 })).status).toBe(400)
+      expect((await save('sessions', { idle: 3600 })).status).toBe(200)
+      expect(a.sessions.idleTtlMs).toBe(3600000)
+      await expect(
+        b.runtimeSettings.update({ group: 'sessions', revision: 0, changes: { idle: 900 } })
+      ).rejects.toThrow(/Reload/)
+      await b.runtimeSettings.update({
+        group: 'sessions',
+        revision: 1,
+        changes: { absolute: 7200 },
+      })
+      expect(b.sessions).toEqual({ idleTtlMs: 3600000, absoluteTtlMs: 7200000 })
+      expect((await save('privacy', { requestBodyMode: 'off' })).status).toBe(200)
+      expect((await save('retention', { logRetentionDays: 2 })).status).toBe(200)
+      expect(a.logs.observabilitySettings()).toEqual({ requestBody: 'off', logRetentionDays: 2 })
+      expect(a.retention.logRetentionDays).toBe(2)
+      expect((await save('metrics', { worker_rawHours: 24 })).status).toBe(200)
+      expect(testMetricsStore().bucketHandle('worker').opts.retention.rawHours).toBe(24)
+      expect((await save('alerts', { diskRatio: 0.7 })).status).toBe(200)
+      expect(a.alerts.diskRatio).toBe(0.7)
+      const pass = 'smtp-test-redaction-marker'
+      const written = await save('smtp', {
+        enabled: true,
+        host: 'mail.example.org',
+        user: 'operator',
+        from: 'alerts@example.org',
+        pass,
+      })
+      expect(written.status).toBe(200)
+      expect(await written.text()).not.toContain(pass)
+      expect((await save('smtp', { host: 'different.example.org' }, 1)).status).toBe(400)
+      expect((await save('smtp', { from: 'other@example.org' }, 1)).status).toBe(200)
+      const result = await app.request(path, { headers })
+      const view = settingsResponse.parse((await result.json()).data)
+      expect(JSON.stringify(view)).not.toContain(pass)
+      expect(
+        view.groups.find((g) => g.id === 'smtp')?.fields.find((f) => f.key === 'pass')
+      ).toMatchObject({ configured: true })
+      await b.runtimeSettings.refresh()
+      expect(b.notifications.smtp?.pass).toBe(pass)
+      expect(b.sessions.idleTtlMs).toBe(3600000)
+      expect(b.logs.observabilitySettings().requestBody).toBe('off')
+      expect(
+        JSON.stringify((await pool.query('select * from plane_runtime_settings')).rows)
+      ).not.toContain(pass)
+      const audit = await pool.query(
+        "select * from plane_audit_events where action='system.settings.update'"
+      )
+      expect(audit.rowCount).toBeGreaterThan(0)
+      expect(JSON.stringify(audit.rows)).not.toContain(pass)
+      const restarted = replica()
+      await restarted.runtimeSettings.refresh()
+      expect(restarted.notifications.smtp?.pass).toBe(pass)
+      expect(restarted.sessions.absoluteTtlMs).toBe(7200000)
+      const bad = secrets.encrypt(
+        JSON.stringify({ group: 'sessions', revision: 3, values: { idle: 1, absolute: 7200 } })
+      )
+      await pool.query(
+        "update plane_runtime_settings set revision=3,payload=$1 where name='sessions'",
+        [bad]
+      )
+      await a.runtimeSettings.update({
+        group: 'privacy',
+        revision: 1,
+        changes: { clientIpMode: 'off', requestBodyMode: 'allow' },
+      })
+      await expect(restarted.runtimeSettings.refresh()).rejects.toThrow(
+        'Could not load saved settings'
+      )
+      expect(restarted.sessions.idleTtlMs).toBe(3600000)
+      expect(restarted.logs.observabilitySettings().requestBody).toBe('allow')
+    } finally {
+      await pool.query('drop schema ' + schema + ' cascade')
+      await pool.end()
+    }
+  },
+  90000
+)

@@ -1,0 +1,486 @@
+<script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
+import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
+definePageMeta({
+  nav: 'Backups',
+  crumbs: () => [{ label: 'backups' }],
+})
+
+const { t } = useI18n()
+const { copy } = useCopy()
+
+interface BackupJob {
+  id: string
+  kind: string
+  status: string
+  requestedAt: string | null
+  finishedAt: string | null
+  artifactFile: string | null
+  artifactBytes: number | null
+  artifactSha256: string | null
+  encrypted?: boolean | null
+  uploads: Array<{
+    destinationId: string
+    name: string
+    status: string
+    key?: string
+    error?: string
+  }> | null
+  error: string | null
+}
+
+const route = useRoute()
+type BackupTab = 'system' | 'apps' | 'destinations'
+const tab = computed<BackupTab>(() =>
+  route.query.tab === 'apps' || route.query.tab === 'destinations' ? route.query.tab : 'system'
+)
+const TABS = computed<{ key: BackupTab; label: string }[]>(() => [
+  { key: 'system', label: t('backups.tab.system') },
+  { key: 'apps', label: t('backups.tab.apps') },
+  { key: 'destinations', label: t('backups.tab.destinations') },
+])
+
+const action = useAction()
+const { data, pending, error, refresh } = useLazyAsyncData('backups', () =>
+  consoleApi<{ backups: BackupJob[] }>('/api/v1/backups')
+)
+const backups = computed(() => data.value?.backups ?? [])
+
+// While any job is active the page polls — backup progress should appear
+// without a manual refresh. Hidden or finished job lists do not poll.
+const backupsActive = computed(() =>
+  backups.value.some((b) => b.status === 'pending' || b.status === 'running')
+)
+useVisiblePolling(() => refresh(), 3000, backupsActive)
+
+const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtBytes = (n: number | null) => {
+  if (n === null || n === undefined) return '—'
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MiB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GiB`
+}
+
+interface Destination {
+  id: string
+  name: string
+  endpoint: string
+  bucket: string
+  region: string
+  prefix: string
+  enabled: boolean
+}
+
+const { data: destData, refresh: refreshDests } = useLazyAsyncData('backup-destinations', () =>
+  consoleApi<{ destinations: Destination[] }>('/api/v1/backup-destinations')
+)
+const destinations = computed(() => destData.value?.destinations ?? [])
+
+const destForm = reactive({
+  name: '',
+  endpoint: '',
+  bucket: '',
+  accessKey: '',
+  secretKey: '',
+  region: 'auto',
+  prefix: 'openflare-backups',
+})
+const destError = ref<string | null>(null)
+const showDestForm = ref(false)
+
+async function addDestination() {
+  destError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi('/api/v1/backup-destinations', {
+        method: 'POST',
+        body: JSON.stringify({ ...destForm }),
+      }),
+    { success: 'destination added — the next backup will upload there' }
+  )
+  if (done !== undefined) {
+    Object.assign(destForm, {
+      name: '',
+      endpoint: '',
+      bucket: '',
+      accessKey: '',
+      secretKey: '',
+      region: 'auto',
+      prefix: 'openflare-backups',
+    })
+    showDestForm.value = false
+    await refreshDests()
+  } else destError.value = action.error.value
+}
+
+async function toggleDestination(dest: Destination) {
+  await action.run(
+    () =>
+      consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !dest.enabled }),
+      }),
+    { success: dest.enabled ? 'destination disabled' : 'destination enabled' }
+  )
+  await refreshDests()
+}
+
+async function removeDestination(dest: Destination) {
+  await action.run(
+    () =>
+      consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
+        method: 'DELETE',
+      }),
+    { success: `destination '${dest.name}' removed` }
+  )
+  await refreshDests()
+}
+
+// The newest finished artifact tells whether encryption is configured right
+// now; plaintext artifacts retained from before the switch get a softer note
+// because they still hold every secret until retention prunes them.
+const latestUnencrypted = computed(() => {
+  const latest = backups.value.find((job) => job.status === 'done' && job.artifactFile)
+  return latest ? latest.encrypted === false : false
+})
+const retainedUnencrypted = computed(
+  () =>
+    backups.value.filter((job) => job.status === 'done' && job.artifactFile && !job.encrypted)
+      .length
+)
+
+const uploadBadge = (job: BackupJob) => {
+  const ups = job.uploads ?? []
+  if (ups.length === 0) return null
+  const failed = ups.filter((u) => u.status === 'failed')
+  return { total: ups.length, failed: failed.length, entries: ups }
+}
+
+const triggerError = ref<string | null>(null)
+async function triggerBackup() {
+  triggerError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi('/api/v1/backups', { method: 'POST', body: JSON.stringify({ kind: 'manual' }) }),
+    { success: 'backup job enqueued' }
+  )
+  if (done !== undefined) await refresh()
+  else triggerError.value = action.error.value
+}
+
+function copyArtifactSha(job: BackupJob) {
+  if (job.artifactSha256) void copy(job.artifactSha256)
+}
+
+function downloadUrl(job: BackupJob) {
+  return `/api/v1/backups/${encodeURIComponent(job.id)}/download`
+}
+
+// Downloading a backup is a step-up action: a plain download link cannot
+// carry the confirmation, so it goes through stepUpDownload.
+async function download(job: BackupJob) {
+  triggerError.value = null
+  try {
+    const name = job.artifactFile?.split('/').pop() || `backup-${job.id}`
+    await stepUpDownload(downloadUrl(job), name)
+  } catch (e) {
+    triggerError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+</script>
+
+<template>
+  <div class="wrap pg-backups" style="display: flex; flex-direction: column; gap: 20px">
+    <div class="pg-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('backups.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          <template v-if="tab === 'system'">
+            Control-plane restore points: the postgres database, worker bundle/asset stores, and the
+            installer state (secrets and configuration). Scheduled with retention pruning; an
+            automatic snapshot also precedes every console-driven update. Restore with
+            <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
+            and the artifact digest below.
+          </template>
+          <template v-else-if="tab === 'destinations'">
+            S3-compatible buckets that hold offsite copies. System backups upload to every enabled
+            destination; app volume backups need one to upload to.
+          </template>
+          <template v-else>
+            Application data: container volumes archived on their cell, encrypted with age and
+            uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then
+            apply explicitly, with script
+            <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
+          </template>
+        </p>
+      </div>
+      <UiButton
+        v-if="tab === 'system'"
+        variant="primary"
+        :disabled="action.pending.value"
+        @click="triggerBackup"
+      >
+        Back up now
+      </UiButton>
+    </div>
+    <UiTabs
+      ><UiTab
+        v-for="t in TABS"
+        :key="t.key"
+        :to="{ query: { ...route.query, tab: t.key } }"
+        :active="tab === t.key"
+        :aria-current="tab === t.key ? 'page' : undefined"
+        >{{ t.label }}</UiTab
+      ></UiTabs
+    >
+    <VolumeBackups v-if="tab === 'apps'" />
+    <template v-else-if="tab === 'destinations'">
+    <section class="card pnl">
+      <header class="pnl-h">
+        <div class="pnl-hd">
+          <h2 class="pnl-t">Offsite destinations</h2>
+          <p class="pnl-sub">
+            Secret keys are stored encrypted and
+            write-only — they never come back through this API.
+          </p>
+        </div>
+        <div v-if="!showDestForm" class="pnl-acts">
+          <UiButton variant="secondary" size="sm" @click="showDestForm = true">
+            <UiIcon name="plus" :size="12" />Add destination
+          </UiButton>
+        </div>
+      </header>
+
+      <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
+        <label class="control-field span-all">Endpoint
+          <input
+            v-model="destForm.endpoint"
+            class="inp mono"
+            required
+            placeholder="https://<account>.r2.cloudflarestorage.com"
+          >
+        </label>
+        <label class="control-field">Name
+          <input v-model="destForm.name" class="inp" required placeholder="offsite-r2">
+        </label>
+        <label class="control-field">Bucket
+          <input v-model="destForm.bucket" class="inp mono" required>
+        </label>
+        <label class="control-field">Access key
+          <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off">
+        </label>
+        <label class="control-field">Secret key
+          <input
+            v-model="destForm.secretKey"
+            class="inp"
+            required
+            type="password"
+            autocomplete="new-password"
+          >
+        </label>
+        <label class="control-field">Region
+          <input v-model="destForm.region" class="inp mono" placeholder="auto">
+        </label>
+        <label class="control-field">Key prefix
+          <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups">
+        </label>
+        <div class="pnl-form-acts span-all">
+          <span v-if="destError" role="alert">{{ destError }}</span>
+          <UiButton size="sm" @click="showDestForm = false">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value"
+            >Add destination</UiButton
+          >
+        </div>
+      </form>
+
+      <table v-if="destinations.length > 0" class="tbl">
+        <thead>
+          <tr
+            ><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Status</th
+            ><th style="text-align: right"></th
+          ></tr>
+        </thead>
+        <tbody>
+          <tr v-for="dest in destinations" :key="dest.id">
+            <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
+            <td class="sm mono">{{ dest.endpoint }}</td>
+            <td class="sm mono"
+              >{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td
+            >
+            <td>
+              <button
+                type="button"
+                class="st-toggle"
+                :title="dest.enabled ? 'Disable destination' : 'Enable destination'"
+                @click="toggleDestination(dest)"
+              >
+                <span class="st" :class="dest.enabled ? 'ok' : ''"
+                  ><i></i>{{ dest.enabled ? 'enabled' : 'disabled' }}</span
+                >
+              </button>
+            </td>
+            <td style="text-align: right">
+              <UiButton size="sm" class="danger" @click="removeDestination(dest)">Remove</UiButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else-if="!showDestForm" class="pnl-empty">
+        No offsite destinations — backups exist only on this machine's backup volume.
+      </p>
+    </section>
+    </template>
+    <template v-else>
+      <BackupSystemSettings />
+    <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
+
+    <section
+      v-if="latestUnencrypted"
+      class="card backup-plaintext-warning"
+      role="alert"
+      style="padding: 14px 18px; border-color: var(--err)"
+    >
+      <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
+        Backups are not encrypted
+      </div>
+      <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
+        Each archive contains <span class="mono">PLANE_SECRETS_KEY</span>, the signing secret and
+        every stored credential, so anyone who reads a backup file or its offsite bucket can
+        decrypt all secrets. Generate a key pair offline with
+        <span class="mono">age-keygen</span>, set the public key as
+        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
+        this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
+      </p>
+    </section>
+    <section
+      v-else-if="retainedUnencrypted > 0"
+      class="card"
+      role="status"
+      style="padding: 12px 18px; border-color: var(--warn)"
+    >
+      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
+        New backups are encrypted, but {{ retainedUnencrypted }} older
+        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
+        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
+        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
+        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
+      </p>
+    </section>
+
+
+    <section class="card" style="padding: 0">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>Created</th>
+            <th>Kind</th>
+            <th>Status</th>
+            <th>Size</th>
+            <th>Error</th>
+            <th style="text-align: right"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="6" />
+          <tr v-else-if="error">
+            <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+          </tr>
+          <tr v-else-if="backups.length === 0">
+            <td colspan="6" class="muted" style="padding: 18px">
+              No backups yet. The first scheduled backup runs shortly after installation.
+            </td>
+          </tr>
+          <tr v-for="job in backups" v-else :key="job.id">
+            <td>
+              <div class="nm" style="font-weight: 500">{{ fmtDate(job.requestedAt) }}</div>
+              <div class="sm mono">{{ job.id }}</div>
+            </td>
+            <td class="sm">{{ job.kind }}</td>
+            <td>
+              <span
+                class="st"
+                :class="job.status === 'done' ? 'ok' : job.status === 'failed' ? 'err' : ''"
+                style="font-size: 12.5px"
+                ><i></i>{{ job.status }}</span
+              >
+            </td>
+            <td class="sm mono">
+              {{ fmtBytes(job.artifactBytes) }}
+              <div
+                v-if="job.artifactFile"
+                class="sm"
+                :style="{ color: job.encrypted ? 'var(--ok)' : 'var(--err)' }"
+                :title="job.encrypted ? 'age-encrypted archive' : 'plaintext archive'"
+              >
+                {{ job.encrypted ? 'encrypted' : 'not encrypted' }}
+              </div>
+              <div
+                v-if="job.artifactSha256"
+                class="sm mono"
+                style="display: flex; align-items: center; gap: 3px"
+                :title="`restore sha256: ${job.artifactSha256}`"
+              >
+                <span>sha256 {{ job.artifactSha256.slice(0, 12) }}…</span>
+                <UiIconButton
+                  icon="copy"
+                  :size="11"
+                  label="Copy artifact sha256"
+                  @click="copyArtifactSha(job)"
+                />
+              </div>
+            </td>
+            <td class="sm bk-err-cell">
+              <div v-if="job.error" class="bk-err" :title="job.error" data-backup-error>
+                {{ job.error }}
+              </div>
+              <template v-if="uploadBadge(job)">
+                <div v-for="u in uploadBadge(job)!.entries" :key="u.destinationId" class="sm">
+                  <span :style="{ color: u.status === 'done' ? 'var(--ok)' : 'var(--err)' }">
+                    {{ u.status === 'done' ? '↑' : '✕' }} {{ u.name }}
+                  </span>
+                  <span v-if="u.error" class="muted" :title="u.error"> — upload failed</span>
+                </div>
+              </template>
+            </td>
+            <td style="text-align: right">
+              <UiButton
+                v-if="job.status === 'done' && job.artifactFile"
+                size="sm"
+                @click="download(job)"
+                ><UiIcon name="download" :size="12" />Download</UiButton
+              >
+              <span v-else class="muted" style="font-size: 12.5px">—</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.bk-err-cell {
+  max-width: 320px;
+  white-space: normal;
+}
+.bk-err {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
+.st-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.st-toggle .st {
+  font-size: 12.5px;
+}
+</style>

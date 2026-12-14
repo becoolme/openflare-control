@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
+import { workerContainersPath } from '~/utils/containers'
+import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/utils/bindingSize'
+
+/** Bindings tab: the active version's resource bindings, linked to each
+ * resource's detail page where one exists. */
+definePageMeta({
+  nav: 'Workers',
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'bindings' }],
+})
+const route = useRoute()
+const name = computed(() => String((route.params as { name?: string }).name))
+const { detail, pending, refresh } = useWorkerDetail(name)
+const { activeCell } = useCellSelection()
+onMounted(() => void refresh())
+
+const worker = computed(() => detail.value?.worker ?? null)
+
+/* bindings of the active version — falling back to the newest version when
+ * nothing is active yet. */
+const bindingVersion = computed(() => {
+  const versions = detail.value?.versions ?? []
+  return versions.find((v) => v.versionId === worker.value?.activeVersionId) ?? versions[0] ?? null
+})
+const bindings = computed<BindingInfo[]>(() => bindingVersion.value?.bindings ?? [])
+const containerClassNames = computed(() => {
+  const declared = bindingVersion.value?.containers
+  if (!Array.isArray(declared)) return new Set<string>()
+  return new Set(
+    declared
+      .map((item) => (item && typeof item === 'object' ? (item as { className?: unknown }).className : null))
+      .filter((name): name is string => typeof name === 'string')
+  )
+})
+
+/* resourceId → detail-link resolution. KV/R2/SERVICE key directly; D1 and
+ * queue bindings carry generated ids, resolved through the resource lists. */
+const { data: d1List } = useLazyAsyncData(
+  () => `d1-for-bindings:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<{ databases: D1DatabaseInfo[] }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
+        )
+      : Promise.resolve({ databases: [] }),
+  { watch: [activeCell] }
+)
+const { data: queueList } = useLazyAsyncData(
+  () => `queues-for-bindings:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<{ queues: { queue_id?: string; queueId?: string; name: string }[] }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues`
+        )
+      : Promise.resolve({ queues: [] }),
+  { watch: [activeCell] }
+)
+
+/* Size observations are dynamic and live on a companion endpoint, so other
+ * Worker tabs and this table's version-resource lookups stay independent. */
+const { data: bindingSizeData } = useLazyAsyncData(
+  () =>
+    `binding-sizes:${activeCell.value}:${name.value}:${bindingVersion.value?.versionId ?? ''}`,
+  () =>
+    activeCell.value && name.value && bindingVersion.value && worker.value
+      ? consoleApi<{ versionId: string | null; sizes: Record<string, BindingSizeInfo> }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(worker.value.teamId)}/workers/${encodeURIComponent(name.value)}/bindings/sizes`
+        )
+      : Promise.resolve({ versionId: null, sizes: {} }),
+  { watch: [activeCell, name, bindingVersion] }
+)
+const sizes = computed<Record<string, BindingSizeInfo>>(() => {
+  const data = bindingSizeData.value
+  if (!data || data.versionId !== bindingVersion.value?.versionId) return {}
+  return data.sizes
+})
+const sizeFor = (b: BindingInfo): BindingSizeInfo | null => sizes.value[b.name] ?? null
+
+function linkFor(b: BindingInfo): string | null {
+  switch (b.type) {
+    case 'KV':
+      return `/kv/${encodeURIComponent(b.resourceId)}`
+    case 'D1': {
+      const db = (d1List.value?.databases ?? []).find((d) => d.database_id === b.resourceId)
+      return db ? `/d1/${encodeURIComponent(db.name)}` : null
+    }
+    case 'R2':
+      return `/r2/${encodeURIComponent(b.resourceId)}/objects`
+    case 'QUEUE': {
+      const q = (queueList.value?.queues ?? []).find(
+        (x) => (x.queue_id ?? x.queueId) === b.resourceId
+      )
+      return q ? `/queues/${encodeURIComponent(q.name)}` : null
+    }
+    case 'SERVICE': {
+      const wname = b.resourceId.split(':')[1]
+      return wname ? `/workers/${encodeURIComponent(wname)}` : null
+    }
+    case 'DO': {
+      const split = b.resourceId.lastIndexOf(':')
+      if (split < 1) return null
+      const workerId = b.resourceId.slice(0, split)
+      const className = b.resourceId.slice(split + 1)
+      // A container class this worker declares opens on its Containers tab.
+      if (worker.value && workerId === worker.value.workerId && containerClassNames.value.has(className))
+        return workerContainersPath(worker.value, className)
+      return `/durable-objects/${encodeURIComponent(className)}?workerId=${encodeURIComponent(workerId)}`
+    }
+    default:
+      return null
+  }
+}
+function resourceLabel(b: BindingInfo): string {
+  if (b.type === 'D1') {
+    const db = (d1List.value?.databases ?? []).find((d) => d.database_id === b.resourceId)
+    return db?.name ?? b.resourceId
+  }
+  if (b.type === 'QUEUE') {
+    const q = (queueList.value?.queues ?? []).find(
+      (x) => (x.queue_id ?? x.queueId) === b.resourceId
+    )
+    return q?.name ?? b.resourceId
+  }
+  if (b.type === 'SERVICE') return b.resourceId.split(':')[1] ?? b.resourceId
+  return b.resourceId
+}
+const permissions = (b: BindingInfo) =>
+  [b.permissionRead !== false ? 'r' : null, b.permissionWrite !== false ? 'w' : null]
+    .filter(Boolean)
+    .join('')
+</script>
+
+<template>
+  <UiSkeletonPage v-if="pending && !detail"/>
+  <div v-else style="display: flex; flex-direction: column; gap: 16px">
+    <section class="card" style="padding: 16px">
+      <div class="ch-h"><span class="t">Bindings</span><span class="muted" style="font-size: 12.5px">{{ bindings.length }} on the active version</span></div>
+      <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">No bindings on the active version.</div>
+      <table v-else class="tbl" style="margin-top: 8px">
+        <thead><tr><th>Name</th><th>Type</th><th>Resource</th><th>Size</th><th>Perms</th></tr></thead>
+        <tbody>
+          <tr v-for="b in bindings" :key="b.name">
+            <td><div class="nm mono">{{ b.name }}</div></td>
+            <td><span class="muted" style="font-size: 12.5px">{{ b.type }}</span></td>
+            <td>
+              <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
+              <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
+            </td>
+            <td>
+              <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b))">{{ bindingSizeLabel(sizeFor(b)) }}</span>
+              <span v-else class="muted" style="font-size: 12.5px">—</span>
+            </td>
+            <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.bind-res {
+  color: var(--t1);
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
+}
+.bind-res:hover {
+  text-decoration-color: currentColor;
+}
+</style>

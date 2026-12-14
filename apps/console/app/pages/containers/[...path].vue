@@ -1,0 +1,87 @@
+<script setup lang="ts">
+import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { workerContainersPath } from '~/utils/containers'
+import { isStandaloneRow, type ContainerListRow, type WorkerContainerRow } from '~/utils/standaloneContainers'
+
+/**
+ * Old `/containers/*` URLs. The `legacy-containers` middleware redirects the
+ * ones that map statically (see `utils/legacyRoutes.ts`). What reaches this
+ * page is `/containers/:class`, which needs the plane to find the declaring
+ * worker: one worker → its Containers tab; several → a picker; none → not found.
+ */
+definePageMeta({
+  nav: 'Workers',
+  middleware: 'legacy-containers',
+  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'containers' }],
+})
+
+const route = useRoute()
+const { activeCell } = useCellSelection()
+const className = computed(() => {
+  const raw = (route.params as { path?: string | string[] }).path
+  return (Array.isArray(raw) ? raw : [raw ?? '']).filter(Boolean)[0] ?? ''
+})
+const owner = computed(() => (typeof route.query.workerId === 'string' ? route.query.workerId : ''))
+
+type Resolved =
+  | { state: 'missing' }
+  | { state: 'ambiguous'; workers: WorkerContainerRow[] }
+  | { state: 'redirect' }
+
+const { data, pending, error } = useLazyAsyncData(
+  () => `legacy-container:${activeCell.value}:${className.value}:${owner.value}`,
+  async (): Promise<Resolved | null> => {
+    if (!activeCell.value || !className.value) return null
+    const cell = encodeURIComponent(activeCell.value)
+    const cls = encodeURIComponent(className.value)
+    try {
+      const filter = owner.value ? `?workerId=${encodeURIComponent(owner.value)}` : ''
+      const found = await consoleApi<{ container: { teamId: string; workerName: string } }>(
+        `/api/v1/cells/${cell}/containers/${cls}${filter}`
+      )
+      await navigateTo(
+        workerContainersPath({ teamId: found.container.teamId, name: found.container.workerName }, className.value),
+        { replace: true }
+      )
+      return { state: 'redirect' }
+    } catch (e) {
+      if (e instanceof ConsoleApiError && e.status === 404) return { state: 'missing' }
+      if (e instanceof ConsoleApiError && e.status === 409) {
+        const list = await consoleApi<{ containers: ContainerListRow[] }>(
+          `/api/v1/cells/${cell}/containers?kind=worker`
+        )
+        const workers = (list.containers ?? []).filter(
+          (r): r is WorkerContainerRow => !isStandaloneRow(r) && r.className === className.value
+        )
+        return { state: 'ambiguous', workers }
+      }
+      throw e
+    }
+  },
+  { watch: [activeCell, className, owner] }
+)
+</script>
+
+<template>
+  <div class="wrap" style="display: flex; flex-direction: column; gap: 16px" data-legacy-container>
+    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }}</section>
+    <UiSkeletonPage v-else-if="pending || !data || data.state === 'redirect'" label="Finding the worker that declares this container…" />
+    <section v-else-if="data.state === 'ambiguous'" class="card" style="padding: 16px 18px" role="status" data-problem="409">
+      <div style="font-weight: 600">Several workers declare <span class="mono">{{ className }}</span></div>
+      <p class="muted" style="margin: 6px 0 10px; font-size: 13px">Pick the worker whose container you want to open.</p>
+      <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px">
+        <li v-for="w in data.workers" :key="w.workerId">
+          <NuxtLink :to="workerContainersPath({ teamId: w.teamId, name: w.workerName }, className)" :data-declaring-worker="w.workerName">{{ w.workerName }}</NuxtLink>
+          <span class="dim sm"> {{ w.teamId }}</span>
+        </li>
+      </ul>
+    </section>
+    <section v-else class="card" style="padding: 16px 18px" role="status" data-problem="404">
+      <div style="font-weight: 600">Container not found</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
+        No active worker version on {{ activeCell || 'this cell' }} declares <span class="mono">{{ className }}</span>.
+        Worker containers are on each worker's Containers tab; see <NuxtLink to="/workers">Workers</NuxtLink>.
+      </p>
+    </section>
+  </div>
+</template>

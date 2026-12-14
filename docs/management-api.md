@@ -1,0 +1,1683 @@
+# Management API
+
+The reference plane exposes two API families:
+
+- **cell API** (`/api/internal/clusters/<cell>/of/...`) — the scoped channel a
+  cell-controller polls ([api.md](api.md));
+- **management API** (`/api/v1/...`) — everything an operator or product
+  control plane needs to create/read/update/delete resources and drive
+  operations over HTTP.
+
+The management API makes the seed/deploy/maintain CLIs optional: the same
+state can be produced and inspected over HTTP.
+
+## Auth and shape
+
+- `Authorization: Bearer <PLANE_ADMIN_TOKEN>` — required at boot and at least
+  32 characters. There is no shared cell token: each cell holds its own
+  pull credential issued by `POST /api/v1/cells/:cellId/token`.
+- Every response is `Cache-Control: no-store`.
+- Success: `{"data": ...}`.
+- Typed failure: `{"data":null,"error":{"code":"...","message":"..."},"errorId":"err_..."}`
+  (`400` invalid body, `401` token, `404` unknown resource, `409` conflict,
+  `413` size, `500` opaque fault). The plane-owned `errorId` identifies the
+  structured error report operators can find in the plane logs.
+- JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
+  (default 128 MiB).
+
+For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
+(`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
+see [mcp.md](mcp.md).
+
+## OpenAPI document
+
+[`docs/openapi.json`](openapi.json) is an OpenAPI 3.1 description of every
+stable `/api/v1` operation. The running plane serves the same bytes at
+`GET /api/v1/openapi.json`.
+
+- **Source.** It is generated from the live Hono route table, so a registered
+  route cannot be missing from it. The request bodies of the typed operations
+  (`x-openflare-typed: true`) are the zod validators that the handlers run.
+  Their response schemas sit in `apps/plane/src/openapi/registry.ts`, next to
+  the route modules' mappers. The other operations document only their path,
+  parameters, auth and scope, with a generic `{data}` envelope. Text in this
+  file stays the reference for behaviour.
+- **Scope.** The scope comes from `staticScopeRequirement`, the classifier
+  that `authorizeApiKey` enforces. Two extensions carry it:
+  - `x-openflare-scope` lists the alternative API-key scopes for the
+    operation.
+  - `x-openflare-scope-check` says how they apply: `scope`, `deferred`,
+    `op-kind` (see the operation table below), `any-key` or `master-only`.
+
+  The `master-only` operations, mainly `/api/v1/api-keys*` and cell/node
+  administration, also carry `x-openflare-master-only: true`. Their `security`
+  lists only the `adminToken` scheme. Other operations accept `adminToken` or
+  `apiKey` (`ofk_…`). Member API keys (`ofp_…`) use the same resource scope vocabulary but remain constrained to the owning member's current teams and roles.
+
+- **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
+  that covers the cell API ([api.md](api.md)) and the git-runner queue
+  (`/api/internal/git-deploy/*`), as are the forge webhook receivers under
+  `/api/integrations/*`. Two `/api/v1` routes are also left out, each
+  listed in `OPENAPI_EXCLUSIONS` with its reason:
+  - `/api/v1/cli-auth/*` (the `of login` handshake)
+  - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
+    decrypted inputs)
+
+  `apps/plane/src/openapi.unit.test.ts` fails when an `/api/v1` route is in
+  neither the document nor the exclusion list.
+
+- **Auth decision.** `GET /api/v1/openapi.json` sits behind the normal
+  `/api/v1` authentication rather than being public, the same as the surface
+  it describes. The master token, a console member credential, a valid member API key and any valid
+  operator API key can read it, however narrow the key's scopes (as with
+  `/api/v1/identity`). Per-worker `ofw_` tokens cannot. The document holds no
+  tenant data. It is still gated because it maps the whole admin surface of a
+  deployment, including operator-only routes, and an anonymous caller has no
+  use for that.
+- **Checks.**
+  - `pnpm sync:openapi` regenerates the file.
+  - `pnpm check:openapi` (CI quality lane) fails when the committed file has
+    drifted from the routes.
+  - On pull requests, `scripts/openapi-diff.mjs` compares the head file with
+    the base branch's committed copy. It fails on:
+    - removed operations or 2xx responses
+    - removed response fields, or fields that are no longer required
+    - newly required request fields, parameters or bodies
+    - fields dropped from a request schema that rejects unknown fields
+
+    Additions pass. To ship an intentional break, label the PR `api-breaking`.
+    Run the check locally with `pnpm check:openapi-breaking --base-ref
+origin/main`.
+
+The spec can feed other consumers:
+
+- **`of` CLI (Rust, `becool/openflare`).** It can fetch
+  `GET /api/v1/openapi.json` with its stored credential, or vendor the file at
+  a pinned plane revision. With the file it can do three things:
+  - generate request and response types, for example with `progenitor` or
+    `openapi-generator`'s Rust client
+  - check that a command's route still exists before calling it
+  - explain a 403 by showing the operation's `x-openflare-scope` next to
+    `GET /api/v1/identity`'s `key.scopes`
+- **MCP.** The `/mcp` `search` catalog is still built from the same route
+  table (`apps/plane/src/mcp/catalog.ts` and `operationId`/`tags` share code
+  with the document). It can embed the OpenAPI `requestBody`/`responses` for
+  the typed operations and `x-openflare-scope`, so `execute` code can build
+  valid bodies and skip calls its delegated key would be refused. Any
+  external MCP or agent client can load the served document directly.
+
+## Resources
+
+### Resume a template deployment
+
+Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object` and `kv-d1`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
+
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1 when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+
+### Worker dependencies
+
+`GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/dependencies` lists direct references in both directions within that team and cell. Service and Durable Object bindings follow the selected version. Cross-Worker Workflow declarations are independent of version selection. Each entry includes the related Worker, direction, kind, binding, entrypoint or class, and the declaring version ID when applicable. An omitted service entrypoint selects the default export. Service props are private to deployment configuration. Selecting another version changes the references immediately. Pausing or deleting a referenced service target returns 409.
+
+### Worker latency and execution limits
+
+Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow scoped team readers.
+
+- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Omitting `metric` retains the traffic response.
+- `GET …/limits` returns `activeVersionId`, `workerStatus`, four dimension records and the latest publication targeting that exact Worker/version pair, when available. Each record has its accepted range, platform default, recorded value, source, required capabilities and last reported capability support. A configured zero on the two count dimensions declares no workerd budget. A value matching the platform default emits no explicit runtime limit. No active version or missing historical data yields an unrecorded value. Upload or activate a version to change limits. A cell with reported capabilities must advertise `quotas` for positive overrides and `quotasOutboundConnections` for any non-default outbound value. Cells that have never reported capabilities retain legacy admission. The Worker endpoint does not measure individual limit trips.
+
+### Monthly team usage
+
+`GET /api/v1/teams/{teamId}/usage?month=YYYY-MM` returns one UTC calendar month across all cells. The default is the current month. Administrators and members with a current grant for the team can read it. Administrators can update thresholds through the existing team PATCH endpoint.
+
+- `start` is inclusive and `end` exclusive. Entries are assigned by meter window start for requests and cell report timestamp for CPU. A window that straddles midnight belongs to one month. `asOf` bounds observations for the current month.
+- `requests` and `cpuMs` contain `used`, the current `limit`, and the first and last reported sample times. Counters are decimal strings to preserve precision. Missing input returns null. Tenant CPU deltas across pods are summed before rounding to milliseconds. Gaps count only the usage actually reported.
+- `currentWorkers` counts the team's current catalog entries across cells, including when viewing an older month. `workers` breaks down observed traffic by cell and Worker. `subrequests` contains the kinds published by the meter. Per-resource IDs and individual Worker CPU require additional runtime instrumentation.
+- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. The request and CPU thresholds are advisory and compute no charges; `workersMax` and `previewsMax` are enforced limits.
+- The metrics sweep preserves each team's CPU delta, cell and sample timestamp when it expires a raw pod report. These accounting rows survive raw retention and are removed on team deletion. Reports already purged before upgrade cannot be reconstructed. Replayed windows contribute once.
+
+### Traffic analytics
+
+Per-hostname traffic analytics are collected by the cell runtime and stored by
+the plane. The cell counts completed responses in memory and pushes minute
+snapshots to `POST /api/internal/clusters/{cell}/of/traffic` with its cell
+token. That endpoint is the runtime channel, not an operator API.
+
+The collector runs in the cell-controller (`[traffic_analytics]` in
+`cell-controller.toml`) and drains the of-host loopback
+`/internal/traffic/collect` endpoint. Both containers read the same
+`OF_TRAFFIC_ANALYTICS_TOKEN` (Kubernetes: of-secrets key
+`traffic-analytics-token`); when it is unset, of-host mounts no route and the
+collector stays off. Installs that predate the key get it from
+`node scripts/all-in-one-setup.mjs --upgrade-env` or a re-run of the installer.
+
+| Method | Path                                        | Purpose                                             |
+| ------ | ------------------------------------------- | --------------------------------------------------- |
+| GET    | `/api/v1/teams/{teamId}/analytics`          | time series plus top paths/countries/status/methods |
+| GET    | `/api/v1/teams/{teamId}/analytics/settings` | per-project Top Paths opt-in                        |
+| PUT    | `/api/v1/teams/{teamId}/analytics/settings` | set one project's Top Paths opt-in                  |
+
+`GET …/analytics` accepts `hostname`, `from`, `to` (epoch milliseconds),
+`granularity` (`minute`, `hour` or `day`) and `top` (1–50, default 10). The
+range defaults to the last 24 hours. Minute and hour granularity read the
+48-hour minute retention and are limited to a 48-hour range. Day granularity
+reads daily rollups and can cover 400 days; today is answered from the
+current minute buckets. Ranges are aligned outward to whole buckets.
+
+`data.totals` contains `requests`, `bytesIn`, `bytesOut`, `visitors`,
+`requestsByStatus` and `requestsByMethod`. `points`, `hosts`, `topPaths` and
+`topCountries` carry the same dimensions per bucket, host and top-N row. The
+request is refused when the hostname is not currently attached to the team.
+Analytics belong to one hostname claim rather than to the DNS name forever:
+deleting or releasing the claim deletes its minute and daily rows, a later
+claim starts with empty analytics, and a late cell snapshot whose bucket
+predates that claim is dropped instead of being attributed to the new owner.
+
+- `approximate` is true when the runtime hit a cardinality or memory cap and
+  folded low-volume keys into `other`. It is never hidden as exact data.
+- Paths are normalized by the runtime: numeric, UUID, hash-like and long
+  opaque segments become `:id`, queries are dropped, and at most 2000 distinct
+  paths per host-minute are kept.
+- Visitors are salted hashes. The salt rotates every UTC day and is never
+  persisted, so a visitor is distinct per day and cannot be correlated across
+  days. Raw client addresses are never sent to the plane.
+- Country data comes from the runtime's vendored GeoIP database. Lookup
+  failures are reported as `unknown`.
+
+Top Paths is opt-in per project. When a project has no setting row, the path
+dimension is not stored. Turning it off deletes that project's stored path
+rows instead of only hiding them; the PUT response reports the deleted count.
+
+Retention is controlled by `PLANE_TRAFFIC_MINUTE_HOURS` (default 48) and
+`PLANE_TRAFFIC_DAY_DAYS` (default 400), or `0` to keep the data. The retention
+sweep first overwrites yesterday's rollup from complete minute buckets, then
+prunes old minutes and daily rows. Re-sending the same snapshot is idempotent:
+minute rows are replaced and daily rollups are recomputed, never added.
+
+### Resource metric history
+
+Add `?history=1h`, `24h`, or `7d` to a resource's GET stats endpoint. The window ends at request time. Within each UTC interval the API returns the latest observation, with a 5-minute, 1-hour, or 6-hour interval respectively. For a Durable Object class with multiple declaring Workers, supply `workerId`.
+
+| Path relative to `/api/v1/cells/{cell}`                     | Gauges                                                                                                     |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `/d1/databases/{id}/stats`                                  | Size in bytes, page count, page size, table and index counts                                               |
+| `/queues/{id}/stats`                                        | Backlog count and bytes, visible, in flight, delayed, dead letters and oldest message age at sampling time |
+| `/durable-objects/{class}/stats`                            | Observed instance count and storage bytes for one class                                                    |
+| `/teams/{team}/workers/{worker}/workflows/{workflow}/stats` | Observed instance count and storage bytes for one workflow                                                 |
+| `/r2/buckets/{name}/stats`                                  | Object count and size in bytes from completed bucket scans                                                 |
+
+`data` contains `period`, `sinceMs`, `untilMs`, `intervalMs` and ascending `points`. Each point includes `startMs`, `sampledAtMs`, `values` and `partial`. The last three fields are null for an empty interval. An individual gauge may be null if unavailable. A measured zero is retained. A partial sample means the cell capped that scan. The first and last intervals may cover part of a UTC interval.
+
+Report-based history starts on upgrade and is kept in the plane's SQLite metrics store and follows the per-bucket retention settings (`PLANE_METRICS_<BUCKET>_RAW_HOURS`, `_5M_DAYS`, `_1H_DAYS`; defaults 48 hours, 30 days and 365 days). `PLANE_METRICS_RETENTION_DAYS` is deprecated and ignored. R2 history reads completed operations retained under `PLANE_OPS_RETENTION_DAYS`, including earlier scans. For older scan results without a sample timestamp, it uses the operation creation time. Reading R2 history does not enqueue an operation.
+
+### Personal access
+
+Administrators manage team memberships under Settings → Team members. A login can
+hold different roles in different teams. The credential is shown once at creation
+or rotation. Use it with the login to sign in to the console, or as a Bearer
+token against the management API. Console-session (and deprecated Basic-auth)
+mutations require `X-OpenFlare-Console-Request: 1`.
+
+| Method       | Path                                           | Request or result                                                               |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`                |
+| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                 |
+| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                                |
+| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                              |
+| DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factors (app, passkeys, recovery codes), end sessions |
+| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member  |
+
+A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
+can also read Worker source and deploy code with the current configuration.
+Versions and publications attribute member deployments to `member:<login>`.
+A role change applies to subsequent requests. Publication also checks the
+credential and role inside its transaction.
+
+### Second factor
+
+Console principals (the admin and members) can add a TOTP authenticator app
+and passkeys (WebAuthn). Enrolling, removing, renaming and regenerating need a
+console session (`Authorization: Session <ofs_…>`, sent by the console
+server); Bearer callers get `403 OF_CONSOLE_SESSION_REQUIRED`.
+A proof goes in the body as `{method: "totp" | "recovery", code}` or
+`{method: "passkey", response}`, where `response` is the browser's WebAuthn
+assertion for a challenge from `POST /api/v1/auth/verify/options`.
+
+| Method | Path                                | Request or result                                                                                                                      |
+| ------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/mfa`                  | `{totp: {enrolled, confirmedAt, pendingExpiresAt}, passkeys: {available, rpId, origin, unavailableReason, max, items}, recoveryCodes}` |
+| POST   | `/api/v1/auth/mfa/totp`             | `{password}`: start enrollment, returns `{secret, otpauthUri, expiresAt}` (pending for 10 minutes; 409 when a factor is confirmed)     |
+| POST   | `/api/v1/auth/mfa/totp/confirm`     | `{code}`: confirm, return `recoveryCodes` once (10 for the first factor, else none) and a new `token` for an `aal: 2` session          |
+| DELETE | `/api/v1/auth/mfa/totp`             | proof: remove the app; when it was the last factor, also the recovery codes and the principal's other sessions (`sessionsRevoked`)     |
+| POST   | `/api/v1/auth/mfa/passkeys/options` | `{password}`: registration options (challenge valid for 5 minutes); `409 OF_PASSKEYS_UNAVAILABLE` without `CONSOLE_PUBLIC_ORIGIN`      |
+| POST   | `/api/v1/auth/mfa/passkeys`         | `{nickname, response}`: register; returns the `passkey`, `recoveryCodes` (first factor only) and a new `token` for an `aal: 2` session |
+| PATCH  | `/api/v1/auth/mfa/passkeys/{id}`    | `{nickname}`: rename                                                                                                                   |
+| DELETE | `/api/v1/auth/mfa/passkeys/{id}`    | proof: remove one passkey; the last factor also clears recovery codes and other sessions, as for the app                               |
+| POST   | `/api/v1/auth/mfa/recovery-codes`   | proof: replace the recovery codes and return the new ones once                                                                         |
+| POST   | `/api/v1/auth/verify/options`       | `{purpose: "sign_in" \| "step_up"}`: assertion options for the principal's passkeys (challenge valid for 5 minutes)                    |
+| POST   | `/api/v1/auth/verify`               | proof on a pending session: returns a new `token` for an `aal: 2` session; the pending one is revoked                                  |
+
+Passkeys need `CONSOLE_PUBLIC_ORIGIN` on the plane (see
+[console.md](console.md#passkeys-and-console_public_origin)): its host is
+the relying party ID and it is the only accepted origin. Registration and
+every assertion require user verification; attestation is `none`. A
+challenge is bound to the session and purpose that asked for it, and is
+deleted when a response presents it, whether or not that response holds.
+Nicknames are required (1–64 characters) and unique per principal, ignoring
+case; a principal holds at most 20 passkeys. A passkey whose signature counter
+goes backwards is refused (`401 OF_SECOND_FACTOR_INVALID`) unless the
+authenticator always reports zero. Registration errors: an expired or reused
+challenge is `409 OF_PASSKEY_CHALLENGE_INVALID`, a response that does not
+verify is `400 OF_PASSKEY_REGISTRATION_FAILED`, and `409` with
+`OF_PASSKEY_LIMIT`, `OF_PASSKEY_ALREADY_REGISTERED` or
+`OF_PASSKEY_NICKNAME_TAKEN` for the limits above.
+
+After a password sign-in, `POST /api/v1/auth/sign-in` and
+`GET /api/v1/auth/session` report `secondFactorRequired: true` while the
+session still needs verifying, with `secondFactorMethods` listing what the
+principal can use (`passkey`, `totp`, `recovery`); until then every other route answers
+`403 OF_SECOND_FACTOR_REQUIRED`. Enrollment (app or passkey) needs the current password (for a
+member, its `ofm_` credential); a wrong one is `401 OF_REAUTH_FAILED`. Wrong
+codes and passkey responses get `401 OF_SECOND_FACTOR_INVALID`. Attempts are counted before they are
+checked, per principal and client address (five in five minutes) and per
+principal across all addresses (50 in an hour, then a lock from 15 minutes
+doubling to a day, which locks every address and sends the
+`auth.second_factor.locked` notification); past either, `429
+OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`. A member's or a Basic-authenticated admin's legacy Basic
+credential stops working once that principal has a factor
+(`401 OF_BASIC_AUTH_DISABLED`).
+
+Once a member has a confirmed second factor, its `ofm_` credential only signs
+in to the console. As a Bearer token (directly or through the console) it gets
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as
+`auth.member_credential.refused`, and the MCP OAuth authorize page refuses it
+too. Confirming the factor also revokes the member's MCP OAuth tokens and
+unredeemed codes made from the credential, and removing the factor (by the
+member or a master reset) revokes them again and makes the credential usable
+once more. Before a member turns on two-factor authentication, scripts that
+use its `ofm_` credential can move to a member API key (`ofp_`) created by the
+member in the console security settings. Members without a factor are
+unaffected. The admin token and API keys are
+not asked for a second factor. See
+[security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
+
+#### Step-up
+
+A verified console session can be asked to confirm its second factor again
+before a protected action. The policy chooses, per catalog action, `off`,
+`grace` (a confirmation within the last `graceMinutes`, 1–60, default 5,
+covers it) or `always` (each request needs its own confirmation).
+
+| Method | Path                           | Request or result                                                                                               |
+| ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/step-up/actions` | the action catalog by category: `id`, `label`, `risk`, `recommended`, `alwaysProtected`                         |
+| GET    | `/api/v1/auth/step-up/policy`  | `{preset, requireEnrollment, signInRequired, graceMinutes, memberBearerAllowed, actions, updatedAt, updatedBy}` |
+| PUT    | `/api/v1/auth/step-up/policy`  | `{preset}` to reset every action, or a partial update of the fields above; always protected, audited            |
+
+The policy routes need the master token or the admin's console session
+(`403 OF_STEP_UP_MASTER_ONLY` otherwise); always-protected actions cannot be
+set to `off` (`400 OF_STEP_UP_ALWAYS_PROTECTED`). With no policy stored the
+`recommended` preset applies; it protects CLI login approval, API key
+creation and MCP consent among others.
+
+A request that needs a confirmation gets `403 OF_STEP_UP_REQUIRED` with
+`action`, `label`, `mode`, `resource` and `methods` (`passkey`, `totp`,
+`recovery`; empty when the credential cannot confirm, such as a member's
+`ofm_` credential unless `memberBearerAllowed`). Confirm with
+`POST /api/v1/auth/verify` and `{purpose: "step_up", action, resource}` plus
+a proof as above; a passkey answers a challenge from
+`POST /api/v1/auth/verify/options` asked with the same purpose, action and
+resource. The session keeps its token. For an `always` action the answer
+carries `stepUpToken` (`ofsu_…`): send it once as `x-openflare-step-up` on
+the retried request, within two minutes; it is bound to the session, the
+action and the request path. The console does all of this through its
+"Confirm it's you" dialog. The master token, API keys, worker tokens and MCP
+calls are not asked.
+
+With `requireEnrollment` (`admin` or `everyone`), a session whose principal
+has no factor can only manage its sessions and enroll one; anything else is
+`403 OF_ENROLLMENT_REQUIRED`, and `GET /api/v1/auth/session` reports
+`enrollmentRequired: true`. See
+[security/authorization-inventory.md](security/authorization-inventory.md#step-up).
+
+### Operator API keys and scopes
+
+`GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
+plural operator credentials. Key management always requires the master admin
+token, including for a key with `*` scope. The same holds for every other
+credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/token`),
+edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
+(`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
+any API key, member or worker token. Plaintext is returned only by the
+create call; the plane stores only its SHA-256. Keys can carry any combination
+of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
+`r2`, `queues`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
+`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
+`containers`, `browser-run`, `notifications` and `observability`, or `*`
+for full resource access. The scope each operation needs is published per
+operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
+
+### Member API keys
+
+Member API keys are personal automation credentials with the `ofp_` prefix
+(48 lowercase hex characters after it). A member creates them under console
+security settings; they are not console sign-in credentials, are not accepted
+for MCP OAuth authorization, and cannot use `/api/v1/auth/*` or any
+credential-issuing/master-only route. Creation requires a verified member
+console session: `aal=2` when the member has a second factor (including any
+step-up required by policy), or the current member credential in the request
+body when it has none.
+
+| Method | Path                                | Purpose                                                                         |
+| ------ | ----------------------------------- | ------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/member-api-keys`      | list the calling member's keys, policy and whether password re-auth is required |
+| POST   | `/api/v1/auth/member-api-keys`      | create a key; plaintext `token` is returned once                                |
+| DELETE | `/api/v1/auth/member-api-keys/{id}` | revoke one of the calling member's keys                                         |
+| GET    | `/api/v1/member-api-keys`           | master-only list, optional `login` filter                                       |
+| DELETE | `/api/v1/member-api-keys/{id}`      | master-only revocation                                                          |
+| GET    | `/api/v1/member-api-keys/policy`    | master-only policy read                                                         |
+| PUT    | `/api/v1/member-api-keys/policy`    | master-only policy update: `enabled`, `maxExpiryDays`, `maxKeysPerMember`       |
+
+Create input is `{label, expiresAt, teamIds?, scopes?, password?}`. Expiry is
+required and capped by the operator policy (90 days by default); active keys
+per member are capped (10 by default). `teamIds` may narrow the key to teams
+the member currently belongs to; `scopes` uses the operator-key
+`<resource>:read|write` vocabulary and defaults to `*`. The plane stores only
+the SHA-256 hash and a display prefix.
+
+Authorization is evaluated on every request as: the member's current
+teams/roles, intersected with the key's team subset, intersected with the
+key's scopes. Team removal, demotion, member revocation, key revocation,
+expiry, or disabling the feature in policy therefore takes effect immediately.
+Resetting a member's second factor also revokes that member's keys. Creation
+is audited as `member_api_key.create`, revocation as `member_api_key.revoke`,
+and key refusals carry only the key id/prefix in audit details; the
+`auth.member_api_key.created` notification records the same non-secret metadata.
+
+Ordinary management endpoints are classified by resource path and HTTP method.
+Asynchronous data operations are different because submission is always POST
+and completion is always read through a GET. For those endpoints the stored
+operation kind is the authorization boundary:
+
+| Operation kind                                                         | Required scope              |
+| ---------------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                                    | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                 | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                             | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`             | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`           | `queues:write`              |
+| `WF_GET`                                                               | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                      | `workflows:write`           |
+| `CRON_RUN`                                                             | `workers:write`             |
+| `CACHE_PURGE`                                                          | `teams:write`               |
+| `AE_QUERY`                                                             | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`                  | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`; vectorize `STORAGE_PURGE` | `cells:write`               |
+
+The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
+even for a SELECT because SQL parsing is not an authorization boundary.
+`QUEUE_PULL` leases messages and is therefore a mutation even though it returns
+them. K2 and Vectorize do not yet have first-class API-key resources, so their
+purge lifecycle remains under the existing broad cell-control scope.
+
+`GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
+API-key caller the plane reads the stored op row first and requires the exact
+scope implied by the originating channel, kind and (for the server-only
+`DROP`/`STORAGE_PURGE` families) server-minted payload discriminator.
+`cells:read` is not a fallback into KV/R2/D1/queue/workflow results. A scoped
+key that cannot classify the id in the addressed cell receives 403. A `*` key
+retains the operator view and reaches the ordinary 404 for a missing id; the
+master token is outside the API-key matrix and is unchanged.
+
+Scopes are installation-wide resource-type grants, not per-object or
+per-creator capabilities. Consequently any key with the required resource and
+read/write scope may poll an op in the addressed cell, whether or not that key
+submitted it; a key cannot use the id through another cell path. Raw op history
+endpoints (`GET .../kv/.../ops`, `GET .../r2/.../ops`, workflow op history and
+the low-level `/cell-ops`/`/d1-ops` ledgers) admit callers with a relevant
+resource scope and then filter rows by this same per-op rule, so they cannot be
+used as a cross-resource or cross-kind readback bypass. Unknown future op kinds
+are visible only to `*` keys and master-token callers until the plane's
+authorization table is updated.
+
+The generic `POST /cell-ops` endpoint accepts only workflow/cron kinds and is
+classified by the same operation table. Resource-scoped kinds remain rejected
+there: callers cannot forge a KV/R2/queue authorization carrier by supplying a
+kind, `resourceKey`, or scope payload fields themselves. Dedicated resource
+endpoints validate the target row and inject tenant/physical identity
+server-side.
+
+### Credential introspection
+
+`GET /api/v1/identity` reports who the caller is, by credential kind. Every
+response carries `login` — the principal's display identity — and `authType`
+(`master`, `member`, `api-key` or `member-key`) for consumers that need more than a display
+string:
+
+- Master token: `{login: "admin", authType: "master"}`.
+- Member credential: `{login: "<login>", authType: "member"}`.
+- Scoped API key: `{login: "api-key:<label>", authType: "api-key", key: {...}}`
+  where `key` is the caller's own row minus the hash — `id`, `label`,
+  `scopes`, `createdAt`, `expiresAt` and `lastUsedAt`, the same shape the
+  master-only key-management listing returns.
+- Member API key: `{login: "member-key:<login>", authType: "member-key", key: {...}}`
+  with that key's id, label, prefix, scopes, team subset and timestamps. `lastUsedAt` is the value at
+  authentication time, so it predates the introspection request itself.
+
+The composite `api-key:<label>` display identity cannot collide with `admin`
+or a member login — neither may contain a colon — so clients reading only
+`login` never mistake a scoped key for the master token. Introspection is
+read-only self-knowledge: any authenticated key is admitted however narrow
+its scopes, and the response never carries secret material or another key's
+metadata. Key management itself (`/api/v1/api-keys*`) stays master-only —
+introspection does not weaken that gate. Revoked and expired keys fail
+authentication exactly as before (401); an absent or malformed token is
+unchanged as well. `/api/v1/identity/workers` remains member-grant surface:
+keys hold no team memberships, so a key broad enough to pass its
+`workers:read` path classification reads honestly empty lists.
+
+### CLI browser login
+
+`POST /api/v1/cli-auth/approve {challenge, label}` (master token or admin console session) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+
+The approval is only as live as the principal that granted it. A code approved through an admin console session is scoped to that session: at exchange the plane re-checks that the session is still unrevoked, unexpired and bound to the current console credential fingerprint, and revoking admin sessions (`revoke-others`, member/admin revocation paths) deletes the pending rows outright. A code approved directly with the master bearer token is scoped to the master credential family instead: rotating the admin token or the console password voids it at exchange. `DELETE /api/v1/cli-auth/pending` (master token or admin console session) drops every still-redeemable code at once for incident response; it is step-up exempt because, like session revocation, it only removes access. Rows approved before approver tracking existed carry no identity and fail closed — the operator simply reruns `of login`.
+
+### Audit log
+
+`GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
+
+### Release advisories
+
+`GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
+
+### Cells
+
+| Method | Path                                   | Purpose                                                                                               |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+
+### Edge routing (multi-server)
+
+| Method | Path                              | Purpose                                                                |
+| ------ | --------------------------------- | ---------------------------------------------------------------------- |
+| POST   | `/api/v1/edge/tokens`             | mint a cell-router credential; plaintext returned once, hash stored    |
+| GET    | `/api/v1/edge/tokens`             | list token hashes + creation times (rotation inventory)                |
+| DELETE | `/api/v1/edge/tokens/{tokenHash}` | revoke by hash (rotation overlap: mint successor, deploy, revoke)      |
+| GET    | `/api/v1/enrollment-info`         | signing key id + public key for node bootstrap (verification material) |
+
+The data-plane read served to routers is `GET /api/internal/edge/route-index`
+(edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
+content-digest `version` so pollers skip unchanged tables. Responses carry a
+strong `ETag` for the route-input revision; a router can send it as
+`If-None-Match` and receive `304 Not Modified` without the plane rescanning the
+route tables. The revision keeps one counter per route-input table, so writers
+to different tables never queue on one hot counter row, and it includes a
+database epoch that the plane rotates at every boot. A restore therefore
+cannot move the counters back to a value that was already served with
+different content: the new epoch produces a new `ETag` and routers refetch
+instead of trusting a stale `304`. See `docs/multi-server.zh-CN.md` for the
+full design and as-built record.
+
+### Teams and quotas
+
+| Method           | Path                     | Purpose                                         |
+| ---------------- | ------------------------ | ----------------------------------------------- |
+| GET/POST         | `/api/v1/teams`          | list/create teams (default quota row)           |
+| GET/PATCH/DELETE | `/api/v1/teams/{teamId}` | read/update plan+quotas; delete only when empty |
+
+Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
+thresholds for reporting and notifications and never reject a request.
+`workersMax` is a hard limit on the team's Worker catalog across cells
+(default 100; `null` means unlimited), enforced on every Worker creation path,
+including previews and platform-managed Workers. A direct create that would
+exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`; a preview is marked
+`QUOTA_BLOCKED` instead. `previewsMax` is a hard limit on concurrent live pull
+request previews per team (default 10).
+
+### Workers and versions
+
+Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
+
+| Method | Path                                               | Purpose                                                  |
+| ------ | -------------------------------------------------- | -------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                             |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`           |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames       |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings        |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`               |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames) |
+| GET    | `.../versions`                                     | version history                                          |
+| POST   | `.../versions`                                     | create a version (see below)                             |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)          |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call   |
+
+Version body:
+
+```json
+{
+  "versionId": "v-42",
+  "bundleSha256": "<64 hex>",
+  "bundleBytes": 1234,
+  "mainModule": "index.js",
+  "modules": [],
+  "compatibilityDate": "2025-01-01",
+  "compatibilityFlags": [],
+  "crons": [{ "scheduleId": "c1", "expression": "*/5 * * * *" }],
+  "quotas": { "cpuMs": 10000, "memoryMb": 128, "subrequests": 50, "outboundConnections": 16 },
+  "vars": { "GREETING": "hi", "COUNT": 3, "CONFIG": { "mode": "x" } },
+  "bindings": [],
+  "queueConsumers": [{ "queueId": "<26>", "queueName": "jobs", "maxBatchSize": 10 }],
+  "tailConsumers": ["demo:log-sink"],
+  "streamingTailConsumers": [],
+  "versionMetadata": "CF_VERSION_METADATA",
+  "observability": {
+    "enabled": true,
+    "logsEnabled": true,
+    "invocationLogs": false,
+    "headSamplingRatePpm": 250000
+  },
+  "cache": {
+    "enabled": true,
+    "crossVersionCache": false,
+    "key": { "includeQuery": ["page", "q"], "excludeQuery": ["utm_source"] }
+  },
+  "exportedClassNames": ["MyDO"],
+  "durableObjectClasses": [{ "className": "MyDO", "enableSql": true }],
+  "assetsRouting": null,
+  "assetsRunWorkerFirst": []
+}
+```
+
+The bundle is the runtime's canonical stored document (produced by
+`buildRuntimeBundle` / `of`); the object key is the manifest digest, not
+sha256(document bytes). The bundle **must already be uploaded** (below). `POST /versions` and
+`POST /deploy` fail closed with `409 OF_BUNDLE_NOT_UPLOADED` when the digest
+has no uploaded object, and `409 OF_BUNDLE_SIZE_MISMATCH` when the claimed
+`bundleBytes` differs from the stored size.
+
+`POST /workers/{name}/deploy` accepts the same body plus `activate` (default
+`true`) and `publish` (default `false`). It creates the version, activates it,
+and optionally publishes the cell, returning
+`{version,created,activated,revision}`. The returned `version.versionId` is
+authoritative: identical content (bundle + the full runtime-config
+fingerprint — bindings, vars, crons, queue consumers, tails, observability,
+cache, version metadata, assets routing, quotas) reuses the existing version row
+instead of creating a duplicate.
+
+`cache` opts the serving version into the Workers Cache (entrypoint response
+cache). `enabled` is the master switch — absent or `false` keeps the snapshot
+byte-identical to a cache-less worker, so old cells never see the field.
+`crossVersionCache` shares entries across versions (default: the version id is
+part of the key and a deploy starts cold); `key.includeQuery`/`excludeQuery`
+shape the query-string part of the cache key (`exclude` always wins, empty
+`include` means all). Deploying with `enabled: true` requires the cell's
+`cache` capability — a pre-cache cell would reject the unknown worker field
+and stall the whole publication, so the plane fails closed with
+`409 OF_CELL_CAPABILITY_MISSING` instead. Cache entries are pod-local unless
+the host enables the optional shared upper tier (`[cacheUpper]` +
+`OF_CACHE_UPPER_URL`, off by default); the cache-purge endpoint clears both
+tiers.
+
+`vars` accepts strings and JSON values. Strings stay worker-scoped and are
+served through `render-inputs`. Non-strings become version-scoped `jsonVars`,
+held to the JSON variable limits below (400 on violation).
+Activation requires the cell to explicitly advertise `jsonBindings: true`.
+The pinned cell can store candidates in the plane and rejects activation before publication. Tail consumers must be
+existing workers of the same team and cell; the two tail channels cannot
+contain the same worker.
+
+`PATCH /workers/{name}` metadata (including `status`) changes the stored row;
+call `POST /publish` for it to reach the cell. Only `status='ACTIVE'` workers
+are included in `compute.desired`; `SUSPENDED`/`DELETED` workers stop serving
+after the next publish.
+
+### Cron triggers: manual "Run now" (test-scheduled)
+
+| Method | Path                               | Purpose                                                                           |
+| ------ | ---------------------------------- | --------------------------------------------------------------------------------- |
+| POST   | `.../workers/{name}/cron/run`      | manually fire one `scheduled()` invocation → `202 {opId, channel:"cell"}`         |
+| GET    | `/api/v1/cron/preview?expression=` | next fire times of a cron expression (validation/preview helper, no worker state) |
+
+The run body carries exactly one selector, never identity material:
+
+- `{"scheduleId": "<id>"}` — fire a trigger configured on the worker's ACTIVE
+  version (`404` when the schedule is not configured there);
+- `{"expression": "<cron>"}` — the arbitrary test-scheduled escape hatch: any
+  well-formed cron expression, valid even for a worker with no configured
+  triggers. The event's `cron` field is this expression.
+
+Both modes require an active version (`409` otherwise). A manual run is an
+independent, intentional execution: it never consumes, and is never shadowed
+by, the automatic schedule's `(workerId, versionId, scheduleId,
+scheduledTime)` idempotency slot — the cell keys it per-op instead. "Run now"
+is time-sensitive, so the op is enqueued with a 10-minute expiry by default
+(`expiresAt`, epoch seconds, overrides it): a trigger the cell cannot serve
+inside the window never fires retroactively.
+
+The execution itself is a cell-side op executor (kind `CRON_RUN`, payload the
+selector verbatim, `worker_id`/`resource_key` on the op row). Like every op
+executor it resolves worker, active version and schedule authority from the
+installed signed `compute.desired` — never from the op — and fails closed on
+a mismatch. The terminal ack surfaces through the unified op lookup: `DONE`
+with `{delivered, outcome, cron, scheduledTime}` (the run is a delivered
+trigger even when the handler throws — `outcome: "exception"` is a truthful
+result, not a transport failure), `FAILED` with a bounded error
+(`worker.undeployed`, `schedule.not-configured`, a delivery failure), or
+`EXPIRED` past the deadline. The invocation lands in the worker's
+`kind=cron` logs exactly like an automatic firing, so the Cron events page
+and the log filter need no special case.
+
+Two delivery boundaries are inherent to the runtime architecture and are part
+of this contract, not accidents: the executor mints the trigger's idempotency
+identity per op (never the canonical automatic minute of the same schedule —
+a manual run must neither consume the automatic slot nor be deduped against a
+sibling manual run), and the pod-side cron facade socket
+(`sock-cron-<workerId>`) is assembled unconditionally for every active
+worker, regardless of whether its signed desired carries cron triggers.
+A `scheduleId` run is therefore deliverable by construction — its schedule
+being present in the desired is exactly the fail-closed condition — and an
+adhoc `expression` run is equally deliverable on a worker with zero
+configured triggers, because the delivery path no longer depends on the
+desired's cron configuration.
+
+### Git build history and logs
+
+Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`, the following
+management endpoints expose retained build diagnostics.
+
+| Method | Path                                             | Result                                                                                            |
+| ------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| GET    | `/jobs?commit={prefix}&limit=25&before={cursor}` | Newest jobs first and `nextCursor`. Filters are optional. Commit accepts 4–40 hexadecimal digits. |
+| GET    | `/jobs/{id}/logs`                                | Available stages per attempt, creation time, stored bytes and truncation flag.                    |
+| GET    | `/jobs/{id}/logs/{attempt}/{stage}`              | Redacted stdout and stderr for one finished command or operation.                                 |
+
+Git commands and the artifact verifier capture their own output. Installation,
+repository build and artifact packaging run in one Docker process and share the
+`build` capture. Upload, activation and verification report their results.
+The runner removes terminal escapes and masks registered credentials before
+sending logs. An interrupted output-limit capture is marked truncated and its
+partial streams are withheld. Each stage stores up to 4 MiB after redaction.
+`PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
+events or build tails. Failed log delivery leaves those channels available.
+
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
+Changed-file routing for monorepos records `SKIPPED` jobs in this history. See
+`docs/git-monorepo-routing.md` for `rootDirectory`, `watchPaths`, root build
+inputs, the compare-API fallback and the `[redeploy-all]` commit tag.
+
+### Pull request previews
+
+Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`:
+
+| Method  | Path                               | Purpose                                                                      |
+| ------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| GET/PUT | `/preview-settings`                | Opt-in, TTL, approval label, access mode, resource opt-in, preview variables |
+| GET     | `/previews?state=live\|all&limit=` | Previews of this project, newest first                                       |
+| GET     | `/previews/{previewId}`            | One preview                                                                  |
+| POST    | `/previews/{previewId}/approve`    | `{headSha}`: approve a fork head or retry a blocked preview                  |
+| POST    | `/previews/{previewId}/link`       | Share URL carrying the preview access token                                  |
+| DELETE  | `/previews/{previewId}`            | Tear down now                                                                |
+
+Preview Workers (`pr-<n>--<worker>`) are excluded from Worker lists and
+refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
+`docs/previews.md` for the lifecycle and safety model.
+
+### Secrets Store
+
+`PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
+with `{value}` stores an encrypted team-level secret; `GET` lists names and
+`DELETE` removes one (409 while any retained version references it).
+These routes are master-only: the values are consumed by the team's Workers,
+so scoped API keys, member keys and worker tokens are refused even with the
+`teams:read`/`teams:write` or `*` scope.
+`SECRETS_STORE` bindings carry `storeId`/`secretName`; `render-inputs` exposes
+the value under `secrets-store:{storeId}:{secretName}`. The cell must
+advertise the `secretsStore` capability. Secret deletion scans versions and
+deletes the catalog row under the same per-secret advisory lock used by
+version creation, so a concurrent deploy either commits first (DELETE 409)
+or observes the deleted secret and fails closed.
+
+Append `/references` to a secret path to read `{etag, workers}`. Each Worker entry contains `workerId`, `name`, `cellId`, `status`, `selected` and `versionCount`. The scope is the owning team across cells. Saved versions count even if never activated. Multiple binding names in one version count once. A suspended Worker can still have a selected version. Render inputs load shared secret values only for enabled Workers on the requesting cell.
+
+Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or delete with `If-Match: "<etag>"` from the reference response. A stale condition returns 412. Clients omitting these headers retain unconditional PUT semantics and the existing deletion reference guard. PUT returns a fresh opaque `etag`. This acknowledges the catalog write. Workers pick up the value when their cells refresh render inputs. Two bindings in one Worker may alias the same item. Mapping the same secret name from two different stores in one Worker returns `422 OF_SECRETS_STORE_NAME_CONFLICT`.
+
+### Flagship apps
+
+`GET /api/v1/cells/{cell}/teams/{team}/flagship/apps` lists apps;
+`PUT .../apps/{appId}` accepts `{config}` (validated by the portable Flagship
+model and stored canonically); `DELETE .../apps/{appId}` removes it. Apps for
+teams with workers on the cell ride `compute.desired` as
+`tenants[].flagshipApps`, and `FLAGSHIP` bindings must name a declared app.
+
+### Static assets
+
+Upload the provider-format manifest and its objects first:
+
+- `PUT /api/v1/cells/{cell}/teams/{team}/assets/objects/{sha256}` (raw bytes,
+  sha256-checked)
+- `PUT /api/v1/cells/{cell}/teams/{team}/assets/manifests/{sha256}` (canonical
+  manifest JSON, every listed object must already exist)
+
+The reference plane stores the provider-format content-addressed objects
+under `PLANE_ASSET_DIR` and serves them to the cell over the authenticated
+cell channel:
+`GET /api/internal/clusters/{cell}/of/assets/{manifests,objects}/{digest}`.
+The cell pulls only digests referenced by its retained publications.
+`ASSETS` bindings reference the manifest digest, and `assetsRouting` /
+`assetsRunWorkerFirst` control assets-first routing. Routing is version-scoped
+and requires exactly one `ASSETS` binding; multiple unrouted asset bindings
+remain valid. Rule lists are valid only with `ASSETS_FIRST` routing and must
+use the runtime grammar (`/` or `!/` prefixes, no duplicates, bounded count
+and length). `WORKER_FIRST` already means worker-first for all paths, so it
+cannot carry a rule list. Invalid combinations are rejected at version
+creation rather than stored as no-op routing state.
+
+The deployment form reads an existing team-owned manifest at `GET …/teams/{team}/workers/{worker}/assets/manifests/{digest}`. It returns the file paths, object digests, byte sizes, MIME types and optional HTML and fallback settings. Changing only the handling policy uploads a new manifest that reuses the existing objects. Multiple binding-only asset manifests may coexist in one version. Setting `assetsBasePath` on a routed binding mounts it at a canonical directory such as `/docs/`.
+
+Asset retention is version-safe: a manifest is live while any retained
+publication or any retained version row references it, and objects are live
+while a remaining manifest for the same team lists them. Uploads, version
+creation/activation and retention deletion serialize on the per-team assets
+advisory lock. Because rollback is activation of an older version, inactive
+versions continue to pin their referenced assets instead of being silently
+invalidated by the sweep.
+
+### Durable Object classes
+
+`GET/POST/DELETE .../workers/{name}/durable-object-classes[/{className}]`
+manages the classes a worker declares. POST accepts
+`{className, enableSql?, transferFromWorkerId?}`; `enableSql` defaults to true.
+A class's storage mode is immutable once declared: repeating the same mode is
+idempotent and preserves the server-minted `uniqueKey`, while a different mode
+is rejected with 409 rather than rewriting the namespace. When
+`transferFromWorkerId` is supplied, POST moves the same-named class row from
+that source worker instead of minting a fresh key; it preserves `uniqueKey` and
+`enableSql`, records the source lineage, and is idempotent on repeat.
+
+`POST .../durable-object-classes/migrations` applies `{newClasses?,
+newSqliteClasses?, renamedClasses?, deletedClasses?}` in one transaction under
+the same rule. `transferredClasses` entries use the explicit lifecycle shape
+`{from, fromScript, to}` and must be submitted in a dedicated transfer
+migration rather than mixed with additive/rename/delete operations. `fromScript`
+is the source worker's deployment name in the same team/cell; the plane resolves
+the authoritative worker id server-side. Each transfer atomically moves the
+existing catalog row from `(sourceWorker, from)` to `(destinationWorker, to)`,
+preserving `uniqueKey` and `enableSql` and setting `transferFromWorkerId` to the
+source worker id. It never deletes and recreates the row. A transfer fails
+closed when the source worker or class does not exist, the destination class
+already exists, the source class already has transfer lineage, or any active
+version still references the source class. Operators must first deploy/remove
+those active references; inactive historical versions do not block, and trying
+to activate one after the move fails closed at activation reference validation.
+Declared classes are emitted as `durableObjectClasses[]` in `compute.desired`,
+with lineage emitted as `fromWorkerId`, and DO bindings must target a declared
+class in the same team/cell. A binding to another worker additionally requires
+that target worker to be ACTIVE with an active version; self bindings may be
+created before the declaring worker's first activation.
+
+Version creation also accepts additive `durableObjectClasses` entries of the
+form `{className, enableSql}`. They declare missing classes for the version's
+own worker without changing any existing row's `uniqueKey` or storage mode.
+This is the deploy-oriented subset of migrations: additive declarations can be
+validated and written with the version boundary, while rename/delete/transfer
+remain explicit lifecycle operations rather than being replayed implicitly by
+every deploy. Version creation/activation and class delete/rename/mutation
+serialize on per-class PostgreSQL advisory locks, so they cannot interleave
+into an activatable version that references a deleted class.
+
+Explicit class deletion (direct DELETE or `deletedClasses`) and worker deletion
+mint signed DO deletion tombstones atomically with the same cell publication.
+The tombstone names the tenant, worker and server-minted `uniqueKey` rather than
+the mutable class name, so cell-side destruction cannot be misdirected by a later
+rename or re-create. When the row has transfer lineage, deletion mints exact
+class-key tombstones for both the current worker and the recorded source worker:
+the cell may already have moved the directory, or the source copy may still be
+the only physical copy, and the random `uniqueKey` makes both scopes safe.
+Worker deletion emits one tombstone per class. It deliberately does not emit a
+worker-scope tombstone because reference-plane worker ids are deterministic and
+can be reused by a later same-named worker; the empty directory shell and stray
+marker files are retained instead of risking a new incarnation's storage.
+Tombstones ride `compute.desired.deletions` for a bounded retention window;
+they are the only authority under which a cell may destroy local DO storage. A
+mutation path that cannot publish does not pretend otherwise: the catalog
+mutation and tombstone write remain atomic, and a later signed publication
+carries the tombstone.
+Deleting a class referenced by an active version returns 409. Inactive
+historical versions do not block deletion; trying to activate one afterwards
+fails closed at activation reference validation. Deleting a worker is rejected
+while another worker's active version references one of its DO classes, while
+it is a transfer source, or while workflow/tail references still depend on it.
+That active-dependent check is repeated inside the same cell transaction as the
+worker delete, so a concurrent activation cannot slip between the check and the
+catalog mutation.
+
+### Vars, secrets, hostnames
+
+| Method         | Path                                 | Purpose                                                                   |
+| -------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| GET/PUT/DELETE | `.../vars[/{key}]`                   | plain vars (`{value}` on PUT)                                             |
+| GET            | `.../secrets`                        | secret **names only**                                                     |
+| PUT/DELETE     | `.../secrets/{key}`                  | set/remove a secret value                                                 |
+| POST           | `.../hostnames`                      | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
+| DELETE         | `.../hostnames/{hostname}`           | remove a hostname                                                         |
+| POST           | `.../hostnames/{hostname}/tls-check` | on-demand TLS probe of a verified custom hostname                         |
+
+A pending custom claim is not proof of ownership. When another Worker or standalone container attaches a hostname whose existing rows are all unverified pending custom claims, the attach endpoint still returns 201 with `preemption: true` and a TXT challenge belonging to the caller. Worker detail and standalone-container hostname/domain readbacks include that live challenge as a pending custom entry marked `preemption: true`, with its TXT name, value and expiry but without identifying the other claimant. If the competing claim is abandoned first, the caller's challenge remains visible and actionable as an ordinary pending entry. The entry is not routable; it disappears when the challenge expires, when the caller deletes it, when another claimant wins the race, or when verification turns it into the caller's ordinary verified claim. Verified or managed occupancy still refuses the challenger with 409.
+
+**TLS verification lifecycle.** Once a custom hostname is DNS-verified, the plane actively probes it: it resolves the hostname (optionally through `PLANE_TLS_PROBE_DNS_SERVERS`), opens a TLS handshake to port 443 with the hostname as SNI, validates the certificate chain (system roots plus the optional `PLANE_TLS_PROBE_CA_FILE` bundle for private/staging ACME) and verifies the certificate actually covers the hostname. Because the hostname's DNS answers are tenant-controlled, the probe dials only globally routable resolved addresses: a hostname that resolves only to private, loopback, link-local or cloud-metadata addresses is refused without connecting (`blocked`, a `FAILED` verdict). Private test lanes and split-horizon deployments whose edge legitimately answers on a private network can opt in with `PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES=1`, which widens the guard to private-network addresses while loopback, link-local and metadata addresses stay blocked; never enable it where tenants control the probed DNS answers. The probe distinguishes the edge serving its fallback certificate — the unambiguous "ACME issuance has not completed" signal — from expired, name-mismatched and untrusted certificates, DNS failures, refused/timed-out connections and TLS-layer errors. Worker detail hostnames carry the verdict as `tlsStatus` (`PENDING`/`ACTIVE`/`FAILED`), `tlsError` (the probe's factual error string), `tlsErrorKind` (`dns`/`connect`/`timeout`/`tls`/`no-cert`/`cert-expired`/`cert-mismatch`/`cert-untrusted`/`blocked`/`other`), `tlsCheckedAt`, `certExpiresAt`, `tlsActionRequired`, `tlsNextRetryAt` and `tlsStale` (true when the sweep is overdue by more than 3× its interval). A hostname never probed serializes none of these fields — untested is the absence of a verdict, never a claim. `PENDING` means the hostname was verified inside `PLANE_TLS_PROBE_PENDING_MS` (default 30 minutes) and issuance is still expected; past that window the same observations become `FAILED`. The background sweep re-probes verified custom hostnames every `PLANE_TLS_PROBE_INTERVAL_MS` (default 10 minutes; `0` disables the sweep for deployments where the plane cannot reach its own edge, e.g. NAT without hairpinning — the console then honestly shows hostnames as untested). Each pass claims every never-probed or interval-overdue hostname rather than a fixed-size batch, oldest first, under a soft wall-clock budget; a budget-limited pass leaves the remaining oldest hostnames to the next pass and logs the deferred backlog. The on-demand endpoint returns the persisted verdict when it is fresh and not actionable; otherwise it probes synchronously, persisting the result, so an operator-visible "retry now" really runs a new handshake; it answers 409 for managed hostnames (covered by the platform wildcard — there is no per-hostname lifecycle) and for unverified hostnames (the edge never routes them, so there is nothing to probe). Probe execution is tri-state at the persistence boundary: a completed handshake persists `ACTIVE`/`PENDING`/`FAILED`, while an inconclusive failure returns 503 `OF_TLS_CHECK_UNKNOWN` and leaves every stored field unchanged. Inconclusive covers probe-runner errors and failures local to the plane: resolver timeouts, SERVFAIL/refused answers and `EAI_*` lookup errors, and local network errors such as `ENETUNREACH`/`ENETDOWN`/`EADDRNOTAVAIL`. NXDOMAIN/no-data answers, certificate and TLS errors, and remote connection failures remain verdicts. The sweep, manual retry and post-deploy audits share one PostgreSQL advisory lock per hostname, because the first handshake is also what triggers exact-host ACME issuance at the edge. The lock is taken with a non-blocking try-lock and the whole critical section (re-read, probe, update, notification) runs on the connection that holds it, so contention never parks pool connections: a manual retry that finds the lock held answers 409 `OF_TLS_CHECK_IN_PROGRESS` (the running check persists its verdict shortly), and the sweep and post-deploy audits skip that hostname for this round. Probe sessions are also bounded process-wide, because a probe keeps its pooled connection for the whole outbound handshake: at most four handshakes run at once per plane process, and a team may run at most one on-demand check at a time. The slot is reserved before a probe asks the pool for a connection, so a manual check that finds the bound full answers 429 `OF_TLS_CHECK_THROTTLED` before taking a connection and leaves the stored verdict untouched; the sweep and post-deploy audits wait for a slot instead of skipping, and the sweep keeps the process-wide bound only so a single-team fleet still drains its backlog in one pass. Inside the lock, a hostname whose stored verdict is younger than 30 seconds is not probed again, even when that verdict is actionable; the manual endpoint returns it with `cached: true`. **Vantage-point honesty:** the probe runs from the plane, so `ACTIVE` proves the edge serves a valid certificate for the hostname as seen from inside the deployment network — it does not by itself prove public reachability end-to-end, and `connect`/`timeout` failures can reflect the plane's own egress rather than the edge. Operators should read failure remediation hints with that in mind.
+
+Standalone container custom domains are budgeted: a container may hold at most 32 and a team at most 256 across its containers, enforced against the stored hostname rows on every create path and on the incremental bind route (`409 OF_CUSTOM_DOMAIN_LIMIT` past either cap; re-claiming a hostname the container already owns allocates nothing and stays allowed). The bind route is also rate-limited per team (20 attempts per minute, then `429 OF_CUSTOM_DOMAIN_RATE_LIMITED` with `Retry-After`). Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
+
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+
+**Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
+
+**Active compatibility and metadata.** Worker detail returns `activeCompatibility` with `date` and `flags`, or null before first selection. A version declaring `versionMetadata` emits the native `{type:"versionMetadata",name}` binding. The cell constructs `{id,tag,timestamp}` from the selected version. The timestamp is the same UTC creation time shown by the versions API.
+
+`PUT .../default-hostname` accepts a hostname and boolean `enabled`. Disabling an attached managed hostname keeps the unique claim and removes only its route from the desired state. Enabling can also restore the installation's configured default if its row is missing. Another owner's claim returns 409. Responses contain the requested state and its publication revision, or null without a publication. Repeating the same setting keeps the prior revision. In the Worker detail, `defaultHostname` is the eligible configured name or null. Disabled rows carry `routeEnabled: false` alongside their original verification status. A stored `routeRevision` can be used to look up the cell ACK after a reload. The existing DELETE endpoint releases the claim.
+
+Worker text vars, JSON vars and secrets share one environment budget: at
+most 128 entries per Worker, and each text var or secret value is at most 5
+KiB of UTF-8. The budget is enforced both by the direct config endpoints and
+before version activation so many small writes cannot amplify the cell
+render-inputs payload.
+
+`PUT .../vars` updates the worker-level var table immediately. Activating a
+version replaces the whole worker var set with that version's `vars` (CF
+version semantics), so direct PUT writes are for bootstrap/pre-version edits;
+put versioned configuration in the version body. Env names must be unique
+across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
+
+Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
+
+The reference plane encrypts secret values in Postgres with AES-256-GCM
+(`enc:v1:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
+Values written before encryption are re-sealed on their first read. The port
+still keeps values out of `desired` and out of secret-name reads; only
+`render-inputs` reveals them.
+
+**Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
+Traefik `acme.json` document as the raw request body, with optional
+`?dryRun=1` and repeated `hostname=` (or one comma-separated `hostnames=`)
+parameters for names that are being configured but have no stored row yet.
+Valid entries that cover a configured hostname are stored; the response
+separates `imported`, `skipped` and `invalid` entries with safe reasons, and
+never echoes key material. `GET /api/v1/certificates` lists metadata only.
+Both routes are master-token-only. Imported private keys are sealed with
+`PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
+Traefik's file provider and removes them when they enter the renewal takeover
+window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
+renew before expiry. See [acme-json-import.md](acme-json-import.md).
+
+### Bundles
+
+| Method | Path                                    | Purpose                                                                                                                                                                                           |
+| ------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PUT    | `/api/v1/cells/{cell}/bundles/{digest}` | runtime stored document; `digest` is sha256(canonical manifest) and the inner `digest` is re-verified. Legacy raw bytes whose sha256 equals the path are accepted for control-plane-only fixtures |
+| GET    | `/api/v1/cells/{cell}/bundles/{sha256}` | download (content-addressed)                                                                                                                                                                      |
+
+### Service resources
+
+Each service has a resource table plus a data channel. Data operations are
+asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
+polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
+
+| Service    | Resource endpoints                                                               | Data/ops                                                                                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                            |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                            |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                                                                                                              |
+| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                    |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                      |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                            |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                          |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                               |
+
+Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
+
+`PUT /r2/buckets/{name}/public-access` turns on read-only HTTP serving and
+assigns the automatic platform-managed hostname `<bucket>.<default worker
+domain>`. `POST/DELETE /r2/buckets/{name}/domains` attach or remove a custom
+hostname. Only the automatic name is `VERIFIED` without a DNS proof: an
+operator-supplied name is claimed `PENDING/CUSTOM` and the response carries a
+`verification` object with the `_openflare.<host>` TXT record. It starts serving
+only after `POST /r2/buckets/{name}/domains/{hostname}/verify` finds that
+record. Claims recorded before this proof was required are downgraded to
+`PENDING/CUSTOM` by the control plane; re-post the same hostname to retrieve a
+fresh challenge, then verify it.
+
+New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
+the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
+version pins the matching physical address used by cell operations in the
+same team and cell. Recreating a resource allocates a fresh physical ID.
+Deleting a resource referenced by a selected version or reactivating a
+version pinned to a retired resource returns 409. Version creation carrying
+an R2 binding requires the cell's `r2` capability bit — the bit is reported
+only when the cell has an R2 backend wired — and returns
+`409 OF_CELL_CAPABILITY_MISSING` otherwise, the same gate KV (`kv`) and D1
+(`d1`) bindings already apply.
+
+Legacy rows return `shared_storage: false`. Existing versions keep their
+original addresses. A name-based R2 binding or a logical KV binding can
+contain different data from the management browser. Inspect both stores
+before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
+
+K2 streams are cell/team-scoped ownership records. The wrangler-facing
+stream name is display-only; version bindings must carry the server-minted
+32-hex `stream_id`, and missing or cross-team/cell references fail version
+creation. Creating an already-existing stream name is idempotent and returns
+the existing row. Delete submits a generic-cell `DROP` op with payload kind
+`k2`; the row remains until the DONE ack, repeated deletes reuse the same
+pending op, new version bindings are rejected while purge is pending, and
+re-create after completion mints a fresh random id. Version creation, purge enqueueing and ACK-time catalog retirement serialize on a per-stream PostgreSQL advisory lock, so a
+concurrent deploy/delete cannot leave a version pointing at purged storage:
+either the version commits first and delete returns 409, or the delete wins
+and the version fails closed. Only a DONE ack whose of-sql result is
+successful retires the catalog row; a contradictory DONE+failure ack leaves
+the row in place so deletion can be retried. A FAILED purge likewise leaves
+the row in place. Cells without the generic D1 op channel return 409 rather
+than silently orphaning storage. Deleting a stream referenced by any version
+returns 409.
+
+D1 databases and queues are cell/team-scoped ownership records. Create is
+idempotent by `(team, cell, name)` and mints a random per-incarnation id, so
+delete + re-create never reopens physical storage while tombstones or purge
+work are still converging. Version write boundaries validate producer
+bindings, queue consumers and dead-letter queues against same-team/cell
+catalog rows; missing, cross-team/cell, or purge-pending references fail
+closed. DELETE scans every version for producer bindings and queue
+consumer/DLQ references and returns 409 while referenced. Otherwise it
+submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
+returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
+deletes reuse the pending op. The catalog row is retired only when the DONE
+ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
+the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
+(`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
+references, so a concurrent deploy/delete cannot both succeed and leave a
+version pointing at purged storage.
+
+D1 migrations are idempotent control-plane operations rather than bare SQL
+batches. `POST .../d1/databases/{id}/migrations` filters names already present
+in the plane migration ledger before enqueueing `MIGRATIONS_APPLY`. If nothing
+remains it returns `200 {status:"NOOP", alreadyApplied}` and no op; otherwise it
+returns `202 {opId, seq, alreadyApplied, reused}`. While an unexpired migration
+op is pending for the same database, a retry of the same pending migration set
+reuses that op (`reused:true`) and a different set returns 409 instead of
+interleaving two migration chains. The ledger filter, in-flight check and op
+insert are one transaction serialized on the database row lock.
+
+`GET .../migrations` returns applied ledger entries in the same numeric-aware
+path order used by runtime migration discovery (`9_...` before `10_...`;
+numerically equal prefixes fall back to lexicographic order).
+`GET .../migrations/status` returns those entries plus pending migration ops. DONE
+and FAILED migration acks both record the committed prefix reported in
+`result.applied`, because the cell executes migrations in payload order and stops
+at the first failure.
+Reports outside the op payload or after the first unreported name are dropped
+fail-closed, so a contradictory cell cannot make unapplied migrations vanish
+from future retries.
+
+Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
+name returns 409 because the write-only credential cannot prove whether a
+resubmitted password was applied; use the credential endpoint intentionally
+for rotation. Credential-bearing TCP origins are
+`postgres://host[:port]/database` URLs and may carry the libpq connection
+parameters the runtime implements: `?sslmode=` (exactly one of
+`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`, case-sensitive)
+and `?sslrootcert=` (percent-encoded PEM certificate content — the runtime has
+no client filesystem, so a file path is rejected). Both are stored in the
+origin and threaded verbatim into the tcp credential in cell render-inputs;
+an origin without them renders no `sslmode`/`sslrootcert` keys at all, which
+the runtime reads as its default `prefer` posture. Any other query parameter
+(`connect_timeout`, `application_name`, …), a duplicated parameter, an unknown
+sslmode value and fragments are rejected at creation rather than silently
+ignored — a TLS posture must never be dropped or reinterpreted between the
+stored origin and the rendered credential. Creation and connection replacement
+also resolve the origin host and require every answer to be globally routable;
+unresolvable names and mixed public/private answer sets are rejected. The cell
+provider applies the same public-only policy at connect time and dials only
+the vetted answers, so later DNS rebinding cannot redirect an accepted origin
+to loopback, private, link-local or metadata addresses. For an intentionally
+private origin in a trusted deployment, set `OF_ALLOW_PRIVATE_PG_ORIGIN=1` on
+both the plane and the provider. Credential rotation also refuses a
+legacy row whose stored origin is not a valid postgres TCP URL, because such
+a credential could never be rendered to the cell. A version binding must reference `ofdb:<server-minted-id>`
+owned by the same team and cell, and the resource must already have a
+write-only credential; missing, cross-team, or credential-less references
+fail version creation. Deleting a Hyperdrive row referenced by any version
+returns 409. Hyperdrive has no cell storage purge because the origin is
+external, but the reference scan and catalog delete still serialize with
+version creation on `hyperdrive:ofdb:<id>`; a concurrent deploy/delete
+either makes the version first (delete 409) or deletes first (version 400).
+Credential rotation increments `credential_version` and is
+reflected only in cell render-inputs, never in desired state or admin reads.
+
+PG tenant rows are cell/team-scoped catalog entries for the of-native HTTP
+Postgres binding. The resource has its own API-key scope, mirroring
+Hyperdrive: reads need `pg:read` and mutations (create, PATCH, credential
+rotation, delete) need `pg:write`, while `cells:*` does not reach the PG
+catalog. `endpoint` and `tenantSlug` are non-secret connection
+metadata; the token is write-only, encrypted at rest, never returned by admin
+reads, and delivered only through the provider-only `pg` map in cell
+render-inputs. Creation is not idempotent for the same reason as Hyperdrive:
+a duplicate name cannot prove whether a resubmitted write-only token was
+applied, so rotation must use `PUT .../{id}/credential`. `PATCH .../{id}`
+changes endpoint, tenantSlug, or readOnly intentionally; token rotation and
+connection-affecting PATCHes increment `credential_version` so cells observe a
+new credential generation.
+
+A version `PG` binding must reference `ofpg:<server-minted-id>` owned by the
+same team and cell, and the tenant must already have a credential; malformed,
+missing, cross-team/cell, or credential-less references fail version creation
+closed. Deleting a tenant referenced by any retained version returns 409. PG
+has no cell storage purge because the endpoint is external/platform database
+infrastructure rather than cell-local storage, but the reference scan and
+catalog delete serialize with version creation on `pg:ofpg:<id>`; a
+concurrent deploy/delete either makes the version first (delete 409) or
+deletes first (version 400). The render-input credential payload is
+`{token, endpoint, tenantSlug, credentialVersion, readOnly}` under
+`ofpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
+
+Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
+ready binding. `index_id` includes a per-incarnation component, so deleting
+and re-creating an index never reopens the previous physical index. DELETE
+requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
+`STORAGE_PURGE {storage:"vectorize", storageId, tenantId}` cell op, and returns
+`202 {opId, channel:"cell", status:"PURGE_PENDING"}`. The index row is removed
+only when the cell ACKs a complete purge; an incomplete bounded pass is
+redispatched, and FAILED/EXPIRED leaves the row for the caller to retry.
+New version bindings are rejected while purge is pending. Version creation, purge enqueueing and ACK-time catalog retirement serialize on `vectorize:<id>`, so deploy/delete is
+linearizable in the same way as the of-sql resources.
+Deploying a `VECTORIZE` binding requires a cell new enough to parse the
+vectorize wire variant.
+
+### Analytics Engine SQL query
+
+| Method | Path                                             | Purpose                                                                                                         |
+| ------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/:cell/analytics/query`            | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB)     |
+| GET    | `/api/v1/cells/:cell/analytics/ops/:opId`        | single query-op readback (status/result/error)                                                                  |
+| GET    | `/api/v1/cells/:cell/analytics/datasets?teamId=` | datasets declared by the team's `ANALYTICS_ENGINE` bindings on active worker versions, with the binding workers |
+| GET    | `/api/v1/cells/:cell/analytics/ops`              | recent query ops, `?teamId=` filter                                                                             |
+
+The result arrives inline in the op outcome (`rowsJson`, `rows`,
+`truncated`); clients normally poll the generic `/ops/:opId?waitMs=`
+long-poll rather than these endpoints. Isolation is structural:
+datasets are write-created, so the tenant prefix itself is the
+boundary — a team may query any dataset name but only ever reads its
+own prefix. Queries are pure reads: not journaled cell-side, and cells
+without `[objstore]` leave them PENDING (fail closed).
+
+## Stats, metrics and instance observability
+
+The cell controller periodically reports a resource sample (per-resource
+instance counts, storage bytes, D1 page/table statistics) and the plane keeps
+the latest sample per cell. Read-only observability endpoints serve that
+sample merged with control-plane ledger counts. Every runtime-derived value
+trails real time by one collection interval — `sampledAt` says how old the
+sample is, and until the first sample arrives those fields are `null` with a
+`note` explaining the state while the ledger-derived counts are already real.
+All endpoints are read-only and never mutate state.
+
+| Endpoint                                                                          | Response highlights                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/cells/{cell}/d1/databases/{id}/stats`                                | op ledger counts (`ops`/`pendingOps`/`failedOps`/`pendingMigrations`, `lastOpAt`) plus runtime `sizeBytes`, `pageCount`/`pageSize`, `tableCount`/`tables`, `indexCount`, `userVersion`                                             |
+| `GET /api/v1/cells/{cell}/r2/buckets/{bucket}/stats`                              | op counts with 24 h class-A/class-B split; object count/size are collected on demand through a `R2_STATS` cell op, cached for a TTL — `?refresh=1&waitMs=` forces a fresh sample (no-op when the cell lacks the `r2` capability)   |
+| `GET /api/v1/cells/{cell}/queues/{id}/stats`                                      | op ledger counts plus runtime queue depth/backlog gauges when sampled                                                                                                                                                              |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/workflows/{wf}/stats`       | workflow op ledger counts plus `instances`/`storageBytes`/`truncated` from the engine class dir; per-state counters (`runningInstances` etc.) read committed engine states; absent facts from older Runtime versions remain `null` |
+| `GET /api/v1/cells/{cell}/workflows/{name}/instances`                             | engine-reported instance ids, bytes and owning worker ids for the workflow name, aggregated cell-wide                                                                                                                              |
+| `GET /api/v1/cells/{cell}/durable-objects/{className}/stats`                      | binding reference count plus aggregated `instances`/`storageBytes` across the ACTIVE workers declaring the class                                                                                                                   |
+| `GET /api/v1/cells/{cell}/durable-objects/{className}/instances`                  | engine-reported instance ids, bytes and owning worker ids for the class                                                                                                                                                            |
+| `GET /api/v1/cells/{cell}/metrics`, `GET .../teams/{team}/workers/{name}/metrics` | cell/worker time-series counters over `?windowMs=`                                                                                                                                                                                 |
+| `GET /api/v1/cells/{cell}/usage?windowMs=&teamId=`                                | metered usage rollup (requests, errors, bytes, cron invocations, subrequest split) aggregated from meter batches over the window, optionally filtered to one team                                                                  |
+| `GET /api/v1/cells/{cell}/do-alarms`                                              | the cell's latest Durable Object alarm snapshot (`404` until the first one arrives)                                                                                                                                                |
+
+Scoping follows the resource topology rather than a uniform shape. Workflow
+instance data is keyed by the workflow **name** cell-wide and Durable Object
+instance data by the **class name** cell-wide, because the engine class dirs
+are not worker-path-scoped in the sample; the workflow stats endpoint is the
+worker-scoped exception (`.../workers/{name}/workflows/{wf}/stats`). A name
+that no ACTIVE declaration owns returns `404`. Instance ids are the engine
+class-dir file stems — stable for the instance lifetime but not
+machine-minted resource ids.
+
+### Observability logs
+
+Worker log batches are stored in the plane-local SQLite observability store,
+not in the control-plane PostgreSQL database. The store writes one database
+per UTC day under `PLANE_LOGS_DIR` (default
+`/var/lib/openflare/plane-logs`), uses write-ahead logging, and is deliberately
+outside the system backup set like the metrics store. Rows are idempotent on
+`(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest.
+`PLANE_LOG_RETENTION_DAYS` (default 7, maximum 365) deletes expired day files;
+log records timestamped before that retention window are refused at ingest.
+Deleting a team also purges its log rows immediately in both stores — log rows
+key on the deterministic worker id (`team:name`), so without the purge a
+recreated team id with a same-named worker would inherit the dead tenant's
+retained logs.
+A single ingest batch may open at most 8 day files (the newest days win) and
+the store keeps at most 16 day databases open at once, evicting the
+least-recently-used handle.
+`PLANE_LOGS_MAX_BYTES` (default 1 GiB, `0` disables the cap) deletes the
+oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
+(default 300000) controls the maintenance cadence. Client IP handling is
+controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
+`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. The mode also covers the
+same address in `meta.clientIp` and in the allowlisted `cf-connecting-ip`,
+`x-real-ip` and `x-forwarded-for` request headers: `truncate` rewrites each
+value, and `off` drops them. IP and country fields are present only when the
+cell ingress forwards them.
+
+A worker may opt in to masked request body capture with the version setting
+`observability.requestBodyCapture` (default off, with optional
+`observability.requestBodyMaxBytes` between 1 and 16384 and
+`observability.requestBodyMaskContact`). The runtime masks bodies on the
+host before the outcome record leaves the worker and attaches the result as
+`meta.requestBody` (`{contentType, size, truncated, captured, masked, body}`
+when captured, or `{contentType, size, captured: false, reason}` when not).
+At ingest the plane validates that shape, enforces the 16 KiB body cap, and
+re-runs the masking pass server-side before storing, so an unmasked secret
+never persists even if a record arrives unmasked; unknown shapes are
+dropped. The instance-wide kill switch `PLANE_LOGS_REQUEST_BODY=off|allow`
+(default `allow`) overrides every worker setting at ingest. Toggling the
+per-worker setting writes a `worker.request_body_capture.set` audit event.
+`GET /api/v1/observability/settings` returns the read-only instance values
+(`requestBody`, `logRetentionDays`) the console surfaces.
+
+The stable query surface is under `/api/v1/observability`:
+
+| Endpoint                                     | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/observability/logs`             | Cross-worker log search. Filters include `team`, `workers`, `apps`, `level`, `kind`, `status` (`200` or a class such as `5xx`), `trigger`, `version`, `country`, `clientIp`, `q`, `since`/`until` in milliseconds and cursor pagination.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `GET /api/v1/observability/invocations`      | Invocation summaries with trigger, method, URL, status/outcome, CPU/wall time, client IP/geo and log counts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /api/v1/observability/invocations/{id}` | Every stored record for one invocation in chronological order.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /api/v1/observability/logs/stats`       | Time-bucketed counts with `groupBy` (including `fields.<path>`) and `interval`; the top 20 groups are retained and the rest fold into `_other`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `GET /api/v1/observability/fields`           | Structured-field keys observed in the last `hours` (maximum 7 days), sampled from at most 10,000 rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET /api/v1/observability/operations`       | Cross-resource management operation history for KV, R2, D1 and queues. Filters include `team`, `cell`, `resource`, `kind`, `status`, `apiKey`, `since`/`until` in milliseconds and cursor pagination. Rows include submitter identity, completion latency and error state. Payload values, message bodies and SQL text are never returned; errors are reduced to stable machine codes or redacted failure messages so engine and upstream detail cannot carry those values. Key/object names appear only when the caller also holds the corresponding `kv:read` or `r2:read` scope. Terminal rows age out under the existing operation retention (`PLANE_OPS_RETENTION_DAYS`, default 30 days), and expired pending rows are reclaimed after the existing one-day grace. |
+| `GET /api/v1/observability/settings`         | Read-only instance observability settings: the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow`/`off`) and `logRetentionDays`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /api/v1/observability/tail`             | Server-sent event live tail with server-side `workers`, `level` and `q` filters. Events are `log` and `dropped`; the per-connection limit is 200 records/second, each team may hold at most 5 connections, and `Last-Event-ID` resumes after the referenced row when it is still retained. The presenting credential is re-authorized on every heartbeat (15 seconds): the stream closes when the session, member credential, member/operator API key or worker token is revoked or expires, member API keys are disabled by policy, or the captured team scope is no longer granted (for member keys, intersected with the key's team subset).                                                                                                                          |
+
+Structured filters use repeated or comma-separated `where` values in the form
+`<key> <op> [value]`, where `op` is `=`, `!=`, `>`, `<`, `contains` or
+`exists`. Keys are exported column names (for example `workerId`, `status`,
+`cpuMs`, `scriptVersion`, `clientIp`) or `fields.<path>`. Every comparison is
+parameterized; raw SQL fragments are rejected. Request URL query-string
+values in log metadata are redacted before storage, and request headers are
+limited to a fixed allowlist.
+
+`invocations` and `logs/stats` aggregate matching rows, so they default to
+the last 24 hours when `since` is absent and reject windows older or wider
+than 7 days. Invocations are selected with a per-day SQL limit before the
+exact per-invocation aggregation runs for the returned page. `logs/stats`
+also rejects a range wider than 10,000 buckets at the requested `interval`,
+and requests whose grouped rows exceed 100,000 or whose distinct `groupBy`
+values exceed 1,000; narrow the time range or filters, or choose a
+lower-cardinality `groupBy` (such as `level` or `country`).
+
+Tenant isolation is enforced in the query layer rather than by trusting
+`workerId`: member credentials are restricted to their team grants, worker
+`ofw_` tokens are restricted to their own worker, and master-token callers
+may pass `team=`. The routes use the `observability:read` API-key scope.
+The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
+it reads the same store. New log batches are no longer written to the legacy
+PostgreSQL `plane_logs` table; the table remains for this release.
+
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`. Rules are evaluated on every metrics maintenance round
+(`PLANE_METRICS_MAINTAIN_MS`, default 300000 ms) with the same one-minute slot
+semantics as the built-ins: every one-minute slot in the window must breach. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Every
+create and update re-applies that label (an update that omits it is
+normalized, one that names another team answers `400`), and evaluation forces
+it again so a stored row cannot read across teams. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
+Limits: a team holds at most 50 rules (platform-global rules count as one
+scope); creating one more answers `409 OF_ALERT_RULE_LIMIT`. One rule yields
+at most 200 subjects per round, and one round evaluates at most 5000 subjects
+across all rules within a 5-second budget, starting at a rotating rule so the
+same rules are not always the ones skipped. A rule that throws, is truncated
+at its subject cap or is skipped for budget is logged and keeps its previous
+alert state for that round instead of resolving; the built-in alerts are
+evaluated regardless.
+
+### Workers Cache purge
+
+`POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
+entries cell-wide. The body carries exactly one mode — `workerName` (one
+worker's entries, by name; the worker need not still exist), `tags` (1-1000),
+`pathPrefix` (leading `/`) or `all: true` — validated with the of-host wire
+rules. `tenantId` is server-injected from the verified team, so a purge can
+never reach another tenant's entries. The endpoint returns
+`202 {opId, channel:"cell", status:"PURGE_PENDING"}` and is fail-closed `409`
+unless the cell reports the `cachePurge` capability (its controller is wired
+with `[cache_purge]`): the op fans out to every pod's loopback purge endpoint
+because entries are pod-local. Poll with the generic cell-ops endpoints.
+
+Workflow declarations and Durable Object classes are **worker-scoped** in the
+reference plane, not snapshot-version-scoped: activating or rolling back a
+version does not restore the declaration rowset. Re-POST the desired
+declarations/migrations when rolling back across a declaration change. The
+portable store contract supports version-scoped application
+(`applyWorkflowDeclarations` / `applyDoClasses`) for product control planes; the minimal reference plane intentionally keeps them worker-level.
+
+Workflow declarations are worker-scoped in the reference plane: POST accepts
+`{name, className, binding?, limitsSteps?, scriptName?, defaultRetention?, concurrencyLimit?}`.
+A POST is a full replacement: omitted `binding` resets to `name` (which must
+itself be a valid JS identifier, so hyphenated names need an explicit binding),
+and omitted `scriptName` makes the declaration same-worker. `scriptName` must
+name an active same-team/cell OF worker. Declarations are published in the next
+`compute.desired`; activating an older version does not roll the declaration
+rowset back. The cell must advertise `workflows` (and `workflowsCrossWorker`
+for cross-worker declarations); the write is rejected with
+`409 OF_CELL_CAPABILITY_MISSING` otherwise.
+
+`defaultRetention` accepts `{successRetention?, errorRetention?}` as whole
+milliseconds or duration strings such as `"3 days"` (max 30 days) and cannot be
+combined with `scriptName`. `concurrencyLimit` lowers the per-Workflow active
+instance cap (1–4,500; default 4,500). Both are emitted into the signed
+workflow declaration; older cells reject unknown fields, so only target cells
+with matching runtime support.
+
+`GET /api/v1/cells/{cell}/services` returns every resource with a ready-to-paste
+canonical `OfBindingRecord` (uppercase `type`, `resourceId`, permissions), plus
+workflow metadata.
+
+R2/KV payload scope (`tenantId`, physical `bucketId`/`namespaceId`) is resolved
+server-side and injected; a client-supplied scope is rejected. `R2_DELETE` takes
+`{keys: [...]}`; `R2_PUT` takes `{key, bodyBase64, contentType?}`; KV values use
+`valueBase64` (see the runtime cell-op shapes).
+
+### Publish and publications
+
+| Method | Path                                           | Purpose                                           |
+| ------ | ---------------------------------------------- | ------------------------------------------------- |
+| POST   | `/api/v1/cells/{cell}/publish`                 | `{cause?,workerId?,versionId?}` → signed revision |
+| GET    | `/api/v1/cells/{cell}/publications?limit=`     | recent revisions + ACK status                     |
+| GET    | `/api/v1/cells/{cell}/publications/{revision}` | envelope, digests, ACK details                    |
+
+The publish route needs a signing key (`PLANE_SIGNING_SECRET`); without one it
+returns `501`.
+
+### Notifications
+
+Webhook (HMAC-SHA256 signed), Slack, Discord, Gotify and email channels for deploy, backup,
+certificate, cell and quota events, either installation-wide or per team:
+
+- `GET /api/v1/notifications/event-types` lists the event catalog and
+  `smtpConfigured`;
+- `GET/POST /api/v1/notifications/channels` and
+  `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
+  channels;
+- `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
+- `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
+  secret, returned once (Slack, Discord and Gotify channels are rotated by patching a
+  replacement webhook URL);
+- `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
+  per minute;
+- `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
+
+Scope: `notifications:read` / `notifications:write`. Team members read their
+team's channels and, as `deployer`, manage them. Payload format, signature
+verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
+semantics are covered in [notifications.md](notifications.md).
+
+### D1 query insights
+
+Query Insights is an **opt-in per-database** aggregation of literal-free
+normalized query shapes. It answers "which query shapes cost time/rows" for
+one database over a 1h/24h/7d window.
+
+| Method | Path                                                                           | Purpose                                                                                     |
+| ------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/insights?window=&sort=&limit=&source=` | aggregated shape rows, freshness and approximation metadata                                 |
+| PUT    | `/api/v1/cells/{cell}/d1/databases/{id}/insights/settings`                     | `{enabled}` — flip the opt-in and publish a signed desired revision in the same transaction |
+
+Exact semantics:
+
+- Capture starts only after `enabled: true` propagates through signed desired
+  state (`queryInsights` on the database's active worker bindings) and the
+  cell renews it inside a report tick. It is never retroactive. Because the
+  renewal rides bindings, a database with no ACTIVE worker binding is never
+  captured — console-op-only databases included.
+- Statement literals and bound parameters are replaced by `?` in the data
+  plane before anything leaves it, and simple `IN (?, ...)` lists are
+  collapsed. Shape text can still reveal schema identifiers (table and column
+  names), which is why capture is opt-in rather than ambient.
+- Disabling stops renewal; runtime capture expires within minutes and the
+  retained shape text is deleted data-plane-side. Already-stored control-plane
+  rows age out after a fixed 8-day retention (7d product window plus a
+  finalization margin), independent of the ops-log retention settings.
+- Rows aggregate per UTC minute and are keyed by `(shape hash, source)`;
+  `source` is one of `worker` (binding traffic), `console` (the query op
+  channel), `migration`, `internal`, `unknown`. Minute buckets are upserted
+  idempotently, so report retries never double-count.
+- Response metadata is honest about quality: `partial` is true while any
+  minute bucket in the window can still change (the live minute);
+  `approximate`/`droppedStatements` report high-cardinality overflow (statements
+  whose shape was not retained because a minute's bounded shape table was
+  full); `p99Ms` is a fixed-bucket histogram approximation capped by the
+  observed maximum, and both it and `avgDurationMs` are null when every
+  observation errored (errored statements carry no latency sample).
+- Insights rows are keyed by the reporting cell. A database failed over to
+  another cell starts a fresh series there.
+
+### D1 transfer export/import
+
+D1 export and import share a byte-artifact side channel plus the ordinary
+database op ledger. Artifact bytes never travel inside a cell-op payload: an
+asset is uploaded first, the plane records the server-observed sha256 and byte
+count, and `POST .../d1/databases/{id}/import` binds that asset id to exactly
+one IMPORT op. The cell downloads the artifact digest-verified and of-sql
+executes it through the same idempotent writer path as other D1 writes. Both
+the input upload and the stored artifact are bounded by the transfer cap
+(default 256 MiB).
+
+| Method | Path                                                                 | Purpose                                                                                                                   |
+| ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/export`                      | enqueue an EXPORT op (`{mode?, tables?}`) producing a SQLite SQL artifact                                                 |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets`               | upload raw SQL bytes as an import artifact; response attests `assetId`, `sha256`, `bytes`                                 |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets/csv?table=...` | stream UTF-8 CSV, convert it server-side into a SQL artifact, and return the same asset reference plus input attestations |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import`                      | `{assetId}` — dispatch the unchanged IMPORT op path                                                                       |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/ops`                         | inspect pending/terminal transfer ops                                                                                     |
+
+CSV import targets an **existing table only**. There is no create-table mode
+and no data-dependent type inference. The first record is required as a header
+and supplies the exact column list used in generated `INSERT` statements.
+Malformed headers, duplicate/empty column names, row arity mismatches,
+unterminated or misplaced quoting, non-UTF-8 bytes, and unsupported declared
+charsets are typed `400` conversion failures. RFC 4180 quoting, CRLF/LF
+record endings, embedded commas/newlines, doubled quotes and a leading UTF-8
+BOM are supported.
+
+The converter emits one explicit-column `INSERT` per data row. It emits no
+`BEGIN`/`COMMIT`: of-sql already executes the whole generated script in one
+transaction, so schema mismatches and constraint violations abort atomically.
+Every non-NULL field is emitted as a correctly escaped SQL text literal;
+SQLite column affinity then applies exactly as it would for ordinary INSERTs
+into the pre-created table. Because CSV has no standard NULL literal, empty
+fields remain empty text unless a marker is configured. `nullValue=` (the
+empty value) maps empty fields to NULL; any other `nullValue` must be a whole,
+exact field value and matches even when that field was quoted. The plane
+cannot validate the live cell-side schema at conversion time, but the explicit
+column list makes unknown/missing columns fail immediately during execution
+rather than guessing positions.
+
+The CSV conversion response includes `rows`, `table`, `columns`, the generated
+artifact `sha256`/`bytes`, and `inputSha256`/`inputBytes` for the raw CSV
+bytes the plane consumed. Clients that upload CSV must verify the input
+attestation against the bytes they sent before dispatching `/import`; a
+mismatch means the input was torn in transit and must never execute. The
+generated artifact is otherwise indistinguishable from a SQL import artifact:
+same-team/cell ownership, one-shot binding, pending-work serialization,
+transfer-cap enforcement, retention pruning and capability gating all apply.
+Because SQL generation expands input data, a CSV below the input cap can still
+produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
+means chunk the input rather than bypassing the cap.
+
+### Mediated standalone-container exec
+
+`POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec` starts a mediated read-only exec operation; `GET .../exec` lists the 50 most recent operations without their output and `GET .../exec/{execId}` returns one operation's status and output. The request body is a fixed command template (`{"type":"readFile","path":"/..."}`, `{"type":"listDirectory","path":"/..."}` or `{"type":"postgresDump","database":"...","user":"..."}`), optional `replica` (0–7) and optional `timeoutMs` (1–120 seconds). There is intentionally no shell string or arbitrary argv. Cells opt in with `[standalone] exec = true`; cell-init rendering is a runtime-pin follow-up because old runners reject unknown config keys.
+
+The plane authorizes the normal containers resource (`containers:write` for creation, read scopes for status; team deployers only when member container deploys are enabled), requires the cell `containerExec` capability, enforces per-container/per-cell active-operation limits, writes a generic `CONTAINER_EXEC` cell op, and audits `container.exec`. Results are plane-mediated only: stdout/stderr are base64, capped at 512 KiB/64 KiB, and carry exact byte counts plus truncation flags. A non-zero `exitCode` is still `DONE` because it is truthful command output; mediation/transport failures are `FAILED`, and undelivered operations become `EXPIRED` at the op deadline.
+
+Paths are absolute normalized paths and reject traversal, shell metacharacters, `/proc`, `/sys`, `/dev` and `/run/secrets`. Output can contain sensitive application data (including database contents for `postgresDump`), just like container logs; scope API keys accordingly. Starting an operation and reading its output are the `containers.exec` step-up action. An operation row, including its output, is deleted together with its cell op when op retention prunes it.
+
+### Operations
+
+| Method   | Path                                         | Purpose                                                                                                                            |
+| -------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle)             |
+| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`) and manual cron runs (`CRON_RUN`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints |
+| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                                                   |
+| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                                                         |
+| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                                                    |
+
+`POST .../d1/databases/{id}/promote` queues a manual writer promotion
+(`{expectedEpoch?, expectedLsn?, generation?, writerAddr?, reason?, expiresAt?}`;
+epoch/lsn must be supplied together). The cell executes it through
+`[d1sql].promoteEndpoint` on the follower and ACKs the promoted epoch/lsn.
+On a `DONE` ACK the plane monotonic-CASes `writer_epoch`/`writer_addr` on
+`plane_d1_databases`, allocates a new revision and republishes the signed
+desired document; the provider switches writes to `writerAddr` on the next
+snapshot pull. `writerAddr` is supplied by the operator (the runtime cannot
+know the serving address).
+
+`GET .../d1/databases/{id}/promotions` returns the current writer tuple
+(`epoch`, `addr`, `lsn`, `updatedAt`) plus the latest 50 `PROMOTE` ops with
+their status/result/error — the read model for a console writer/promotion
+panel.
+
+`POST .../d1/databases/{id}/time-travel` queues a database restore to a
+historical commit (`{atMs}` xor `{bookmark}`, optional `dryRun`, `expiresAt`).
+The cell drives the writer-internal restore endpoint: the writer quiesces the
+database (reads and writes fail closed as retryable during the window),
+rebuilds the historical image, and republishes it as a new commit — the
+restored content becomes the new head at `previousLsn + 1` under a fresh
+epoch, so the manifest sequence never rewinds and failover/fencing semantics
+are unchanged. `dryRun` only resolves the target against the persisted
+timeline and reports what would be restored. The endpoint rejects with
+`OF_D1_OPS_PENDING` while any op is pending on the database: a restore
+discards every commit after the target and must never race migrations in
+flight. Terminal outcomes (including `previousBookmark` — the undo path) are
+visible through the database ops listing and the unified op lookup. Requires
+`timeTravelRetentionMs` on the writer persistence config; targets outside the
+retention window fail closed.
+
+In the database ops listing (`GET .../d1/databases/{id}/ops`), TIME_TRAVEL
+rows additionally carry their enqueue `payload` (`atMs`/`bookmark`/`dryRun` —
+server-validated target metadata, never user data) so a restore history can
+show the target of pending/failed ops that have no outcome yet. Other kinds
+omit it: EXECUTE/MIGRATIONS_APPLY payloads carry user SQL and stay
+server-side.
+
+The cell channel pulls pending ops and ACKs them by `seq`:
+
+- `GET /api/internal/clusters/{cell}/of/d1-ops` / `POST .../d1-ops/ack`
+  (`{acks:[{seq,status,result?,error?}]}`, status `DONE` / `FAILED` / `EXPIRED`;
+  the response also reports `published` when a PROMOTE caused a new desired
+  revision);
+- `POST /api/internal/clusters/{cell}/of/d1-writer` (`{databaseId, epoch,
+lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
+  the monotonic writer CAS and republishes the signed desired document;
+- `GET /api/internal/clusters/{cell}/of/cell-ops` / `POST .../cell-ops/ack`;
+- `POST /api/internal/clusters/{cell}/of/logs` dedupes by
+  `(cell,workerId,bootId,seq)`, validates optional `invocationId`, `meta` and
+  structured `fields`, stores the batch in the plane-local observability
+  store, and may return `fastDrain` worker ids for cells to drain quickly.
+
+Ops are returned `PENDING` + unexpired in SERIAL order. A cell may re-pull
+in-flight ops; dedup is the cell's id/seq contract, unchanged from the runtime
+side.
+
+## E2E coverage
+
+`apps/plane/src/api.e2e.test.ts` (Postgres in CI) drives the whole lifecycle:
+
+1. create cell + worker;
+2. upload a digest-checked bundle, set a var/secret/hostname;
+3. create and activate a version;
+4. publish, fetch the cell `desired` and `render-inputs`;
+5. ACK the revision and read the publication back;
+6. enqueue/pull/ACK a D1 op and a generic cell op;
+7. push and query logs;
+8. update/delete var, hostname, worker and cell.
+
+`apps/plane/src/services.e2e.test.ts` separately exercises D1 query/migrations,
+R2/KV ops (scope injection rejection), queue delay updates, workflow
+declarations + instance ops, the service catalog, unified op polling, and
+validation/missing-resource branches.
+
+These two files call Hono's `app.request()` in-process against a real Postgres
+(CI `plane` job) — they are API/integration tests, not deployment tests.
+
+## Real deployment e2e (Docker)
+
+`scripts/e2e-docker.mjs` talks to the **built `openflare-plane` container over
+HTTP** with a real Postgres behind it:
+
+```sh
+PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
+  CONSOLE_AUTH_PASSWORD=... POSTGRES_PASSWORD=... docker compose up -d --build
+PLANE_ADMIN_TOKEN=... PLANE_SECRETS_KEY=... CONSOLE_AUTH_PASSWORD=... \
+  pnpm test:e2e:docker
+```
+
+The plane applies the idempotent schema at boot (`PLANE_MIGRATE_ON_BOOT=0`
+opts out for least-privilege DB roles). CI's `e2e-docker` job runs exactly
+that sequence (compose up, script, logs on failure, compose down). It covers
+the same lifecycle plus a real
+content-addressed bundle volume, real HTTP routing and the signed publish path.
+
+## Real Kubernetes e2e (kind)
+
+`scripts/e2e-kind.sh` creates (or reuses) a kind cluster, builds and loads the
+plane image, applies `deploy/k8s/e2e/plane.yaml` (Postgres + plane + Secret),
+waits for rollout (the plane applies the schema at boot), port-forwards the
+Service and executes the same HTTP lifecycle as the Docker e2e.
+
+```sh
+PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
+  CONSOLE_AUTH_PASSWORD=... pnpm test:e2e:kind
+```
+
+CI's `e2e-kind` job runs this on `ubuntu-24.04` with `helm/kind-action`. Scope:
+the **plane** on real Kubernetes networking. It does not deploy the four
+openflare runtime images or a workerd cell; the production cell overlay remains
+a render gate (`k8s` job) plus `of-k8s-check`.
+
+### Queues HTTP pull consumers
+
+Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
+an HTTP pull consumer. Conflicting configuration returns 409.
+
+| Method | Queue-relative path | Body                                                                           |
+| ------ | ------------------- | ------------------------------------------------------------------------------ |
+| POST   | `/consumer/http`    | `{enabled, max_retries?: 3, dead_letter_queue?: "failed-jobs"}`, retries 0–100 |
+| POST   | `/messages/pull`    | `{batch_size?: 5, visibility_timeout_ms?: 30000}`                              |
+| POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
+
+Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
+202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
+`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+`messages` and `message_backlog_count`. Each message includes `id`, an opaque
+`lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
+Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.
+
+Batch size is 1–100, visibility timeout is 1–43,200,000 milliseconds, retry
+delay is 0–86,400 seconds. Pull uses short polling against the queue and
+returns an empty batch when no messages are eligible. Unsettled messages
+are redelivered after visibility expires. Acknowledgements are permissive:
+a stale receipt returns success while leaving a newer delivery untouched.
+Each message has its own receipt. Duplicate delivery of a control-plane
+operation replays its durable result.
+
+The console supports enable/disable, pull, acknowledge, and retry. The Rust
+CLI uses the configured profile through `of queues consumer http add|remove`,
+`of queues pull`, and `of queues ack --file`. Set `--dead-letter-queue <name>`
+when adding or updating an HTTP consumer. The target is resolved within the
+source team and cell, and created automatically when missing. Self-targeting
+is rejected. Configured and pending transfer targets are protected from deletion.
+
+Dead-letter configuration requires `queueHttpDlq`. The background runtime
+forwards exhausted messages after visibility expiry, including after restart.
+Explicit retry at the retry limit also schedules forwarding. Destination
+failures preserve a durable source outbox and retry automatically. The target
+persists a receipt alongside the message before the source is removed.
+A repeated transfer cannot enqueue the message again after target consumption.
+Without a dead-letter queue, exhausted messages enter the local audit table.
+
+## Browser Run
+
+Browser Rendering follows Cloudflare's binding model: a Worker gets at most one
+`BROWSER` binding whose `resourceId` is the account-local sentinel `browser`.
+The control plane manages that binding by cloning the serving immutable Worker
+version, activating the clone and publishing the cell in one transaction; a
+failed publication never leaves a half-applied binding edit.
+
+- `GET /api/v1/cells/:cell/browser-run` — capability and active-version binding
+  inventory. `capability` is serving support (`browser`); quick actions are
+  separately gated on the cell-reported `browserRun` bridge capability.
+- `POST /api/v1/cells/:cell/teams/:team/workers/:name/browser-binding` — body
+  `{action:'upsert'|'remove', name?, activate?, publish?}`. Repeating the same
+  upsert/remove is a no-op. This route is governed by the existing
+  `workers:write` scope because it changes the Worker's immutable serving
+  configuration.
+- `POST /api/v1/cells/:cell/teams/:team/browser-run/runner` — provisions the
+  reserved per-team system worker `sys-browser-run-runner`, its singleton
+  `BROWSER` binding, its encrypted runner token secret, and the deterministic
+  internal route `br-<first 16 hex chars of sha256(worker-id)>.browser-run.internal`.
+- `POST /api/v1/cells/:cell/teams/:team/browser-run/quick-actions/:action` —
+  `action` is `content`, `screenshot`, or `pdf`; input must contain exactly one
+  of an HTTP(S) `url` or bounded inline `html`. The plane server-injects the
+  runner host and token and returns a `BROWSER_RUN` cell op id. Execute/poll
+  authorization is `browser-run:write`; `browser-run:read` covers the inventory
+  endpoint below. `workers:*` does not imply browser execution.
+- `GET /api/v1/cells/:cell/teams/:team/browser-run/runs` — recent
+  control-plane quick actions. The inventory deliberately summarizes inputs and
+  omits result bodies; fetch the op itself for the bounded whitelisted result.
+
+The runner token is stored encrypted in `plane_secrets`, never as a plaintext
+Worker var. The token necessarily exists in the PENDING op payload because the
+loopback cell executor must pass it to tenant ingress, so the stored field is
+sealed with the same secrets key. The plane decrypts it only in the
+authenticated cell-op pull response, removes `payload.token` when the cell
+acknowledges the terminal op, and scrubs it from an expired unacknowledged op
+on the next retention pass. Caller-selected `expiresAt` values are capped at
+five minutes. Op API responses do not expose op payloads at all.
+
+Browser Run quick actions are navigation-capable code execution against a
+tenant browser session, but their network access is restricted to public egress.
+The control plane rejects loopback, link-local, private/internal, cloud-metadata,
+unqualified and cluster-service URL hosts before minting an op, including hostnames
+whose DNS answers are non-public. The runner repeats the host policy before
+navigation and uses request-stage interception for redirects and page-initiated
+HTTP and WebSocket subrequests; inline HTML renders have network access disabled.
+The browser engine's public-only outbound path validates resolved addresses at
+connect time. Because this enforcement is embedded in the platform-managed runner,
+quick actions refuse a runner whose bundle predates the current control plane;
+reprovision it with the runner endpoint after an upgrade. Quick actions are
+intentionally not exposed through the generic `/cell-ops`
+submission route; only the dedicated route can mint the server-derived host/token
+payload.
+
+Queue `delivered` counts accepted ACKs committed with message deletion. DO
+`activeInstances` counts distinct stores open in the serving workerd, including
+idle open stores. Workflow state counts read committed engine storage without
+waking instances. See [Runtime statistic semantics](runtime-live-statistics.md)
+for upgrade boundaries and unknown values.

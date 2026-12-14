@@ -1,0 +1,138 @@
+/**
+ * Retention decision logic for the backup runner, extracted from the
+ * composition so the destructive paths are unit-testable with a fake plane
+ * API. Everything here is fail-closed: a destructive sweep runs only on
+ * confirmed settings, and offsite deletion follows the keys the uploads
+ * were recorded under rather than what a destination's current prefix
+ * would imply.
+ */
+import { deleteFromS3, deleteKeyFromS3, scrubUrlCredentials } from './s3.mjs'
+import { checksumSidecarName } from './backup.mjs'
+
+/**
+ * Plane settings over env defaults. Env defaults are legitimate only when
+ * the plane is confirmed to predate the settings endpoint (404): any other
+ * fetch failure returns null and the caller must not delete anything,
+ * because the authoritative retention may be stricter than the env guess.
+ */
+export async function loadRetentionSettings({ api, effective, log }) {
+  try {
+    const data = await api('GET', '/api/internal/backup/settings')
+    return effective(data?.settings)
+  } catch (error) {
+    if (error.status === 404) {
+      log('settings endpoint absent (older plane), using env retention')
+      return effective(null)
+    }
+    log(`settings fetch failed, retention deferred: ${error.message}`, 'error')
+    return null
+  }
+}
+
+/**
+ * True while the destination still appears in the plane's enabled list.
+ * A failed revalidation is not proof of revocation: the answer defaults to
+ * true and the next checkpoint re-checks.
+ */
+export async function destinationStillEnabled(api, destinationId) {
+  try {
+    const live = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+    return live.some((entry) => entry.id === destinationId)
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Time-throttled wrapper around destinationStillEnabled for multipart
+ * uploads: one revalidation per few seconds, never one per part.
+ */
+export function throttledDestinationCheck(api, destinationId, intervalMs = 5000, now = Date.now) {
+  // Negative infinity forces the first call to revalidate: an upload must
+  // never run on a verdict that was never fetched.
+  let lastCheck = Number.NEGATIVE_INFINITY
+  let lastVerdict = true
+  return async () => {
+    const nowMs = now()
+    if (nowMs - lastCheck < intervalMs) return lastVerdict
+    lastCheck = nowMs
+    lastVerdict = await destinationStillEnabled(api, destinationId)
+    return lastVerdict
+  }
+}
+
+/**
+ * Delete pruned artifacts (and their checksum sidecars) offsite, keyed by
+ * the uploads the jobs actually recorded. Recorded keys carry their
+ * upload-time prefix inside the key, so they are deleted by that exact key
+ * with no current prefix applied; bare names remain as the fallback for rows that predate
+ * key recording. Copies recorded against destinations that no longer accept
+ * deletion are flagged as operator-managed orphans, not silent leaks.
+ * Best effort: a failed delete is logged and the object stays. When the
+ * destination list itself cannot be fetched nothing is attempted and the
+ * result carries `failed: true`, so a caller can retry later.
+ */
+export async function pruneOffsite({
+  api,
+  names,
+  recorded = [],
+  log,
+  deleteImpl = deleteFromS3,
+  deleteKeyImpl = deleteKeyFromS3,
+}) {
+  let destinations = []
+  try {
+    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+  } catch (error) {
+    log(`retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`, 'error')
+    return { destinations: 0, orphans: 0, failed: true }
+  }
+  const liveIds = new Set(destinations.map((dest) => dest.id))
+  const orphaned = recorded.filter((rec) => !liveIds.has(rec.destinationId))
+  if (orphaned.length > 0) {
+    log(
+      `retention: ${orphaned.length} recorded copy key(s) belong to disabled or removed ` +
+        'destinations and cannot be managed; empty those buckets manually: ' +
+        [...new Set(orphaned.map((rec) => rec.destinationId))].join(', ')
+    )
+  }
+  const sidecarKeyOf = (key) => {
+    const slash = key.lastIndexOf('/')
+    const base = slash < 0 ? key : key.slice(slash + 1)
+    return `${slash < 0 ? '' : key.slice(0, slash + 1)}${checksumSidecarName(base)}`
+  }
+  const deletePair = async (target, key, label, remove) => {
+    for (const object of [key, sidecarKeyOf(key)]) {
+      try {
+        await remove(target, object)
+      } catch (error) {
+        log(
+          `retention: delete of ${object} from '${label}' failed: ` +
+            scrubUrlCredentials(error instanceof Error ? error.message : String(error)).slice(
+              0,
+              300
+            ),
+          'error'
+        )
+      }
+    }
+  }
+  for (const dest of destinations) {
+    const s3Target = {
+      endpoint: dest.endpoint,
+      bucket: dest.bucket,
+      accessKey: dest.accessKey,
+      secretKey: dest.secretKey,
+      region: dest.region,
+      prefix: dest.prefix,
+    }
+    for (const name of names) await deletePair(s3Target, name, dest.name, deleteImpl)
+    const seen = new Set()
+    for (const rec of recorded) {
+      if (rec.destinationId !== dest.id || seen.has(rec.key)) continue
+      seen.add(rec.key)
+      await deletePair(s3Target, rec.key, dest.name, deleteKeyImpl)
+    }
+  }
+  return { destinations: destinations.length, orphans: orphaned.length }
+}

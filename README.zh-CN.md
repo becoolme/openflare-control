@@ -1,0 +1,78 @@
+# openflare-control
+
+[English](README.md) | 简体中文
+
+可自托管的 [OpenFlare](https://github.com/becoolme/openflare) 控制平面，基于开源
+`workerd` 运行时，可部署在 Kubernetes 或 Docker Compose 上。
+
+OpenFlare 运行 Workers；本仓库是围绕它们的一切：
+
+- **可移植的控制面包**：签名后的 `compute.desired` 契约、期望状态构建器与签名器、
+  publish/ACK 状态机、存储端口，以及任何存储实现都必须通过的 conformance 测试。
+- **参考控制面**：一个小型 HTTP 服务，带 Postgres 存储、文件系统 bundle 存储和
+  deploy/publish 命令行。
+- **Kubernetes 部署层**：面向单个单元（`host` + `provider` + `cell-controller` +
+  `sql`）的 kustomize base、components 和示例 overlay。
+
+控制面从不在租户请求路径上。单元拉取签名快照、按快照提供流量，并在快照过期前持续
+使用最后一次接受的快照（最长 24 小时）。
+
+## 快速开始
+
+在单台 Docker 主机上运行整个平台 —— 控制面 **和** 一个真实的 workerd 单元，直接拉取
+已发布的镜像（无需 Rust 构建、无需拉取 workerd、无需第二个仓库）：
+
+```sh
+git clone https://github.com/becoolme/openflare-control
+cd openflare-control
+
+node scripts/all-in-one-setup.mjs    # 首次运行生成 .env 与密钥
+docker compose -f docker-compose.all-in-one.yml up -d
+```
+
+`cell-init` 会以幂等方式创建单元、签发拉取令牌、渲染所有配置并写入共享密钥。栈启动
+后，如果希望不逐个修改 `/etc/hosts` 就能访问 Worker 主机名，可以安装本机解析器：
+
+```sh
+node scripts/all-in-one-local-dns.mjs   # macOS 需要 sudo；只处理 *.workers.local
+```
+
+两到三分钟后运行：
+
+```sh
+node scripts/hello-all-in-one.mjs
+```
+
+它会在控制面镜像内创建团队、Worker 和主机名，上传真实 bundle，部署并发布，等待单元
+应用签名快照，然后通过租户入口调用 Worker。最后应看到：
+
+```
+worker response: hello from openflare: one click works
+```
+
+中文安装与运维说明见
+[一键安装指南](docs/one-click-installation.zh-CN.md) 和
+[快速开始](docs/quickstart.zh-CN.md)。英文入口见
+[README.md](README.md)。
+
+## 仓库结构
+
+| 路径               | 作用                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------- |
+| `packages/control` | 可移植控制面：wire schema、期望状态构建器、签名器、端口、存储 conformance 套件          |
+| `apps/plane`       | 参考控制面：Hono 服务、Postgres 存储、文件系统 bundle 存储、migrate/seed/maintain CLI   |
+| `apps/console`     | Web 控制台：生成的 Nuxt SPA，以及同源 API 代理（见 [docs/console.md](docs/console.md)） |
+| `deploy/k8s`       | 针对单个单元的 kustomize base、components 和示例 overlay                                |
+| `scripts`          | 渲染/不变量检查、镜像构建、workerd 拉取、清理与同步检查                                 |
+| `integrations`     | 轻量 agent 插件清单（远程 MCP 端点和元数据）                                            |
+| `docs`             | 架构、Kubernetes、API、运维、conformance 与迁移说明                                     |
+
+## 控制台语言
+
+控制台支持 English 和简体中文。右上角的语言选择器会保存选择，并在首次访问时跟随浏览器
+语言。新增语言或修改文案前，请阅读
+[控制台本地化说明](docs/console-i18n.md)。
+
+## 许可
+
+[MIT](LICENSE)

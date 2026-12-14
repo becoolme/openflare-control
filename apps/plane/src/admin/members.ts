@@ -1,0 +1,449 @@
+import { randomBytes } from 'node:crypto'
+import type { Context, Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
+import { z } from 'zod'
+import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
+import { auditHint } from '../audit.js'
+import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
+import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
+
+interface Member {
+  login: string
+  credentialHash: string
+  workerId?: string
+}
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    member?: Member
+  }
+}
+
+const loginSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_-]{0,62}$/)
+  .refine((value) => value !== 'admin')
+const roleSchema = z.enum(['viewer', 'deployer'])
+const newCredential = () => 'ofm_' + randomBytes(32).toString('hex')
+
+export async function authorizeMember(c: Context, deps: AdminDeps, header: string) {
+  const basic = header.startsWith('Basic ')
+  const credentials = basic
+    ? Buffer.from(header.slice(6), 'base64')
+        .toString('utf8')
+        .match(/^(?<login>[a-z][a-z0-9_-]{0,62}):(?<token>ofm_[0-9a-f]{64})$/)?.groups
+    : header.match(/^Bearer (?<token>ofm_[0-9a-f]{64})$/)?.groups
+  if (!credentials) throw new OfControlError(401, 'Invalid management token')
+  // Basic is also accepted directly by the plane. Protect the ambient credential here.
+  if (
+    basic &&
+    !['GET', 'HEAD'].includes(c.req.method) &&
+    c.req.header('x-openflare-console-request') !== '1'
+  )
+    throw new OfControlError(403, 'Missing console request header')
+  const credentialHash = sha256(credentials.token!)
+  const [account] = await rows(
+    deps,
+    'select login from plane_members where credential_hash=$1 and revoked_at is null',
+    [credentialHash]
+  )
+  if (!account || (basic && credentials.login !== account.login))
+    throw new OfControlError(401, 'Invalid management token')
+  // A member who holds a second factor cannot use the ambient Basic
+  // credential: a browser prompt cannot carry the factor.
+  if (
+    basic &&
+    !(await legacyBasicPermitted(deps, { kind: 'member', login: String(account.login) }))
+  )
+    throw new OfControlError(
+      401,
+      'Basic credentials are disabled for this login; sign in through the console',
+      'OF_BASIC_AUTH_DISABLED'
+    )
+  // Likewise the Bearer form: once the member holds a second factor, the
+  // credential only signs in to the console (which then asks for the factor).
+  if (!basic && !(await memberCredentialUsable(deps.pool, String(account.login)))) {
+    c.set('auditActor', { kind: 'member', id: String(account.login) })
+    auditHint(c, {
+      action: 'auth.member_credential.refused',
+      resourceKind: 'auth',
+      resourceId: String(account.login),
+      details: { reason: 'second_factor_enrolled' },
+      budgeted: true,
+    })
+    throw new OfControlError(
+      403,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.message,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.code
+    )
+  }
+  await authorizeMemberRoute(c, deps, { login: String(account.login), credentialHash })
+}
+
+/** The `/api/v1/auth/` routes a member may call (all scoped to the caller). */
+const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]> = [
+  ['GET', /^\/api\/v1\/auth\/session$/],
+  ['GET', /^\/api\/v1\/auth\/sessions$/],
+  ['DELETE', /^\/api\/v1\/auth\/sessions\/[^/]+$/],
+  ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
+  ['POST', /^\/api\/v1\/auth\/sign-out$/],
+  ['GET', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['POST', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['DELETE', /^\/api\/v1\/auth\/member-api-keys\/[0-9a-f]{16}$/],
+  ['POST', /^\/api\/v1\/auth\/verify$/],
+  ['POST', /^\/api\/v1\/auth\/verify\/options$/],
+  ['GET', /^\/api\/v1\/auth\/mfa$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp\/confirm$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/recovery-codes$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys\/options$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys$/],
+  ['PATCH', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+]
+
+export function memberAuthRoute(method: string, pathname: string): boolean {
+  return MEMBER_AUTH_ROUTES.some(([m, path]) => m === method && path.test(pathname))
+}
+
+/**
+ * Route rules for an authenticated member principal, shared by the `ofm_`
+ * credential paths above and by member console sessions. Sets `member` on
+ * the context and returns when the route is within the member's grants;
+ * throws 403 otherwise. `credentialHash` is the member's CURRENT credential
+ * hash (deploy handlers re-check it inside their transaction).
+ */
+export async function authorizeMemberRoute(
+  c: Context,
+  deps: AdminDeps,
+  identity: { login: string; credentialHash: string }
+): Promise<void> {
+  const member: Member = { login: identity.login, credentialHash: identity.credentialHash }
+  c.set('member', member)
+  const url = new URL(c.req.url)
+  const read = c.req.method === 'GET'
+  // The member's own console sessions; the handlers scope to the caller.
+  // An explicit list: a new `/api/v1/auth/` route stays admin-only until it
+  // is added here on purpose.
+  if (memberAuthRoute(c.req.method, url.pathname)) return
+  if (
+    read &&
+    ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(url.pathname)
+  )
+    return
+  // The report query checks the current team grant in its own snapshot.
+  if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
+  // Traffic analytics: any grant reads; only deployers may change the Top
+  // Paths opt-in.
+  const analyticsPath = url.pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/analytics(?:\/settings)?$/
+  )
+  if (analyticsPath) {
+    const role = await teamRole(deps, member.login, analyticsPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
+  // Alert list: the route filters to the member's own teams.
+  if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // Observability reads fan out over the member's team grants in the handler.
+  if (read && url.pathname.startsWith('/api/v1/observability/')) return
+  // User-defined alert rules: the routes authorize with full context — the
+  // target team is in the body on create and in the row on mutation, so a
+  // path-level check here could not see it. Members may attempt, the route
+  // decides (viewer reads own teams, deployer writes own teams).
+  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(url.pathname)) return
+  // Team-scoped project surface: any grant reads, deployers write.
+  const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
+  if (projectPath) {
+    const role = await teamRole(deps, member.login, projectPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
+  // Event catalog is static and secret-free.
+  if (read && url.pathname === '/api/v1/notifications/event-types') return
+  // Release advisories are platform-wide and carry no tenant data. Every
+  // authenticated member may read them and record their own acknowledgement.
+  if (
+    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(
+      url.pathname
+    )
+  )
+    return
+  // Team notification channels: any grant reads (masked URLs only), deployers
+  // write. Global channels (/api/v1/notifications/channels) stay master/key only.
+  const notificationPath = url.pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/notifications(?:\/[^]*)?$/
+  )
+  if (notificationPath) {
+    const role = await teamRole(deps, member.login, notificationPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
+  // Standalone containers and their team registry credentials: viewers read
+  // (never the password); deployers write only when the team owner enabled
+  // `allow_member_container_deploy`.
+  const containerPath =
+    url.pathname.match(
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
+    ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
+  if (containerPath) {
+    // Upload detection preview has the upload's write authorization even
+    // though it is a GET: it exposes source-derived build metadata. App
+    // GitHub source discovery (installations, repositories, branches, and
+    // the selected source's detection preview) is the same kind of read: it
+    // is derived through the installation token while preparing a binding
+    // write, so it needs the deploy authorization too.
+    const uploadDetection =
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/[^/]+\/uploads\/[^/]+\/detection-preview$/.test(
+        url.pathname
+      )
+    const sourceDiscovery =
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/git-deploy\/installations(?:\/[0-9]+\/(?:catalog|detection-preview))?$/.test(
+        url.pathname
+      )
+    const writeLikeRead = uploadDetection || sourceDiscovery
+    const [grant] = await rows(
+      deps,
+      `select m.role, t.allow_member_container_deploy as allowed
+         from plane_team_members m join plane_teams t using (team_id)
+        where m.login=$1 and m.team_id=$2`,
+      [member.login, containerPath[1]!]
+    )
+    if (
+      grant &&
+      ((read && !writeLikeRead) || (grant.role === 'deployer' && grant.allowed === true))
+    )
+      return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
+  let cell: string | undefined
+  let worker: string | undefined
+  let deployer = false
+  const logPath = url.pathname.match(/^\/api\/v1\/cells\/([a-z0-9-]+)\/logs$/)
+  const route = url.pathname.match(
+    /^\/api\/v1\/cells\/([a-z0-9-]+)\/teams\/([a-z0-9-]+)\/workers\/([a-z0-9-]+)\/(.+)$/
+  )
+  if (read && logPath && url.searchParams.getAll('workerId').length === 1) {
+    cell = logPath[1]
+    worker = url.searchParams.get('workerId')!
+  } else if (route) {
+    const action = route[4]!
+    deployer =
+      (c.req.method === 'POST' && (action === 'deploy-source' || action === 'cron/run')) ||
+      (read && /^versions\/[^/]+\/source$/.test(action))
+    if (
+      deployer ||
+      (read && ['metrics', 'usage/series', 'deployment-state', 'limits'].includes(action))
+    ) {
+      cell = route[1]
+      worker = route[2] + ':' + route[3]
+    }
+  }
+  if (cell && worker) {
+    const [grant] = await rows(
+      deps,
+      `select t.role from plane_team_members t join plane_workers w using (team_id)
+      where t.login=$1 and w.cluster_id=$2 and w.id=$3`,
+      [member.login, cell, worker]
+    )
+    if (grant && (!deployer || grant.role === 'deployer')) {
+      member.workerId = worker
+      return
+    }
+  }
+  throw new OfControlError(403, 'Membership does not grant this operation')
+}
+
+export async function teamRole(
+  deps: AdminDeps,
+  login: string,
+  team: string
+): Promise<string | null> {
+  const [grant] = await rows(
+    deps,
+    'select role from plane_team_members where login=$1 and team_id=$2',
+    [login, team]
+  )
+  return grant ? String(grant.role) : null
+}
+
+export function registerMembers(app: Hono, deps: AdminDeps) {
+  const base = '/api/v1/members'
+  const grantPath = '/api/v1/teams/:teamId/members/:login'
+  // Credential introspection. `login` is the principal's display identity in
+  // every case — the master token renders as `admin` although it is not a
+  // member either — and `authType` discriminates the credential kind for
+  // consumers that need more than a display string. Scoped API keys carry
+  // their own row minus the hash: the composite `api-key:<label>` cannot
+  // collide with `admin` or a member login (neither may contain `:`), so
+  // older clients that only read `login` still report a truthful identity
+  // and never mistake a key for the master token.
+  app.get('/api/v1/identity', (c) => {
+    const key = c.get('apiKey')
+    if (key) {
+      return c.json({
+        data: {
+          login: `api-key:${key.label}`,
+          authType: 'api-key',
+          key: {
+            id: key.id,
+            label: key.label,
+            scopes: key.scopes,
+            createdAt: key.createdAt,
+            expiresAt: key.expiresAt,
+            lastUsedAt: key.lastUsedAt,
+          },
+        },
+      })
+    }
+    const memberKey = c.get('memberApiKey')
+    if (memberKey) {
+      return c.json({
+        data: {
+          login: `member-key:${memberKey.login}`,
+          authType: 'member-key',
+          key: {
+            id: memberKey.id,
+            label: memberKey.label,
+            prefix: memberKey.prefix,
+            scopes: memberKey.scopes,
+            teams: memberKey.teams,
+            createdAt: memberKey.createdAt,
+            expiresAt: memberKey.expiresAt,
+            lastUsedAt: memberKey.lastUsedAt,
+          },
+        },
+      })
+    }
+    const member = c.get('member')
+    if (member) return c.json({ data: { login: member.login, authType: 'member' } })
+    return c.json({ data: { login: 'admin', authType: 'master' } })
+  })
+  app.get('/api/v1/identity/workers', async (c) => {
+    const workers = await rows(
+      deps,
+      `select w.id as "workerId",w.name,w.cluster_id as "cellId",w.team_id as "teamId",t.role
+      from plane_team_members t join plane_workers w using (team_id) where t.login=$1 order by w.team_id,w.name`,
+      [c.get('member')?.login ?? null]
+    )
+    const teams = await rows(
+      deps,
+      'select team_id as "teamId",role from plane_team_members where login=$1 order by team_id',
+      [c.get('member')?.login ?? null]
+    )
+    const memberKey = c.get('memberApiKey')
+    if (memberKey?.teams) {
+      const included = new Set(memberKey.teams)
+      return c.json({
+        data: {
+          workers: workers.filter((worker) => included.has(String(worker.teamId))),
+          teams: teams.filter((team) => included.has(String(team.teamId))),
+        },
+      })
+    }
+    return c.json({ data: { workers, teams } })
+  })
+  app.get(base, async (c) => {
+    const members = await rows(
+      deps,
+      `select m.login,m.revoked_at as "revokedAt",coalesce(
+      jsonb_object_agg(t.team_id,t.role) filter(where t.team_id is not null),'{}'::jsonb) grants
+      from plane_members m left join plane_team_members t using(login) group by m.login order by m.login`
+    )
+    return c.json({ data: { members } })
+  })
+  app.post(base, async (c) => {
+    const body = parse(
+      z.object({ login: loginSchema, teamId, role: roleSchema }).strict(),
+      await readJson(c)
+    )
+    auditHint(c, {
+      teamId: body.teamId,
+      resourceKind: 'member',
+      resourceId: body.login,
+      details: { role: body.role },
+    })
+    const credential = newCredential()
+    const [created] = await rows(
+      deps,
+      `with account as (
+      insert into plane_members(login,credential_hash) select $1,$2 from plane_teams where team_id=$3
+      on conflict(login) do nothing returning login)
+      insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login`,
+      [body.login, sha256(credential), body.teamId, body.role]
+    )
+    if (!created) throw new OfControlError(409, 'Login already exists or team no longer exists')
+    return c.json({ data: { login: body.login, credential } }, 201)
+  })
+  app.post(base + '/:login/rotate', async (c) => {
+    const credential = newCredential()
+    const [account] = await rows(
+      deps,
+      'update plane_members set credential_hash=$2 where login=$1 and revoked_at is null returning login',
+      [c.req.param('login'), sha256(credential)]
+    )
+    if (!account) throw new OfControlError(404, 'Active member not found')
+    // Rotation is the compromise response: everything minted under the old
+    // credential must end with it. Console sessions already die here; the
+    // member's ofp_ API keys were created with no credential fingerprint to
+    // rebind, so they are revoked the way member deletion revokes them.
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
+    // A rotated credential ends every console session it opened.
+    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, { details: { sessionsRevoked: revoked, memberApiKeysRevoked } })
+    return c.json({ data: { login: account.login, credential } })
+  })
+  app.delete(base + '/:login', async (c) => {
+    const [account] = await rows(
+      deps,
+      'update plane_members set revoked_at=coalesce(revoked_at,now()) where login=$1 returning login',
+      [c.req.param('login')]
+    )
+    if (!account) throw new OfControlError(404, 'Member not found')
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
+    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, {
+        details: {
+          ...(revoked ? { sessionsRevoked: revoked } : {}),
+          ...(memberApiKeysRevoked ? { memberApiKeysRevoked } : {}),
+        },
+      })
+    return c.json({
+      data: { login: account.login, memberApiKeysRevoked: memberApiKeysRevoked ?? 0 },
+    })
+  })
+  app.put(grantPath, async (c) => {
+    const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))
+    auditHint(c, {
+      resourceKind: 'member',
+      resourceId: c.req.param('login'),
+      details: { role: body.role },
+    })
+    const [grant] = await rows(
+      deps,
+      `insert into plane_team_members(team_id,login,role)
+      select t.team_id,m.login,$3 from plane_teams t, plane_members m where t.team_id=$1 and m.login=$2 and m.revoked_at is null
+      on conflict(login,team_id) do update set role=excluded.role returning role`,
+      [c.req.param('teamId'), c.req.param('login'), body.role]
+    )
+    if (!grant) throw new OfControlError(404, 'Team or active member not found')
+    return c.json({ data: grant })
+  })
+  app.delete(grantPath, async (c) => {
+    auditHint(c, { resourceKind: 'member', resourceId: c.req.param('login') })
+    await rows(deps, 'delete from plane_team_members where team_id=$1 and login=$2', [
+      c.req.param('teamId'),
+      c.req.param('login'),
+    ])
+    return c.json({ data: { removed: true } })
+  })
+}

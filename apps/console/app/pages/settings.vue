@@ -1,0 +1,1164 @@
+<script setup lang="ts">
+import {
+  ConsoleApiError,
+  apiGitHubApps,
+  apiGitInstallations,
+  apiPutGitInstallation,
+  apiStartUpdate,
+  apiSwitchEdgeMode,
+  apiSwitchScaleZero,
+  apiSwitchUpdateChannel,
+  apiUpdateCheck,
+  apiUpdateJob,
+  apiUpdateStatus,
+  type GitHubAppInfo,
+  type GitInstallationInfo,
+  type GitInstallationStatus,
+  type UpdateJob,
+  type UpdateStatus,
+} from '~/composables/useConsoleApi'
+import { useToasts } from '~/composables/useToast'
+import { useI18n } from '~/composables/useI18n'
+import type { ActionErrorInfo } from '~/composables/useAction'
+import {
+  type GitInstallationDraft,
+  gitInstallationInputFrom,
+  normalizeGitInstallationDraft,
+  validateGitInstallationDraft,
+} from '~/utils/gitDeploy'
+
+definePageMeta({
+  nav: 'Settings',
+  crumbs: () => [{ label: 'settings' }],
+})
+
+const status = ref<UpdateStatus | null>(null)
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const job = ref<UpdateJob | null>(null)
+const loading = ref(true)
+const checking = ref(false)
+const starting = ref(false)
+const loadError = ref<string | null>(null)
+const checkError = ref<string | null>(null)
+const pollError = ref<string | null>(null)
+const confirmOpen = ref(false)
+const successOpen = ref(false)
+const confirmText = ref('')
+const toasts = useToasts()
+const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
+
+/* GitHub App installations are control-plane-global. Management stays here;
+ * worker settings links to this card when repository binding has nothing to select. */
+const defaultGitPrivateKeySecretRef = 'file:/run/secrets/github_app_private_key'
+const defaultGitWebhookSecretRef = 'file:/run/secrets/github_webhook_secret'
+const gitHubApps = ref<GitHubAppInfo[]>([])
+const gitHubAppsLoading = ref(true)
+const gitHubAppsError = ref<string | null>(null)
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const gitInstallationsLoading = ref(true)
+const gitInstallationsUnavailable = ref(false)
+const gitInstallationsError = ref<string | null>(null)
+const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationDialogOpen = ref(false)
+const gitInstallationEditing = ref(false)
+const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationAction = useAction()
+const gitInstallationForm = reactive<GitInstallationDraft>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+
+function fillGitInstallationForm(installation?: GitInstallationInfo) {
+  gitInstallationForm.installationId = installation?.installationId ?? ''
+  gitInstallationForm.appId = installation?.appId ?? ''
+  gitInstallationForm.accountLogin = installation?.accountLogin ?? ''
+  gitInstallationForm.accountType = installation?.accountType ?? 'Organization'
+  gitInstallationForm.status = installation?.status ?? 'ACTIVE'
+  gitInstallationForm.privateKeySecretRef =
+    installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
+  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+}
+
+async function refreshGitInstallations() {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  try {
+    const data = await apiGitInstallations()
+    gitInstallations.value = data.installations
+    gitInstallationsUnavailable.value = false
+  } catch (error) {
+    gitInstallations.value = []
+    if (
+      error instanceof ConsoleApiError &&
+      (error.status === 404 || [0, 502, 503].includes(error.status))
+    ) {
+      gitInstallationsUnavailable.value = true
+    } else {
+      gitInstallationsError.value = error instanceof Error ? error.message : String(error)
+    }
+  } finally {
+    gitInstallationsLoading.value = false
+  }
+}
+
+async function refreshGitHubApps() {
+  gitHubAppsError.value = null
+  try {
+    const data = await apiGitHubApps()
+    gitHubApps.value = data.apps
+  } catch (error) {
+    gitHubApps.value = []
+    gitHubAppsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitHubAppsLoading.value = false
+  }
+}
+
+function openGitInstallationAdd() {
+  fillGitInstallationForm()
+  gitInstallationEditing.value = false
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function openGitInstallationEdit(installation: GitInstallationInfo) {
+  fillGitInstallationForm(installation)
+  gitInstallationEditing.value = true
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function closeGitInstallationDialog() {
+  gitInstallationDialogOpen.value = false
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+}
+
+async function saveGitInstallation() {
+  gitInstallationFormActionError.value = null
+  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
+  if (gitInstallationFormError.value) return
+  const normalized = normalizeGitInstallationDraft(gitInstallationForm)
+  const editing = gitInstallationEditing.value
+  const saved = await gitInstallationAction.run(
+    () => apiPutGitInstallation(normalized.installationId, normalized.input),
+    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+  )
+  if (saved !== undefined) {
+    closeGitInstallationDialog()
+    await refreshGitInstallations()
+  } else {
+    gitInstallationFormActionError.value = gitInstallationAction.errorDetail.value
+  }
+}
+
+async function transitionGitInstallation(
+  installation: GitInstallationInfo,
+  target: GitInstallationStatus
+) {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  const updated = await gitInstallationAction.run(
+    () =>
+      apiPutGitInstallation(
+        installation.installationId,
+        gitInstallationInputFrom(installation, target)
+      ),
+    {
+      success:
+        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+    }
+  )
+  if (updated !== undefined) await refreshGitInstallations()
+  else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
+}
+
+const gitInstallationsDisplayError = computed(
+  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+)
+const gitInstallationFormDisplayError = computed(
+  () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
+)
+
+const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
+const latestVersion = computed(() => status.value?.latestVersion ?? null)
+const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
+const upgradeAdvisories = computed(() => {
+  if (!status.value?.advisories?.length) return activeAdvisories.value
+  const dismissed = new Set(
+    (advisoryFeed.value?.advisories ?? [])
+      .filter((advisory) => advisory.dismissed)
+      .map((advisory) => advisory.id)
+  )
+  return status.value.advisories.filter((advisory) => !dismissed.has(advisory.id))
+})
+const advisoryFeedUnavailable = computed(() => {
+  const updater = status.value?.advisoryFeed?.status
+  const plane = advisoryFeed.value?.status
+  if (updater === 'ok' || plane === 'ok') return false
+  return updater === 'unavailable' || plane === 'unavailable'
+})
+const advisoryFixedNow = (fixedIn: string | null) =>
+  Boolean(fixedIn && latestVersion.value && fixedIn.replace(/^v/, '') === latestVersion.value.replace(/^v/, ''))
+const upgradeReleaseNotes = computed(() => {
+  const notes = status.value?.releaseNotes
+  if (!notes || notes.state !== 'ok' || notes.targetVersion !== latestVersion.value) return []
+  return Array.isArray(notes.versions) ? notes.versions : []
+})
+const supported = computed(() => Boolean(status.value?.support.supported))
+const isActiveJobStatus = (status: UpdateJob['status']) => status === 'QUEUED' || status === 'RUNNING'
+const jobActive = computed(() => (job.value ? isActiveJobStatus(job.value.status) : false))
+const canUpgrade = computed(
+  () =>
+    supported.value &&
+    updateAvailable.value &&
+    Boolean(latestVersion.value) &&
+    !jobActive.value &&
+    !starting.value
+)
+const statusTone = computed(() => {
+  if (jobActive.value) return 'info' as const
+  if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
+  if (updateAvailable.value || !supported.value) return 'warn' as const
+  return 'ok' as const
+})
+const statusText = computed(() => {
+  if (jobActive.value) return `updating to ${job.value?.targetVersion}`
+  if (job.value?.status === 'FAILED') return 'last update failed'
+  if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
+  if (updateAvailable.value) return 'update available'
+  if (!supported.value) return 'manual update'
+  return 'up to date'
+})
+
+const STEP_ORDER = [
+  'preflight',
+  'backup',
+  'checkout',
+  'env',
+  'plan',
+  'pull',
+  'control',
+  'edge',
+  'runtime',
+  'console',
+  'verify',
+  'done',
+]
+
+/** Honest per-stage service impact. The point of the staged rollout is that
+ *  only the edge and runtime stages touch tenant traffic (requests are held
+ *  rather than failed, within EDGE_UPSTREAM_HOLD_MS) — the UI must say
+ *  exactly when that window is happening instead of hiding behind a single
+ *  progress bar. */
+const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
+  queued: { label: 'queued', impact: 'none' },
+  preflight: { label: 'preflight checks', impact: 'none' },
+  backup: { label: 'postgres backup', impact: 'none' },
+  checkout: { label: 'release checkout', impact: 'none' },
+  env: { label: 'pinning image tag', impact: 'none' },
+  plan: { label: 'planning reconciliation', impact: 'none' },
+  pull: { label: 'pulling images', impact: 'none' },
+  control: { label: 'updating control plane', impact: 'management' },
+  edge: { label: 'updating edge router (requests held)', impact: 'tenant' },
+  runtime: { label: 'updating worker runtime (requests held)', impact: 'tenant' },
+  console: { label: 'updating console', impact: 'management' },
+  verify: { label: 'verifying release', impact: 'none' },
+  rollback: { label: 'rolling back to previous release', impact: 'tenant' },
+  done: { label: 'done', impact: 'none' },
+}
+/* ---------- update channel ----------
+ * Channel switching is intentionally not a rollout job: it only changes which
+ * immutable release coordinates future checks may discover. The updater reads
+ * the authoritative env file on every check, so the write takes effect without
+ * recreating the sidecar. */
+const updateChannel = computed(() => status.value?.updateChannel ?? null)
+const updateChannelCurrent = computed(() => updateChannel.value?.channel ?? 'stable')
+const updateChannelTarget = computed<'stable' | 'rc'>(() =>
+  updateChannelCurrent.value === 'rc' ? 'stable' : 'rc'
+)
+const channelSwitchOpen = ref(false)
+const channelSwitchText = ref('')
+const channelSwitching = ref(false)
+
+function openChannelSwitch() {
+  channelSwitchText.value = ''
+  channelSwitchOpen.value = true
+}
+
+async function submitChannelSwitch() {
+  const target = updateChannelTarget.value
+  if (channelSwitchText.value !== target || channelSwitching.value) return
+  channelSwitching.value = true
+  try {
+    await apiSwitchUpdateChannel(target)
+    channelSwitchOpen.value = false
+    toasts.ok(`update channel switched to ${target}`)
+    await refreshStatus()
+    await checkUpdates(true)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    channelSwitching.value = false
+  }
+}
+
+/* ---------- Cloudflare edge proxy mode ----------
+ * The switch job shares the updater's job store, so the generic polling
+ * infrastructure covers it — the two cards partition jobs by kind. */
+const edgeMode = computed(() => status.value?.edgeMode ?? null)
+const edgeModeCurrent = computed(() => edgeMode.value?.mode ?? null)
+const edgeModeJob = computed(() => (job.value?.kind === 'edge-mode' ? job.value : null))
+const platformJob = computed(() =>
+  job.value?.kind === 'edge-mode' || job.value?.kind === 'scale-zero' ? null : job.value
+)
+const edgeSwitchOpen = ref(false)
+const edgeSwitchText = ref('')
+const edgeSwitching = ref(false)
+const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
+  edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
+)
+const edgeModeLabel = computed(() => {
+  if (!edgeMode.value?.available) return 'unavailable'
+  if (!edgeModeCurrent.value) return 'unknown'
+  return edgeModeCurrent.value
+})
+
+/* ---------- tenant scale-to-zero ----------
+ * This is cell-local host runtime policy for the all-in-one deployment. The
+ * updater persists it in the installation env file, cell-init re-renders
+ * of-host.toml, and the runtime chain is recreated. */
+const scaleZero = computed(() => status.value?.scaleZero ?? null)
+const scaleZeroJob = computed(() => (job.value?.kind === 'scale-zero' ? job.value : null))
+const scaleSwitchOpen = ref(false)
+const scaleSwitchText = ref('')
+const scaleSwitching = ref(false)
+const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
+const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
+const scaleZeroLabel = computed(() => {
+  if (!scaleZero.value?.available) return 'unavailable'
+  if (scaleZero.value.enabled === null) return 'unknown'
+  return scaleZero.value.enabled ? 'enabled' : 'disabled'
+})
+
+function openScaleSwitch() {
+  scaleSwitchText.value = ''
+  scaleSwitchOpen.value = true
+}
+
+async function submitScaleSwitch() {
+  const target = scaleZeroTarget.value
+  const expected = scaleZeroTargetLabel.value
+  if (scaleSwitchText.value !== expected || scaleSwitching.value) return
+  scaleSwitching.value = true
+  try {
+    const started = await apiSwitchScaleZero(target)
+    job.value = started.job
+    scaleSwitchOpen.value = false
+    toasts.ok(`scale-to-zero ${expected} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    scaleSwitching.value = false
+  }
+}
+
+function openEdgeSwitch() {
+  edgeSwitchText.value = ''
+  edgeSwitchOpen.value = true
+}
+
+async function submitEdgeSwitch() {
+  const target = edgeTargetMode.value
+  if (edgeSwitchText.value !== target || edgeSwitching.value) return
+  edgeSwitching.value = true
+  try {
+    const started = await apiSwitchEdgeMode(target)
+    job.value = started.job
+    edgeSwitchOpen.value = false
+    toasts.ok(`edge mode switch to ${target} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    edgeSwitching.value = false
+  }
+}
+
+const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
+const impactTone = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'err'
+  if (stepInfo.value.impact === 'management') return 'warn'
+  return 'neu'
+})
+const impactText = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
+  if (stepInfo.value.impact === 'management') return 'management-only interruption · tenants unaffected'
+  return 'no service impact'
+})
+const progress = computed(() => {
+  if (!job.value) return 0
+  if (job.value.status === 'SUCCEEDED') return 100
+  if (job.value.step === 'rollback') return 85
+  const index = STEP_ORDER.indexOf(job.value.step)
+  if (index < 0) return 8
+  return Math.max(5, Math.round((index / (STEP_ORDER.length - 1)) * 100))
+})
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
+function stopPolling() {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = null
+}
+
+async function refreshStatus() {
+  loadError.value = null
+  try {
+    status.value = await apiUpdateStatus()
+    const summary = status.value.job
+    if (!summary) return
+    const active = summary.status === 'QUEUED' || summary.status === 'RUNNING'
+    if (active && job.value?.id !== summary.id) {
+      void pollJob(summary.id)
+    } else if (!active && job.value?.id !== summary.id) {
+      job.value = { ...summary, log: [] }
+      maybeCelebrateUpdate(summary)
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function checkUpdates(silent = false) {
+  if (checking.value) return
+  checking.value = true
+  checkError.value = null
+  try {
+    await apiUpdateCheck()
+    await refreshStatus()
+    if (!silent) toasts.ok('release check complete')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    checkError.value = message
+    if (!silent) toasts.err(message)
+  } finally {
+    checking.value = false
+  }
+}
+
+function openConfirm() {
+  confirmText.value = ''
+  confirmOpen.value = true
+}
+
+async function submitUpdate() {
+  const target = latestVersion.value
+  if (!target || confirmText.value !== target || starting.value) return
+  starting.value = true
+  try {
+    const started = await apiStartUpdate(target)
+    job.value = started.job
+    confirmOpen.value = false
+    toasts.ok(`update to ${target} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    starting.value = false
+  }
+}
+
+async function pollJob(jobId: string) {
+  stopPolling()
+  const tick = async () => {
+    if (disposed) return
+    try {
+      const found = await apiUpdateJob(jobId)
+      // A request in flight at unmount must not touch page state or schedule
+      // the next tick: that is how polling used to outlive the page.
+      if (disposed) return
+      pollError.value = null
+      job.value = found.job
+      if (found.job.status === 'SUCCEEDED') {
+        // edge-mode jobs are not platform upgrades: nothing was updated, so
+        // the toast and the celebration must name the switch instead.
+        if (found.job.kind === 'edge-mode') {
+          toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+        } else if (found.job.kind === 'scale-zero') {
+          toasts.ok(`scale-to-zero ${found.job.scaleZeroTarget ? 'enabled' : 'disabled'}`)
+        } else {
+          toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        }
+        maybeCelebrateUpdate(found.job)
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+      if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
+        toasts.err(
+          found.job.error ??
+            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : found.job.kind === 'scale-zero' ? 'scale-to-zero switch' : 'update'} ${found.job.status.toLowerCase()}`
+        )
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+    } catch (error) {
+      if (disposed) return
+      // The console container itself is recreated during a real upgrade. Keep
+      // polling through that window instead of declaring the job lost.
+      pollError.value = error instanceof Error ? error.message : String(error)
+    }
+    if (disposed) return
+    pollTimer = setTimeout(tick, 1500)
+  }
+  void tick()
+}
+
+// A finished upgrade is easy to miss when the operator is not watching the
+// job card at the right second: surface one prominent dialog per succeeded
+// job, whether the success is observed live through polling or discovered
+// on a later visit. Dismissal is remembered per job so the dialog never
+// nags twice for the same upgrade.
+function celebratedKey(jobId: string) {
+  return `openflare-update-celebrated-${jobId}`
+}
+
+function maybeCelebrateUpdate(found: { id: string; status: string; kind?: string }) {
+  if (found.status !== 'SUCCEEDED') return
+  // the celebration is platform-upgrade only — an edge-mode switch neither
+  // recreates the console nor needs the reload prompt
+  if (found.kind === 'edge-mode' || found.kind === 'scale-zero') return
+  try {
+    if (window.localStorage.getItem(celebratedKey(found.id))) return
+  } catch {
+    // storage can be unavailable (private mode) — the dialog simply reappears
+  }
+  successOpen.value = true
+}
+
+function dismissSuccess() {
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // best-effort persistence only
+    }
+  }
+  successOpen.value = false
+}
+
+function reloadConsole() {
+  // reloading is itself an acknowledgment of the finished upgrade — without
+  // this the celebration dialog would resurface right after the reload
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // storage unavailable — worst case the dialog reappears once more
+    }
+  }
+  window.location.reload()
+}
+
+onMounted(async () => {
+  void refreshGitHubApps()
+  void refreshGitInstallations()
+  void refreshAdvisories()
+  const appMarker = route.query.githubApp
+  if (typeof appMarker === 'string') {
+    if (appMarker === 'created') toasts.ok('GitHub App created')
+    else if (appMarker === 'installed') toasts.ok('GitHub App installed')
+    else if (appMarker === 'requested') toasts.ok('Installation requested; an owner must approve it')
+    else toasts.err(`GitHub App setup failed: ${appMarker}`)
+    const query = { ...route.query }
+    delete query.githubApp
+    void router.replace({ query })
+    if (appMarker === 'installed') void refreshGitInstallations()
+  }
+  await refreshStatus()
+  useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
+  // Backend check on page entry, but do not toast interrupt the operator if
+  // the registry or updater sidecar is unavailable.
+  const active = status.value?.job
+  const activeRunning = active?.status === 'QUEUED' || active?.status === 'RUNNING'
+  if (status.value?.support.supported && !activeRunning) void checkUpdates(true)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  stopPolling()
+})
+</script>
+
+<template>
+  <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Platform</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          {{ t('settings.subtitle') }}
+        </p>
+      </div>
+      <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
+        <UiIcon name="redo" />{{ checking ? t('common.checking') : t('settings.checkUpdates') }}
+      </UiButton>
+    </div>
+
+    <TeamMembers />
+    <SecurityTwoFactor />
+    <SecurityStepUp />
+    <SecuritySessions />
+    <RuntimeSettings />
+    <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
+    <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
+      {{ status.support.reason }}
+    </UiBanner>
+    <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
+    <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
+      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed release train, so it is not offered.
+    </UiBanner>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard :label="t('settings.metric.currentRelease')">
+        <template #value><span class="mono">{{ currentVersion }}</span></template>
+        <UiMetricFoot>{{ status?.currentVersionSource ?? t('common.unavailable') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.latestStable')">
+        <template #value><span class="mono">{{ latestVersion ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.updateState')">
+        <template #value>
+          <span style="display: inline-flex; align-items: center; gap: 7px">
+            <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
+            <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
+          </span>
+        </template>
+        <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.registry')">
+        <template #value><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.mode ?? t('settings.updaterUnavailable') }}</UiMetricFoot>
+      </UiMetricCard>
+    </div>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.platformUpdate') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.platformUpdateHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600">
+            <template v-if="updateAvailable && latestVersion">{{ currentVersion }} → {{ latestVersion }}</template>
+            <template v-else-if="jobActive">{{ t('settings.updateInProgress', { version: job?.targetVersion ?? '' }) }}</template>
+            <template v-else>{{ t('settings.noUpdate') }}</template>
+          </div>
+          <div class="muted" style="font-size: 12.5px">
+            {{ t('settings.updateNote') }}
+          </div>
+        </div>
+        <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
+          <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion ?? '' }) }}
+        </UiButton>
+      </div>
+
+      <div v-if="upgradeAdvisories.length" class="upgrade-advisories" data-upgrade-advisories>
+        <div
+          v-for="advisory in upgradeAdvisories"
+          :key="advisory.id"
+          class="upgrade-advisory"
+        >
+          <UiBadge
+            :tone="advisory.severity === 'critical' || advisory.severity === 'high' ? 'err' : advisory.severity === 'medium' ? 'warn' : 'info'"
+            dot
+          >
+            {{ advisory.severity }}
+          </UiBadge>
+          <div class="upgrade-advisory-body">
+            <b>{{ advisory.title }}</b>
+            <span class="muted"> {{ advisory.summary }}</span>
+            <div v-if="advisory.fixedIn" class="upgrade-advisory-fixed">
+              Fixed in
+              <span class="mono" :class="{ 'fixed-target': advisoryFixedNow(advisory.fixedIn) }">
+                {{ advisory.fixedIn }}
+              </span>
+              <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
+            </div>
+          </div>
+          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer">Details</a>
+        </div>
+      </div>
+      <div v-else-if="advisoryFeedUnavailable" class="muted upgrade-advisory-unavailable" data-advisory-unavailable>
+        Advisory feed unavailable — upgrade guidance cannot be shown right now.
+      </div>
+
+      <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            Update channel <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="updateChannelCurrent === 'rc'">
+              rc discovery is enabled for deployments already pinned to an rc release. Stable and rc trains are never mixed automatically.
+            </template>
+            <template v-else>
+              Only strict stable releases are discovered. Opt into rc discovery only when dogfooding prerelease update trains.
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="updateChannel?.available"
+          variant="secondary"
+          :disabled="jobActive || channelSwitching"
+          @click="openChannelSwitch"
+        >
+          <UiIcon name="redo" />Switch to {{ updateChannelTarget }}
+        </UiButton>
+      </div>
+
+      <div v-if="platformJob" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
+            <UiIcon v-if="isActiveJobStatus(platformJob.status)" name="spin" :size="13" class="job-spin" />
+            <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
+            <span class="muted" style="font-size: 12.5px">target {{ platformJob!.targetVersion }}</span>
+          </div>
+          <UiButton v-if="platformJob.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
+            Reload console
+          </UiButton>
+        </div>
+        <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ platformJob.step }})</span></span>
+            <UiBadge v-if="platformJob.status === 'RUNNING' || platformJob.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
+          </span>
+          <span>{{ progress }}%</span>
+        </div>
+        <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" style="margin-top: 10px" />
+        <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
+          Console is reconnecting while containers are recreated…
+        </UiBanner>
+        <pre v-if="platformJob.log?.length" class="update-log">{{ platformJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.edgeProxy') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeProxyHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="edgeModeCurrent === 'proxied' ? 'ok' : edgeModeCurrent === 'dns-only' ? 'warn' : 'neu'" dot>{{ edgeModeLabel }}</UiBadge>
+            <span v-if="edgeMode?.baseDomain" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">*.{{ edgeMode.baseDomain }}</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 640px">
+            <template v-if="edgeModeCurrent === 'proxied'">
+              Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.
+            </template>
+            <template v-else-if="edgeModeCurrent === 'dns-only'">
+              Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.
+            </template>
+            <template v-else>
+              The edge mode could not be determined from the deployment environment.
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="edgeMode?.available && (edgeModeCurrent === 'proxied' || edgeModeCurrent === 'dns-only')"
+          variant="secondary"
+          :disabled="jobActive || edgeSwitching"
+          @click="openEdgeSwitch"
+        >
+          <UiIcon name="redo" />Switch to {{ edgeTargetMode }}
+        </UiButton>
+      </div>
+
+      <div v-if="edgeModeJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
+          <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
+          <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
+        </div>
+        <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
+        <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.scaleToZero') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.scaleToZeroHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
+            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">idle {{ Math.round(scaleZero.idleMs / 60000) }}m</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="scaleZero?.enabled">
+              Idle tenants hibernate and their workerd processes exit; HTTP, cron, queue and alarm traffic wakes them on demand. Workflow tenants never sleep, and active requests or pending waitUntil work fail closed and keep a tenant resident.
+            </template>
+            <template v-else-if="scaleZero?.enabled === false">
+              Tenant workerd processes stay resident even when idle. Enable scale-to-zero to reclaim memory on this cell at the cost of a cold-start wake after the idle timeout.
+            </template>
+            <template v-else>
+              The scale-to-zero state could not be determined from the deployment environment.
+            </template>
+          </div>
+          <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
+        </div>
+        <UiButton
+          v-if="scaleZero?.available && scaleZero.enabled !== null"
+          variant="secondary"
+          :disabled="jobActive || scaleSwitching"
+          @click="openScaleSwitch"
+        >
+          <UiIcon name="redo" />{{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }}
+        </UiButton>
+      </div>
+
+      <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
+          <span class="muted" style="font-size: 12.5px">{{ scaleZeroJob.scaleZeroTarget ? 'enabling' : 'disabling' }} scale-to-zero · step {{ scaleZeroJob.step }}</span>
+        </div>
+        <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
+        <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <GitInstallations
+      v-model:installation-id="gitInstallationForm.installationId"
+      v-model:app-id="gitInstallationForm.appId"
+      v-model:account-login="gitInstallationForm.accountLogin"
+      v-model:account-type="gitInstallationForm.accountType"
+      v-model:status="gitInstallationForm.status"
+      v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
+      v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
+      :installations="gitInstallations"
+      :loading="gitInstallationsLoading"
+      :unavailable="gitInstallationsUnavailable"
+      :error="gitInstallationsDisplayError"
+      :error-code="gitInstallationsActionError?.code ?? null"
+      :pending="gitInstallationAction.pending.value"
+      :dialog-open="gitInstallationDialogOpen"
+      :editing="gitInstallationEditing"
+      :form-error="gitInstallationFormDisplayError"
+      :form-error-code="gitInstallationFormActionError?.code ?? null"
+      @add="openGitInstallationAdd"
+      @edit="openGitInstallationEdit"
+      @cancel="closeGitInstallationDialog"
+      @save="saveGitInstallation"
+      @transition="transitionGitInstallation"
+    />
+
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
+    />
+
+    <Teleport to="body">
+      <UiDialog :open="successOpen && platformJob" :label="t('settings.updateComplete')" width="440px" alert @close="dismissSuccess">
+      <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+            <span class="success-badge"><UiIcon name="check" :size="26" /></span>
+            <div style="font-weight: 700; font-size: 17px">{{ t('settings.updateComplete') }}</div>
+            <div class="muted" style="font-size: 13.5px">
+              {{ t('settings.updateCompleteBody', { version: platformJob!.targetVersion }) }}
+            </div>
+          </div>
+          <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
+            <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
+              {{ t('settings.reloadNote') }}
+            </p>
+            <div style="display: flex; justify-content: center; gap: 8px">
+              <UiButton variant="secondary" type="button" @click="dismissSuccess">{{ t('common.later') }}</UiButton>
+              <UiButton variant="primary" type="button" @click="reloadConsole">{{ t('settings.reloadConsole') }}</UiButton>
+            </div>
+          </div>
+    </UiDialog>
+
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert @close="confirmOpen = false">
+      <div class="dlg-h">
+            {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
+          </div>
+          <form class="dlg-body" @submit.prevent="submitUpdate">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.upgradeBody') }}
+            </p>
+            <div v-if="upgradeReleaseNotes.length" class="update-notes">
+              <div class="update-notes-label">Included in this upgrade</div>
+              <div class="update-notes-scroll" tabindex="0" aria-label="Included update entries">
+                <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
+                  <div class="update-notes-version">
+                    <span class="mono">{{ notesVersion.version }}</span>
+                    <span v-if="notesVersion.title"> — {{ notesVersion.title }}</span>
+                  </div>
+                  <ul v-if="notesVersion.entries.length">
+                    <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
+                  </ul>
+                  <p v-else class="update-notes-empty">The changelog entry for this version has no summary bullets.</p>
+                </section>
+              </div>
+            </div>
+            <label>
+              <span class="muted">{{ t('settings.typeToConfirm', { version: latestVersion ?? '' }) }}</span>
+              <input
+                v-model="confirmText"
+                :placeholder="latestVersion ?? ''"
+                autofocus
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
+                {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+      <UiDialog :open="channelSwitchOpen" label="Switch update channel" width="500px" alert @close="channelSwitchOpen = false">
+      <div class="dlg-h">
+        Switch update channel to {{ updateChannelTarget }}?
+      </div>
+      <form class="dlg-body" @submit.prevent="submitChannelSwitch">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          <template v-if="updateChannelTarget === 'rc'">
+            rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
+          </template>
+          <template v-else>
+            Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
+          </template>
+        </p>
+        <label>
+          <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
+          <input
+            v-model="channelSwitchText"
+            :placeholder="updateChannelTarget"
+            autofocus
+          />
+        </label>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
+            {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
+          </UiButton>
+        </div>
+      </form>
+    </UiDialog>
+
+      <UiDialog :open="scaleSwitchOpen" label="Switch scale-to-zero" width="500px" alert @close="scaleSwitchOpen = false">
+      <div class="dlg-h">
+            {{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }} tenant scale-to-zero?
+          </div>
+          <form class="dlg-body" @submit.prevent="submitScaleSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">of-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
+            </p>
+            <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
+              After enabling, tenants idle for <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.
+            </p>
+            <label>
+              <span class="muted">Type <span class="mono">{{ scaleZeroTargetLabel }}</span> to confirm</span>
+              <input
+                v-model="scaleSwitchText"
+                :placeholder="scaleZeroTargetLabel"
+                autofocus
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
+                {{ scaleSwitching ? 'Starting…' : scaleZeroTargetLabel === 'enable' ? 'Enable scale-to-zero' : 'Disable scale-to-zero' }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+      <UiDialog :open="edgeSwitchOpen" label="Switch edge mode" width="500px" alert @close="edgeSwitchOpen = false">
+      <div class="dlg-h">
+            Switch edge mode to {{ edgeTargetMode }}?
+          </div>
+          <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
+            </p>
+            <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
+              After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
+            </p>
+            <p
+              v-if="edgeTargetMode === 'proxied'"
+              style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
+            >
+              Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be <strong>Full</strong> or <strong>Full (strict)</strong>. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.
+            </p>
+            <label>
+              <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
+              <input
+                v-model="edgeSwitchText"
+                :placeholder="edgeTargetMode"
+                autofocus
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
+                {{ edgeSwitching ? 'Starting…' : 'Switch edge mode' }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+    </Teleport>
+  </div>
+</template>
+
+<style>
+.pg-settings .job-spin {
+  color: var(--t3);
+  flex: 0 0 auto;
+}
+.pg-settings .progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--s2);
+  overflow: hidden;
+}
+.pg-settings .progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.35s ease;
+}
+.dlg .update-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dlg .update-notes-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--t2);
+}
+.dlg .update-notes-scroll {
+  height: 220px;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  padding: 11px 12px;
+}
+.dlg .update-notes-scroll section + section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b1);
+}
+.dlg .update-notes-version {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--t1);
+  margin-bottom: 7px;
+}
+.dlg .update-notes-scroll ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.dlg .update-notes-scroll li + li {
+  margin-top: 6px;
+}
+.dlg .update-notes-empty {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+.pg-settings .update-log {
+  margin: 12px 0 0;
+  max-height: 280px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  color: var(--t2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.success-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok, #3fb950);
+  border: 1px solid var(--ok, #3fb950);
+}
+.upgrade-advisories {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+}
+.upgrade-advisory {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.upgrade-advisory-body {
+  min-width: 0;
+  flex: 1;
+}
+.upgrade-advisory-fixed {
+  margin-top: 2px;
+}
+.upgrade-advisory-fixed .fixed-target {
+  font-weight: 700;
+  color: var(--ok, #2f9e63);
+}
+.upgrade-advisory-unavailable {
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+  font-size: 12.5px;
+}
+</style>

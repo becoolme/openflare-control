@@ -1,0 +1,167 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { computed, reactive, ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GitPreviews from '~/components/GitPreviews.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiButton from '~/components/ui/Button.vue'
+
+const base = '/api/v1/cells/local/teams/team/workers/shop/git-deploy'
+const sha = 'a'.repeat(40)
+const api = vi.fn()
+const copy = vi.fn()
+const global = {
+  components: { UiButton, UiBadge },
+  stubs: {
+    GitBuildVariables: true,
+    UiIcon: true,
+    UiSelect: { template: '<select><slot /></select>' },
+  },
+}
+
+const settings = {
+  enabled: true,
+  ttlSeconds: 604800,
+  approvalLabel: 'safe-to-preview',
+  accessMode: 'TOKEN',
+  allowResourceBindings: false,
+  environment: [{ name: 'PREVIEW_KEY', secret: true }],
+  previewDomain: 'preview.test',
+}
+const preview = (prNumber: number, status: string, extra: Record<string, unknown> = {}) => ({
+  previewId: `pv${prNumber}`,
+  prNumber,
+  isFork: false,
+  headBranch: `feature-${prNumber}`,
+  headSha: sha,
+  approvedSha: null,
+  workerName: `pr-${prNumber}--shop`,
+  hostname: `pr-${prNumber}--shop.preview.test`,
+  url: `https://pr-${prNumber}--shop.preview.test/`,
+  accessMode: 'TOKEN',
+  status,
+  statusReason: null,
+  lastDeploymentId: null,
+  expiresAt: '2999-01-01T00:00:00.000Z',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  closedAt: null,
+  ...extra,
+})
+
+function respond(previews: unknown[]) {
+  api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+    if (path === base + '/preview-settings')
+      return options.method === 'PUT' ? { settings, tornDown: 0 } : { settings }
+    if (path.startsWith(base + '/previews?')) return { previews }
+    if (path.endsWith('/approve')) return { preview: preview(9, 'ACTIVE', { isFork: true }) }
+    if (path.endsWith('/link')) return { accessUrl: 'https://pr-7--shop.preview.test/?t=x' }
+    if (options.method === 'DELETE') return { preview: preview(7, 'DELETED') }
+    throw new Error('unexpected ' + path)
+  })
+}
+
+async function open() {
+  const panel = mount(GitPreviews, {
+    props: { cell: 'local', team: 'team', worker: 'shop' },
+    global,
+  })
+  const details = panel.get('details')
+  ;(details.element as HTMLDetailsElement).open = true
+  await details.trigger('toggle')
+  await flushPromises()
+  return panel
+}
+
+beforeEach(() => {
+  api.mockReset()
+  copy.mockReset()
+  for (const [name, value] of Object.entries({
+    computed,
+    reactive,
+    ref,
+    consoleApi: api,
+    useCopy: () => ({ copy }),
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Pull request previews panel', () => {
+  it('lists live previews and hides terminal ones until asked', async () => {
+    respond([
+      preview(7, 'ACTIVE'),
+      preview(9, 'AWAITING_APPROVAL', { isFork: true }),
+      preview(3, 'CLOSED'),
+    ])
+    const panel = await open()
+    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=100')
+    expect(panel.findAll('tr[data-preview]').map((r) => r.attributes('data-preview'))).toEqual([
+      '7',
+      '9',
+    ])
+    expect(panel.text()).toContain('pr-7--shop.preview.test')
+    expect(panel.text()).toContain('pr-<n>--shop.preview.test')
+    await panel.get('input[name="showClosed"]').setValue(true)
+    expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
+  })
+
+  it('approves the exact head SHA shown, copies a share link and deletes after confirmation', async () => {
+    respond([preview(7, 'ACTIVE'), preview(9, 'AWAITING_APPROVAL', { isFork: true })])
+    const panel = await open()
+    const fork = panel.get('tr[data-preview="9"]')
+    await fork
+      .findAll('button')
+      .find((b) => b.text().startsWith('Approve'))!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/previews/pv9/approve', {
+      method: 'POST',
+      body: { headSha: sha },
+    })
+    expect(panel.get('tr[data-preview="9"]').text()).toContain('active')
+
+    const row = panel.get('tr[data-preview="7"]')
+    await row
+      .findAll('button')
+      .find((b) => b.text().includes('Copy link'))!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/previews/pv7/link', { method: 'POST', body: {} })
+    expect(copy).toHaveBeenCalledWith('https://pr-7--shop.preview.test/?t=x')
+
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Delete')!
+      .trigger('click')
+    expect(api).not.toHaveBeenCalledWith(base + '/previews/pv7', { method: 'DELETE' })
+    await panel
+      .get('tr[data-preview="7"]')
+      .findAll('button')
+      .find((b) => b.text() === 'Confirm delete')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/previews/pv7', { method: 'DELETE' })
+    expect(panel.find('tr[data-preview="7"]').exists()).toBe(false)
+  })
+
+  it('saves settings with the TTL in seconds and a nullable approval label', async () => {
+    respond([])
+    const panel = await open()
+    expect(panel.text()).toContain('No open pull request previews.')
+    await panel.get('input[name="ttl"]').setValue(3)
+    await panel.get('input[name="approvalLabel"]').setValue('  ')
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/preview-settings', {
+      method: 'PUT',
+      body: {
+        enabled: true,
+        ttlSeconds: 3 * 86400,
+        approvalLabel: null,
+        accessMode: 'TOKEN',
+        allowResourceBindings: false,
+        environment: [{ name: 'PREVIEW_KEY', secret: true }],
+      },
+    })
+    expect(panel.text()).toContain('Saved')
+  })
+})

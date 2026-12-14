@@ -1,0 +1,193 @@
+<script setup lang="ts">
+import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composables/useConsoleApi'
+
+const props = defineProps<{
+  installationId: string
+  /**
+   * Catalog endpoint override (the full `.../installations/{id}/catalog`
+   * path, e.g. the container-scoped route for app sources). Omit the query
+   * string; pagination is appended here.
+   */
+  catalogBase?: string
+}>()
+const emit = defineEmits<{ select: [source: GitSource | null] }>()
+const repositories = ref<GitCatalogRepository[]>([])
+const branches = ref<GitBranchTip[]>([])
+const repositoryId = ref(0)
+const branchName = ref('')
+const nextRepos = ref<number | null>(1)
+const nextBranches = ref<number | null>(null)
+const loading = ref(false)
+const error = ref('')
+const selectedRepo = computed(() =>
+  repositories.value.find((repo) => repo.id === repositoryId.value)
+)
+let generation = 0
+/* Identity of the last emitted selection. Loading more branches grows
+ * `branches` without changing the selection, and parents reset dependent
+ * state (such as a detection preview) on every `select`. */
+let lastSelection: string | undefined
+
+function select(source: GitSource | null) {
+  const identity = source ? `${source.repository}\n${source.branch}\n${source.commitSha}` : ''
+  if (identity === lastSelection) return
+  lastSelection = identity
+  emit('select', source)
+}
+
+function catalogEndpoint(): string {
+  if (props.catalogBase) return props.catalogBase
+  return '/api/v1/git-deploy/installations/' + encodeURIComponent(props.installationId) + '/catalog'
+}
+
+function catalogUrl(page: number): string {
+  const base = catalogEndpoint()
+  return `${base}${base.includes('?') ? '&' : '?'}page=${page}`
+}
+
+async function load(kind: 'repositories' | 'branches', page: number) {
+  if (!props.installationId) return
+  const token = ++generation
+  loading.value = true
+  error.value = ''
+  try {
+    const base = catalogUrl(page)
+    if (kind === 'repositories') {
+      const result = await consoleApi<{
+        repositories: GitCatalogRepository[]
+        nextPage: number | null
+      }>(base)
+      if (generation !== token) return
+      repositories.value = [
+        ...new Map(
+          [...repositories.value, ...result.repositories].map((repo) => [repo.id, repo])
+        ).values(),
+      ]
+      nextRepos.value = result.nextPage
+    } else {
+      const result = await consoleApi<{ branches: GitBranchTip[]; nextPage: number | null }>(
+        base + '&repositoryId=' + repositoryId.value
+      )
+      if (generation !== token) return
+      branches.value = [
+        ...new Map(
+          [...branches.value, ...result.branches].map((branch) => [branch.name, branch])
+        ).values(),
+      ]
+      nextBranches.value = result.nextPage
+      if (
+        !branchName.value &&
+        result.branches.some((branch) => branch.name === selectedRepo.value?.defaultBranch)
+      ) {
+        branchName.value = selectedRepo.value!.defaultBranch
+      }
+    }
+  } catch (e) {
+    if (generation === token) error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (generation === token) loading.value = false
+  }
+}
+watch(
+  () => [props.installationId, props.catalogBase],
+  () => {
+    ++generation
+    repositories.value = []
+    repositoryId.value = 0
+    branches.value = []
+    branchName.value = ''
+    error.value = ''
+    loading.value = false
+    nextRepos.value = 1
+    nextBranches.value = null
+    select(null)
+    if (props.installationId) void load('repositories', 1)
+  },
+  { immediate: true }
+)
+watch(repositoryId, (id) => {
+  branches.value = []
+  branchName.value = ''
+  select(null)
+  nextBranches.value = id ? 1 : null
+  if (id) void load('branches', 1)
+})
+watch([selectedRepo, branchName, branches], () => {
+  const repo = selectedRepo.value
+  const branch = branches.value.find((entry) => entry.name === branchName.value)
+  select(
+    repo && branch ? { repository: repo.name, branch: branch.name, commitSha: branch.sha } : null
+  )
+})
+onBeforeUnmount(() => {
+  ++generation
+})
+</script>
+<template>
+  <div class="git-source">
+    <div class="gsp-row">
+      <label class="control-field"
+        >Authorized repository
+        <UiSelect v-model.number="repositoryId" aria-label="Authorized repository">
+          <option :value="0" disabled>Select repository</option>
+          <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
+            repo.name
+          }}</option>
+        </UiSelect>
+      </label>
+      <UiButton
+        v-if="nextRepos"
+        size="sm"
+        :disabled="loading || !installationId"
+        @click="load('repositories', nextRepos)"
+        >Load repositories</UiButton
+      >
+    </div>
+    <div v-if="repositoryId" class="gsp-row">
+      <label class="control-field"
+        >Repository branch
+        <UiSelect v-model="branchName" aria-label="Repository branch">
+          <option value="" disabled>Select branch</option>
+          <option v-for="branch in branches" :key="branch.name">{{ branch.name }}</option>
+        </UiSelect>
+      </label>
+      <UiButton
+        v-if="nextBranches"
+        size="sm"
+        :disabled="loading"
+        @click="load('branches', nextBranches)"
+        >Load branches</UiButton
+      >
+    </div>
+    <span v-if="loading" class="gsp-note" role="status">Loading…</span>
+    <span v-else-if="error" class="gsp-err" role="alert">{{ error }}</span>
+    <span v-else-if="installationId && !repositories.length" class="gsp-note"
+      >No accessible repositories</span
+    >
+    <span v-else-if="repositoryId && !branches.length" class="gsp-note">No branches</span>
+  </div>
+</template>
+<style scoped>
+.git-source {
+  display: grid;
+  gap: 10px;
+}
+.gsp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.gsp-row select {
+  min-width: 200px;
+  max-width: 100%;
+}
+.gsp-note {
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.gsp-err {
+  color: var(--err);
+  font-size: 13px;
+}
+</style>

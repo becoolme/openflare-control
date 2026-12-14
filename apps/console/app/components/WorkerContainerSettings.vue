@@ -1,0 +1,329 @@
+<script setup lang="ts">
+import { computed, reactive } from 'vue'
+import {
+  CONTAINER_INSTANCE_TYPES,
+  containerInstanceLabel,
+  sameContainerInstance,
+  splitContainerImage,
+  type ContainerDeclaration,
+  type ContainerInstanceType,
+} from '~/utils/containers'
+
+const props = defineProps<{ containers: ContainerDeclaration[] }>()
+const emit = defineEmits<{
+  change: [containers: ContainerDeclaration[]]
+  validity: [valid: boolean]
+}>()
+
+interface CustomDraft {
+  vcpu: string
+  memoryMib: string
+  diskMb: string
+}
+const customMode = reactive<Record<number, boolean>>({})
+const customDrafts = reactive<Record<number, CustomDraft>>({})
+const maxDrafts = reactive<Record<number, string>>({})
+
+const defaultInstance = CONTAINER_INSTANCE_TYPES[0].instance
+const presets = CONTAINER_INSTANCE_TYPES.map((preset) => ({
+  ...preset,
+  label: `${preset.id} · ${containerInstanceLabel(preset.instance)}`,
+}))
+
+function modeFor(container: ContainerDeclaration, index: number): string {
+  if (customMode[index]) return 'custom'
+  if (!container.instance) return 'default'
+  return (
+    presets.find((preset) => sameContainerInstance(preset.instance, container.instance))?.id ??
+    'custom'
+  )
+}
+
+function customDraftFor(container: ContainerDeclaration, index: number): CustomDraft {
+  if (!customDrafts[index]) {
+    const instance = container.instance ?? defaultInstance
+    customDrafts[index] = {
+      vcpu: String(+(instance.vcpuMicros / 1_000_000).toFixed(6)),
+      memoryMib: String(instance.memoryMib),
+      diskMb: String(instance.diskMb),
+    }
+  }
+  return customDrafts[index]
+}
+
+function maxDraftFor(container: ContainerDeclaration, index: number): string {
+  if (maxDrafts[index] === undefined) maxDrafts[index] = String(container.maxInstances ?? '')
+  return maxDrafts[index]
+}
+
+function parseCustom(draft: CustomDraft): { valid: boolean; instance?: ContainerInstanceType } {
+  const vcpu = Number(draft.vcpu)
+  const scaled = vcpu * 1_000_000
+  const vcpuMicros = Math.round(scaled)
+  const memoryMib = Number(draft.memoryMib)
+  const diskMb = Number(draft.diskMb)
+  const valid =
+    draft.vcpu.trim() !== '' &&
+    Number.isFinite(vcpu) &&
+    Math.abs(scaled - vcpuMicros) <= 0.000001 &&
+    vcpuMicros >= 62_500 &&
+    vcpuMicros <= 4_000_000 &&
+    Number.isInteger(memoryMib) &&
+    memoryMib >= 256 &&
+    memoryMib <= 12_288 &&
+    Number.isInteger(diskMb) &&
+    diskMb >= 2_000 &&
+    diskMb <= 20_000
+  return { valid, ...(valid ? { instance: { vcpuMicros, memoryMib, diskMb } } : {}) }
+}
+
+function validMax(text: string): boolean {
+  if (text.trim() === '') return true
+  const value = Number(text)
+  return Number.isInteger(value) && value >= 0 && value <= 1024
+}
+
+function maxRowsValid(): boolean {
+  return props.containers.every((container, index) => validMax(maxDraftFor(container, index)))
+}
+
+function rowsValid(): boolean {
+  return props.containers.every((container, index) => {
+    if (
+      modeFor(container, index) === 'custom' &&
+      !parseCustom(customDraftFor(container, index)).valid
+    )
+      return false
+    return validMax(maxDraftFor(container, index))
+  })
+}
+
+function reportValidity() {
+  emit('validity', rowsValid())
+}
+
+function replaceAt(index: number, mutate: (row: ContainerDeclaration) => ContainerDeclaration) {
+  emit(
+    'change',
+    props.containers.map((row, i) => (i === index ? mutate({ ...row }) : row))
+  )
+}
+
+function setInstance(index: number, instance: ContainerInstanceType | undefined) {
+  replaceAt(index, (row) => {
+    delete row.instance
+    if (instance) row.instance = { ...instance }
+    return row
+  })
+}
+
+function chooseInstanceType(index: number, value: string) {
+  const container = props.containers[index]
+  if (!container) return
+  if (value === 'custom') {
+    customMode[index] = true
+    customDraftFor(container, index)
+    reportValidity()
+    return
+  }
+  customMode[index] = false
+  if (value === 'default') setInstance(index, undefined)
+  else {
+    const preset = presets.find((row) => row.id === value)
+    if (!preset) return
+    setInstance(index, preset.instance)
+  }
+  // Props update asynchronously after the emitted change. A preset/default
+  // selection is itself valid, so validity here depends only on max-instances
+  // drafts rather than the previous custom instance still present in props.
+  emit('validity', maxRowsValid())
+}
+
+function editCustom(index: number, key: keyof CustomDraft, event: Event) {
+  const container = props.containers[index]
+  if (!container) return
+  const draft = customDraftFor(container, index)
+  draft[key] = (event.target as HTMLInputElement).value
+  const parsed = parseCustom(draft)
+  if (parsed.valid && parsed.instance) setInstance(index, parsed.instance)
+  reportValidity()
+}
+
+function editMaxInstances(index: number, event: Event) {
+  const text = (event.target as HTMLInputElement).value
+  maxDrafts[index] = text
+  if (validMax(text)) {
+    replaceAt(index, (row) => {
+      delete row.maxInstances
+      if (text.trim() !== '') row.maxInstances = Number(text)
+      return row
+    })
+  }
+  reportValidity()
+}
+
+const error = computed(() => {
+  for (const [index, container] of props.containers.entries()) {
+    if (!validMax(maxDraftFor(container, index)))
+      return `${container.className}: max instances must be an integer in 0..1024`
+    if (
+      modeFor(container, index) === 'custom' &&
+      !parseCustom(customDraftFor(container, index)).valid
+    )
+      return `${container.className}: custom instance values are outside the platform bounds`
+  }
+  return ''
+})
+</script>
+
+<template>
+  <details class="fsec fsec-sub">
+    <summary
+      >Containers<span class="fsec-n"> · {{ containers.length }}</span></summary
+    >
+    <div class="fsec-b ct-list">
+      <section
+        v-for="(container, index) in containers"
+        :key="`${container.className}:${index}`"
+        class="ct-row"
+      >
+        <div class="ct-head">
+          <code>{{ container.className }}</code>
+          <span class="ct-meta">{{
+            container.schedulingPolicy === 'default'
+              ? 'default scheduling'
+              : 'durable object scheduling'
+          }}</span>
+        </div>
+        <div v-if="container.imageName" class="ct-meta ct-image">
+          {{ splitContainerImage(container.imageName).name
+          }}<template v-if="splitContainerImage(container.imageName).digest"
+            >@{{ splitContainerImage(container.imageName).digest }}</template
+          >
+        </div>
+        <template v-if="container.schedulingPolicy === 'default'">
+          <div class="control-row ct-grid">
+            <label class="control-field">
+              Instance type
+              <UiSelect
+                :value="modeFor(container, index)"
+                @change="chooseInstanceType(index, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="default"
+                  >default · {{ containerInstanceLabel(defaultInstance) }}</option
+                >
+                <option v-for="preset in presets" :key="preset.id" :value="preset.id">{{
+                  preset.label
+                }}</option>
+                <option value="custom">custom</option>
+              </UiSelect>
+            </label>
+            <label class="control-field">
+              Max instances
+              <input
+                type="number"
+                min="0"
+                max="1024"
+                step="1"
+                placeholder="20"
+                :value="maxDraftFor(container, index)"
+                @input="editMaxInstances(index, $event)"
+              />
+            </label>
+          </div>
+          <div v-if="modeFor(container, index) === 'custom'" class="control-row ct-grid">
+            <label class="control-field">
+              vCPU
+              <input
+                type="number"
+                min="0.0625"
+                max="4"
+                step="0.0625"
+                :value="customDraftFor(container, index).vcpu"
+                @input="editCustom(index, 'vcpu', $event)"
+              />
+            </label>
+            <label class="control-field">
+              Memory (MiB)
+              <input
+                type="number"
+                min="256"
+                max="12288"
+                step="1"
+                :value="customDraftFor(container, index).memoryMib"
+                @input="editCustom(index, 'memoryMib', $event)"
+              />
+            </label>
+            <label class="control-field">
+              Disk (MB)
+              <input
+                type="number"
+                min="2000"
+                max="20000"
+                step="1"
+                :value="customDraftFor(container, index).diskMb"
+                @input="editCustom(index, 'diskMb', $event)"
+              />
+            </label>
+          </div>
+          <p class="ct-note">Resource changes apply when the next container instance starts.</p>
+        </template>
+        <p v-else class="ct-note"
+          >Durable-object scheduling uses named images; instance type and max instances are not part
+          of this declaration.</p
+        >
+      </section>
+      <p v-if="error" role="alert" class="ct-error">{{ error }}</p>
+    </div>
+  </details>
+</template>
+
+<style scoped>
+.ct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ct-row {
+  padding: 8px 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s1);
+}
+.ct-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ct-head code {
+  color: var(--t1);
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+}
+.ct-meta {
+  color: var(--t3);
+  font-size: 12px;
+}
+.ct-image {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.ct-grid {
+  align-items: flex-end;
+}
+.ct-grid .control-field {
+  flex: 1 1 180px;
+}
+.ct-note {
+  margin: 8px 0 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+.ct-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
+</style>

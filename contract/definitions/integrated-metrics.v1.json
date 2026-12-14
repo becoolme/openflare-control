@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "id": "integrated-metrics",
+  "version": 1,
+  "owner": "metrics",
+  "scenarios": [
+    {
+      "id": "binding.r2.object-roundtrip-and-stats",
+      "kind": "r2-roundtrip-stats",
+      "layer": "integrated-plane-real-workerd",
+      "fixtures": ["worker-with-bucket-A", "empty-bucket-B"],
+      "metrics": ["r2.objects", "r2.sizeBytes"],
+      "probe": "openflare:conformance/r2/r2-basic/worker.js",
+      "sampleKey": "sample",
+      "sampleBody": "abc",
+      "freshScan": {
+        "waitMs": 15000,
+        "maxWaitMs": 90000,
+        "skewMs": 2000,
+        "require": ["stale=false", "pending=false", "truncated=false", "error=null"]
+      },
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "owner": "r2-metrics"
+    },
+    {
+      "id": "worker.requests.team-usage-real-ingress",
+      "kind": "worker-usage-accounting",
+      "layer": "integrated-plane-real-workerd",
+      "fixtures": ["isolated-team", "dedicated-worker"],
+      "metrics": ["worker.requests", "team.monthly-requests"],
+      "requestCount": 7,
+      "maxWaitMs": 90000,
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "owner": "usage-metrics",
+      "cpuWorkMsPerRequest": 25,
+      "requireCpuSampleBaseline": true,
+      "cpuSampleMaxWaitMs": 150000
+    },
+    {
+      "id": "metrics.d1.actual-use-stats",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "d1-worker",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.queue.actual-use-stats",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "queue-worker",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.worker.actual-use-window-series",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "plain-worker",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.worker.errors-and-bytes",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "error-worker",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.do.storage-and-instances",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.workflow.operations-and-storage",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.host.real-samples",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.r2.fresh-scan-contract",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.alert.real-host-threshold",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/metrics/alerts.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.queue.dead-letter-depth",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.container.real-cgroup-sample",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "container-runtime",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/standaloneContainers.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.binding.subrequest-accounting",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "metering",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/teamUsage.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.do.open-store-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.workflow.persisted-state-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.queue.durable-ack-counter",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    }
+  ]
+}

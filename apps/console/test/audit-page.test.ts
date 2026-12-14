@@ -1,0 +1,178 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AuditPage from '~/pages/audit.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiButton from '~/components/ui/Button.vue'
+import { auditActorLabel, auditOutcomeTone, auditQuery, auditResourceLabel } from '~/utils/audit'
+import type { AuditEvent } from '~/utils/audit'
+import { NAV_SETTINGS } from '~/utils/nav'
+import { ALL_NAV_ICONS } from '~/utils/localIcons'
+
+const event = (id: string, overrides: Partial<AuditEvent> = {}): AuditEvent => ({
+  id,
+  occurredAt: '2026-12-01T10:00:00.000Z',
+  actor: { kind: 'member', id: 'alice' },
+  teamId: 'acme',
+  action: 'worker.secret.set',
+  resource: { kind: 'worker.secret', id: 'cell-1/app/API_TOKEN' },
+  outcome: 'success',
+  requestId: 'req-1',
+  sourceIp: '203.0.113.7',
+  details: { method: 'PUT', status: 200 },
+  ...overrides,
+})
+
+describe('audit utils', () => {
+  it('builds list and export queries from filters', () => {
+    expect(auditQuery({})).toBe('')
+    expect(auditQuery({ team: ' acme ', action: 'api_key.', actor: '', outcome: 'denied' })).toBe(
+      '?team=acme&action=api_key.*&outcome=denied'
+    )
+    expect(auditQuery({ resource: 'mcp_access_request:abc' })).toBe(
+      '?resource=mcp_access_request%3Aabc'
+    )
+    expect(auditQuery({ outcome: 'bogus' })).toBe('')
+    const q = new URLSearchParams(
+      auditQuery(
+        { since: '2026-12-01T00:00:00Z', until: 'not a date' },
+        { cursor: '42', limit: 100, format: 'csv' }
+      ).slice(1)
+    )
+    expect(Object.fromEntries(q)).toEqual({
+      since: '2026-12-01T00:00:00.000Z',
+      cursor: '42',
+      limit: '100',
+      format: 'csv',
+    })
+  })
+
+  it('labels actors, resources and outcomes', () => {
+    expect(auditActorLabel({ kind: 'admin', id: 'master' })).toBe('admin:master')
+    expect(auditActorLabel({ kind: 'api_key', id: '' })).toBe('api_key')
+    expect(auditResourceLabel(event('1'))).toBe('worker.secret cell-1/app/API_TOKEN')
+    expect(auditResourceLabel(event('1', { resource: { kind: '', id: '' } }))).toBe('—')
+    expect(auditOutcomeTone('success')).toBe('ok')
+    expect(auditOutcomeTone('denied')).toBe('warn')
+    expect(auditOutcomeTone('failed')).toBe('err')
+  })
+
+  it('has a footer nav entry with an icon', () => {
+    expect(NAV_SETTINGS.find((item) => item.key === 'Audit')).toMatchObject({ to: '/audit' })
+    expect(ALL_NAV_ICONS.Audit).toBeTruthy()
+  })
+})
+
+describe('audit page', () => {
+  const api = vi.fn()
+  const download = vi.fn()
+  beforeEach(() => {
+    api.mockReset()
+    download.mockReset()
+    for (const [name, value] of Object.entries({
+      computed,
+      ref,
+      reactive,
+      onMounted,
+      definePageMeta: () => undefined,
+      consoleApi: api,
+      useRoute: () => ({ query: {} }),
+      stepUpDownload: download,
+    }))
+      vi.stubGlobal(name, value)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const mountPage = () => mount(AuditPage, { global: { components: { UiBadge, UiButton } } })
+
+  it('lists events, expands details and pages with the cursor', async () => {
+    api
+      .mockResolvedValueOnce({
+        events: [event('9'), event('8', { outcome: 'denied' })],
+        nextCursor: '8',
+      })
+      .mockResolvedValueOnce({
+        events: [event('7', { action: 'api_key.create' })],
+        nextCursor: null,
+      })
+    const page = mountPage()
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/audit-events?limit=100')
+    const rows = page.findAll('.audit-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('member:alice')
+    expect(rows[0]!.text()).toContain('worker.secret.set')
+    expect(rows[1]!.find('.badge').classes()).toContain('b-warn')
+
+    await rows[0]!.trigger('click')
+    expect(page.find('.audit-detail').text()).toContain('"status": 200')
+    expect(page.find('.audit-detail').text()).toContain('req-1')
+
+    await page.find('[data-more]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/audit-events?cursor=8&limit=100')
+    expect(page.findAll('.audit-row')).toHaveLength(3)
+    expect(page.find('[data-more]').exists()).toBe(false)
+  })
+
+  it('applies filters to the query and the export links', async () => {
+    api.mockResolvedValue({ events: [], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    expect(page.text()).toContain('No audit events match')
+    await page.find('input[name="team"]').setValue('acme')
+    await page.find('input[name="action"]').setValue('api_key.*')
+    await page.find('form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith(
+      '/api/v1/audit-events?team=acme&action=api_key.*&limit=100'
+    )
+    // Exports go through the step-up aware download, not a bare link.
+    expect(page.find('[data-export="csv"]').attributes('href')).toBeUndefined()
+    download.mockResolvedValue(undefined)
+    await page.find('[data-export="csv"]').trigger('click')
+    await flushPromises()
+    expect(download).toHaveBeenLastCalledWith(
+      '/api/v1/audit-events?team=acme&action=api_key.*&format=csv',
+      'audit-events.csv'
+    )
+    await page.find('[data-export="json"]').trigger('click')
+    await flushPromises()
+    expect(download.mock.lastCall![0]).toContain('format=json')
+  })
+
+  it('shows an export that was refused or cancelled', async () => {
+    api.mockResolvedValue({ events: [], nextCursor: null })
+    download.mockRejectedValue(
+      new Error('Not confirmed: Read or export the audit log was cancelled.')
+    )
+    const page = mountPage()
+    await flushPromises()
+    await page.find('[data-export="csv"]').trigger('click')
+    await flushPromises()
+    expect(page.find('[role="alert"]').text()).toContain('was cancelled')
+  })
+
+  it('starts from review-link query parameters', async () => {
+    vi.stubGlobal('useRoute', () => ({
+      query: { action: 'mcp.access_request', resource: 'mcp_access_request:0123456789abcdef' },
+    }))
+    api.mockResolvedValue({ events: [], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/audit-events?action=mcp.access_request&resource=mcp_access_request%3A0123456789abcdef&limit=100'
+    )
+    expect(page.find('input[name="action"]').element.value).toBe('mcp.access_request')
+    expect(page.find('input[name="resource"]').element.value).toBe(
+      'mcp_access_request:0123456789abcdef'
+    )
+  })
+
+  it('shows the plane error (non-master access is refused)', async () => {
+    api.mockRejectedValue(new Error('The audit log requires the master admin token'))
+    const page = mountPage()
+    await flushPromises()
+    expect(page.find('[role="alert"]').text()).toContain('master admin token')
+  })
+})

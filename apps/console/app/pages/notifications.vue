@@ -1,0 +1,392 @@
+<script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+/** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
+ *  Pushover, Lark, Mattermost and email, per team or
+ *  installation-wide. Events fan out through the plane's outbox with retries;
+ *  see docs/notifications.md for payloads and signature verification. */
+definePageMeta({
+  nav: 'Notifications',
+  crumbs: () => [{ label: 'notifications' }],
+})
+
+const { t } = useI18n()
+
+interface EventType {
+  type: string
+  scope: 'team' | 'global'
+  severity: 'info' | 'warning' | 'error'
+  emitted: boolean
+  description: string
+}
+interface Channel {
+  id: string
+  teamId: string | null
+  kind:
+    | 'webhook'
+    | 'slack'
+    | 'discord'
+    | 'gotify'
+    | 'telegram'
+    | 'ntfy'
+    | 'pushover'
+    | 'lark'
+    | 'mattermost'
+    | 'email'
+  name: string
+  enabled: boolean
+  events: string[]
+  url?: string
+  recipients?: string[]
+  createdAt: string
+  lastDelivery: { status: string; at: string; error: string | null } | null
+}
+interface Delivery {
+  id: string
+  eventType: string
+  status: string
+  attempts: number
+  maxAttempts: number
+  lastStatusCode: number | null
+  lastError: string | null
+  createdAt: string
+}
+
+const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+onMounted(() => {
+  if (teams.value.length === 0) void refreshTeams().catch(() => {})
+})
+
+// '' = installation-wide (operator) channels; otherwise a team id.
+const scope = ref<string>('')
+const base = computed(() =>
+  scope.value
+    ? `/api/v1/teams/${encodeURIComponent(scope.value)}/notifications/channels`
+    : '/api/v1/notifications/channels'
+)
+
+const action = useAction()
+const { data: catalog } = useLazyAsyncData('notification-event-types', () =>
+  consoleApi<{ smtpConfigured: boolean; eventTypes: EventType[] }>(
+    '/api/v1/notifications/event-types'
+  )
+)
+const { data, pending, error, refresh } = useLazyAsyncData(
+  'notification-channels',
+  () => consoleApi<Channel[]>(base.value),
+  { watch: [base] }
+)
+const channels = computed(() => data.value ?? [])
+const smtpConfigured = computed(() => catalog.value?.smtpConfigured === true)
+// Team channels only see team-scoped events; global channels see everything.
+const eventTypes = computed(() =>
+  (catalog.value?.eventTypes ?? []).filter((e) => !scope.value || e.scope === 'team')
+)
+
+const showCreate = ref(false)
+const kind = ref<Channel['kind']>('webhook')
+const name = ref('')
+const url = ref('')
+const recipients = ref('')
+const picked = reactive<Record<string, boolean>>({})
+const createError = ref<string | null>(null)
+const revealed = ref<{ name: string; secret: string } | null>(null)
+
+const URL_HINTS: Record<string, { placeholder: string; hint: string }> = {
+  webhook: {
+    placeholder: 'https://hooks.example.com/openflare',
+    hint: 'Any HTTPS endpoint. The body is the signed JSON event payload.',
+  },
+  slack: {
+    placeholder: 'https://hooks.slack.com/services/T…/B…/…',
+    hint: 'Slack incoming webhook URL (slack.com/apps → Incoming Webhooks).',
+  },
+  discord: {
+    placeholder: 'https://discord.com/api/webhooks/…/…',
+    hint: 'Discord channel webhook URL (channel settings → Integrations → Webhooks).',
+  },
+  gotify: {
+    placeholder: 'https://gotify.example/message?token=…',
+    hint: 'Gotify message URL including the application token.',
+  },
+  telegram: {
+    placeholder: 'https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>',
+    hint: 'Bot API sendMessage URL: bot<token> from @BotFather, chat_id as a query parameter (get it from @userinfobot or the getUpdates API).',
+  },
+  ntfy: {
+    placeholder: 'https://ntfy.sh/<topic>',
+    hint: 'Topic URL on ntfy.sh or a self-hosted server. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
+  },
+  pushover: {
+    placeholder: 'https://api.pushover.net/1/messages.json?token=<app>&user=<user>',
+    hint: 'Pushover messages endpoint with your application token and user/group key as query parameters.',
+  },
+  lark: {
+    placeholder: 'https://open.larksuite.com/open-apis/bot/v2/hook/…',
+    hint: 'Lark/Feishu custom bot webhook URL (group chat → Bots → add a custom bot).',
+  },
+  mattermost: {
+    placeholder: 'https://mattermost.example/hooks/…',
+    hint: 'Mattermost incoming webhook URL (Integrations → Incoming Webhooks).',
+  },
+}
+const urlPlaceholder = computed(
+  () => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).placeholder
+)
+const urlHint = computed(() => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).hint)
+
+function resetForm() {
+  name.value = ''
+  url.value = ''
+  recipients.value = ''
+  for (const key of Object.keys(picked)) delete picked[key]
+  createError.value = null
+}
+
+async function createChannel() {
+  createError.value = null
+  const events = Object.keys(picked).filter((key) => picked[key])
+  const body =
+    kind.value === 'email'
+      ? {
+          kind: 'email',
+          name: name.value,
+          recipients: recipients.value
+            .split(/[\s,;]+/)
+            .map((r) => r.trim())
+            .filter(Boolean),
+          events,
+        }
+      : { kind: kind.value, name: name.value, url: url.value, events }
+  const created = await action.run(
+    () =>
+      consoleApi<Channel & { secret?: string }>(base.value, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    { success: 'Channel created' }
+  )
+  if (created === undefined) {
+    createError.value = action.error.value
+    return
+  }
+  if (created.secret) revealed.value = { name: created.name, secret: created.secret }
+  showCreate.value = false
+  resetForm()
+  await refresh()
+}
+
+const channelPath = (channel: Channel) => `${base.value}/${encodeURIComponent(channel.id)}`
+
+async function toggle(channel: Channel) {
+  await action.run(
+    () =>
+      consoleApi(channelPath(channel), {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !channel.enabled }),
+      }),
+    { success: `${channel.name} ${channel.enabled ? 'disabled' : 'enabled'}` }
+  )
+  await refresh()
+}
+
+async function sendTest(channel: Channel) {
+  const result = await action.run(() =>
+    consoleApi<{ ok: boolean; statusCode: number | null; error: string | null }>(
+      `${channelPath(channel)}/test`,
+      { method: 'POST' }
+    )
+  )
+  if (result === undefined) return
+  const toast = useToasts()
+  if (result.ok) toast.ok(`Test delivered to ${channel.name}`)
+  else toast.err(`Test failed: ${result.error ?? `HTTP ${result.statusCode}`}`)
+  await refresh()
+}
+
+async function rotate(channel: Channel) {
+  const result = await action.run(
+    () =>
+      consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
+    { success: 'Signing secret rotated' }
+  )
+  if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
+}
+
+async function remove(channel: Channel) {
+  if (!window.confirm(`Delete channel '${channel.name}'? Pending deliveries are dropped.`)) return
+  await action.run(() => consoleApi(channelPath(channel), { method: 'DELETE' }), {
+    success: `${channel.name} deleted`,
+  })
+  if (openDeliveries.value === channel.id) openDeliveries.value = null
+  await refresh()
+}
+
+const openDeliveries = ref<string | null>(null)
+const deliveries = ref<Delivery[]>([])
+async function showDeliveries(channel: Channel) {
+  if (openDeliveries.value === channel.id) {
+    openDeliveries.value = null
+    return
+  }
+  const list = await action.run(() => consoleApi<Delivery[]>(`${channelPath(channel)}/deliveries`))
+  if (list === undefined) return
+  deliveries.value = list
+  openDeliveries.value = channel.id
+}
+
+const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const copied = ref(false)
+async function copySecret(secret: string) {
+  try {
+    await navigator.clipboard.writeText(secret)
+    copied.value = true
+    setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    useToasts().err("copy failed — clipboard unavailable")
+  }
+}
+</script>
+
+<template>
+  <div class="wrap pg-notifications" style="display: flex; flex-direction: column; gap: 20px">
+    <div class="pg-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Operations</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
+          {{ t('notifications.title') }}
+        </h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          {{ t('notifications.subtitle') }}
+        </p>
+      </div>
+      <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
+        <UiIcon name="plus" />Add channel
+      </UiButton>
+    </div>
+
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+      <span class="muted sm">Scope</span>
+      <UiSelect v-model="scope" aria-label="Channel scope" style="width: 260px">
+        <option value="">Installation-wide</option>
+        <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
+      </UiSelect>
+      <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">Use active team</UiButton>
+    </div>
+
+    <section v-if="revealed" class="card pnl">
+      <div class="pnl-secret">
+        <h2 class="pnl-t">Signing secret for {{ revealed.name }} — copy it now, it will not be shown again</h2>
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+          <code class="mono" style="flex: 1 1 280px; font-size: 13px; word-break: break-all">{{ revealed.secret }}</code>
+          <UiButton variant="secondary" size="sm" @click="copySecret(revealed.secret)"><UiIcon name="copy" :size="12" />{{ copied ? 'Copied' : 'Copy' }}</UiButton>
+          <UiButton variant="secondary" size="sm" @click="revealed = null">Done</UiButton>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="showCreate" class="card pnl">
+      <header class="pnl-h"><h2 class="pnl-t">New channel</h2></header>
+      <form class="pnl-form pnl-grid" @submit.prevent="createChannel">
+        <label class="control-field">Type
+          <UiSelect v-model="kind" aria-label="Channel type">
+            <option value="webhook">Webhook</option>
+            <option value="slack">Slack</option>
+            <option value="discord">Discord</option>
+            <option value="gotify">Gotify</option>
+            <option value="telegram">Telegram</option>
+            <option value="ntfy">ntfy</option>
+            <option value="pushover">Pushover</option>
+            <option value="lark">Lark</option>
+            <option value="mattermost">Mattermost</option>
+            <option value="email" :disabled="!smtpConfigured">Email{{ smtpConfigured ? '' : ' (SMTP not configured)' }}</option>
+          </UiSelect>
+        </label>
+        <label class="control-field">Name<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
+        <label v-if="kind !== 'email'" class="control-field span-all">URL (https)
+          <input v-model="url" required type="url" class="inp" :placeholder="urlPlaceholder">
+          <span class="csf-hint">{{ urlHint }}</span>
+        </label>
+        <label v-else class="control-field span-all">Recipients (comma separated)
+          <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
+        </label>
+
+        <fieldset class="span-all" style="border: 0; padding: 0; margin: 0; display: grid; gap: 6px">
+          <legend class="sm muted" style="margin-bottom: 6px">Events</legend>
+          <label v-for="e in eventTypes" :key="e.type" class="chk-inline">
+            <input v-model="picked[e.type]" type="checkbox">
+            <span><span class="mono">{{ e.type }}</span> <span class="muted sm">— {{ e.description }}</span></span>
+          </label>
+        </fieldset>
+
+        <div class="pnl-form-acts span-all">
+          <span v-if="createError" role="alert">{{ createError }}</span>
+          <UiButton size="sm" @click="showCreate = false; resetForm()">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">Create channel</UiButton>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" style="padding: 0">
+      <table class="tbl">
+        <thead>
+          <tr><th>Channel</th><th>Target</th><th>Events</th><th>Last delivery</th><th style="text-align: right"></th></tr>
+        </thead>
+        <tbody v-if="(pending && !data) || error || channels.length === 0">
+          <UiSkeletonRows v-if="pending && !data" :cols="5" />
+          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="channels.length === 0">
+            <td colspan="5" class="muted" style="padding: 18px">No channels in this scope yet.</td>
+          </tr>
+        </tbody>
+        <template v-else>
+          <tbody v-for="channel in channels" :key="channel.id" class="tbl-grp">
+            <tr>
+              <td>
+                <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
+                <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : ' · disabled' }}</div>
+              </td>
+              <td class="sm mono" style="max-width: 260px; word-break: break-all">
+                {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
+              </td>
+              <td class="sm mono" style="max-width: 260px">{{ channel.events.join(' ') || '—' }}</td>
+              <td class="sm">
+                <template v-if="channel.lastDelivery">
+                  <span :style="{ color: channel.lastDelivery.status === 'failed' ? 'var(--err)' : undefined }">{{ channel.lastDelivery.status }}</span>
+                  · {{ fmtDate(channel.lastDelivery.at) }}
+                  <div v-if="channel.lastDelivery.error" class="muted" style="font-size: 12px">{{ channel.lastDelivery.error }}</div>
+                </template>
+                <span v-else class="muted">—</span>
+              </td>
+              <td><div class="tbl-acts">
+                <UiButton size="sm" @click="sendTest(channel)">Send test</UiButton>
+                <UiButton size="sm" @click="showDeliveries(channel)">History</UiButton>
+                <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">Rotate secret</UiButton>
+                <UiButton size="sm" class="danger" @click="remove(channel)">Delete</UiButton>
+              </div></td>
+            </tr>
+            <tr v-if="openDeliveries === channel.id" class="tbl-sub">
+              <td colspan="5">
+                <div class="tbl-nest">
+                <table class="tbl">
+                  <thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Result</th><th>Created</th></tr></thead>
+                  <tbody>
+                    <tr v-if="deliveries.length === 0"><td colspan="5" class="muted">No deliveries yet.</td></tr>
+                    <tr v-for="d in deliveries" :key="d.id">
+                      <td class="sm mono">{{ d.eventType }}</td>
+                      <td class="sm">{{ d.status }}</td>
+                      <td class="sm">{{ d.attempts }} / {{ d.maxAttempts }}</td>
+                      <td class="sm">{{ d.lastError ?? (d.lastStatusCode ? `HTTP ${d.lastStatusCode}` : '—') }}</td>
+                      <td class="sm">{{ fmtDate(d.createdAt) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </template>
+      </table>
+    </section>
+  </div>
+</template>
