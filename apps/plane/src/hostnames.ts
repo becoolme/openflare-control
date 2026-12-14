@@ -641,6 +641,7 @@ export async function hostnamePreemptionChallenges(
                      and h.status='PENDING'
                      and h.kind='CUSTOM'
                      and h.verified_at is null
+                     and (h.verification_expires_at is null or h.verification_expires_at > now())
                 ) as competing
          from plane_hostname_challenges
         where ${input.includeExpired === true ? 'true' : 'expires_at > now()'}
@@ -689,7 +690,7 @@ export async function hostnamePreemptionChallenges(
  * the challenger as VERIFIED. Returns false when the race was lost. */
 export async function preemptHostnameClaim(
   client: PoolClient,
-  input: HostnameChallengeOwnership & { hostname: string }
+  input: HostnameChallengeOwnership & { hostname: string; token: string }
 ): Promise<boolean> {
   const hostname = normalizeHostname(input.hostname)
   const [workerId, containerId] = challengeOwnerColumns(input)
@@ -720,11 +721,14 @@ export async function preemptHostnameClaim(
   const challengeRow = (
     await client.query(
       `select container_port from plane_hostname_challenges
-        where hostname=$1 and worker_id is not distinct from $2 and container_id is not distinct from $3`,
-      [hostname, workerId, containerId]
+        where hostname=$1 and worker_id is not distinct from $2 and container_id is not distinct from $3
+          and token=$4 and expires_at > now()
+        for update`,
+      [hostname, workerId, containerId, input.token]
     )
   ).rows[0] as { container_port: string | null } | undefined
-  const containerPort = input.containerPort ?? challengeRow?.container_port ?? null
+  if (!challengeRow) return false
+  const containerPort = input.containerPort ?? challengeRow.container_port ?? null
   const claimantTeam =
     ((
       await client.query(

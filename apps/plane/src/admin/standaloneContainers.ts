@@ -3844,6 +3844,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
     }
     const expectedToken = (challenge?.verification_token as string | undefined) ?? preemptionToken
+    if (!expectedToken)
+      throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
     let records: string[][]
     try {
       const txtName = `_openflare.${host}`
@@ -3863,6 +3865,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         const won = await preemptHostnameClaim(client, {
           hostname: host,
           containerId: s(locked.container_id),
+          token: expectedToken,
         })
         if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
         return

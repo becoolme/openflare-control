@@ -829,6 +829,19 @@ maybe('standalone containers e2e', () => {
       verification: { value: token },
     })
     expect(uncontested).not.toHaveProperty('preemption')
+    expect(
+      (
+        await call('POST', `${base}/squatter/domains`, {
+          hostname: host,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (await call('GET', `${otherBase}/challenger/domains`)).body.data.domains.find(
+        (h: any) => h.hostname === host
+      )
+    ).toMatchObject({ preemption: true })
 
     const lostHost = `ctr-preempt-loss-${suffix}.test`
     const winningClaim = await call('POST', `${base}/squatter/domains`, {

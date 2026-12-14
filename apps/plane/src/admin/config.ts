@@ -492,7 +492,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         if (!preemptionToken)
           throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
       }
-      const expectedToken = challenge?.verification_token ?? preemptionToken
+      const expectedToken = (challenge?.verification_token as string | undefined) ?? preemptionToken
+      if (!expectedToken)
+        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
       let records: string[][]
       try {
         const name = `_openflare.${host}`
@@ -516,7 +518,11 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
             // A preempting challenger becomes routable here too, so the
             // release cooldown bites before the squatting claim is replaced.
             await assertReleaseCooldownClear(client, host, c.req.param('teamId') ?? null)
-            const won = await preemptHostnameClaim(client, { hostname: host, workerId: id })
+            const won = await preemptHostnameClaim(client, {
+              hostname: host,
+              workerId: id,
+              token: expectedToken,
+            })
             if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
             return
           }
