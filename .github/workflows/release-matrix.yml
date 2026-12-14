@@ -388,6 +388,10 @@ jobs:
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
       OF_CELL_ID: aio-e2e
+      # Keep cell-router's upgrade hold on, but short: the multi-cell routing
+      # check wires a dead endpoint and waits for the held request to expire
+      # into 503 + Retry-After, which must fit inside its per-request timeout.
+      OPENFLARE_EDGE_UPSTREAM_HOLD_MS: '2000'
       # Release validation exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml
