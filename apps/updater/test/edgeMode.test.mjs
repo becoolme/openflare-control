@@ -342,6 +342,60 @@ test('edge-mode failure redacts env-file secret values from the log and stored e
   )
 })
 
+test('a failing job store in the failure path does not throw out of the switch', async () => {
+  // The state volume is exactly what fails in the incident this pins: the
+  // catch block's own log/transition persistence throws again. The switch
+  // is launched fire-and-forget, so that second throw must be swallowed
+  // (with a stderr fallback), never an unhandled rejection.
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(
+    envFile,
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+  )
+  const fx = fixtures()
+  fx.store.appendLog = async () => {
+    throw new Error('ENOSPC: no space left on device')
+  }
+  fx.store.transition = async (job, status, step, extra = {}) => {
+    job.status = status
+    job.step = step
+    Object.assign(job, extra)
+    if (status === 'FAILED') throw new Error('ENOSPC: no space left on device')
+  }
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'mixed',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  assert.equal(fx.job.status, 'FAILED')
+  assert.match(fx.job.error ?? '', /proxied or dns-only/)
+})
+
+test('a failing initial transition is handled by the same guarded failure path', async () => {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(envFile, 'OPENFLARE_WORKER_BASE_DOMAIN=example.com\n')
+  const fx = fixtures()
+  fx.store.transition = async () => {
+    throw new Error('EIO: input/output error')
+  }
+  fx.store.appendLog = async () => {
+    throw new Error('EIO: input/output error')
+  }
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'proxied',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+})
+
 test('timedFetch aborts an in-flight body read at the overall deadline', async () => {
   // The peer controls body timing independently of the header phase: headers
   // arrive promptly, then the body stalls forever. The fetch deadline must
