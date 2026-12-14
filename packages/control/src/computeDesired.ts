@@ -1948,7 +1948,15 @@ export function buildComputeDesiredPayload(input: {
       excludedHere.push({ workerId: droppedWorker.workerId, reason })
       const affected = new Set<number>()
       for (const ref of workflowRefsByIndex[index] ?? []) {
+        // Removing a non-winner declarant cannot change the winner (the
+        // defining worker, if it declares, still wins; otherwise the
+        // lowest remaining declarant is unchanged), so co-declarants only
+        // need a re-probe when the dropped worker was the winner. A
+        // dropped defining worker also reaches its declarants through the
+        // dependents edge below.
+        const wasWinner = ref.decl.winner === droppedWorker.workerId
         ref.decl.declarants.delete(droppedWorker.workerId)
+        if (!wasWinner) continue
         refreshWorkflowWinner(ref.decl)
         for (const id of ref.decl.declarants) {
           const affectedIndex = workerIndexById.get(id)
