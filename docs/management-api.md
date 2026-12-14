@@ -1420,11 +1420,17 @@ the input upload and the stored artifact are bounded by the transfer cap
 | Method | Path                                                                 | Purpose                                                                                                                   |
 | ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/export`                      | enqueue an EXPORT op (`{mode?, tables?}`) producing a SQLite SQL artifact                                                 |
-| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets`               | upload raw SQL bytes as an import artifact; response attests `assetId`, `sha256`, `bytes`                                 |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets/csv?table=...` | stream UTF-8 CSV, convert it server-side into a SQL artifact, and return the same asset reference plus input attestations |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import`                      | `{assetId}` — dispatch the unchanged IMPORT op path                                                                       |
 | GET    | `/api/v1/cells/{cell}/d1/databases/{id}/ops`                         | inspect pending/terminal transfer ops                                                                                     |
+
+For an interactive console session, creating an export and minting its
+download URL are the sensitive-read step-up actions `d1.database.export` and
+`d1.database.export.download` (Recommended `grace`). The signed artifact
+download URL itself is a short-lived bearer capability outside `/api/v1` and
+is not step-up checked; the control is on minting it.
 
 CSV import targets an **existing table only**. There is no create-table mode
 and no data-dependent type inference. The first record is required as a header
