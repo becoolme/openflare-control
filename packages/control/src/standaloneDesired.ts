@@ -37,6 +37,11 @@ export const CONTAINER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const CONTAINER_PORT_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$/
 export const CONTAINER_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
+// Roots the published snapshot contract forbids. New mounts are validated
+// against the stricter FORBIDDEN_MOUNT_ROOTS above, but a container saved
+// before `/run` was forbidden must keep serializing: one legacy mount must not
+// make the whole cell's compute.desired unpublishable after an upgrade.
+const PUBLISHED_FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run/secrets']
 
 export interface NetworkDesired {
   readonly networkId: string
@@ -74,14 +79,23 @@ function boundedInt(value: unknown, min: number, max: number): value is number {
   return Number.isInteger(value) && (value as number) >= min && (value as number) <= max
 }
 
-/** Absolute, normalized, not `/`, not under a kernel/secret pseudo-fs. */
-export function validContainerMountPath(value: unknown): value is string {
+function mountPathAllowed(value: unknown, forbiddenRoots: readonly string[]): value is string {
   if (typeof value !== 'string' || value.length < 2 || value.length > 256) return false
   if (!value.startsWith('/') || value.endsWith('/')) return false
   if (!/^[A-Za-z0-9._\-/]+$/.test(value)) return false
   const parts = value.slice(1).split('/')
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return false
-  return !FORBIDDEN_MOUNT_ROOTS.some((root) => value === root || value.startsWith(root + '/'))
+  return !forbiddenRoots.some((root) => value === root || value.startsWith(root + '/'))
+}
+
+/** Absolute, normalized, not `/`, not under a kernel/secret pseudo-fs. */
+export function validContainerMountPath(value: unknown): value is string {
+  return mountPathAllowed(value, FORBIDDEN_MOUNT_ROOTS)
+}
+
+/** The snapshot-contract check applied when serializing already-saved state. */
+function validPublishedContainerMountPath(value: unknown): value is string {
+  return mountPathAllowed(value, PUBLISHED_FORBIDDEN_MOUNT_ROOTS)
 }
 
 /** Strict lowercase repository grammar, mirroring the distribution-spec
@@ -300,7 +314,7 @@ export function serializeStandaloneContainer(
     .map((v) => {
       if (!validOfIdentifier(v.volumeId) || volumeIds.has(v.volumeId))
         throw invalid('volumes.volumeId')
-      if (!validContainerMountPath(v.mountPath) || mountPaths.has(v.mountPath))
+      if (!validPublishedContainerMountPath(v.mountPath) || mountPaths.has(v.mountPath))
         throw invalid('volumes.mountPath')
       if (typeof v.readOnly !== 'boolean') throw invalid('volumes.readOnly')
       volumeIds.add(v.volumeId)

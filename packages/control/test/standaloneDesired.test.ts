@@ -11,6 +11,7 @@ import {
   standaloneStateNeedsStopTimeout,
   standaloneStateNeedsTcpPorts,
   validContainerHealthCheckPath,
+  validContainerMountPath,
   type OfCellWorkerView,
   type OfStandaloneContainerView,
   type OfStandaloneState,
@@ -127,10 +128,10 @@ describe('standalone containers in compute.desired', () => {
     ['tag image', { image: 'ghcr.io/acme/api:latest' }],
     ['replicas with volumes', { replicas: 2 }],
     ['mount under /proc', { volumes: [{ volumeId: 'v', mountPath: '/proc/x', readOnly: false }] }],
-    // A volume mounted at or under /run shadows the secret files the runtime
-    // places under /run/secrets, so the prefix is forbidden wholesale.
-    ['mount at /run', { volumes: [{ volumeId: 'v', mountPath: '/run', readOnly: false }] }],
-    ['mount under /run', { volumes: [{ volumeId: 'v', mountPath: '/run/data', readOnly: false }] }],
+    [
+      'mount at /run/secrets',
+      { volumes: [{ volumeId: 'v', mountPath: '/run/secrets', readOnly: false }] },
+    ],
     ['unnormalized mount', { volumes: [{ volumeId: 'v', mountPath: '/a/../b', readOnly: false }] }],
     ['unknown network', { networkId: 'env_other' }],
     ['asFile on value', { env: [{ name: 'A', value: 'x', asFile: true }] }],
@@ -142,6 +143,26 @@ describe('standalone containers in compute.desired', () => {
     const built = build([worker()], state({ containers: [container(over as never)] }))
     expect(built.excluded.map((e) => e.workerId)).toContain('ctr_api')
     expect(built.payload.tenants[0]!.standaloneContainers).toBeUndefined()
+  })
+
+  it('rejects new mounts at or under /run but keeps publishing saved ones', () => {
+    // A volume mounted at or under /run shadows the secret files the runtime
+    // places under /run/secrets, so new mounts there are forbidden wholesale.
+    expect(validContainerMountPath('/run')).toBe(false)
+    expect(validContainerMountPath('/run/data')).toBe(false)
+    expect(validContainerMountPath('/data')).toBe(true)
+    // A container saved before that rule must not silently drop out of
+    // compute.desired after an upgrade; the snapshot contract still allows it.
+    for (const mountPath of ['/run', '/run/data']) {
+      const built = build(
+        [worker()],
+        state({
+          containers: [container({ volumes: [{ volumeId: 'v', mountPath, readOnly: false }] })],
+        })
+      )
+      expect(built.excluded.map((e) => e.workerId)).not.toContain('ctr_api')
+      expect(built.payload.tenants[0]!.standaloneContainers).toHaveLength(1)
+    }
   })
 
   it('drops a containerService referrer whose target is not on its network', () => {
