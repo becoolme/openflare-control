@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   buildRuntimeBundle,
@@ -20,7 +20,8 @@ import {
   validateCustomHostname,
   validateManagedHostname,
 } from './context.js'
-import { mutateCellAndPublish } from '../publish.js'
+import { mutateCellAndPublish, publishCellInTransaction } from '../publish.js'
+import { runPlaneCellClientTransaction } from '../planeCellTx.js'
 import { assertReleaseCooldownClear } from '../hostnames.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
@@ -120,7 +121,9 @@ export function r2PublicWorkerId(bucket: Pick<BucketRow, 'bucket_id' | 'team_id'
  * so accepting them on trust would let one tenant claim another tenant's
  * dangling or not-yet-created name.
  */
-function automaticPublicHostname(deps: AdminDeps, bucketName: string): string | null {
+type HostnamePolicyDeps = Pick<AdminDeps, 'defaultWorkerDomain' | 'reservedWorkerLabels'>
+
+function automaticPublicHostname(deps: HostnamePolicyDeps, bucketName: string): string | null {
   if (!deps.defaultWorkerDomain) return null
   try {
     return validateManagedHostname(
@@ -144,6 +147,129 @@ async function issueDomainChallenge(client: PoolClient, hostnameId: string): Pro
      where id=$1 and verified_at is null and kind='CUSTOM'`,
     [hostnameId, randomBytes(24).toString('base64url')]
   )
+}
+
+const DOWNGRADE_R2_CLAIM_SQL = `update plane_hostnames set
+  status='PENDING', kind='CUSTOM', verified_at=null,
+  verification_token=null, verification_expires_at=null, verification_error=null,
+  last_checked_at=null, tls_status=null, tls_error=null, tls_error_kind=null,
+  tls_checked_at=null, cert_expires_at=null, tls_action_required=false,
+  tls_next_retry_at=null
+where id=$1 and kind <> 'CUSTOM'`
+
+type R2HostnameOwnershipRow = {
+  id: string
+  hostname: string
+  bucket_name: string
+  cluster_id: string
+}
+
+async function nonCustomR2HostnameRows(
+  db: Pool | PoolClient,
+  cellId?: string
+): Promise<R2HostnameOwnershipRow[]> {
+  const buckets = await db.query(
+    `select bucket_name,bucket_id,team_id,cluster_id
+       from plane_r2_buckets
+      where ($1::text is null or cluster_id=$1)
+      order by cluster_id,bucket_name`,
+    [cellId ?? null]
+  )
+  const byWorkerId = new Map(
+    (buckets.rows as Pick<BucketRow, 'bucket_name' | 'bucket_id' | 'team_id' | 'cluster_id'>[]).map(
+      (bucket) => [r2PublicWorkerId(bucket), bucket] as const
+    )
+  )
+  if (byWorkerId.size === 0) return []
+  const claims = await db.query(
+    `select id,hostname,worker_id
+       from plane_hostnames
+      where worker_id = any($1::text[]) and kind <> 'CUSTOM'
+      order by worker_id,hostname`,
+    [[...byWorkerId.keys()]]
+  )
+  return (
+    claims.rows as (Pick<R2HostnameOwnershipRow, 'id' | 'hostname'> & { worker_id: string })[]
+  ).flatMap((claim) => {
+    const bucket = byWorkerId.get(claim.worker_id)
+    if (!bucket) return []
+    return [
+      {
+        id: claim.id,
+        hostname: claim.hostname,
+        bucket_name: bucket.bucket_name,
+        cluster_id: bucket.cluster_id,
+      },
+    ]
+  })
+}
+
+function isLegacyR2Claim(deps: HostnamePolicyDeps, row: R2HostnameOwnershipRow): boolean {
+  return row.hostname !== automaticPublicHostname(deps, row.bucket_name)
+}
+
+export interface LegacyR2PublicDomainSweepResult {
+  candidates: number
+  cells: number
+  downgraded: number
+  published: number
+  failed: number
+}
+
+export interface LegacyR2PublicDomainSweepDeps extends HostnamePolicyDeps {
+  pool: Pool
+  signing?: AdminDeps['signing']
+  cellId?: string
+  onError?: (error: unknown, cellId: string) => void
+}
+
+export async function sweepLegacyR2PublicDomainClaims(
+  deps: LegacyR2PublicDomainSweepDeps
+): Promise<LegacyR2PublicDomainSweepResult> {
+  const initial = (await nonCustomR2HostnameRows(deps.pool, deps.cellId)).filter((row) =>
+    isLegacyR2Claim(deps, row)
+  )
+  const cells = [...new Set(initial.map((row) => row.cluster_id))].sort()
+  const result: LegacyR2PublicDomainSweepResult = {
+    candidates: initial.length,
+    cells: cells.length,
+    downgraded: 0,
+    published: 0,
+    failed: 0,
+  }
+  for (const cell of cells) {
+    try {
+      const outcome = await runPlaneCellClientTransaction(deps.pool, cell, async (tx, client) => {
+        const current = (await nonCustomR2HostnameRows(client, cell)).filter((row) =>
+          isLegacyR2Claim(deps, row)
+        )
+        let downgraded = 0
+        for (const row of current) {
+          const updated = await client.query(DOWNGRADE_R2_CLAIM_SQL, [row.id])
+          if ((updated.rowCount ?? 0) === 0) continue
+          downgraded += 1
+          await issueDomainChallenge(client, row.id)
+        }
+        let published = false
+        if (downgraded > 0 && deps.signing) {
+          await publishCellInTransaction(tx, {
+            cellId: cell,
+            signing: deps.signing,
+            cause: 'R2_PUBLIC_DOMAIN_SWEEP',
+            publishedById: 'plane-r2-public-domain-sweep',
+          })
+          published = true
+        }
+        return { downgraded, published }
+      })
+      result.downgraded += outcome.downgraded
+      if (outcome.published) result.published += 1
+    } catch (error) {
+      result.failed += 1
+      deps.onError?.(error, cell)
+    }
+  }
+  return result
 }
 
 /**
@@ -289,12 +415,7 @@ export async function syncR2PublicAccess(
         // row that already passed the challenge keeps its verification: every
         // later reconcile (toggle, another domain) would otherwise unroute it.
         if (claim.kind !== 'CUSTOM') {
-          await client.query(
-            `update plane_hostnames set status='PENDING', kind='CUSTOM', verified_at=null,
-               verification_token=null, verification_expires_at=null, last_checked_at=null
-             where id=$1`,
-            [claim.id]
-          )
+          await client.query(DOWNGRADE_R2_CLAIM_SQL, [claim.id])
         }
         await issueDomainChallenge(client, claim.id)
       }
@@ -437,7 +558,11 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname/verify', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const host = normalizeHostname(c.req.param('hostname'))
+    const host = validateCustomHostname(c.req.param('hostname'), {
+      workerBaseDomain: deps.defaultWorkerDomain,
+      reservedWorkerLabels: deps.reservedWorkerLabels,
+      previewDomain: deps.previewDomain,
+    })
     const bucket = await loadBucket(deps, cell, name)
     if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     const [domain] = await rows(
