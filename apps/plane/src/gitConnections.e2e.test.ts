@@ -310,13 +310,14 @@ maybe('self-hosted forge connections', () => {
     const name = `disabled-${randomUUID().slice(0, 8)}`
     const bind = (
       target: { cell: string; team: string; worker: string },
-      status?: 'ACTIVE' | 'DISABLED'
+      status?: 'ACTIVE' | 'DISABLED',
+      repositoryName = name
     ) =>
       api('PUT', bindingPath(target), {
         provider: 'gitlab',
         connectionId: connection.connectionId,
         repositoryOwner: 'platform',
-        repositoryName: name,
+        repositoryName,
         branch: 'main',
         rootDirectory: '.',
         ...(status === undefined ? {} : { status }),
@@ -324,7 +325,7 @@ maybe('self-hosted forge connections', () => {
 
     expect((await bind(owner)).status).toBe(201)
     expect((await bind(owner, 'DISABLED')).status).toBe(200)
-    const foreignBind = await bind(foreign)
+    const foreignBind = await bind(foreign, undefined, `${name}-foreign`)
     expect(foreignBind.status).toBe(403)
     expect(foreignBind.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
   })
