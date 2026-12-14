@@ -21,3 +21,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # Pass only NPM_TOKEN, by name: the publish job in the reusable
+    # workflow receives the `release-publish` environment secret of that
+    # name. Never `secrets: inherit`, which would hand every repository
+    # secret to the called workflow.
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

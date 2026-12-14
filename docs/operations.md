@@ -813,7 +813,7 @@ reclaimed later.
 2. Cut and verify with the executable checklist:
 
    ```sh
-   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push
+   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push, dispatch
    node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
    ```
 

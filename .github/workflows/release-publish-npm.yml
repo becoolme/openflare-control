@@ -14,6 +14,9 @@ name: Release openflare-control publish
 # that does not pass the environment's protection rules.
 on:
   workflow_call:
+    secrets:
+      NPM_TOKEN:
+        required: true
 
 permissions:
   contents: read

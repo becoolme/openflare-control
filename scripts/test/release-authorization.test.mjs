@@ -225,6 +225,16 @@ function checkNpm(npm, npmPublish) {
     'npm dispatcher must be main-only (github.ref == refs/heads/main)'
   )
   assert.equal(
+    npm.jobs.publish.secrets?.NPM_TOKEN,
+    '${{ secrets.NPM_TOKEN }}',
+    'npm dispatcher must pass NPM_TOKEN by name to the reusable publish workflow (environment secrets resolve empty unless passed)'
+  )
+  assert.notEqual(
+    npm.jobs.publish.secrets,
+    'inherit',
+    'npm dispatcher must not inherit every repository secret into the publish workflow'
+  )
+  assert.equal(
     npmPublish.jobs.security.if,
     MAIN_GUARD,
     'npm security gate must be main-only (github.ref == refs/heads/main)'
@@ -652,6 +662,20 @@ for (const [name, mutate, message] of [
         'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@v1'
     },
     /pinned to the main ref/,
+  ],
+  [
+    'npm dispatcher does not pass NPM_TOKEN to the reusable workflow',
+    (w) => {
+      delete w.npm.jobs.publish.secrets
+    },
+    /pass NPM_TOKEN by name/,
+  ],
+  [
+    'npm dispatcher inherits every secret',
+    (w) => {
+      w.npm.jobs.publish.secrets = 'inherit'
+    },
+    /must pass NPM_TOKEN by name/,
   ],
   [
     'npm main guard removed from publish',

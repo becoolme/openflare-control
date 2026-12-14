@@ -33,6 +33,16 @@ test('npm dispatcher calls the publish workflow pinned to main', () => {
     undefined,
     'the dispatcher must not carry its own publish steps'
   )
+  assert.deepEqual(
+    dispatcher.jobs?.publish?.secrets,
+    { NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' },
+    'the dispatcher must pass only NPM_TOKEN, by name, to the reusable workflow'
+  )
+  assert.equal(
+    workflow.on?.workflow_call?.secrets?.NPM_TOKEN?.required,
+    true,
+    'the reusable workflow must declare the NPM_TOKEN secret it receives'
+  )
 })
 
 const externalUses = steps

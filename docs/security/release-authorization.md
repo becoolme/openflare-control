@@ -88,7 +88,10 @@ With that ruleset in place, a repository writer in general can no longer
 create or move a `v*` tag; only a release actor can. A tag push alone
 publishes nothing — publication still requires dispatching the release
 workflow from `main` and passing environment approval — but the ruleset
-keeps tag creation and retargeting limited to release actors.
+keeps tag creation and retargeting limited to release actors. For the
+same reason, do not allow a tag named `main` to be created: a same-named
+tag shadows the branch when a workflow references
+`release-publish-npm.yml@main`.
 
 ## What the workflows enforce
 
