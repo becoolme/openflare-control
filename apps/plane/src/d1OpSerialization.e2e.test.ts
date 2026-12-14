@@ -213,17 +213,18 @@ maybe('d1 op serialization', () => {
     expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
 
     // The ack is lost and the expiry passes: the next structural op must
-    // sweep the dead row to EXPIRED and proceed, not 409 forever.
+    // proceed, not 409 forever. The expired row stays PENDING so a late
+    // ack from a cell that was still running it is not dropped.
     await pool.query(
       "update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1",
       [minted[0].id]
     )
     expect((await promote(databaseId, { reason: 'after-expiry' })).status).toBe(202)
-    const { rows: swept } = await pool.query('select status from plane_d1_ops where id=$1', [
+    const { rows: kept } = await pool.query('select status from plane_d1_ops where id=$1', [
       minted[0].id,
     ])
-    expect(swept[0].status).toBe('EXPIRED')
-    expect(await pendingOpCount(databaseId)).toBe(1)
+    expect(kept[0].status).toBe('PENDING')
+    expect(await pendingOpCount(databaseId)).toBe(2)
   })
 
   it('an expired generic-channel transfer op no longer wedges structural work', async () => {
@@ -241,10 +242,10 @@ maybe('d1 op serialization', () => {
       [minted[0].id]
     )
     expect((await timeTravel(databaseId)).status).toBe(202)
-    const { rows: swept } = await pool.query('select status from plane_cell_ops where id=$1', [
+    const { rows: kept } = await pool.query('select status from plane_cell_ops where id=$1', [
       minted[0].id,
     ])
-    expect(swept[0].status).toBe('EXPIRED')
+    expect(kept[0].status).toBe('PENDING')
   })
 
   it('rejects out-of-range promote and time-travel expiry values', async () => {

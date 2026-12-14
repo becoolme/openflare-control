@@ -143,26 +143,14 @@ async function assertNoPendingD1Work(
   database: string,
   options: { exceptLegacyOpId?: string; exceptKinds?: readonly string[] } = {}
 ): Promise<void> {
-  // Expired PENDING ops can never be dispatched again (the cell skips
-  // them), but a lost ack would otherwise wedge the database forever:
-  // sweep this database's expired rows to EXPIRED first, inside the
-  // caller's transaction. Null-expiry rows predate the bounded-default
-  // inserts and still count as live — they are the only rows a backfill
-  // could not attribute an expiry to.
-  await client.query(
-    `update plane_d1_ops set status='EXPIRED', finished_at=coalesce(finished_at, now())
-      where cell_id=$1 and database_id=$2 and status='PENDING'
-        and expires_at is not null and expires_at <= now()
-        and ($3::text is null or id<>$3::text)`,
-    [cell, database, options.exceptLegacyOpId ?? null]
-  )
-  await client.query(
-    `update plane_cell_ops set status='EXPIRED', finished_at=coalesce(finished_at, now())
-      where cell_id=$1 and resource_key=$2 and status='PENDING'
-        and kind in ('EXPORT','IMPORT','DROP')
-        and expires_at is not null and expires_at <= now()`,
-    [cell, database]
-  )
+  // An expired PENDING op is no longer offered to the cell (the d1-ops feed
+  // and the generic ops feed both filter on expires_at), so it must not
+  // wedge new work either: the reads below ignore it. Its row is left
+  // PENDING on purpose. A cell that started the op before the deadline may
+  // still be running it and will ack it later; flipping the row terminal
+  // here would drop that ack (acks match status='PENDING' only) and, for
+  // MIGRATIONS_APPLY, skip the ledger update so a retry re-applies
+  // migrations. Retention reaps expired PENDING rows a day after expiry.
   const [legacy] = await rows(
     client,
     `select id from plane_d1_ops
