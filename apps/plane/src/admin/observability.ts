@@ -95,12 +95,20 @@ const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as c
 const QUEUE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG'] as const
 const GENERIC_D1_OP_KINDS = ['EXPORT', 'IMPORT', 'DROP'] as const
 const D1_OP_KINDS = ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE', 'TIME_TRAVEL'] as const
+const CELL_CHANNEL_OP_KINDS = [
+  ...KV_OP_KINDS,
+  ...R2_OP_KINDS,
+  ...QUEUE_OP_KINDS,
+  'EXPORT',
+  'IMPORT',
+] as const
 
 const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(',')
 const KV_KIND_SQL = sqlList(KV_OP_KINDS)
 const R2_KIND_SQL = sqlList(R2_OP_KINDS)
 const QUEUE_KIND_SQL = sqlList(QUEUE_OP_KINDS)
 const D1_KIND_SQL = sqlList(D1_OP_KINDS)
+const CELL_CHANNEL_KIND_SQL = sqlList(CELL_CHANNEL_OP_KINDS)
 const MANAGEMENT_OP_KINDS = [
   ...KV_OP_KINDS,
   ...R2_OP_KINDS,
@@ -282,10 +290,18 @@ function operationsSql(
     where.push(`(created_micros, id) < (${param(Number(createdMicros))}::bigint, ${param(id)})`)
   }
   const limit = param(q.limit + 1)
-  const cellKinds = `${KV_KIND_SQL},${R2_KIND_SQL},${QUEUE_KIND_SQL},'EXPORT','IMPORT'`
+  const filterSql = where.length ? `where ${where.join(' and ')}` : ''
+  const cellKinds = CELL_CHANNEL_KIND_SQL
+  const cellBranchUseful =
+    !q.kind || q.kind === 'DROP' || (CELL_CHANNEL_OP_KINDS as readonly string[]).includes(q.kind)
+  const d1BranchUseful =
+    (!q.resource || q.resource === 'd1') &&
+    (!q.kind || (D1_OP_KINDS as readonly string[]).includes(q.kind))
   const sql = `
-    with operations as (
-      select
+    with cell_page as (
+      select *
+        from (
+          select
         o.id,
         o.cell_id,
         o.created_at,
@@ -345,11 +361,17 @@ function operationsSql(
        and (o.kind in ('EXPORT','IMPORT') or (o.kind = 'DROP' and o.payload->>'kind' = 'd1'))
       where (o.kind in (${cellKinds})
          or (o.kind = 'DROP' and o.payload->>'kind' in ('d1','queue')))
+        ${cellBranchUseful ? '' : 'and false'}
         ${teamPrefilter ? `and ${teamPrefilter}` : ''}
-
-      union all
-
-      select
+        ) cell_operations
+     ${filterSql}
+     order by created_at desc, id desc
+     limit ${limit}
+    ),
+    d1_page as (
+      select *
+        from (
+          select
         o.id,
         o.cell_id,
         o.created_at,
@@ -379,18 +401,49 @@ function operationsSql(
       left join plane_d1_databases d1
         on d1.cluster_id = o.cell_id and d1.database_id = o.database_id
       where o.kind in (${D1_KIND_SQL})
+        ${d1BranchUseful ? '' : 'and false'}
         ${teamPrefilter ? `and ${teamPrefilter}` : ''}
+        ) d1_operations
+     ${filterSql}
+     order by created_at desc, id desc
+     limit ${limit}
+    ),
+    operations as (
+      select * from cell_page
+      union all
+      select * from d1_page
     )
     select *
       from operations
-     ${where.length ? `where ${where.join(' and ')}` : ''}
      order by created_at desc, id desc
      limit ${limit}`
   return { sql, values }
 }
 
+const SAFE_FIXED_OPERATION_ERRORS = new Set([
+  'operation expired before completion',
+  'dispatch deadline passed',
+])
+
+function operationError(kind: string, resourceType: string, error: unknown): string | null {
+  if (error == null) return null
+  const text = String(error)
+  if (SAFE_FIXED_OPERATION_ERRORS.has(text)) return text
+  const code = /^[A-Z][A-Z0-9_]{0,80}(?=:|$)/.exec(text)?.[0]
+  if (kind.startsWith('KV_')) return code?.startsWith('KV_') ? code : 'KV operation failed'
+  if (kind.startsWith('R2_')) return code?.startsWith('R2_') ? code : 'R2 operation failed'
+  if (kind.startsWith('QUEUE_')) {
+    return code?.startsWith('QUEUE_') ? code : 'Queue operation failed'
+  }
+  if (resourceType === 'd1') {
+    return code?.startsWith('OF_') ? code : 'D1 operation failed; error details redacted'
+  }
+  return 'Operation failed'
+}
+
 function mapOperation(c: Context, row: Row): Record<string, unknown> {
   const kind = String(row.kind)
+  const resourceType = String(row.resource_type)
   const nameScope = kind.startsWith('KV_') ? 'kv:read' : kind.startsWith('R2_') ? 'r2:read' : null
   const namesVisible = nameScope !== null && credentialHasScope(c, nameScope)
   const createdMs = timestampMs(row.created_at)
@@ -400,13 +453,13 @@ function mapOperation(c: Context, row: Row): Record<string, unknown> {
     cellId: String(row.cell_id),
     teamId: row.team_id == null ? null : String(row.team_id),
     resource: {
-      type: String(row.resource_type),
+      type: resourceType,
       id: row.resource_id == null ? null : String(row.resource_id),
       name: row.resource_name == null ? null : String(row.resource_name),
     },
     kind,
     status: String(row.status),
-    error: row.error == null ? null : String(row.error),
+    error: operationError(kind, resourceType, row.error),
     createdAt: timestampIso(row.created_at),
     finishedAt: timestampIso(row.finished_at),
     expiresAt: timestampIso(row.expires_at),

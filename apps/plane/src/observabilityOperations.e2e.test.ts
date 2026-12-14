@@ -78,7 +78,7 @@ maybe('management operation observability e2e', () => {
 
   async function ackCellOp(
     opId: string,
-    status: 'DONE' | 'FAILED' = 'DONE',
+    status: 'DONE' | 'FAILED' | 'EXPIRED' = 'DONE',
     result: unknown = {},
     error?: string
   ) {
@@ -88,6 +88,18 @@ maybe('management operation observability e2e', () => {
     expect(op).toBeTruthy()
     const ack = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: Number(op.seq), status, result, ...(error ? { error } : {}) }],
+    })
+    expect(ack.status).toBe(200)
+    expect(ack.body.data.acked).toBe(1)
+  }
+
+  async function ackD1Op(opId: string, status: 'DONE' | 'FAILED' = 'DONE', error?: string) {
+    const {
+      rows: [op],
+    } = await pool.query('select seq from plane_d1_ops where id=$1', [opId])
+    expect(op).toBeTruthy()
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
+      acks: [{ seq: Number(op.seq), status, result: {}, ...(error ? { error } : {}) }],
     })
     expect(ack.status).toBe(200)
     expect(ack.body.data.acked).toBe(1)
@@ -175,6 +187,7 @@ maybe('management operation observability e2e', () => {
       sql: "select 'secret-sql-text'",
     })
     expect(d1Query.status).toBe(202)
+    await ackD1Op(d1Query.body.data.opId, 'FAILED', 'unrecognized token: "\'secret-sql-text\'"')
 
     const bulkPut = await call(
       'POST',
@@ -239,10 +252,15 @@ maybe('management operation observability e2e', () => {
     expect(put.target.key).toBe('customer:42')
     expect(byKind.get('R2_PUT').target.key).toBe('reports/secret.txt')
     expect(byKind.get('QUEUE_SEND').target.messageCount).toBe(1)
+    expect(byKind.get('EXECUTE').error).toBe('D1 operation failed; error details redacted')
     expect(byKind.get('KV_BULK_PUT').target.keyCount).toBe(101)
     expect(byKind.get('KV_BULK_PUT').target.keys).toHaveLength(100)
     expect(byKind.get('MIGRATIONS_APPLY').target).toEqual({ migrationCount: 2 })
     expect(byKind.get('EXPORT').target).toEqual({ tableCount: 2 })
+    const d1Only = await operations(`team=${team}&kind=EXECUTE`)
+    expect(d1Only.operations.some((op: any) => op.id === d1Query.body.data.opId)).toBe(true)
+    const mismatched = await operations(`team=${team}&resource=kv&kind=EXECUTE`)
+    expect(mismatched.operations).toHaveLength(0)
 
     const wire = JSON.stringify(data)
     for (const secret of [
@@ -273,7 +291,7 @@ maybe('management operation observability e2e', () => {
       payload: { key: 'missing' },
     })
     expect(failed.status).toBe(202)
-    await ackCellOp(failed.body.data.opId, 'FAILED', null, 'kv read failed')
+    await ackCellOp(failed.body.data.opId, 'FAILED', null, 'KV_UNAVAILABLE')
 
     const expired = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
       kind: 'KV_GET',
@@ -282,12 +300,38 @@ maybe('management operation observability e2e', () => {
     })
     expect(expired.status).toBe(202)
 
-    const failedData = await operations(`team=${team}&status=FAILED`)
+    const failedData = await operations(`team=${team}&status=FAILED&kind=KV_GET`)
     expect(failedData.operations).toHaveLength(1)
     expect(failedData.operations[0].kind).toBe('KV_GET')
-    expect(failedData.operations[0].error).toBe('kv read failed')
+    expect(failedData.operations[0].error).toBe('KV_UNAVAILABLE')
 
-    const expiredData = await operations(`team=${team}&status=EXPIRED`)
+    const r2Failed = await call('POST', `${base}/r2/buckets/${bucketName}/ops`, {
+      kind: 'R2_GET',
+      payload: { key: 'reports/secret.txt' },
+    })
+    expect(r2Failed.status).toBe(202)
+    await ackCellOp(
+      r2Failed.body.data.opId,
+      'FAILED',
+      {},
+      'R2_PROVIDER_AUTH: upstream 403 AccessDenied: reports/secret.txt'
+    )
+    const r2Data = await operations(`team=${team}&status=FAILED&kind=R2_GET`)
+    expect(r2Data.operations).toHaveLength(1)
+    expect(r2Data.operations[0].error).toBe('R2_PROVIDER_AUTH')
+
+    const ackExpired = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
+      kind: 'KV_DELETE',
+      payload: { key: 'expired-after-dispatch' },
+    })
+    expect(ackExpired.status).toBe(202)
+    await ackCellOp(ackExpired.body.data.opId, 'EXPIRED', {}, 'dispatch deadline passed')
+    const ackExpiredData = await operations(`team=${team}&status=EXPIRED&kind=KV_DELETE`)
+    expect(ackExpiredData.operations).toHaveLength(1)
+    expect(ackExpiredData.operations[0].error).toBe('dispatch deadline passed')
+    expect(typeof ackExpiredData.operations[0].latencyMs).toBe('number')
+
+    const expiredData = await operations(`team=${team}&status=EXPIRED&kind=KV_GET`)
     expect(expiredData.operations).toHaveLength(1)
     expect(expiredData.operations[0].id).toBe(expired.body.data.opId)
     expect(expiredData.operations[0].error).toBe('operation expired before completion')
@@ -338,6 +382,34 @@ maybe('management operation observability e2e', () => {
     )
     expect(second.operations.length).toBeGreaterThan(0)
     expect(second.operations.map((op: any) => op.id)).not.toContain(first.operations[0].id)
+
+    const interleaved = `interleaved-${suffix}`
+    const newerKv = randomUUID()
+    const middleD1 = randomUUID()
+    const olderKv = randomUUID()
+    await pool.query(
+      `insert into plane_cell_ops
+         (id, cell_id, resource_key, kind, payload, status, team_id, submitter_kind, submitter_id, submitter_label, created_at)
+       values
+         ($1,$2,'kv-interleaved','KV_GET','{}'::jsonb,'DONE',$3,'api_key',$4,$5,now()-interval '1 minute'),
+         ($6,$2,'kv-interleaved','KV_GET','{}'::jsonb,'DONE',$3,'api_key',$4,$5,now()-interval '3 minutes')`,
+      [newerKv, cell, team, randomUUID(), interleaved, olderKv]
+    )
+    await pool.query(
+      `insert into plane_d1_ops
+         (id, cell_id, database_id, kind, payload, status, team_id, submitter_kind, submitter_id, submitter_label, created_at)
+       values ($1,$2,$3,'EXECUTE','{}'::jsonb,'DONE',$4,'api_key',$5,$6,now()-interval '2 minutes')`,
+      [middleD1, cell, databaseId, team, randomUUID(), interleaved]
+    )
+    const merged = await operations(
+      `team=${team}&apiKey=${encodeURIComponent(interleaved)}&limit=2`
+    )
+    expect(merged.operations.map((op: any) => op.id)).toEqual([newerKv, middleD1])
+    expect(merged.hasMore).toBe(true)
+    const remaining = await operations(
+      `team=${team}&apiKey=${encodeURIComponent(interleaved)}&limit=2&before=${encodeURIComponent(merged.nextCursor)}`
+    )
+    expect(remaining.operations.map((op: any) => op.id)).toEqual([olderKv])
   })
 
   it('narrows member-key history to its team grants', async () => {
@@ -387,6 +459,7 @@ maybe('management operation observability e2e', () => {
 
     const legacyId = randomUUID()
     const otherLegacyId = randomUUID()
+    const unattributedLegacyId = randomUUID()
     const {
       rows: [namespaceRow],
     } = await pool.query('select physical_id from plane_kv_namespaces where namespace_id=$1', [
@@ -410,6 +483,11 @@ maybe('management operation observability e2e', () => {
         JSON.stringify({ tenantId: otherTeam }),
       ]
     )
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, status)
+       values ($1,$2,$3,'EXECUTE',$4::jsonb,'DONE')`,
+      [unattributedLegacyId, cell, `legacy-${suffix}`, JSON.stringify({})]
+    )
 
     const visible = await operations('', memberAuth)
     expect(visible.operations.length).toBeGreaterThan(0)
@@ -417,6 +495,7 @@ maybe('management operation observability e2e', () => {
     expect(visible.operations.map((op: any) => op.id)).toContain(legacyId)
     expect(visible.operations.map((op: any) => op.id)).not.toContain(otherOp.body.data.opId)
     expect(visible.operations.map((op: any) => op.id)).not.toContain(otherLegacyId)
+    expect(visible.operations.map((op: any) => op.id)).not.toContain(unattributedLegacyId)
 
     const denied = await call(
       'GET',
