@@ -59,6 +59,39 @@ services:
       # keeps the deliberately conservative default poll interval.
       POLL_INTERVAL_MS: '1000'
 
+  # Raw forwarding-header oracle for the DNS-only trust regression. It must
+  # sit directly behind Traefik: the production tenant path intentionally
+  # strips and rewrites x-forwarded-* in of-host, so a worker echo cannot
+  # distinguish edge behavior from runtime normalization. The plane image is
+  # reused only as an already-built node runtime; no production service or
+  # credential is attached to this fixture.
+  forwarded-header-echo:
+    profiles: ['tls']
+    image: openflare-plane:local
+    pull_policy: never
+    restart: unless-stopped
+    entrypoint: ['node', '/fixtures/forwarded-header-echo.mjs']
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/forwarded-header-echo.mjs
+        target: /fixtures/forwarded-header-echo.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+    # The plane image's own HEALTHCHECK probes :8787/healthz, which this
+    # fixture never serves; override it so readiness reflects the echo port.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8799/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks: ['default']
+
   traefik:
     environment:
       # The static fixture renders dnsChallenge.provider=exec for this lane.
@@ -77,6 +110,8 @@ services:
         bind:
           create_host_path: false
     depends_on:
+      forwarded-header-echo:
+        condition: service_healthy
       pebble:
         condition: service_started
       pebble-challtestsrv:

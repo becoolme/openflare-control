@@ -150,7 +150,9 @@ In Cloudflare `proxied`/`mixed` edge mode `cell-init` renders of-host's
 Cloudflare edge CIDRs (`OPENFLARE_TRAEFIK_TRUSTED_IPS`) that Traefik trusts.
 Only a verified Cloudflare adjacent XFF hop can supply `cf-connecting-ip`;
 direct mixed-mode traffic falls back to the XFF-derived client. DNS-only
-mode renders `trusted-xff` without trusting upstream `cf-*` identity.
+mode renders `trusted-xff` without trusting upstream `cf-*` identity, and the
+edge explicitly renders `forwardedHeaders.trustedIPs: []` so Traefik trusts no
+upstream forwarding proxy by omission or default.
 
 The static file is read only at Traefik startup. The reconcile hook compares
 the previous and rendered static-content hashes and force-recreates only the
