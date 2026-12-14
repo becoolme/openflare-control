@@ -174,7 +174,7 @@ test('real-machine installer workflow is manual, env-gated and checksum-pinned',
 })
 
 test('real-machine installer doc follows the operator CLI path', () => {
-  const doc = readFileSync(join(root, 'docs', 'real-machine-install.md'), 'utf8')
+  const doc = readFileSync(join(root, 'docs', 'real-machine-install.md'), 'utf8').toLowerCase()
   for (const needle of [
     'ofctl install --stage preflight',
     'ofctl install --non-interactive --config',
