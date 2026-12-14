@@ -108,14 +108,14 @@ describe('observability scope', () => {
   })
 
   it('classifies the legacy cell logs route as observability, not cell containment', () => {
-    const shape = ['api', 'v1', 'cells', ':cellId', 'logs']
+    const shape = ['api', 'v1', 'cells', ':', 'logs']
     for (const method of ['GET', 'HEAD']) {
       expect(staticScopeRequirement(method, shape)).toEqual({
         type: 'anyOf',
         scopes: ['observability:read'],
       })
     }
-    expect(staticScopeRequirement('GET', ['api', 'v1', 'cells', ':cellId', 'metrics'])).toEqual({
+    expect(staticScopeRequirement('GET', ['api', 'v1', 'cells', ':', 'metrics'])).toEqual({
       type: 'anyOf',
       scopes: ['cells:read'],
     })
