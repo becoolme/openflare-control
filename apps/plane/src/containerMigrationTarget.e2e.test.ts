@@ -171,7 +171,7 @@ maybe('container migration target deploy/verify e2e', () => {
     return ops[0]
   }
 
-  async function createFixture(name: string) {
+  async function createFixture(name: string, opts: { stopTimeoutSecs?: number } = {}) {
     const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
       name,
       image: 'ghcr.io/acme/api:1.2.3',
@@ -181,6 +181,7 @@ maybe('container migration target deploy/verify e2e', () => {
       secrets: [{ name: 'DB_PASSWORD', value: secretValue, asFile: true }],
       volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
       healthCheck: { kind: 'http', portName: 'http', path: '/healthz' },
+      ...(opts.stopTimeoutSecs === undefined ? {} : { stopTimeoutSecs: opts.stopTimeoutSecs }),
       autoDomain: true,
     })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
@@ -264,6 +265,7 @@ maybe('container migration target deploy/verify e2e', () => {
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,
+            containerStopTimeout: true,
           }),
         ]
       )
@@ -447,6 +449,16 @@ maybe('container migration target deploy/verify e2e', () => {
     )
     expect(execHistory.status).toBe(200)
     expect(execHistory.body.data.execs).toEqual([])
+  })
+
+  it('accepts a frozen stop timeout in the exact target shadow', async () => {
+    const fixture = await createFixture(`stoptime${suffix}`, { stopTimeoutSecs: 45 })
+    const publication = await finishDeployment(fixture)
+    const tenant = publication.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const shadow = tenant.standaloneContainers.find(
+      (row: any) => row.containerId === fixture.containerId
+    )
+    expect(shadow.stopTimeoutSecs).toBe(45)
   })
 
   it('stops distributing frozen shadow secrets once the container is deleted', async () => {
