@@ -14,7 +14,7 @@ import type { Pool } from 'pg'
 import type { CellReport } from './cellReport.js'
 import {
   CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
-  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+  CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES,
 } from './containerMigrationShadow.js'
 
 /**
@@ -72,8 +72,8 @@ async function placedWorkerIds(
 }
 
 /** `ctr:<containerId>` references resolve against the cell's containers,
- * including a migration target's shadow or a retained stopped source shadow,
- * exactly like container status. */
+ * including migration target evidence (shadows and rollback proof) or a
+ * retained stopped source shadow, exactly like container status. */
 async function ownedContainers(
   pool: Pool,
   cellId: string,
@@ -102,7 +102,7 @@ async function ownedContainers(
     [
       cellId,
       ids,
-      [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+      [...CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES],
       [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
     ]
   )
