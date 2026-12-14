@@ -22,9 +22,10 @@ verifies both checksums, copies them over SSH, and runs one of three modes:
    7 image is unsupported; the workflow fails closed on a different OS.
 2. A GitHub **Environment** named `real-install` with required reviewers.
    Restrict its **deployment branches** to `main` only. The `install` mode is
-   destructive; the environment approval is the primary human gate, while the
-   branch policy is the part a workflow edited on another branch cannot drop.
-   The workflow itself is also main-only and re-verifies that the dispatcher
+   destructive; the environment approval is the primary human gate. Together
+   with environment-only secrets, the branch policy is the protection a
+   workflow edited on another branch cannot drop without losing access to the
+   secrets. The workflow itself is also main-only and re-verifies that the dispatcher
    is an `admin`/`maintain` collaborator before checkout or secret use.
 3. Store these four values as **environment secrets** on `real-install`,
    **not repository secrets**. Add them to the environment first, then delete any

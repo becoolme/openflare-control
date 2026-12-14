@@ -44,9 +44,12 @@ test('real-machine installer workflow is manual, env-gated and checksum-pinned',
   assert.ok(verifyIndex < checkoutIndex, 'actor verification must run before checkout')
 
   const verifyStep = steps[verifyIndex]
-  for (const key of ['GH_TOKEN', 'EVENT_NAME', 'REF', 'ACTOR']) {
-    assert.ok(verifyStep.env?.[key], `actor verification must pass ${key} through env`)
-  }
+  assert.deepEqual(verifyStep.env, {
+    GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
+    EVENT_NAME: '${{ github.event_name }}',
+    REF: '${{ github.ref }}',
+    ACTOR: '${{ github.actor }}',
+  })
   const verifyRun = verifyStep.run ?? ''
   assert.match(
     verifyRun,
@@ -70,11 +73,17 @@ test('real-machine installer workflow is manual, env-gated and checksum-pinned',
     )
   }
   const byName = Object.fromEntries(steps.map((step) => [step.name, step]))
-  for (const secret of ['REMOTE_HOST', 'REMOTE_USER', 'SSH_KEY', 'KNOWN_HOSTS']) {
-    assert.match(
-      String(byName['Validate inputs and required secrets']?.env?.[secret] ?? ''),
-      /secrets\.REAL_INSTALL_/,
-      `validation must receive ${secret} as a step-scoped secret`
+  assert.deepEqual(byName['Validate inputs and required secrets']?.env, {
+    REMOTE_HOST: '${{ secrets.REAL_INSTALL_HOST }}',
+    REMOTE_USER: '${{ secrets.REAL_INSTALL_USER }}',
+    SSH_KEY: '${{ secrets.REAL_INSTALL_SSH_KEY }}',
+    KNOWN_HOSTS: '${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}',
+  })
+  for (const step of steps.filter((step) => step.uses)) {
+    assert.doesNotMatch(
+      JSON.stringify(step.env ?? {}),
+      /secrets\.REAL_INSTALL/,
+      `${step.uses} must not receive REAL_INSTALL secrets`
     )
   }
   assert.equal(
@@ -246,6 +255,30 @@ test('real-install authorization refuses a non-main dispatch and a write-role di
     writeRole.status,
     0,
     `write-role dispatcher must be refused:\n${writeRole.stdout}${writeRole.stderr}`
+  )
+  const push = runVerification(
+    script,
+    { EVENT_NAME: 'push', REF: 'refs/heads/main', ACTOR: 'dummy-admin' },
+    'admin'
+  )
+  assert.notEqual(
+    push.status,
+    0,
+    `non-dispatch events must be refused:\n${push.stdout}${push.stderr}`
+  )
+  const malformedActor = runVerification(
+    script,
+    { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main', ACTOR: 'bad actor' },
+    'admin'
+  )
+  assert.notEqual(
+    malformedActor.status,
+    0,
+    `malformed actors must be refused before the permission lookup:\n${malformedActor.stdout}${malformedActor.stderr}`
+  )
+  assert.match(
+    malformedActor.stdout + malformedActor.stderr,
+    /refusing to authorize real-machine installer verification/
   )
 })
 
