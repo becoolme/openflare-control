@@ -138,7 +138,7 @@ export async function measureWorkspaceUsage(roots, limits) {
  * - net allocation since the job baseline, plus the baseline's
  *   visible workspace usage, must stay within the configured byte and entry
  *   budgets. The baseline charge is an upper bound on pre-existing files that
- *   the build later unlinks while keeping open; new writes are not counted
+ *   the writer later unlinks while keeping open; new writes are not counted
  *   twice because the visible walk is not added here.
  * - free space must also stay above those budget-sized floors, bounding the
  *   host impact even when unrelated filesystem noise makes the delta
@@ -261,9 +261,9 @@ function delay(ms, signal) {
 }
 
 /**
- * Sample the job workspace while the untrusted container runs. The first
- * breach calls `onExceeded` exactly once (the executor kills the container)
- * and stops sampling; callers read the recorded state after stopping.
+ * Sample the job workspace while the untrusted writer runs. The first breach
+ * calls `onExceeded` exactly once (the executor stops the writer) and stops
+ * sampling; callers read the recorded state after stopping.
  */
 export class WorkspaceBudgetWatcher {
   /**
