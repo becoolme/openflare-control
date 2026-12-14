@@ -10,21 +10,15 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ARTIFACT_FILE, checksumSidecarName } from './backup.mjs'
-import { pruneOffsite as defaultPruneOffsite } from './retentionOps.mjs'
+import { pruneOffsite as defaultPruneOffsite, recordedUploads } from './retentionOps.mjs'
 import { scrubUrlCredentials } from './s3.mjs'
-
-/** Recorded per-destination upload keys from a job row's `uploads`. */
-const recordedUploads = (uploads) =>
-  (Array.isArray(uploads) ? uploads : [])
-    .filter((up) => up && typeof up.key === 'string' && typeof up.destinationId === 'string')
-    .map((up) => ({ destinationId: up.destinationId, key: up.key }))
 
 /**
  * @param {object} input
  * @param {string} input.backupDir
  * @param {(method: string, path: string) => Promise<any>} input.api plane internal API caller
  * @param {typeof defaultPruneOffsite} [input.pruneOffsite] offsite-copy deletion
- *   (retentionOps' pruneOffsite; best effort inside)
+ *   (retentionOps' pruneOffsite; per-object failures are reported in its result)
  * @param {{ error: (msg: string) => void, warn?: (msg: string) => void }} [input.logger]
  */
 export async function sweepDeletedBackups({

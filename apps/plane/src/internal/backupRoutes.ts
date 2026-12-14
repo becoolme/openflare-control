@@ -318,6 +318,31 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     })
   })
 
+  // Retention needs the row's recorded upload keys BEFORE anything is
+  // deleted locally or in the plane. The runner journals this response, so a
+  // crash anywhere in the offsite/local/row delete sequence can be retried
+  // without losing the authoritative object keys.
+  app.get('/api/internal/backup/jobs/:id', async (c) => {
+    const found = await deps.pool.query(
+      'select id, artifact_file, uploads from plane_backup_jobs where id=$1',
+      [c.req.param('id')]
+    )
+    const row = found.rows[0] as
+      { id: string; artifact_file: string | null; uploads: unknown } | undefined
+    if (!row) {
+      throw new OfControlError(404, 'Backup job not found', 'OF_BACKUP_JOB_NOT_FOUND')
+    }
+    return c.json({
+      data: {
+        job: {
+          id: row.id,
+          artifactFile: row.artifact_file,
+          uploads: Array.isArray(row.uploads) ? row.uploads : [],
+        },
+      },
+    })
+  })
+
   // Retention pruning: the runner unlinks artifact files itself (it owns
   // the directory write access) and drops the matching rows here — backup
   // history is exactly the extant restore-point set plus unpruned failures.

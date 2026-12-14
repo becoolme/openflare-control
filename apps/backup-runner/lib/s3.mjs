@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
-import { fetchWithTimeout } from './fetchWithTimeout.mjs'
+import { clearResponseTimeout, fetchWithTimeout } from './fetchWithTimeout.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
 import { createPinnedRequest } from './pinnedRequest.mjs'
 
@@ -97,7 +97,13 @@ async function sendScrubbed(url, init, timeoutMs, { fetchImpl, requestImpl }) {
 }
 
 /** Release a success response we do not read, so its socket can close. */
-const discardBody = (res) => res.body?.cancel().catch(() => {})
+const discardBody = async (res) => {
+  try {
+    await res.body?.cancel().catch(() => {})
+  } finally {
+    clearResponseTimeout(res)
+  }
+}
 
 const objectPath = (s3, key) =>
   `/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
@@ -200,11 +206,15 @@ const xmlEscape = (value) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
-async function initiateMultipart(s3, key, { fetchImpl, requestImpl } = {}) {
+async function initiateMultipart(
+  s3,
+  key,
+  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS } = {}
+) {
   const res = await signedRequest(s3, 'POST', key, {
     query: { uploads: '' },
     payloadHash: sha256Hex(''),
-    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    timeoutMs: controlTimeoutMs,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
   })
@@ -227,12 +237,128 @@ async function uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestI
   })
   if (!res.ok) throw await s3Failure(res, `multipart part ${number}`, s3)
   const etag = res.headers.get('etag')
-  if (!etag) throw new Error(`S3 multipart part ${number} returned no ETag`)
+  if (!etag) {
+    await discardBody(res)
+    throw new Error(`S3 multipart part ${number} returned no ETag`)
+  }
   await discardBody(res)
   return etag
 }
 
-async function completeMultipart(s3, key, uploadId, parts, { fetchImpl, requestImpl } = {}) {
+const xmlUnescape = (value) =>
+  String(value).replace(/&(#x[0-9a-f]+|#\d+|lt|gt|quot|apos|amp);/gi, (entity, body) => {
+    const lower = body.toLowerCase()
+    if (lower === 'lt') return '<'
+    if (lower === 'gt') return '>'
+    if (lower === 'quot') return '"'
+    if (lower === 'apos') return "'"
+    if (lower === 'amp') return '&'
+    const codepoint = lower.startsWith('#x')
+      ? Number.parseInt(lower.slice(2), 16)
+      : Number.parseInt(lower.slice(1), 10)
+    return Number.isInteger(codepoint) && codepoint >= 0 && codepoint <= 0x10ffff
+      ? String.fromCodePoint(codepoint)
+      : entity
+  })
+
+const xmlTagPattern = (tag, body = false) =>
+  new RegExp(
+    `<(?:[A-Za-z_][\\w.-]*:)?${tag}(?:\\s[^>]*)?>` +
+      (body ? `([\\s\\S]*?)<\\/(?:[A-Za-z_][\\w.-]*:)?${tag}>` : '')
+  )
+
+const xmlHasTag = (xml, tag) => xmlTagPattern(tag).test(xml)
+
+const xmlTagText = (xml, tag) => {
+  const match = xmlTagPattern(tag, true).exec(xml)
+  return match ? xmlUnescape(match[1].trim()) : null
+}
+
+const unquoteEtag = (etag) => {
+  const trimmed = String(etag ?? '').trim()
+  return trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed
+}
+
+/**
+ * Composite ETags are defined only when every part ETag is the hexadecimal
+ * MD5 shape S3 uses for unencrypted multipart uploads. Some S3-compatible
+ * endpoints (notably encrypted buckets) deliberately return opaque ETags;
+ * those cannot be recomputed and are validated for presence instead.
+ */
+const expectedMultipartEtag = (parts) => {
+  const digests = []
+  for (const part of parts) {
+    const etag = unquoteEtag(part.etag)
+    if (!/^[0-9a-f]{32}$/i.test(etag)) return null
+    digests.push(Buffer.from(etag, 'hex'))
+  }
+  if (digests.length === 0) return null
+  return `${createHash('md5').update(Buffer.concat(digests)).digest('hex')}-${digests.length}`
+}
+
+const completeMultipartError = (reason, text, s3) => {
+  // Embedded S3 <Message> text is peer-controlled and can echo credential
+  // material; it becomes part of `reason` before the XML body is attached.
+  const scrub = (value) =>
+    scrubCredentialValues(scrubUrlCredentials(String(value)), s3CredentialValues(s3)).slice(0, 300)
+  const cleanReason = scrub(reason)
+  const body = scrub(text)
+  return new Error(`S3 multipart complete failed: ${cleanReason}${body ? ` ${body}` : ''}`)
+}
+
+/**
+ * CompleteMultipartUpload has one dangerous edge no other S3 operation here
+ * has: the service may answer HTTP 200 while embedding an <Error> document
+ * for a failure it determined asynchronously. A success status is therefore
+ * not proof of the object. Validate the XML result against the object the
+ * request was completing before letting the upload be recorded.
+ */
+function validateCompleteMultipartResult(text, s3, key, parts) {
+  if (!text.trim()) throw completeMultipartError('empty success body', text, s3)
+  if (xmlHasTag(text, 'Error')) {
+    const code = xmlTagText(text, 'Code') ?? 'UnknownError'
+    const message = xmlTagText(text, 'Message')
+    throw completeMultipartError(
+      `HTTP 200 embedded S3 error ${code}${message ? `: ${message}` : ''}`,
+      text,
+      s3
+    )
+  }
+  if (!xmlHasTag(text, 'CompleteMultipartUploadResult')) {
+    throw completeMultipartError('missing CompleteMultipartUploadResult', text, s3)
+  }
+  // AWS always echoes Bucket and Key, but some S3-compatible stores omit
+  // them. Absence is not evidence of a wrong object; only a present value
+  // that disagrees is.
+  const bucket = xmlTagText(text, 'Bucket')
+  if (bucket !== null && bucket !== s3.bucket) {
+    throw completeMultipartError(`result bucket ${bucket} does not match ${s3.bucket}`, text, s3)
+  }
+  const resultKey = xmlTagText(text, 'Key')
+  if (resultKey !== null && resultKey !== key) {
+    throw completeMultipartError(
+      `result key ${resultKey} does not match the uploaded object ${key}`,
+      text,
+      s3
+    )
+  }
+  const etag = xmlTagText(text, 'ETag')
+  if (!etag) throw completeMultipartError('result returned no ETag', text, s3)
+  const expected = expectedMultipartEtag(parts)
+  const actual = unquoteEtag(etag)
+  if (expected && /^[0-9a-f]{32}-\d+$/i.test(actual) && actual.toLowerCase() !== expected) {
+    throw completeMultipartError('result ETag does not match the completed parts', text, s3)
+  }
+  return { etag }
+}
+
+async function completeMultipart(
+  s3,
+  key,
+  uploadId,
+  parts,
+  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS } = {}
+) {
   const body = Buffer.from(
     '<CompleteMultipartUpload>' +
       parts
@@ -248,22 +374,30 @@ async function completeMultipart(s3, key, uploadId, parts, { fetchImpl, requestI
     payloadHash: sha256Hex(body),
     headers: { 'content-type': 'application/xml' },
     body,
-    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    timeoutMs: controlTimeoutMs,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart complete', s3)
-  await discardBody(res)
+  const text = await readResponseTextPrefix(res, 64 * 1024)
+  validateCompleteMultipartResult(text, s3, key, parts)
 }
 
-async function abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl } = {}) {
+async function abortMultipart(
+  s3,
+  key,
+  uploadId,
+  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS } = {}
+) {
   // Best effort: the original failure is the one the caller needs to see.
   await signedRequest(s3, 'DELETE', key, {
     query: { uploadId },
-    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    timeoutMs: controlTimeoutMs,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
-  }).catch(() => {})
+  })
+    .then((res) => discardBody(res))
+    .catch(() => {})
 }
 
 async function uploadMultipart(
@@ -271,14 +405,20 @@ async function uploadMultipart(
   key,
   filePath,
   size,
-  { fetchImpl, requestImpl, partBytes = S3_MULTIPART_PART_BYTES, shouldContinue } = {}
+  {
+    fetchImpl,
+    requestImpl,
+    partBytes = S3_MULTIPART_PART_BYTES,
+    shouldContinue,
+    controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
+  } = {}
 ) {
   if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
     throw new Error('S3 multipart part size must be a positive integer')
   }
   const handle = await open(filePath, 'r')
   try {
-    const uploadId = await initiateMultipart(s3, key, { fetchImpl, requestImpl })
+    const uploadId = await initiateMultipart(s3, key, { fetchImpl, requestImpl, controlTimeoutMs })
     try {
       const parts = []
       let offset = 0
@@ -303,9 +443,13 @@ async function uploadMultipart(
         offset += length
         number += 1
       }
-      await completeMultipart(s3, key, uploadId, parts, { fetchImpl, requestImpl })
+      await completeMultipart(s3, key, uploadId, parts, {
+        fetchImpl,
+        requestImpl,
+        controlTimeoutMs,
+      })
     } catch (error) {
-      await abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl })
+      await abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl, controlTimeoutMs })
       throw error
     }
   } finally {
@@ -329,6 +473,7 @@ export async function uploadToS3(
     multipartThresholdBytes = S3_MULTIPART_THRESHOLD_BYTES,
     partBytes = S3_MULTIPART_PART_BYTES,
     shouldContinue,
+    controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
   } = {}
 ) {
   const size = (await stat(filePath)).size
@@ -339,6 +484,7 @@ export async function uploadToS3(
       requestImpl,
       partBytes,
       shouldContinue,
+      controlTimeoutMs,
     })
     return { key, bytes: size, multipart: true }
   }
