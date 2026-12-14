@@ -44,8 +44,8 @@ export const DEFAULT_BUILD_USER = '1000:1000'
  * @property {number} build.pidsLimit
  * @property {number} build.timeoutMs
  * @property {number} build.outputLimitBytes
- * @property {number} build.workspaceLimitBytes writable repo/artifact byte budget
- * @property {number} build.workspaceLimitEntries writable repo/artifact entry budget
+ * @property {number} build.workspaceLimitBytes writable clone/build workspace byte budget
+ * @property {number} build.workspaceLimitEntries writable clone/build workspace entry budget
  * @property {'internal' | 'bridge'} build.networkEgress
  * @property {string} build.user numeric `uid:gid` the untrusted build runs as
  */
@@ -427,10 +427,11 @@ export function loadConfig(env = process.env) {
         1024,
         4 * 1024 * 1024
       ),
-      // A failed budget terminates the job with BUILD_LIMIT_EXCEEDED. Bounds
-      // are wide enough for a large monorepo but always finite: docker bind
-      // mounts have no quota of their own, and an unbounded workspace lets an
-      // untrusted build fill the shared runner disk.
+      // A failed budget terminates the job with GIT_CLONE_LIMIT_EXCEEDED or
+      // BUILD_LIMIT_EXCEEDED. Bounds are wide enough for a large monorepo but
+      // always finite: neither plain host directories nor docker bind mounts
+      // have a quota of their own, and an unbounded workspace lets a hostile
+      // checkout or build fill the shared runner disk.
       workspaceLimitBytes: integerInRange(
         env.GIT_BUILDER_WORKSPACE_LIMIT_BYTES,
         'GIT_BUILDER_WORKSPACE_LIMIT_BYTES',

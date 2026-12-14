@@ -142,6 +142,9 @@ export interface AppDeps {
     imageStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
+    /** Deadline for one build-context read from the upload store (default 2
+     * minutes); a stalled store is aborted instead of hanging the fetch. */
+    contextFetchTimeoutMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('./buildLimits.js').BuildLimits
     /** First-party build registry settings. Present: the plane mints the

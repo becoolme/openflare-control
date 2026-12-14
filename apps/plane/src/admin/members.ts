@@ -2,7 +2,15 @@ import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
-import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  rows,
+  sha256,
+  teamId,
+  withTransaction,
+} from './context.js'
 import { auditHint } from '../audit.js'
 import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
@@ -378,47 +386,64 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
   })
   app.post(base + '/:login/rotate', async (c) => {
     const credential = newCredential()
-    const [account] = await rows(
-      deps,
-      'update plane_members set credential_hash=$2 where login=$1 and revoked_at is null returning login',
-      [c.req.param('login'), sha256(credential)]
-    )
-    if (!account) throw new OfControlError(404, 'Active member not found')
     // Rotation is the compromise response: everything minted under the old
     // credential must end with it. Console sessions already die here; the
     // member's ofp_ API keys were created with no credential fingerprint to
     // rebind, so they are revoked the way member deletion revokes them.
-    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
-      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
-      [account.login]
-    )
-    // A rotated credential ends every console session it opened.
-    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
-    if (revoked || memberApiKeysRevoked)
-      auditHint(c, { details: { sessionsRevoked: revoked, memberApiKeysRevoked } })
-    return c.json({ data: { login: account.login, credential } })
-  })
-  app.delete(base + '/:login', async (c) => {
-    const [account] = await rows(
-      deps,
-      'update plane_members set revoked_at=coalesce(revoked_at,now()) where login=$1 returning login',
-      [c.req.param('login')]
-    )
-    if (!account) throw new OfControlError(404, 'Member not found')
-    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
-      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
-      [account.login]
-    )
-    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
-    if (revoked || memberApiKeysRevoked)
+    // All of it commits together: a crash between the credential write and
+    // the revocations would otherwise leave sessions or keys alive under a
+    // credential the operator was told is dead, or return a 500 after killing
+    // the old credential while the new one was never handed out.
+    const rotated = await withTransaction(deps, async (db) => {
+      const [account] = await rows(
+        db,
+        'update plane_members set credential_hash=$2 where login=$1 and revoked_at is null returning login',
+        [c.req.param('login'), sha256(credential)]
+      )
+      if (!account) throw new OfControlError(404, 'Active member not found')
+      const { rowCount: memberApiKeysRevoked } = await db.query(
+        'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+        [account.login]
+      )
+      // A rotated credential ends every console session it opened.
+      const sessionsRevoked = await revokePrincipalSessions(db, 'member', String(account.login))
+      return { login: String(account.login), memberApiKeysRevoked, sessionsRevoked }
+    })
+    if (rotated.sessionsRevoked || rotated.memberApiKeysRevoked)
       auditHint(c, {
         details: {
-          ...(revoked ? { sessionsRevoked: revoked } : {}),
-          ...(memberApiKeysRevoked ? { memberApiKeysRevoked } : {}),
+          sessionsRevoked: rotated.sessionsRevoked,
+          memberApiKeysRevoked: rotated.memberApiKeysRevoked,
+        },
+      })
+    return c.json({ data: { login: rotated.login, credential } })
+  })
+  app.delete(base + '/:login', async (c) => {
+    const deleted = await withTransaction(deps, async (db) => {
+      const [account] = await rows(
+        db,
+        'update plane_members set revoked_at=coalesce(revoked_at,now()) where login=$1 returning login',
+        [c.req.param('login')]
+      )
+      if (!account) throw new OfControlError(404, 'Member not found')
+      const { rowCount: memberApiKeysRevoked } = await db.query(
+        'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+        [account.login]
+      )
+      const sessionsRevoked = await revokePrincipalSessions(db, 'member', String(account.login))
+      return { login: String(account.login), memberApiKeysRevoked, sessionsRevoked }
+    })
+    if (deleted.sessionsRevoked || deleted.memberApiKeysRevoked)
+      auditHint(c, {
+        details: {
+          ...(deleted.sessionsRevoked ? { sessionsRevoked: deleted.sessionsRevoked } : {}),
+          ...(deleted.memberApiKeysRevoked
+            ? { memberApiKeysRevoked: deleted.memberApiKeysRevoked }
+            : {}),
         },
       })
     return c.json({
-      data: { login: account.login, memberApiKeysRevoked: memberApiKeysRevoked ?? 0 },
+      data: { login: deleted.login, memberApiKeysRevoked: deleted.memberApiKeysRevoked ?? 0 },
     })
   })
   app.put(grantPath, async (c) => {

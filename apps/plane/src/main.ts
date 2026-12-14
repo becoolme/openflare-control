@@ -426,6 +426,18 @@ if (
 ) {
   throw new Error('PLANE_BUILD_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
 }
+const buildContextFetchTimeoutMs = Number(
+  process.env.PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS ?? 2 * 60_000
+)
+if (
+  !Number.isSafeInteger(buildContextFetchTimeoutMs) ||
+  buildContextFetchTimeoutMs < 1_000 ||
+  buildContextFetchTimeoutMs > 30 * 60_000
+) {
+  throw new Error(
+    'PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS must be an integer between 1000 and 1800000'
+  )
+}
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
 const bundleStore = new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles'))
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
@@ -466,6 +478,7 @@ const imageBuilds = {
     1024 * 1024 * 1024 * 1024
   ),
   leaseMs: buildRunnerLeaseMs,
+  contextFetchTimeoutMs: buildContextFetchTimeoutMs,
   // Validated unconditionally: a bad limit must fail startup even while the
   // image-build flag is off, before an operator can flip it on.
   limits: parseBuildLimits(process.env),

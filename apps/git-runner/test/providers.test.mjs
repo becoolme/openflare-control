@@ -10,7 +10,13 @@ import {
 } from '../lib/gitClone.mjs'
 import { GitHubProvider } from '../lib/providers/github.mjs'
 import { DEFAULT_GIT_PROVIDER, GitProviderRegistry } from '../lib/providers/index.mjs'
-import { testCommitSha, testDeploymentId, testInstallationToken, testJob } from './helpers.mjs'
+import {
+  fakeCloneWorkspaceBudget,
+  testCommitSha,
+  testDeploymentId,
+  testInstallationToken,
+  testJob,
+} from './helpers.mjs'
 
 function githubClientMock() {
   /** @type {Record<string, unknown>[]} */
@@ -178,6 +184,7 @@ function recordingCloner(config = '[core]\n') {
   const calls = []
   const redactor = new Redactor()
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     redactor,
     readFileImpl: async () => config,
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],

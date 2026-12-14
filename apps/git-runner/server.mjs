@@ -39,6 +39,10 @@ try {
     gitBinary: config.gitBinary,
     timeoutMs: config.cloneTimeoutMs,
     redactor,
+    workspaceLimits: {
+      maxBytes: config.build.workspaceLimitBytes,
+      maxEntries: config.build.workspaceLimitEntries,
+    },
   })
   const buildExecutor = new DockerBuildExecutor({
     processRunner,
