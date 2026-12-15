@@ -411,6 +411,17 @@ export function registerCellVolumeBackupRoutes(
         }
       }
       const row = await activeBackup(deps, cellId, opId)
+      const loadTarget = async () => {
+        const loaded = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+        if (!loaded) {
+          throw new OfControlError(
+            409,
+            'The backup destination no longer exists',
+            'OF_VOLUME_BACKUP_NO_DESTINATION'
+          )
+        }
+        return loaded
+      }
       if (row.upload_completed_at) {
         if (Number(row.bytes) !== body.bytes || row.sha256 !== body.sha256) {
           throw new OfControlError(
@@ -426,14 +437,7 @@ export function registerCellVolumeBackupRoutes(
             'OF_VOLUME_BACKUP_NOT_STARTED'
           )
         }
-        const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
-        if (!target) {
-          throw new OfControlError(
-            409,
-            'The backup destination no longer exists',
-            'OF_VOLUME_BACKUP_NO_DESTINATION'
-          )
-        }
+        const target = await loadTarget()
         // A replay confirms an already-recorded completion, so it is
         // measured again before being confirmed: accepting no new bytes,
         // the read-only re-measurement uses the any-state destination
@@ -443,11 +447,7 @@ export function registerCellVolumeBackupRoutes(
         try {
           await verifyCompletedObject(target.dest, String(row.object_key), body)
         } catch (error) {
-          if (
-            error instanceof OfControlError &&
-            error.errorCode !== undefined &&
-            OBJECT_MISMATCH_CODES.has(error.errorCode)
-          ) {
+          if (error instanceof OfControlError && OBJECT_MISMATCH_CODES.has(error.errorCode ?? '')) {
             await deps.pool.query(
               `update plane_volume_backups
                   set bytes=null, sha256=null, upload_completed_at=null
@@ -468,14 +468,7 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NOT_STARTED'
         )
       }
-      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
-      if (!target) {
-        throw new OfControlError(
-          409,
-          'The backup destination no longer exists',
-          'OF_VOLUME_BACKUP_NO_DESTINATION'
-        )
-      }
+      const target = await loadTarget()
       assertDestinationEnabled(target)
       // The completion must agree with what the cell declared when it opened
       // the upload: the declaration is the value the op payload budgeted, and
