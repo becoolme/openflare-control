@@ -356,7 +356,10 @@ export function createApp(deps: AppDeps): Hono {
     teardown: (ids: string[]) =>
       teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
     wake: (ids: string[]) =>
-      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      wakeAppPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },
+        ids
+      ),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,
