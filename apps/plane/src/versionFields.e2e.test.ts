@@ -1712,5 +1712,79 @@ maybe('version-scoped fields', () => {
         uniqueKey: workflowRows.rows[0].unique_key,
       }),
     ])
+
+    // Workflow: another Worker's cross-Worker declaration targeting this
+    // Worker under the same workflow name also conflicts, while an identical
+    // manual declaration is adopted instead of duplicated.
+    const invoices = await create({
+      teamId: owner,
+      name: 'invoices',
+      creationKey: randomUUID(),
+      template: 'workflow',
+    })
+    expect(invoices.status).toBe(201)
+    const invoicesAttempt = invoices.body.data.worker.pendingTemplate.attemptId
+    const finishInvoices = () =>
+      call('POST', path + 'invoices/template-deployment', { attemptId: invoicesAttempt })
+    expect((await call('POST', root + '/workers', { teamId: owner, name: 'other' })).status).toBe(
+      201
+    )
+    await pool.query(
+      `insert into plane_workflows
+       (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key,service_worker_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        'wf-cross-' + suffix,
+        owner + ':other',
+        owner,
+        target,
+        'order-workflow',
+        'OrderWorkflow',
+        'OTHER',
+        sha256(owner + ':other:workflow:order-workflow'),
+        owner + ':invoices',
+      ]
+    )
+    const blockedCross = await finishInvoices()
+    expect(blockedCross.status).toBe(409)
+    expect(blockedCross.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    await pool.query('delete from plane_workflows where workflow_id=$1', ['wf-cross-' + suffix])
+    // The same applies to this Worker's own cross-Worker declaration: the
+    // template promises its own OrderWorkflow, so it conflicts rather than
+    // adopting a declaration that resolves to another Worker.
+    await pool.query(
+      `insert into plane_workflows
+       (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key,service_worker_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        'wf-self-cross-' + suffix,
+        owner + ':invoices',
+        owner,
+        target,
+        'order-workflow',
+        'OrderWorkflow',
+        'ORDER_WORKFLOW',
+        sha256(owner + ':invoices:workflow:order-workflow'),
+        owner + ':other',
+      ]
+    )
+    const blockedSelfCross = await finishInvoices()
+    expect(blockedSelfCross.status).toBe(409)
+    expect(blockedSelfCross.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    await pool.query('delete from plane_workflows where workflow_id=$1', [
+      'wf-self-cross-' + suffix,
+    ])
+    const identical = await call('POST', path + 'invoices/workflows', {
+      name: 'order-workflow',
+      className: 'OrderWorkflow',
+      binding: 'ORDER_WORKFLOW',
+    })
+    expect(identical.status).toBe(201)
+    expect((await finishInvoices()).status).toBe(201)
+    const invoiceRows = await pool.query(
+      'select count(*)::int as n from plane_workflows where worker_id=$1',
+      [owner + ':invoices']
+    )
+    expect(invoiceRows.rows[0].n).toBe(1)
   })
 })

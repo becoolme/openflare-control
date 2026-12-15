@@ -427,7 +427,7 @@ export async function provisionTemplateResources(
         `select 1 from plane_workflows
           where worker_id=$1
             and ((name=$2 and (class_name is distinct from $3 or binding is distinct from $4
-                                or unique_key is distinct from $5))
+                                or unique_key is distinct from $5 or service_worker_id is not null))
                  or (name<>$2 and binding=$4))`,
         [worker, wf.name, wf.className, wf.binding, uniqueKey]
       )
