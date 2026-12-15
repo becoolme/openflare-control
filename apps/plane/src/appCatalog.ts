@@ -370,6 +370,10 @@ function loadCatalog(): Catalog {
     if (template.status !== 'compatible-current' && (template.recipe || template.stack))
       throw new Error(`unsupported catalog template ${template.id} carries a recipe`)
     if (template.stack) validateStack(template.id, template.stack)
+    if (template.recipe?.tokens.some((token) => token.helper === 'serviceHost'))
+      throw new Error(
+        `catalog template ${template.id} uses a serviceHost token outside a stack template`
+      )
     // Blocked templates describe multi-service upstreams without carrying a stack.
     if (
       template.status === 'compatible-current' &&

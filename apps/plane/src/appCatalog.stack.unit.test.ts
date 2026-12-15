@@ -111,6 +111,17 @@ describe('catalog stack bundles', () => {
     rejects((b) => (b.templates[0].features.serviceCount = 3))
   })
 
+  it('rejects a serviceHost token in a single-service recipe', () =>
+    rejects((b) => {
+      const recipe = b.templates.find((t: Json) => t.id === 'acme-notes').recipe
+      recipe.tokens.push({
+        token: '__OPENFLARE_GENERATED_99__',
+        helper: 'serviceHost',
+        service: 'db',
+        sensitive: false,
+      })
+    }, plainFixture))
+
   it('rejects a sensitive token outside secrets (stack)', () =>
     rejects((b) => {
       const db = stackOf(b).services[0].recipe
