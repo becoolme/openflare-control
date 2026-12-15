@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, reactive, ref, watch } from 'vue'
@@ -150,5 +152,13 @@ describe('validation interaction regressions', () => {
     focusSpy.mockRestore()
     wrapper.unmount()
     document.body.innerHTML = ''
+  })
+
+  it('binding resources Cancel keeps the dirty-form confirm', () => {
+    // close(force = false): a bare `@click="close"` passes the MouseEvent as
+    // `force`, which is truthy and discards a dirty draft without asking.
+    const src = readFileSync(join(process.cwd(), 'app/pages/binding-resources.vue'), 'utf8')
+    expect(src).toContain('function close(force = false)')
+    expect(src).not.toMatch(/@(click|close)="close"/)
   })
 })
