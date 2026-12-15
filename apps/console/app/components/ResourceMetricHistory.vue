@@ -161,7 +161,13 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
       >{{ error.message }}
       <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
     >
-    <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
+    <div v-else-if="!latest" class="pnl-empty rh-empty">
+      <span>No samples in this period.</span>
+      <template v-if="period !== '7d'">
+        <span>Try a longer period.</span>
+        <UiButton size="sm" variant="secondary" @click="period = '7d'">Show 7 days</UiButton>
+      </template>
+    </div>
     <template v-else>
       <p v-if="error" role="alert"
         >Couldn't refresh history — showing the last loaded chart.
@@ -266,6 +272,13 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
 <style scoped>
 .history {
   min-width: 0;
+}
+.rh-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .rh-samples > summary {
   margin-bottom: 10px;

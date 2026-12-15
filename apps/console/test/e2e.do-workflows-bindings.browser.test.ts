@@ -809,7 +809,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await form.getByLabel('Name').inputValue()).toBe('API_KEY')
     await expect
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No version references')
+      .toContain('No saved or selected worker versions')
     const save = form.getByRole('button', { name: 'Save' })
     await expect.poll(() => save.isEnabled(), T).toBe(true)
     await form.getByLabel('Value').fill('rotated-secret-value')
@@ -824,7 +824,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await confirm.textContent()).toContain('Delete API_KEY?')
     await expect
       .poll(() => confirm.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No version references')
+      .toContain('No saved or selected worker versions')
     const del = confirm.getByRole('button', { name: 'Delete' })
     await expect.poll(() => del.isEnabled(), T).toBe(true)
     await del.click()

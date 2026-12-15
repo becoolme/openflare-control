@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="Row extends LogRow">
+import { computed } from 'vue'
 import type { LogRow } from '~/composables/useLogTail'
 import { useI18n } from '~/composables/useI18n'
 
@@ -8,7 +9,7 @@ import { useI18n } from '~/composables/useI18n'
  * filter controls, columns and cells through slots; polling and URL sync live
  * in `useLogTail`.
  */
-defineProps<{
+const props = defineProps<{
   logs: readonly Row[]
   loading: boolean
   fetchError: string
@@ -29,6 +30,12 @@ const emit = defineEmits<{
   latest: []
   'update:live': [value: boolean]
 }>()
+
+const hasActiveFilters = computed(() => Object.values(props.form).some((value) => value !== ''))
+function clearFilters() {
+  for (const key of Object.keys(props.form)) props.form[key] = ''
+  emit('apply')
+}
 
 defineSlots<{
   filters?(): unknown
@@ -134,11 +141,17 @@ function onLiveChange(event: Event) {
     </div>
     <div
       v-else-if="!fetchError && !logs.length"
-      class="muted"
+      class="muted logs-empty"
       style="padding: 16px"
       data-logs-empty
     >
-      {{ emptyText || t('logs.empty') }}
+      <span>{{ emptyText || t('logs.empty') }}</span>
+      <template v-if="hasActiveFilters">
+        <span>{{ t('logs.emptyFilteredHint') }}</span>
+        <UiButton variant="secondary" size="sm" @click="clearFilters">
+          {{ t('common.clearFilters') }}
+        </UiButton>
+      </template>
     </div>
     <table v-else-if="logs.length" class="tbl" :data-logs-stale="fetchError ? '' : undefined">
       <thead>
@@ -162,6 +175,13 @@ function onLiveChange(event: Event) {
 </template>
 
 <style scoped>
+.logs-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .log-pager {
   display: flex;
   justify-content: center;

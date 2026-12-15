@@ -187,6 +187,7 @@ async function submitDelete() {
           <UiSkeletonRows v-if="pending && !data" :cols="9" :label="t('workflows.loading')" />
           <tr v-else-if="error"><td colspan="9" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="workflows.length === 0"><td colspan="9" class="muted" style="padding: 18px">{{ t('workflows.empty') }}</td></tr>
+          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="9" @clear="query = ''" />
           <tr v-for="w in filtered" :key="w.workflowId" @contextmenu="openRowMenu($event, w)">
             <td><div class="nm"><NuxtLink :to="`/workflows/${encodeURIComponent(w.name)}?workerId=${encodeURIComponent(w.workerId)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workflowId }}</div></td>
             <td><span class="wk">{{ w.workerId }}</span></td>
