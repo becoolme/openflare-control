@@ -702,9 +702,12 @@ function makeManagementRequester(
   let requestCount = 0
   // The sandbox passes its deadline signal as the second argument: it is
   // derived from the remaining execution budget (and the client signal), so
-  // a dispatch started near the deadline is cancelled when the budget ends
-  // instead of running on a fresh full-length timeout. The fresh timeout
-  // remains only for callers that invoke the requester without a sandbox.
+  // a dispatch receives cancellation at the deadline instead of a fresh
+  // full-length timeout of its own, and a dispatch that would start after
+  // the deadline is refused outright below. (In-process Hono dispatch is
+  // cooperative — handlers that observe `c.req.raw.signal` stop; the
+  // sandbox race remains the backstop for handlers that do not.) The fresh
+  // timeout remains only for callers that invoke the requester directly.
   return async (request: ManagementApiRequest, signal?: AbortSignal): Promise<unknown> => {
     requestCount += 1
     if (requestCount > MAX_EXECUTE_REQUESTS)
@@ -765,6 +768,10 @@ function makeManagementRequester(
     const url = `http://openflare.internal${path}${queryString(request.query)}`
     let response: Response
     try {
+      // Never start a dispatch whose budget already ended: the sandbox
+      // abandons at the deadline, so starting now could commit an operation
+      // the agent was told had timed out (or the client already left).
+      signal?.throwIfAborted()
       response = await adminApp.request(
         new Request(url, {
           method,

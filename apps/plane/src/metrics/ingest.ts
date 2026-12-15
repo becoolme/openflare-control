@@ -339,10 +339,14 @@ const yieldToEventLoop = (): Promise<void> =>
   })
 
 /**
- * Async `ingestCellReport` with identical dedupe semantics: the dedupe key
- * rides only the first chunk of each bucket (a deduped first chunk skips the
- * bucket entirely; later chunks carry no key, or they would dedupe against
- * the first chunk's own key). Yields to the event loop between chunks and
+ * Async `ingestCellReport` with identical dedupe semantics, adapted to
+ * chunking: each chunk carries its own dedupe key (`<report>:<bucket>:<i>`)
+ * recorded in the same transaction as the chunk's points. A report-level
+ * key on only the first chunk would be wrong both ways if a later chunk
+ * failed — the retry would skip the bucket and lose the unwritten points,
+ * or (without a key) rewrite landed chunks and double-count additive
+ * counter points. Per-chunk keys make a retry skip exactly the chunks that
+ * landed and write the rest. Yields to the event loop between chunks and
  * between buckets, so other plane work interleaves with a large report
  * instead of waiting for one synchronous write of every point.
  */
@@ -368,11 +372,16 @@ export async function ingestCellReportAsync(
     if (points.length === 0) {
       if (!store.write(bucket, points, { dedupeKey }).deduped) deduped = false
     } else {
-      for (let offset = 0; offset < points.length; offset += chunkSize) {
+      for (
+        let offset = 0, chunkIndex = 0;
+        offset < points.length;
+        offset += chunkSize, chunkIndex += 1
+      ) {
         const chunk = points.slice(offset, offset + chunkSize)
-        const result = store.write(bucket, chunk, offset === 0 ? { dedupeKey } : {})
-        if (offset === 0 && result.deduped) break
-        deduped = false
+        const result = store.write(bucket, chunk, {
+          dedupeKey: `${dedupeKey}:${bucket}:${chunkIndex}`,
+        })
+        if (!result.deduped) deduped = false
         if (offset + chunkSize < points.length) await yieldNow()
       }
     }

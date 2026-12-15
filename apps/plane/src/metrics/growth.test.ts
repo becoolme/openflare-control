@@ -201,6 +201,31 @@ describe('table growth metrics', () => {
     }
   })
 
+  it('keeps sampling after the error reporter throws, and stop() ends manual runs too', async () => {
+    let queries = 0
+    const db: GrowthQueryable = {
+      async query<T extends Record<string, unknown>>(): Promise<{ rows: T[] }> {
+        queries += 1
+        throw new Error('database unavailable')
+      },
+    }
+    const sampler = startTableGrowthSampler(
+      db,
+      { write: () => 0 },
+      {
+        reportError: () => {
+          throw new Error('reporter broken')
+        },
+      }
+    )
+    await expect(sampler.runOnce()).resolves.toBeUndefined()
+    await expect(sampler.runOnce()).resolves.toBeUndefined()
+    expect(queries).toBe(2)
+    sampler.stop()
+    await expect(sampler.runOnce()).resolves.toBeUndefined()
+    expect(queries).toBe(2)
+  })
+
   it('covers the append-only tables that drive the scale suite', () => {
     for (const table of [
       'plane_logs',

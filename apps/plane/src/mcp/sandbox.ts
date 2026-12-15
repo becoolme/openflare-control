@@ -338,6 +338,9 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
   }
 
   try {
+    // A caller that already gave up (or a zero budget) must not execute any
+    // guest code at all — in particular no management dispatch may start.
+    if (deadlineController.signal.aborted) throw abortError(deadlineController.signal)
     const consoleHandle = context.newObject()
     for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
       const fn = context.newFunction(level, () => context.undefined)
@@ -385,6 +388,9 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
       const hostRequest = options.openflareRequest
       const requestHost = (requestHandle: QuickJSHandle) => {
         const remaining = deadline - Date.now()
+        if (deadlineController.signal.aborted) {
+          throw abortError(deadlineController.signal)
+        }
         if (remaining <= 0) throw new SandboxError('sandbox execution timed out')
         const request = context.dump(requestHandle) as ManagementApiRequest
         const operation = (async () => {

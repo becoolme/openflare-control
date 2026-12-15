@@ -154,14 +154,22 @@ export function startTableGrowthSampler(
   // concurrent queries (and pool connections) on an already degraded
   // Postgres. The slot frees in `finally`, so one failure cannot wedge it.
   let inFlight: Promise<void> | null = null
+  let stopped = false
   const tick = (): Promise<void> => {
+    if (stopped) return Promise.resolve()
     if (inFlight) return inFlight
     inFlight = runWithJobContext('table-growth-sampler', async () => {
       try {
         await writeTableGrowth(db, sink, { tables: opts.tables })
       } catch (error) {
-        if (opts.reportError) opts.reportError(error)
-        else opts.log?.('table growth sampler failed', { error: String(error) })
+        try {
+          if (opts.reportError) opts.reportError(error)
+          else opts.log?.('table growth sampler failed', { error: String(error) })
+        } catch {
+          // ignore: a throwing reporter must not reject the tick (the
+          // interval discards it, which would surface as an unhandled
+          // rejection) or wedge the single-flight slot
+        }
       }
     }).finally(() => {
       inFlight = null
@@ -170,7 +178,13 @@ export function startTableGrowthSampler(
   }
   const timer = setInterval(() => void tick(), intervalMs)
   timer.unref()
-  return { stop: () => clearInterval(timer), runOnce: tick }
+  return {
+    stop: () => {
+      stopped = true
+      clearInterval(timer)
+    },
+    runOnce: tick,
+  }
 }
 
 /** Fixed cumulative bounds; the first bucket starts below a fast sweep. */

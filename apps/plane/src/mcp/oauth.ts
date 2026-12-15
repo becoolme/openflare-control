@@ -573,7 +573,12 @@ export class CimdClientCache {
   ): Promise<RegisteredClient | null> {
     const cached = this.entries.get(clientId)
     if (cached) {
-      if (cached.expiresAt > this.now()) return cached.value
+      if (cached.expiresAt > this.now()) {
+        // Refresh recency so eviction drops the least recently used entry.
+        this.entries.delete(clientId)
+        this.entries.set(clientId, cached)
+        return cached.value
+      }
       this.entries.delete(clientId)
     }
     const pending = this.inFlight.get(clientId)

@@ -197,6 +197,7 @@ export async function storeCellReport(
   const { deduped } = await ingestCellReportAsync(store, scoped.report)
   const { resources } = scoped.report
   const connection = await pool.connect()
+  let releaseError: Error | undefined
   try {
     await connection.query('begin')
     await connection.query(
@@ -221,10 +222,17 @@ export async function storeCellReport(
     await connection.query('commit')
     return { stored: !deduped, dropped: scoped.dropped }
   } catch (error) {
-    await connection.query('rollback')
+    try {
+      await connection.query('rollback')
+    } catch (rollbackError) {
+      // ignore: destroy the client via release(error) instead of pooling a
+      // broken/still-in-transaction connection; the original error wins
+      releaseError =
+        rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError))
+    }
     throw error
   } finally {
-    connection.release()
+    connection.release(releaseError)
   }
 }
 

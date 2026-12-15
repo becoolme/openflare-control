@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -717,6 +717,43 @@ describe('ingestCellReport', () => {
     expect(
       afterRetry.reduce((total, s) => total + s.points.reduce((sum, p) => sum + (p.v ?? 0), 0), 0)
     ).toBe(30 * container.cpuSeconds)
+  })
+
+  it('async ingest resumes after a failed chunk without losing or double-counting points', async () => {
+    const containers = Array.from({ length: 30 }, (_, n) => ({
+      ...container,
+      instance: `i${n}`,
+    }))
+    const r = report({ pods: [pod('a')], containers })
+    const opts = { chunkSize: 10, yieldToEventLoop: async () => {} }
+    const originalWrite = store.write.bind(store)
+    let containerWrites = 0
+    const writeSpy = vi.spyOn(store, 'write').mockImplementation((bucket, points, writeOpts) => {
+      if (bucket === 'container') {
+        containerWrites += 1
+        if (containerWrites === 2) throw new Error('simulated chunk failure')
+      }
+      return originalWrite(bucket, points, writeOpts)
+    })
+    try {
+      await expect(ingestCellReportAsync(store, r, opts)).rejects.toThrow('simulated chunk failure')
+    } finally {
+      writeSpy.mockRestore()
+    }
+    // Retry: landed chunks dedupe-skip, the failed and remaining chunks
+    // land exactly once, so additive counters are neither lost nor doubled.
+    expect(await ingestCellReportAsync(store, r, opts)).toEqual({ deduped: false })
+    const cpu = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'c1' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      agg: 'sum',
+    })
+    expect(
+      cpu.reduce((total, s) => total + s.points.reduce((sum, p) => sum + (p.v ?? 0), 0), 0)
+    ).toBe(30 * container.cpuSeconds)
+    expect(await ingestCellReportAsync(store, r, opts)).toEqual({ deduped: true })
   })
 
   it("deleting a cell's series clears its host and container series only", () => {

@@ -218,6 +218,24 @@ describe('QuickJS MCP sandbox', () => {
     expect(dispatchAborted).toBe(true)
   })
 
+  it('does not execute guest code or dispatch when the caller signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    let dispatches = 0
+    await expect(
+      runInQuickJsSandbox({
+        code: 'async () => await openflare.request({ method: "POST", path: "/api/v1/cells" })',
+        timeoutMs: 1_000,
+        signal: controller.signal,
+        openflareRequest: async () => {
+          dispatches += 1
+          return { status: 200, ok: true, headers: {}, body: 'ok' }
+        },
+      })
+    ).rejects.toThrow(/aborted/i)
+    expect(dispatches).toBe(0)
+  })
+
   it('interrupts unbounded guest loops', async () => {
     await expect(
       runInQuickJsSandbox({ code: 'async () => { while (true) {} }', timeoutMs: 150 })
