@@ -87,8 +87,10 @@ function r2CellPayload(
     }
     case 'R2_LIST': {
       // Same boundary as KV_LIST: the cell accepts `limit` only in 1..=1000
-      // and prefix/cursor/delimiter strings of at most 512 bytes. Anything
-      // else must fail here with a field-level 400, not as a dead async op.
+      // and prefixes of at most 512 bytes. Anything else must fail here with
+      // a field-level 400, not as a dead async op. The cursor is a
+      // cell-issued opaque token, so it gets a generous bound instead of the
+      // prefix bound — a token the cell itself issued must always round-trip.
       const list = parse(
         z.object({
           prefix: z
@@ -97,7 +99,7 @@ function r2CellPayload(
             .optional(),
           cursor: z
             .string()
-            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'cursor exceeds 512 bytes')
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 4096, 'cursor exceeds 4096 bytes')
             .optional(),
           limit: z.number().int().min(1).max(1000).optional(),
           delimiter: z

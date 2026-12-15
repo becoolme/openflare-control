@@ -78,6 +78,15 @@ describe('KV_LIST limit/prefix validation', () => {
     expect(payload).toEqual({ prefix })
   })
 
+  it('accepts a cell-issued cursor up to 4096 bytes and rejects longer ones', async () => {
+    const { app, queries } = harness(registerKvService)
+    const ok = await app.request(path, post(path, 'KV_LIST', { cursor: 'c'.repeat(4096) }))
+    expect(ok.status).toBe(202)
+    const tooLong = await app.request(path, post(path, 'KV_LIST', { cursor: 'c'.repeat(4097) }))
+    expect(tooLong.status).toBe(400)
+    expect(queries).toHaveLength(1)
+  })
+
   it('rejects a non-number limit instead of silently dropping it', async () => {
     const { app, queries } = harness(registerKvService)
     const res = await app.request(path, post(path, 'KV_LIST', { limit: '100' }))

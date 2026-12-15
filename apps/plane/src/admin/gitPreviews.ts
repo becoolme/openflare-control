@@ -33,6 +33,7 @@ import {
   workerName,
 } from './context.js'
 import { actorOf } from './standaloneContainers.js'
+import { containerName } from '../containerSpec.js'
 
 const approvalLabelInput = z
   .string()
@@ -129,7 +130,10 @@ function appScope(c: { req: { param: (name: string) => string | undefined } }) {
   return {
     cell: parse(cellId, c.req.param('cellId')),
     team: parse(teamId, c.req.param('teamId')),
-    container: parse(workerName, c.req.param('name')),
+    // Container names follow the container-name rule, not the canonical
+    // worker-name rule: `--` is legal there (only workers use it as the
+    // `<worker>--<team>` hostname separator).
+    container: parse(containerName, c.req.param('name')),
   }
 }
 
