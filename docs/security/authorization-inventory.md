@@ -499,7 +499,8 @@ cannot decrypt that bearer token without a fresh second-factor proof.
 
 Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
 keys and a `containers:read` key on `PUT` get 403; a read key reaches the
-handler on `GET`) and `appPreviews.e2e.test.ts`.
+handler on `GET`), `appPreviews.e2e.test.ts` and
+`stepUpEnforce.e2e.test.ts`.
 
 ## App GitHub source discovery
 

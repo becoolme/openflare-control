@@ -568,7 +568,7 @@ maybe('step-up enforcement e2e', () => {
       await pool.query(
         `insert into plane_github_installations
            (installation_id, app_id, account_login, account_type, private_key_secret_ref, webhook_secret_ref)
-         values ($1,'1','step-up-test','User','file:/step-up-key','file:/step-up-webhook')`,
+         values ($1,'1','step-up-test','User','env-file:GITHUB_APP_PRIVATE_KEY_FILE','env-file:GITHUB_WEBHOOK_SECRET_FILE')`,
         [installationId]
       )
       await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
@@ -589,8 +589,17 @@ maybe('step-up enforcement e2e', () => {
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, repo_owner, repo_name, branch,
             provider, target_type, container_id, container_name)
-         values ($1,$2,$3,$4,'octo','shop','main','github','app',$5,$6)`,
-        [bindingId, installationId, team, cell, containerId, containerName]
+         values ($1,$2,$3,$4,$5,$6,'main','github','app',$7,$8)`,
+        [
+          bindingId,
+          installationId,
+          team,
+          cell,
+          `o${unique}`,
+          `r${unique}`,
+          containerId,
+          containerName,
+        ]
       )
       await pool.query(
         `insert into plane_git_previews
