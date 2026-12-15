@@ -171,13 +171,15 @@ describe('catalog stack bundles', () => {
       recipe.env.push({ name: 'LEAK', value: recipe.tokens.find((t: Json) => t.sensitive).token })
     }, plainFixture))
 
-  it('rejects a short sensitive password token length', () => {
+  it.each([true, false])('rejects a short password token length (sensitive: %s)', (sensitive) => {
     expect(() =>
       load(plainFixture, (b) => {
         const recipe = b.templates.find((t: Json) => t.id === 'acme-notes').recipe
-        recipe.tokens.find((t: Json) => t.helper === 'password').length = 15
+        const token = recipe.tokens.find((t: Json) => t.helper === 'password')
+        token.length = 15
+        token.sensitive = sensitive
       })
-    ).toThrow(/sensitive password tokens must be at least 16 characters/)
+    ).toThrow(/password tokens must be at least 16 characters/)
   })
 
   it('still loads the bundled catalog', () => {

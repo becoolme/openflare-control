@@ -138,12 +138,8 @@ const tokenSchema = z
   })
   .strict()
   .refine(
-    (token) =>
-      token.helper !== 'password' ||
-      !token.sensitive ||
-      token.length === undefined ||
-      token.length >= 16,
-    'sensitive password tokens must be at least 16 characters'
+    (token) => token.helper !== 'password' || token.length === undefined || token.length >= 16,
+    'password tokens must be at least 16 characters'
   )
 type CatalogToken = z.infer<typeof tokenSchema>
 

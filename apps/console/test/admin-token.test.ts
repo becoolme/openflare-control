@@ -1,7 +1,17 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — plain .mjs module, no types
 import { createBearerTokenMatcher } from '../server/adminToken.mjs'
+
+vi.mock('node:crypto', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:crypto')>()
+  return {
+    ...real,
+    createHash: vi.fn(real.createHash),
+    timingSafeEqual: vi.fn(real.timingSafeEqual),
+  }
+})
 
 describe('bearer token matcher', () => {
   it('accepts only the exact bearer authorization header', () => {
@@ -12,5 +22,18 @@ describe('bearer token matcher', () => {
     expect(matches(`Bearer ofm_${'a'.repeat(63)}`)).toBe(false)
     expect(matches('')).toBe(false)
     expect(matches(undefined)).toBe(false)
+  })
+
+  it('hashes both sides and compares the digests with timingSafeEqual', () => {
+    const matches = createBearerTokenMatcher('expected-token')
+    vi.mocked(createHash).mockClear()
+    vi.mocked(timingSafeEqual).mockClear()
+
+    expect(matches('Bearer wrong-token')).toBe(false)
+    expect(vi.mocked(createHash)).toHaveBeenCalledWith('sha256')
+    expect(vi.mocked(timingSafeEqual)).toHaveBeenCalledTimes(1)
+    const [presented, expected] = vi.mocked(timingSafeEqual).mock.calls[0]!
+    expect(presented).toHaveLength(32)
+    expect(expected).toHaveLength(32)
   })
 })
