@@ -2524,6 +2524,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '发布 {main}（{count} 个模块）？这会将其部署并在线上 Worker 中激活。',
   'memberWorker.publishing': '正在发布…',
   'memberWorker.confirmPublish': '确认发布',
+  'memberWorker.confirmPublishButtonAria': '确认发布 {main}',
   'r2PublicAccess.confirmEnableAria': '确认公开访问',
   'r2PublicAccess.confirmEnablePrompt':
     '为 {bucket} 启用公开访问？此存储桶中的每个对象都将可被公开访问。',

@@ -2614,6 +2614,7 @@ export const en = {
     'Publish {main} ({count} modules)? This deploys and activates it on the live Worker.',
   'memberWorker.publishing': 'Publishing…',
   'memberWorker.confirmPublish': 'Confirm publish',
+  'memberWorker.confirmPublishButtonAria': 'Confirm publish {main}',
   'r2PublicAccess.confirmEnableAria': 'Confirm public access',
   'r2PublicAccess.confirmEnablePrompt':
     'Enable public access for {bucket}? Every object in this bucket becomes publicly reachable.',

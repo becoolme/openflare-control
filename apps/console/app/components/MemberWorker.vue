@@ -226,7 +226,7 @@ async function deploy() {
         size="sm"
         class="danger"
         data-test="member-confirm-reload"
-        aria-label="Confirm reload source"
+        :aria-label="t('memberWorker.confirmReloadAria')"
         :disabled="busy || uploading"
         @click="edit()"
         >{{ t('memberWorker.confirmReload') }}</UiButton
@@ -270,7 +270,7 @@ async function deploy() {
         <UiButton
           variant="primary"
           data-test="member-confirm-publish"
-          :aria-label="`Confirm publish ${main}`"
+          :aria-label="t('memberWorker.confirmPublishButtonAria', { main })"
           :disabled="busy || uploading"
           @click="deploy()"
           >{{ busy ? t('memberWorker.publishing') : t('memberWorker.confirmPublish') }}</UiButton
