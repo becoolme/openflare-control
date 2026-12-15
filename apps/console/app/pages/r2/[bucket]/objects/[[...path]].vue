@@ -49,11 +49,13 @@ const { copy } = useCopy()
 const toasts = useToasts()
 
 const bucketInfo = ref<R2BucketInfo | null>(null)
+const bucketInfoError = ref<string | null>(null)
 let bucketInfoSeq = 0
 async function loadBucketInfo() {
   const seq = ++bucketInfoSeq
   if (!activeCell.value) {
     bucketInfo.value = null
+    bucketInfoError.value = null
     return
   }
   try {
@@ -62,8 +64,11 @@ async function loadBucketInfo() {
     )
     if (seq !== bucketInfoSeq) return
     bucketInfo.value = result.buckets.find((b) => b.bucket_name === bucket.value) ?? null
-  } catch {
-    if (seq === bucketInfoSeq) bucketInfo.value = null
+    bucketInfoError.value = null
+  } catch (e) {
+    if (seq !== bucketInfoSeq) return
+    bucketInfo.value = null
+    bucketInfoError.value = e instanceof Error ? e.message : String(e)
   }
 }
 watch([activeCell, bucket], () => void loadBucketInfo(), { immediate: true })
@@ -821,10 +826,10 @@ const publicObjectLinks = computed(() => {
         </p>
       </div>
       <div class="r2o-acts">
-        <UiButton variant="secondary" :disabled="!bucketInfo" @click="publicAccessOpen = true"
+        <UiButton variant="secondary" :disabled="!bucketInfo" :title="bucketInfoError ? 'Bucket information could not be loaded — use Retry below' : undefined" @click="publicAccessOpen = true"
           ><UiIcon name="globe" />Public access</UiButton
         >
-        <UiButton variant="secondary" :disabled="!bucketInfo" @click="openBucketDelete"
+        <UiButton variant="secondary" :disabled="!bucketInfo" :title="bucketInfoError ? 'Bucket information could not be loaded — use Retry below' : undefined" @click="openBucketDelete"
           ><UiIcon name="trash" />{{ bucketDeleteLabel }}</UiButton
         >
         <UiButton variant="primary" @click="openUpload"
@@ -832,6 +837,8 @@ const publicObjectLinks = computed(() => {
         >
       </div>
     </div>
+
+    <p v-if="bucketInfoError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">Could not load bucket information: {{ bucketInfoError }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="loadBucketInfo()">Retry</UiButton></p>
 
     <R2BucketStats
       v-if="activeCell"
@@ -849,11 +856,13 @@ const publicObjectLinks = computed(() => {
           <input
             v-model="search"
             type="search"
-            placeholder="prefix filter…"
+            placeholder="prefix filter, then press Enter…"
             aria-label="Filter objects by prefix"
             @keydown.enter="applySearch"
           />
         </div>
+        <UiButton variant="secondary" size="sm" :disabled="listState === 'pending'" @click="applySearch">Search</UiButton>
+        <span class="muted" style="font-size: 12px">or press Enter in the filter</span>
         <div style="flex: 1"></div>
         <UiButton
           v-if="selected.length"

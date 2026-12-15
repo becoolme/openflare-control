@@ -33,7 +33,7 @@ interface DeclaredDataset {
 }
 // Datasets declared by the team's Worker bindings (active versions). A
 // declared dataset may still be empty; free-form names stay allowed.
-const { data: declaredData, pending: declaredPending } = useLazyAsyncData(
+const { data: declaredData, pending: declaredPending, error: declaredError, refresh: refreshDeclared } = useLazyAsyncData(
   () => `ae-datasets:${activeCell.value}:${activeTeam.value}`,
   async (): Promise<DeclaredDataset[]> => {
     if (!activeCell.value || !activeTeam.value || !enabled.value) return []
@@ -114,6 +114,7 @@ async function run() {
           <span class="muted">Declared by your Workers:</span>
           <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
         </div>
+        <div v-else-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">Could not load declared datasets: {{ declaredError.message }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">Retry</UiButton></div>
         <div v-else-if="!declaredPending && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
         <textarea v-model="sql" class="mono" rows="8" style="width:100%;resize:vertical" spellcheck="false" />
         <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
