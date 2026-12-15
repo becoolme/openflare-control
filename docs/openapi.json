@@ -6363,7 +6363,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_d1_ops",
-        "summary": "Create d1 ops",
+        "summary": "Submit a low-level D1 operation",
+        "description": "Asynchronous `EXECUTE`, `MIGRATIONS_APPLY` or `PROMOTE` operation against the database named in the body. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells"
         ],
@@ -6377,9 +6378,84 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "databaseId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]{26}$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "EXECUTE",
+                      "MIGRATIONS_APPLY",
+                      "PROMOTE"
+                    ]
+                  },
+                  "payload": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "databaseId",
+                  "kind",
+                  "payload"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "d1"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "seq",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6399,7 +6475,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases": {
@@ -9504,7 +9580,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_kv_namespaces_by_namespaceId_ops",
-        "summary": "Create ops",
+        "summary": "Run a KV data operation",
+        "description": "Asynchronous: the plane injects the tenant and namespace scope and encodes text values for the cell. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells",
           "kv"
@@ -9527,9 +9604,79 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "KV_GET",
+                      "KV_PUT",
+                      "KV_DELETE",
+                      "KV_LIST",
+                      "KV_BULK_PUT",
+                      "KV_BULK_DELETE"
+                    ]
+                  },
+                  "payload": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9551,7 +9698,7 @@
           "kv:write"
         ],
         "x-openflare-scope-check": "deferred",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/logs": {
@@ -10525,7 +10672,8 @@
     "/api/v1/cells/{cellId}/queues/{queueId}/consumer/http": {
       "post": {
         "operationId": "post_cells_by_cellId_queues_by_queueId_consumer_http",
-        "summary": "Create http",
+        "summary": "Configure the HTTP pull consumer of a queue",
+        "description": "Enables or disables HTTP pull consumption and its dead-letter settings. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_HTTP_CONFIG`) for the result.",
         "tags": [
           "cells",
           "queues"
@@ -10548,9 +10696,75 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "dead_letter_queue": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max_retries": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10570,7 +10784,7 @@
           "queues:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/queues/{queueId}/messages": {
@@ -10729,7 +10943,8 @@
     "/api/v1/cells/{cellId}/queues/{queueId}/messages/ack": {
       "post": {
         "operationId": "post_cells_by_cellId_queues_by_queueId_messages_ack",
-        "summary": "Create ack",
+        "summary": "Acknowledge or retry pulled queue messages",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_ACK`) for the result. Receipts come from a pull; `retries` entries may carry a `delay_seconds` back-off.",
         "tags": [
           "cells",
           "queues"
@@ -10752,9 +10967,97 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "acks": {
+                    "default": [],
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "lease_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      },
+                      "required": [
+                        "lease_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "retries": {
+                    "default": [],
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "lease_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "delay_seconds": {
+                          "default": 0,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 86400
+                        }
+                      },
+                      "required": [
+                        "lease_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10774,13 +11077,14 @@
           "queues:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/queues/{queueId}/messages/pull": {
       "post": {
         "operationId": "post_cells_by_cellId_queues_by_queueId_messages_pull",
-        "summary": "Create pull",
+        "summary": "Pull messages from a queue over HTTP",
+        "description": "Asynchronous lease request: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_PULL`) for the leased messages and their receipts.",
         "tags": [
           "cells",
           "queues"
@@ -10803,9 +11107,65 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "batch_size": {
+                    "default": 5,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "visibility_timeout_ms": {
+                    "default": 30000,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 43200000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10825,7 +11185,7 @@
           "queues:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/queues/{queueId}/stats": {
@@ -11480,7 +11840,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_ops",
-        "summary": "Create ops",
+        "summary": "Run an R2 data operation",
+        "description": "Asynchronous: the plane injects the tenant and bucket scope and encodes the payload for the cell. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells",
           "r2"
@@ -11503,9 +11864,78 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "R2_LIST",
+                      "R2_HEAD",
+                      "R2_GET",
+                      "R2_PUT",
+                      "R2_DELETE"
+                    ]
+                  },
+                  "payload": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11527,7 +11957,7 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "deferred",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe": {
@@ -11982,7 +12412,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}": {
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_assets_manifests_by_digest",
-        "summary": "Put manifests",
+        "summary": "Upload a static-asset manifest by digest",
+        "description": "Raw manifest JSON bytes stored under the digest named in the path; a digest mismatch is rejected. Every referenced object must already be uploaded with the declared size.",
         "tags": [
           "cells",
           "teams",
@@ -12014,9 +12445,51 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw asset manifest JSON bytes (max 1 MiB); SHA-256 must equal the path digest"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "files": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "files"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12036,13 +12509,14 @@
           "assets:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}": {
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_assets_objects_by_digest",
-        "summary": "Put objects",
+        "summary": "Upload one static-asset object by digest",
+        "description": "Raw object bytes stored under the digest named in the path; a digest mismatch is rejected. The team must have a Worker on the cell, which attributes the upload.",
         "tags": [
           "cells",
           "teams",
@@ -12074,9 +12548,51 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw asset object bytes (max 8 MiB); SHA-256 must equal the path digest"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "bytes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12096,13 +12612,14 @@
           "assets:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_browser_run_quick_actions_by_action",
-        "summary": "Run quick actions",
+        "summary": "Run a Browser Run quick action",
+        "description": "Enqueues one `content`, `screenshot` or `pdf` capture through the team runner bridge. Exactly one of `input.url` (http/https) or `input.html` is required. `expiresAt` may be at most 300 seconds in the future. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells",
           "teams",
@@ -12134,9 +12651,115 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "format": "uri"
+                      },
+                      "html": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 131072
+                      },
+                      "timeout": {
+                        "type": "integer",
+                        "minimum": 1000,
+                        "maximum": 25000
+                      },
+                      "waitForTimeout": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5000
+                      },
+                      "viewport": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        }
+                      },
+                      "screenshotOptions": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        }
+                      },
+                      "pdfOptions": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "content",
+                            "screenshot",
+                            "pdf"
+                          ]
+                        },
+                        "runner": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "action",
+                        "runner"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12156,13 +12779,14 @@
           "browser-run:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_browser_run_runner",
-        "summary": "Create runner",
+        "summary": "Provision the Browser Run runner for a team",
+        "description": "Creates or redeploys the platform-managed runner Worker inside the team tenant with its own singleton BROWSER binding and sealed runner token. The token is never returned.",
         "tags": [
           "cells",
           "teams",
@@ -12188,7 +12812,67 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "content",
+                              "screenshot",
+                              "pdf"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "name",
+                        "host",
+                        "versionId",
+                        "revision",
+                        "actions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12208,7 +12892,7 @@
           "browser-run:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs": {
@@ -12326,7 +13010,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_cache_purge",
-        "summary": "Create purge",
+        "summary": "Purge Workers Cache entries",
+        "description": "Exactly one of `workerName`, `tags`, `pathPrefix` or `all: true` selects the purge scope. Asynchronous: poll the cell ops for the `CACHE_PURGE` result.",
         "tags": [
           "cells",
           "teams",
@@ -12350,9 +13035,83 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "tags": {
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "pathPrefix": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "starts_with",
+                    "pattern": "^\\/.*"
+                  },
+                  "all": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12372,7 +13131,7 @@
           "teams:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/cache/purges": {
@@ -21254,7 +22013,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_assets_manifests",
-        "summary": "Create manifests",
+        "summary": "Upload a static-asset manifest for a Worker",
+        "description": "Raw manifest JSON bytes validated against the asset manifest schema (schemaVersion 1, file list with path/sha256/size/mime). Every referenced object must already be uploaded with the declared size.",
         "tags": [
           "cells",
           "teams",
@@ -21287,9 +22047,51 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw asset manifest JSON bytes (max 1 MiB)"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "files": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "files"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21309,7 +22111,7 @@
           "assets:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}": {
@@ -21384,7 +22186,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_assets_objects",
-        "summary": "Create objects",
+        "summary": "Upload one static-asset object for a Worker",
+        "description": "Raw object bytes; the plane hashes them, stores them under the team quota and answers with the digest and byte count. Objects are team-scoped; the Worker only attributes the upload.",
         "tags": [
           "cells",
           "teams",
@@ -21417,9 +22220,51 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw asset object bytes (max 8 MiB), addressed by their SHA-256 digest"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "bytes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21439,7 +22284,7 @@
           "assets:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes": {
@@ -21619,7 +22464,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_cron_run",
-        "summary": "Create run",
+        "summary": "Run a cron trigger now",
+        "description": "Exactly one of `scheduleId` (a trigger on the active version) or `expression` (an ad-hoc test schedule) is required. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Without `expiresAt` the manual run expires after ten minutes.",
         "tags": [
           "cells",
           "teams",
@@ -21652,9 +22498,69 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scheduleId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "expression": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21674,7 +22580,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname": {
@@ -22575,7 +23481,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
-        "summary": "Create deploy source",
+        "summary": "Deploy raw module sources",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.",
         "tags": [
           "cells",
           "teams",
@@ -22607,9 +23514,782 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "compatibilityDate": {
+                    "default": "2025-01-01",
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "compatibilityFlags": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  },
+                  "crons": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scheduleId": {
+                          "type": "string"
+                        },
+                        "expression": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "scheduleId",
+                        "expression"
+                      ]
+                    }
+                  },
+                  "quotas": {
+                    "type": "object",
+                    "properties": {
+                      "cpuMs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300000
+                      },
+                      "memoryMb": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4096
+                      },
+                      "subrequests": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "outboundConnections": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000
+                      }
+                    },
+                    "required": [
+                      "cpuMs",
+                      "memoryMb",
+                      "subrequests",
+                      "outboundConnections"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "vars": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        },
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "bindings": {
+                    "default": [],
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/WorkerBinding"
+                    }
+                  },
+                  "observability": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "logsEnabled": {
+                            "type": "boolean"
+                          },
+                          "invocationLogs": {
+                            "type": "boolean"
+                          },
+                          "headSamplingRatePpm": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000
+                          },
+                          "requestBodyCapture": {
+                            "type": "boolean"
+                          },
+                          "requestBodyMaxBytes": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 16384
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "requestBodyMaskContact": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "enabled",
+                          "logsEnabled",
+                          "invocationLogs",
+                          "headSamplingRatePpm"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cache": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "crossVersionCache": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "key": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "includeQuery": {
+                                    "anyOf": [
+                                      {
+                                        "maxItems": 64,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 256
+                                        }
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "excludeQuery": {
+                                    "anyOf": [
+                                      {
+                                        "maxItems": 64,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 256
+                                        }
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tag": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "changeNote": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "versionMetadata": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tailConsumers": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                    }
+                  },
+                  "streamingTailConsumers": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                    }
+                  },
+                  "queueConsumers": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "queueId": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9]{26}$"
+                        },
+                        "queueName": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                        },
+                        "maxBatchSize": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "maxBatchTimeoutMs": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 60000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "maxRetries": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "retryDelaySeconds": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 86400
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "deadLetterQueueId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]{26}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "maxConcurrency": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "queueId",
+                        "queueName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "assetsRouting": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "ASSETS_FIRST",
+                          "WORKER_FIRST"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "assetsRunWorkerFirst": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "assetsBasePath": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 1024
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "exportedClassNames": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "durableObjectClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "className": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "enableSql": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "className",
+                        "enableSql"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "containers": {
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "className": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "schedulingPolicy": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "durable_object"
+                          ]
+                        },
+                        "instance": {
+                          "type": "object",
+                          "properties": {
+                            "vcpuMicros": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "memoryMib": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "diskMb": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "vcpuMicros",
+                            "memoryMib",
+                            "diskMb"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxInstances": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "imageName": {
+                          "type": "string",
+                          "maxLength": 512
+                        },
+                        "imageCredentialRef": {
+                          "type": "string",
+                          "maxLength": 128
+                        },
+                        "namedImages": {
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "maxLength": 128
+                              },
+                              "image": {
+                                "type": "string",
+                                "maxLength": 512
+                              },
+                              "credentialRef": {
+                                "type": "string",
+                                "maxLength": 128
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "image"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "className",
+                        "schedulingPolicy"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "mainModule": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "modules": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 255
+                            },
+                            "type": {
+                              "default": "esModule",
+                              "type": "string",
+                              "enum": [
+                                "esModule",
+                                "commonJs"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 255
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "json",
+                                "text"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "type",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 255
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "data",
+                                "wasm"
+                              ]
+                            },
+                            "dataBase64": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "type",
+                            "dataBase64"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "activate": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "publish": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "baseVersionId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "jsonVars": {}
+                },
+                "required": [
+                  "modules"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkerVersion"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "versionId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "versionId"
+                              ]
+                            }
+                          ]
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "bundleDigest": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "created",
+                        "activated",
+                        "revision",
+                        "bundleDigest"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkerVersion"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "versionId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "versionId"
+                              ]
+                            }
+                          ]
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "bundleDigest": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "created",
+                        "activated",
+                        "revision",
+                        "bundleDigest"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -22629,7 +24309,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state": {
@@ -23666,7 +25346,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_jobs_by_jobId_cancel",
-        "summary": "Create cancel",
+        "summary": "Cancel a Worker git deployment job",
+        "description": "A queued job becomes `CANCELED` (200); a running job only gets a cancellation request (`CANCEL_REQUESTED`, 202) and stays non-terminal until the runner reports its outcome.",
         "tags": [
           "cells",
           "teams",
@@ -23709,7 +25390,72 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "CANCELED",
+                            "CANCEL_REQUESTED"
+                          ]
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "job"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "CANCELED",
+                            "CANCEL_REQUESTED"
+                          ]
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "job"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -23729,7 +25475,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs": {
@@ -24658,7 +26404,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_redeploy",
-        "summary": "Create redeploy",
+        "summary": "Redeploy the newest known commit of a Worker",
+        "description": "Queues one git deployment of the newest commit already recorded for the current repository and branch binding, using the current binding settings. Every older queued job is superseded. A branch head is not fetched again, so a moved branch cannot change what is redeployed.",
         "tags": [
           "cells",
           "teams",
@@ -24692,8 +26439,38 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "job",
+                        "supersededDeploymentIds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24713,7 +26490,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames": {
@@ -25814,7 +27591,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_template_deployment",
-        "summary": "Create template deployment",
+        "summary": "Deploy a Worker created from a template",
+        "description": "Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored receipt (`versionId` and `revision`) with 200 instead of deploying twice.",
         "tags": [
           "cells",
           "teams",
@@ -25846,9 +27624,105 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attemptId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "attemptId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -25868,7 +27742,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": {
@@ -27255,7 +29129,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_workflows",
-        "summary": "Create workflows",
+        "summary": "Declare a Workflow for a Worker",
+        "description": "Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker definition) cannot be combined with `defaultRetention`. The response carries the stored row and an `ETag` header with its `config_etag`.",
         "tags": [
           "cells",
           "teams",
@@ -27288,9 +29163,113 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "className": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                  },
+                  "binding": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                  },
+                  "limitsSteps": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scriptName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "defaultRetention": {
+                    "type": "object",
+                    "properties": {
+                      "successRetention": {
+                        "type": [
+                          "number",
+                          "string"
+                        ]
+                      },
+                      "errorRetention": {
+                        "type": [
+                          "number",
+                          "string"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "concurrencyLimit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4500
+                  }
+                },
+                "required": [
+                  "name",
+                  "className"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workflow": {
+                          "$ref": "#/components/schemas/Workflow"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workflow",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -27310,7 +29289,7 @@
           "workflows:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}": {
@@ -27523,7 +29502,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName_ops",
-        "summary": "Create ops",
+        "summary": "Run a Workflow operation",
+        "description": "Asynchronous instance operation (`WF_CREATE`, `WF_GET`, `WF_ACTION`, `WF_EVENT` or `WF_DELETE`). Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells",
           "teams",
@@ -27564,9 +29544,88 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "WF_CREATE",
+                      "WF_GET",
+                      "WF_ACTION",
+                      "WF_EVENT",
+                      "WF_DELETE"
+                    ]
+                  },
+                  "instanceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "params": {},
+                  "action": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "eventType": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "payload": {},
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -27588,7 +29647,7 @@
           "workflows:write"
         ],
         "x-openflare-scope-check": "deferred",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats": {
@@ -28968,7 +31027,8 @@
     "/api/v1/git-deploy/github-app/{appId}/key": {
       "put": {
         "operationId": "put_git_deploy_github_app_by_appId_key",
-        "summary": "Put key",
+        "summary": "Replace the private key of a GitHub App",
+        "description": "Master token only. The new key must belong to the stored App (same slug and owner). `privateKeyPem` is a write-only input and is never returned.",
         "tags": [
           "git-deploy"
         ],
@@ -28982,9 +31042,53 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "privateKeyPem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "app": {
+                          "$ref": "#/components/schemas/GitHubApp"
+                        }
+                      },
+                      "required": [
+                        "app"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29004,20 +31108,86 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
     "/api/v1/git-deploy/github-app/connect": {
       "post": {
         "operationId": "post_git_deploy_github_app_connect",
-        "summary": "Create connect",
+        "summary": "Connect an existing GitHub App",
+        "description": "Master token only. Verifies the uploaded private key with GitHub (`GET /app`) and seals all credentials; the response carries only presence flags. `privateKeyPem`, `webhookSecret` and `clientSecret` are write-only inputs and are never returned.",
         "tags": [
           "git-deploy"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 32768
+                  },
+                  "webhookSecret": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 512
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "clientSecret": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "appId",
+                  "privateKeyPem",
+                  "webhookSecret"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "app": {
+                          "$ref": "#/components/schemas/GitHubApp"
+                        }
+                      },
+                      "required": [
+                        "app"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29037,7 +31207,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -29076,13 +31246,57 @@
     "/api/v1/git-deploy/github-app/installations/start": {
       "post": {
         "operationId": "post_git_deploy_github_app_installations_start",
-        "summary": "Create start",
+        "summary": "Start installing a GitHub App",
+        "description": "Master token only. Re-verifies the stored App identity, then returns the GitHub installation URL carrying a single-use `state` bound to this session and App.",
         "tags": [
           "git-deploy"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  }
+                },
+                "required": [
+                  "appId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29102,19 +31316,93 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/git-deploy/github-app/manifest": {
       "post": {
         "operationId": "post_git_deploy_github_app_manifest",
-        "summary": "Create manifest",
+        "summary": "Start creating a GitHub App from a manifest",
+        "description": "Master token only. Returns the GitHub App creation form action URL and fields, including the single-use `state` bound to this session. `organization` is required for an organization-owned App.",
         "tags": [
           "git-deploy"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ownerType": {
+                    "default": "User",
+                    "type": "string",
+                    "enum": [
+                      "User",
+                      "Organization"
+                    ]
+                  },
+                  "organization": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 39,
+                        "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "actionUrl": {
+                          "type": "string"
+                        },
+                        "fields": {
+                          "type": "object",
+                          "properties": {
+                            "manifest": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "manifest",
+                            "state"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "actionUrl",
+                        "fields"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29134,7 +31422,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/git-deploy/github-app/manifest/callback": {
@@ -29244,7 +31532,8 @@
       },
       "put": {
         "operationId": "put_git_deploy_installations_by_installationId",
-        "summary": "Put installations",
+        "summary": "Create or update a GitHub App installation",
+        "description": "Upserts the installation record. For a legacy installation the caller must supply `privateKeySecretRef` and `webhookSecretRef` (external credential pointers, never secret material); a managed-App installation keeps its credentials in the App record. Returns 201 on create and 200 on update.",
         "tags": [
           "git-deploy"
         ],
@@ -29258,9 +31547,113 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "accountLogin": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "accountType": {
+                    "type": "string",
+                    "enum": [
+                      "User",
+                      "Organization"
+                    ]
+                  },
+                  "status": {
+                    "default": "ACTIVE",
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "SUSPENDED",
+                      "REMOVED"
+                    ]
+                  },
+                  "privateKeySecretRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "webhookSecretRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "appId",
+                  "accountLogin",
+                  "accountType"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "$ref": "#/components/schemas/GitHubInstallation"
+                        }
+                      },
+                      "required": [
+                        "installation"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "$ref": "#/components/schemas/GitHubInstallation"
+                        }
+                      },
+                      "required": [
+                        "installation"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29280,7 +31673,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/git-deploy/installations/{installationId}/catalog": {
@@ -45341,6 +47734,136 @@
         ],
         "description": "Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative."
       },
+      "GitHubApp": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credentialSource": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "hasPrivateKey": {
+            "type": "boolean"
+          },
+          "hasWebhookSecret": {
+            "type": "boolean"
+          },
+          "hasClientSecret": {
+            "type": "boolean"
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "slug",
+          "ownerLogin",
+          "ownerType",
+          "credentialSource",
+          "status",
+          "hasPrivateKey",
+          "hasWebhookSecret",
+          "hasClientSecret",
+          "clientId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "A plane-managed GitHub App. Credential material is write-only: only presence flags are returned."
+      },
+      "GitHubInstallation": {
+        "type": "object",
+        "properties": {
+          "installationId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "accountLogin": {
+            "type": "string"
+          },
+          "accountType": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "privateKeySecretRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "webhookSecretRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "installationId",
+          "appId",
+          "accountLogin",
+          "accountType",
+          "status",
+          "privateKeySecretRef",
+          "webhookSecretRef",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "A registered GitHub App installation. Secret references are external credential pointers, never secret material."
+      },
       "GitSourceBranch": {
         "type": "object",
         "properties": {
@@ -48307,6 +50830,388 @@
           }
         ]
       },
+      "WorkerGitDeployment": {
+        "type": "object",
+        "properties": {
+          "deploymentId": {
+            "type": "string"
+          },
+          "bindingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "github",
+              "gitlab",
+              "gitea"
+            ]
+          },
+          "deliveryId": {
+            "type": "string"
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "app"
+            ]
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "worker",
+                  "app"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ]
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repositoryOwner": {
+            "type": "string"
+          },
+          "repositoryName": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "beforeCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitAuthorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "installCommand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildCommand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strategy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {}
+          },
+          "imageBuildId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "CLONING",
+              "BUILDING",
+              "PACKING",
+              "UPLOADING",
+              "DEPLOYING",
+              "VERIFYING",
+              "HANDED_OFF",
+              "SUCCEEDED",
+              "FAILED",
+              "SUPERSEDED",
+              "CANCELED",
+              "SKIPPED"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artifactDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planeRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {}
+          },
+          "runnerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attemptCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supersededByDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supersedeRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leaseExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deploymentId",
+          "bindingId",
+          "provider",
+          "deliveryId",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
+          "targetType",
+          "target",
+          "workerId",
+          "workerName",
+          "containerId",
+          "containerName",
+          "repositoryOwner",
+          "repositoryName",
+          "repository",
+          "branch",
+          "ref",
+          "commitSha",
+          "beforeCommitSha",
+          "actorLogin",
+          "commitMessage",
+          "commitAuthorLogin",
+          "rootDirectory",
+          "installCommand",
+          "buildCommand",
+          "strategy",
+          "dockerfilePath",
+          "buildTarget",
+          "buildArgs",
+          "overrides",
+          "imageBuildId",
+          "containerDeploymentId",
+          "status",
+          "errorCode",
+          "errorMessage",
+          "artifactDigest",
+          "versionId",
+          "planeRevision",
+          "logRef",
+          "metadata",
+          "runnerId",
+          "attemptCount",
+          "supersededByDeploymentId",
+          "supersedeRequestedAt",
+          "leaseExpiresAt",
+          "heartbeatAt",
+          "cancelRequestedAt",
+          "createdAt",
+          "claimedAt",
+          "finishedAt",
+          "updatedAt"
+        ],
+        "description": "One Worker git deployment job as mapped by `mapGitDeployment`."
+      },
       "WorkerVersion": {
         "type": "object",
         "properties": {
@@ -48378,6 +51283,133 @@
           "bindings"
         ],
         "description": "An immutable Worker version. Additional configuration fields are returned verbatim."
+      },
+      "Workflow": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string"
+          },
+          "worker_id": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "class_name": {
+            "type": "string"
+          },
+          "binding": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unique_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_worker_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "success_retention_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_retention_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "concurrency_limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "config_etag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "worker_id",
+          "team_id",
+          "cluster_id",
+          "name",
+          "class_name",
+          "binding",
+          "unique_key",
+          "limits_steps",
+          "service_worker_id",
+          "success_retention_ms",
+          "error_retention_ms",
+          "concurrency_limit",
+          "created_at",
+          "config_etag"
+        ],
+        "description": "One declared Workflow of a Worker (the `plane_workflows` row)."
       }
     }
   }

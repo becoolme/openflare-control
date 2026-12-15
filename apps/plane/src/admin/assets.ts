@@ -5,6 +5,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readBody, teamId } from './context.js'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
+export { digest as assetDigest }
 export const PLANE_ASSET_OBJECT_MAX = 8 * 1024 * 1024
 export const PLANE_ASSET_FILES_MAX = 8192
 export const PLANE_TEAM_ASSET_QUOTA = 512 * 1024 * 1024
