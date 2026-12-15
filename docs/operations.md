@@ -941,13 +941,17 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the
    self-contained `ofctl`, the `install.sh` compatibility shim, the small
-   `install` one-line bootstrap, their `.sha256`/`.sigstore.json` pairs and
-   `image-digests.txt` onto the GitHub release — the `ofctl` and `install.sh`
+   `install` one-line bootstrap, their `.sha256`/`.sigstore.json` pairs,
+   `image-digests.txt` and the hash-pinned `openflare-compose.tar.gz` bundle onto
+   the GitHub release — the `ofctl` and `install.sh`
    bundles embed exactly this tag in `OPENFLARE_INSTALLER_RELEASE_TAG`, so
    installer, compose, images and updater expectations cannot drift apart. `image-digests.txt` is
    admission evidence, not just audit output: the installer and updater
    download the exact-tag record and fail closed when post-pull release-train
-   digests do not match it. Strict rc tags publish the same digest asset
+   digests do not match it. The compose bundle is stamped from that record
+   with exact `release-tag@sha256` first-party defaults for the direct-compose
+   quickstart, with the tarball sha256 bound into the signed digest record as
+   `# compose-sha256:`. Strict rc tags publish the same digest and compose assets
    (without the stable installer bundle) so rc updates follow the same
    enforcement path.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain

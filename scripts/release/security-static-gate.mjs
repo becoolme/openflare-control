@@ -562,7 +562,7 @@ const requiredTokens = [
       'RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS',
       'RELEASE_ASSET_MAX_BYTES',
       'signal: AbortSignal.timeout(timeoutMs)',
-      'readBoundedAssetText',
+      'readBoundedAssetBytes',
       'total > maxBytes',
       'reader.cancel',
     ],

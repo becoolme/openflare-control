@@ -81,6 +81,7 @@ Common options:
   --skip-cloudflare-ssl-check   operator attestation for reconfigure/recovery
                                 when the token cannot read Cloudflare SSL state
   --install-docker              allow Docker installation on supported Debian/Ubuntu
+                                (Docker APT key pinned by primary-key fingerprint)
   --stage STAGE                 preflight, checkout, configure, install (default)
   --preflight-only              equivalent to --stage preflight
   --configure-only              equivalent to --stage configure
