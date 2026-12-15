@@ -137,6 +137,10 @@ const tokenSchema = z
     payload: z.unknown().optional(),
   })
   .strict()
+  .refine(
+    (token) => token.helper !== 'password' || token.length === undefined || token.length >= 16,
+    'password tokens must be at least 16 characters'
+  )
 type CatalogToken = z.infer<typeof tokenSchema>
 
 const envEntrySchema = z.looseObject({ name: z.string(), value: z.string() })
@@ -600,13 +604,13 @@ export function catalogTemplateDetail(
   }
 }
 
-const PASSWORD_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const PASSWORD_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
 function generatePassword(length: number): string {
   let out = ''
   for (let index = 0; index < length; index++)
     out += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]
-  return out.toLowerCase()
+  return out
 }
 
 function safeBase64(value: string): string {

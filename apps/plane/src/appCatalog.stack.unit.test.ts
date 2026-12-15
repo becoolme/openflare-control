@@ -19,13 +19,21 @@ import {
 
 // Deterministic randomness so expansion output can be compared byte for byte.
 // Hashing (createHash/createHmac) stays real; only the random sources are stubbed.
-const rng = vi.hoisted(() => ({ counter: 0 }))
+const rng = vi.hoisted(() => ({
+  counter: 0,
+  randomIntRanges: [] as number[],
+  randomIntValues: [] as number[],
+}))
 vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
   const next = () => (rng.counter = (rng.counter * 1103515245 + 12345) % 2147483648) >>> 16
   return {
     ...real,
-    randomInt: (a: number, b?: number) => (b === undefined ? next() % a : a + (next() % (b - a))),
+    randomInt: (a: number, b?: number) => {
+      rng.randomIntRanges.push(b === undefined ? a : b - a)
+      const value = rng.randomIntValues.length > 0 ? rng.randomIntValues.shift()! : next()
+      return b === undefined ? value % a : a + (value % (b - a))
+    },
     randomBytes: (n: number) => Buffer.from(Array.from({ length: n }, () => next() % 256)),
     randomUUID: () => {
       const hex = Buffer.from(Array.from({ length: 16 }, () => next() % 256)).toString('hex')
@@ -35,6 +43,8 @@ vi.mock('node:crypto', async (importOriginal) => {
 })
 beforeEach(() => {
   rng.counter = 42
+  rng.randomIntRanges = []
+  rng.randomIntValues = []
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-15T00:00:00Z'))
 })
@@ -167,6 +177,17 @@ describe('catalog stack bundles', () => {
       recipe.env.push({ name: 'LEAK', value: recipe.tokens.find((t: Json) => t.sensitive).token })
     }, plainFixture))
 
+  it.each([true, false])('rejects a short password token length (sensitive: %s)', (sensitive) => {
+    expect(() =>
+      load(plainFixture, (b) => {
+        const recipe = b.templates.find((t: Json) => t.id === 'acme-notes').recipe
+        const token = recipe.tokens.find((t: Json) => t.helper === 'password')
+        token.length = 15
+        token.sensitive = sensitive
+      })
+    ).toThrow(/password tokens must be at least 16 characters/)
+  })
+
   it('still loads the bundled catalog', () => {
     process.env.OPENFLARE_APP_CATALOG_FILE = bundled
     resetCatalogCacheForTests()
@@ -179,6 +200,14 @@ describe('single-service expansion is unchanged', () => {
     `${portName}-${index}-of-${total}.apps.example.test`
   const expand = (raw: unknown) =>
     expandCatalogTemplate(createFromCatalogTemplateInput.parse(raw), { managedHostnameFor })
+
+  it('samples password characters from the exact lowercase alphanumeric alphabet', () => {
+    load(plainFixture)
+    rng.randomIntValues = Array(4).fill([0, 25, 26, 35]).flat()
+    const out = expand({ name: 'notes', template: { source: 'catalog', id: 'acme-notes' } })
+    expect(rng.randomIntRanges).toEqual(Array(16).fill(36))
+    expect(out.generatedSecrets[0]?.value).toBe('az09az09az09az09')
+  })
 
   it('bundled vaultwarden with an automatic domain', () => {
     process.env.OPENFLARE_APP_CATALOG_FILE = bundled

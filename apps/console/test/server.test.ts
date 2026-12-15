@@ -20,6 +20,13 @@ describe('console proxy surface', () => {
     expect(proxySource).toContain('delete headers.cookie')
   })
 
+  it('compares the master bearer token through the hashed timing-safe matcher', () => {
+    expect(source).toContain("from './adminToken.mjs'")
+    expect(source).toContain('createBearerTokenMatcher(adminToken)')
+    expect(source).toContain('!matchesAdminBearer(authorization)')
+    expect(source).not.toContain("authorization !== 'Bearer ' + adminToken")
+  })
+
   it('streams bodies instead of buffering them in memory', () => {
     expect(source).not.toContain('readBody(')
     expect(proxySource).toContain("duplex = 'half'")

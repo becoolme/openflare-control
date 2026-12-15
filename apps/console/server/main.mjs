@@ -29,6 +29,7 @@ import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { createBearerTokenMatcher } from './adminToken.mjs'
 import { createStaticFiles } from './staticFiles.mjs'
 import {
   STRICT_TRANSPORT_SECURITY,
@@ -112,6 +113,7 @@ const secret = (name) => {
 }
 const adminToken = secret('PLANE_ADMIN_TOKEN')
 if (!adminToken) throw new Error('PLANE_ADMIN_TOKEN is required')
+const matchesAdminBearer = createBearerTokenMatcher(adminToken)
 // Optional updater sidecar credential. Unlike the required console secrets,
 // an empty/missing updater secret must not stop the console: deployments that
 // did not opt into the `update` compose profile simply show in-panel update
@@ -865,7 +867,7 @@ const server = createServer(async (req, res) => {
     const bearerTarget =
       !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
-      authorization !== 'Bearer ' + adminToken
+      !matchesAdminBearer(authorization)
         ? proxyTarget(url)
         : null
     if (bearerTarget) {
