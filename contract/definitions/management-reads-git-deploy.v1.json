@@ -1,0 +1,328 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-git-deploy",
+  "version": 1,
+  "owner": "git-deploy",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+      "fields": ["before", "commit", "limit", "status"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/available-installations",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/available-installations",
+      "fields": ["page"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitCatalog.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/installations/{installationId}/catalog",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/installations/{installationId}/catalog",
+      "fields": ["page", "repositoryId"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+      "fields": [
+        "jobs[].actorLogin",
+        "jobs[].artifactDigest",
+        "jobs[].attemptCount",
+        "jobs[].beforeCommitSha",
+        "jobs[].bindingId",
+        "jobs[].branch",
+        "jobs[].buildArgs.*",
+        "jobs[].buildCommand",
+        "jobs[].buildTarget",
+        "jobs[].cancelRequestedAt",
+        "jobs[].cellId",
+        "jobs[].claimedAt",
+        "jobs[].commitAuthorLogin",
+        "jobs[].commitMessage",
+        "jobs[].commitSha",
+        "jobs[].connectionId",
+        "jobs[].containerDeploymentId",
+        "jobs[].containerId",
+        "jobs[].containerName",
+        "jobs[].createdAt",
+        "jobs[].deliveryId",
+        "jobs[].deploymentId",
+        "jobs[].dockerfilePath",
+        "jobs[].errorCode",
+        "jobs[].errorMessage",
+        "jobs[].finishedAt",
+        "jobs[].heartbeatAt",
+        "jobs[].imageBuildId",
+        "jobs[].installCommand",
+        "jobs[].installationId",
+        "jobs[].leaseExpiresAt",
+        "jobs[].logRef",
+        "jobs[].planeRevision",
+        "jobs[].provider",
+        "jobs[].ref",
+        "jobs[].repository",
+        "jobs[].repositoryName",
+        "jobs[].repositoryOwner",
+        "jobs[].rootDirectory",
+        "jobs[].runnerId",
+        "jobs[].status",
+        "jobs[].strategy",
+        "jobs[].supersedeRequestedAt",
+        "jobs[].supersededByDeploymentId",
+        "jobs[].target.id",
+        "jobs[].target.name",
+        "jobs[].target.type",
+        "jobs[].targetType",
+        "jobs[].teamId",
+        "jobs[].updatedAt",
+        "jobs[].versionId",
+        "jobs[].workerId",
+        "jobs[].workerName",
+        "nextCursor"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
+      "fields": [
+        "commitStatusSummary.delivered",
+        "commitStatusSummary.failed",
+        "commitStatusSummary.pending",
+        "commitStatusSummary.sending",
+        "commitStatusSummary.total",
+        "commitStatuses[].attempts",
+        "commitStatuses[].context",
+        "commitStatuses[].createdAt",
+        "commitStatuses[].deliveredAt",
+        "commitStatuses[].description",
+        "commitStatuses[].externalId",
+        "commitStatuses[].lastError",
+        "commitStatuses[].lastStatusCode",
+        "commitStatuses[].maxAttempts",
+        "commitStatuses[].provider",
+        "commitStatuses[].state",
+        "commitStatuses[].status",
+        "commitStatuses[].statusId",
+        "commitStatuses[].targetUrl",
+        "commitStatuses[].updatedAt",
+        "events[].createdAt",
+        "events[].deploymentId",
+        "events[].eventId",
+        "events[].logRef",
+        "events[].message",
+        "events[].state",
+        "events[].step",
+        "job.actorLogin",
+        "job.artifactDigest",
+        "job.attemptCount",
+        "job.beforeCommitSha",
+        "job.bindingId",
+        "job.branch",
+        "job.buildArgs.*",
+        "job.buildCommand",
+        "job.buildTarget",
+        "job.cancelRequestedAt",
+        "job.cellId",
+        "job.claimedAt",
+        "job.commitAuthorLogin",
+        "job.commitMessage",
+        "job.commitSha",
+        "job.connectionId",
+        "job.containerDeploymentId",
+        "job.containerId",
+        "job.containerName",
+        "job.createdAt",
+        "job.deliveryId",
+        "job.deploymentId",
+        "job.dockerfilePath",
+        "job.errorCode",
+        "job.errorMessage",
+        "job.finishedAt",
+        "job.heartbeatAt",
+        "job.imageBuildId",
+        "job.installCommand",
+        "job.installationId",
+        "job.leaseExpiresAt",
+        "job.logRef",
+        "job.planeRevision",
+        "job.provider",
+        "job.ref",
+        "job.repository",
+        "job.repositoryName",
+        "job.repositoryOwner",
+        "job.rootDirectory",
+        "job.runnerId",
+        "job.status",
+        "job.strategy",
+        "job.supersedeRequestedAt",
+        "job.supersededByDeploymentId",
+        "job.target.id",
+        "job.target.name",
+        "job.target.type",
+        "job.targetType",
+        "job.teamId",
+        "job.updatedAt",
+        "job.versionId",
+        "job.workerId",
+        "job.workerName"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
+      "fields": [
+        "logs[].attempt",
+        "logs[].bytes",
+        "logs[].createdAt",
+        "logs[].stage",
+        "logs[].truncated"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
+      "fields": [
+        "log.attempt",
+        "log.bytes",
+        "log.createdAt",
+        "log.stage",
+        "log.stderr",
+        "log.stdout",
+        "log.truncated"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/available-installations",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/available-installations",
+      "fields": [
+        "installations[].accountLogin",
+        "installations[].accountType",
+        "installations[].appId",
+        "installations[].installationId",
+        "installations[].status",
+        "nextPage"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitCatalog.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/installations",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/installations",
+      "fields": [
+        "installations[].accountLogin",
+        "installations[].accountType",
+        "installations[].appId",
+        "installations[].appOwnerLogin",
+        "installations[].appSlug",
+        "installations[].bindings",
+        "installations[].createdAt",
+        "installations[].installationId",
+        "installations[].privateKeySecretRef",
+        "installations[].status",
+        "installations[].updatedAt",
+        "installations[].webhookSecretRef"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/installations/{installationId}",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/installations/{installationId}",
+      "fields": [
+        "installation.accountLogin",
+        "installation.accountType",
+        "installation.appId",
+        "installation.appOwnerLogin",
+        "installation.appSlug",
+        "installation.bindings",
+        "installation.createdAt",
+        "installation.installationId",
+        "installation.privateKeySecretRef",
+        "installation.status",
+        "installation.updatedAt",
+        "installation.webhookSecretRef"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/git-deploy/installations/{installationId}/catalog",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/installations/{installationId}/catalog",
+      "fields": ["<root>"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/git-deploy/installations/{installationId}",
+      "method": "PUT",
+      "path": "/api/v1/git-deploy/installations/{installationId}",
+      "fields": ["installation.appOwnerLogin", "installation.appSlug", "installation.bindings"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

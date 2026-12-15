@@ -729,6 +729,65 @@ describe('container migration console flow', () => {
     expect(post?.[1].body).toEqual({ endpointDiffDigest: DIGEST, acknowledgeEndpointChange: true })
   })
 
+  it('blocks backdrop, Escape and Cancel while cutover is in flight, then keeps the error and acknowledgement on failure', async () => {
+    currentMigration = migrationFixture({ state: 'awaiting-cutover' })
+    let rejectCutover: (error: Error) => void = () => {}
+    const cutoverResult = new Promise<never>((_, reject) => {
+      rejectCutover = reject
+    })
+    api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
+      if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
+        return Promise.resolve({ migration: currentMigration, steps: currentSteps })
+      }
+      if (options.method === 'POST' && path.endsWith('/confirm-cutover')) {
+        return cutoverResult
+      }
+      return Promise.reject(new Error(`unexpected ${options.method ?? 'GET'} ${path}`))
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('[data-open-cutover]').trigger('click')
+    await flushPromises()
+    await w.get('[data-cutover-ack]').setValue(true)
+    const submitting = w.get('[data-cutover-form]').trigger('submit')
+    await flushPromises()
+    // The request is still in flight: none of the dismissal paths may close
+    // the point-of-no-return dialog out from under it.
+    expect(w.find('[data-cutover-form]').exists()).toBe(true)
+    const cancel = w.findAll('button').find((b) => b.text() === 'Cancel')!
+    expect(cancel.attributes('disabled')).toBeDefined()
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-cutover-form]').exists()).toBe(true)
+    await w.get('.dlg-backdrop').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-cutover-form]').exists()).toBe(true)
+    await w.get('.dlg').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(w.find('[data-cutover-form]').exists()).toBe(true)
+
+    rejectCutover(new Error('cutover refused by plane'))
+    await submitting
+    await flushPromises()
+    // Failure leaves the dialog open with the refusal and the typed
+    // acknowledgement preserved, and dismissal works again.
+    expect(w.get('[data-cutover-form]').text()).toContain('cutover refused by plane')
+    expect((w.get('[data-cutover-ack]').element as HTMLInputElement).checked).toBe(true)
+    expect(
+      w
+        .findAll('button')
+        .find((b) => b.text() === 'Cancel')!
+        .attributes('disabled')
+    ).toBeUndefined()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.find('[data-cutover-form]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('requests rollback with the operator reason before cutover', async () => {
     currentMigration = migrationFixture({ state: 'verifying' })
     api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {

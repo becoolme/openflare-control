@@ -1676,6 +1676,14 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logsExplorer.whereClause': 'Where 子句',
   'logsExplorer.volumeHistogram': '日志量直方图',
   'logsExplorer.noEventsWindow': '所选时间窗口内没有事件',
+  'logsExplorer.refreshFailedLogs':
+    '无法刷新日志——当前显示的是上次加载的结果，可能与当前筛选条件不符。点击“重试”再试一次。',
+  'logsExplorer.refreshFailedInvocations':
+    '无法刷新调用记录——当前显示的是上次加载的结果，可能与当前筛选条件不符。点击“重试”再试一次。',
+  'logsExplorer.loadFailedLogs': '无法加载日志。',
+  'logsExplorer.loadFailedInvocations': '无法加载调用记录。',
+  'logsExplorer.defaultWindowHint': '默认显示最近一小时——设置 Since 可扩大或缩小时间范围。',
+  'logsExplorer.openInvocation': '打开调用 {id}',
   'logsExplorer.ipCountry': 'IP / 国家地区',
   'logsExplorer.noLogEvents': '没有符合这些筛选条件的日志事件。',
   'logsExplorer.started': '开始时间',

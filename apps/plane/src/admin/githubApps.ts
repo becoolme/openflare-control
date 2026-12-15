@@ -66,10 +66,10 @@ export const connectBody = z
 
 export const rotateKeyBody = z.object({ privateKeyPem }).strict()
 export const installStartBody = z.object({ appId }).strict()
-const manifestCallbackQuery = z
+export const manifestCallbackQuery = z
   .object({ code: z.string().min(1).max(4096), state: z.string().min(1).max(256) })
   .strict()
-const installCallbackQuery = z
+export const installCallbackQuery = z
   .object({
     installation_id: z
       .string()

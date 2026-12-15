@@ -251,6 +251,14 @@ export type BackupableVolume = {
   active: boolean
 }
 
+export type BoundWorker = {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames: Array<string>
+}
+
 export type CatalogTemplateDetail = {
   id: string
   name: string
@@ -349,6 +357,21 @@ export type CatalogTemplateSummary = {
     | 'standalone_containers_unsupported'
     | 'container_tcp_ports_unsupported'
   reasons: Array<CatalogTemplateReason>
+}
+
+export type Cell = {
+  cellId: string
+  clusterId: string
+  revision: number
+  capabilities: Record<string, unknown> | null
+  status?: string
+  endpoints?: Array<string> | null
+  endpointsUpdatedAt?: string | null
+  workerCount?: number
+  publicationCount?: number
+  d1Ops?: number
+  cellOps?: number
+  latestRevision?: number | null
 }
 
 export type ConsoleSession = {
@@ -1251,6 +1274,24 @@ export type Error = {
   errorId: string
 }
 
+export type GitCommitStatus = {
+  statusId: string
+  externalId: string
+  provider: string
+  context: string
+  state: string
+  description: string
+  targetUrl: string | null
+  status: string
+  attempts: number
+  maxAttempts: number
+  lastError: string | null
+  lastStatusCode: number | null
+  deliveredAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
 export type GitConnection = {
   connectionId: string
   provider: string
@@ -1263,6 +1304,17 @@ export type GitConnection = {
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
+}
+
+export type GitDeploymentEvent = {
+  eventId: number
+  deploymentId: string
+  state: string
+  step: string
+  message: string | null
+  logRef: string | null
+  metadata: Record<string, unknown>
+  createdAt: string | null
 }
 
 export type GitDetectionPreview = {
@@ -1343,6 +1395,8 @@ export type GitHubApp = {
 export type GitHubInstallation = {
   installationId: string
   appId: string
+  appSlug?: string | null
+  appOwnerLogin?: string | null
   accountLogin: string
   accountType: string
   status: string
@@ -1350,6 +1404,7 @@ export type GitHubInstallation = {
   webhookSecretRef: string | null
   createdAt: string | null
   updatedAt: string | null
+  bindings?: number
 }
 
 export type GitSourceBranch = {
@@ -1423,6 +1478,27 @@ export type ListedCertificate = {
   renewalDue: boolean
 }
 
+export type LogEntry = {
+  id: string
+  workerId: string
+  bootId: string
+  seq: number
+  tsMs: number
+  level: string
+  kind: string
+  message: string
+  outcome: string | null
+  status: number | null
+  code: string | null
+  truncated: boolean
+}
+
+export type LogPage = {
+  logs: Array<LogEntry>
+  hasMore: boolean
+  nextCursor: string | null
+}
+
 export type MemberApiKey = {
   id: string
   login: string
@@ -1442,6 +1518,58 @@ export type MemberApiKeyPolicy = {
   maxKeysPerMember: number
   updatedAt: string | null
   updatedBy: string | null
+}
+
+export type MetricSeries = {
+  metric: string
+  labels: {
+    [key: string]: string
+  }
+  points: Array<{
+    t: number
+    v: number | null
+  }>
+}
+
+export type MetricsAggregate = {
+  windowMs: number
+  requests: number
+  errors: number
+  serverErrors: number
+  exceptions: number
+  requestBytes: number
+  responseBytes: number
+  inflight: number
+  cpuMs: number | null
+  coldStarts: number | null
+  hibernatedTenants: number | null
+  launches: {
+    ready: number | null
+    failed: number | null
+  } | null
+  latency: {
+    p50: number | null
+    p99: number | null
+  }
+  durationCount: number
+  durationSumSeconds: number
+  lastEventAt: string | null
+  source: string
+  note: string
+  workers: Array<{
+    workerId: string
+    requests: number
+    errors: number
+    serverErrors: number
+    exceptions: number
+    requestBytes: number
+    responseBytes: number
+    latency: {
+      p50: number | null
+      p99: number | null
+    }
+    inflight: number
+  }>
 }
 
 export type NotificationChannel = {
@@ -1492,6 +1620,20 @@ export type Op = {
   status: string
   result: unknown
   error: string | null
+}
+
+export type OperationRecord = {
+  id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
+  kind: string
+  status: string
+  result: unknown
+  error: string | null
+  expiresAt: string | null
+  createdAt: string
 }
 
 export type Passkey = {
@@ -1567,6 +1709,48 @@ export type Project = {
   updatedAt: string | null
   environments: Array<Environment>
   resourceCount?: number
+}
+
+export type Publication = {
+  revision: number
+  ackStatus: string
+  issuedAt: string
+  expiresAt: string
+  cause: string
+  publishedById: string | null
+  publishedBySource: string | null
+  workerId: string | null
+  versionId: string | null
+  payloadDigest: string
+  ackReason: string | null
+  ackTenantFailures: Array<{
+    tenant: string
+    code: string
+    detail?: string | null
+  }>
+}
+
+export type PublicationDetail = {
+  id: string
+  cellId: string
+  revision: number
+  payloadDigest: string
+  envelopeDigest: string
+  clusterId: string
+  envelope: unknown
+  publishedById: string | null
+  publishedBySource: string
+  issuedAt: string
+  expiresAt: string
+  workerId: string | null
+  versionId: string | null
+  cause: string
+  ackStatus: string
+  ackedAt: string | null
+  ackRevision: number | null
+  ackEnvelopeDigest: string | null
+  ackReason: string | null
+  ackTenantFailures: Array<Record<string, unknown>> | null
 }
 
 export type Queue = {

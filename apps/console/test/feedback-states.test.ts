@@ -187,6 +187,83 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).toContain('connected')
   })
 
+  it('shows connecting before the first open and reconnects manually', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('disconnected')
+
+    const first = FakeEventSource.instances.at(-1)!
+    first.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+    first.emit('log', {
+      id: '1',
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message: 'before reconnect',
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    await nextTick()
+    expect(wrapper.text()).toContain('before reconnect')
+
+    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('before reconnect')
+
+    second.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+  })
+
+  it('clears rows on a filter change and ignores the stale source', async () => {
+    const query = reactive<Record<string, string>>({})
+    vi.stubGlobal('useRoute', () => ({ path: '/observability/tail', query }))
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const row = (id: string, message: string) => ({
+      id,
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message,
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    const first = FakeEventSource.instances.at(-1)!
+    first.emit('log', row('1', 'pre-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('pre-filter row')
+
+    query.q = 'needle'
+    await nextTick()
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    expect(wrapper.text()).toContain('connecting')
+
+    first.emit('log', row('2', 'stale source row'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('stale source row')
+
+    second.emit('log', row('3', 'post-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('post-filter row')
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    const cell = wrapper.findAll('td').find((td) => td.text() === 'post-filter row')
+    expect(cell?.attributes('title')).toBe('post-filter row')
+  })
+
   it('counts records skipped while paused and keeps the note after resuming', async () => {
     const wrapper = mount(TailPage, {
       global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },

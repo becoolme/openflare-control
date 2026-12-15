@@ -422,6 +422,9 @@ function openRollback() {
   rollbackError.value = null
   rollbackOpen.value = true
 }
+function closeRollback() {
+  if (!action.pending.value) rollbackOpen.value = false
+}
 async function submitRollback() {
   const current = migration.value
   if (!current || !rollbackAvailable.value) return
@@ -458,6 +461,9 @@ function openCutover() {
   acknowledgeCutoverEndpointChange.value = false
   cutoverError.value = null
   cutoverOpen.value = true
+}
+function closeCutover() {
+  if (!action.pending.value) cutoverOpen.value = false
 }
 async function submitCutover() {
   const current = migration.value
@@ -1006,7 +1012,8 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       label="Roll back migration"
       width="480px"
       alert
-      @close="rollbackOpen = false"
+      :static="action.pending.value"
+      @close="closeRollback"
     >
       <template #title>Roll back migration?</template>
       <form class="dlg-body" data-rollback-form @submit.prevent="submitRollback">
@@ -1032,7 +1039,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           >{{ rollbackError }}</p
         >
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="rollbackOpen = false"
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeRollback"
             >Cancel</UiButton
           >
           <UiButton
@@ -1052,7 +1063,8 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       label="Confirm migration cutover"
       width="min(560px, 100%)"
       alert
-      @close="cutoverOpen = false"
+      :static="action.pending.value"
+      @close="closeCutover"
     >
       <template #title>Confirm cutover?</template>
       <form class="dlg-body" data-cutover-form @submit.prevent="submitCutover">
@@ -1101,7 +1113,13 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           >{{ cutoverError }}</p
         >
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="cutoverOpen = false">Cancel</UiButton>
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeCutover"
+            >Cancel</UiButton
+          >
           <UiButton
             variant="primary"
             type="submit"
