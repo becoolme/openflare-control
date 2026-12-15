@@ -603,6 +603,17 @@ describe('destructive confirmations', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('revoke refused')
     expect(document.activeElement).toBe(revokeButton().element)
+    // A successful revoke removes the Revoke button, so focus lands on the
+    // outcome message instead of falling to <body>.
+    failRevoke = false
+    ;(revokeButton().element as HTMLElement).focus()
+    await revokeButton().trigger('click')
+    await flushPromises()
+    key.revokedAt = '2026-01-01T00:00:00Z' as unknown as null
+    await confirmButton().trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="revoke-member-api-key"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('p[role="status"]').element)
     wrapper.unmount()
   })
 
@@ -865,7 +876,9 @@ describe('destructive confirmations', () => {
     // the row's Remove button names the destination too.
     const toggle = wrapper.get('.st-toggle')
     expect(toggle.attributes('aria-label')).toBe('Disable destination offsite-1')
-    expect(toggle.attributes('aria-pressed')).toBe('true')
+    // The label already names the action, so the toggle is not also a
+    // pressed-state button (that would announce the opposite state).
+    expect(toggle.attributes('aria-pressed')).toBeUndefined()
     expect(toggle.attributes('title')).toBe('Disable destination')
     expect(button(wrapper, 'Remove').attributes('aria-label')).toBe('Remove destination offsite-1')
     await button(wrapper, 'Remove').trigger('click')

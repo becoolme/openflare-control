@@ -80,6 +80,7 @@ const confirmOthers = ref(false)
 // sign-out-others trigger stays in the header, so its element can be kept
 // directly.
 let armedRevokeRow: HTMLElement | null = null
+const feedbackEl = ref<HTMLElement | null>(null)
 let revokeOthersTrigger: HTMLElement | null = null
 function eventTrigger(event: MouseEvent) {
   return (
@@ -105,7 +106,13 @@ async function restoreRevokeFocus() {
   await nextTick()
   const row = armedRevokeRow
   armedRevokeRow = null
-  row?.querySelector<HTMLElement>('[data-test="revoke-session"]')?.focus()
+  const button = row?.isConnected
+    ? row.querySelector<HTMLElement>('[data-test="revoke-session"]')
+    : null
+  if (button) return button.focus()
+  // A successful revoke removes the row's Revoke button (or the whole row),
+  // so land on the outcome message instead of letting focus fall to <body>.
+  feedbackEl.value?.focus()
 }
 function cancelRevoke() {
   if (busy.value) return
@@ -191,8 +198,16 @@ async function revokeOthers() {
       >
       <UiButton size="sm" :disabled="busy" @click="cancelRevokeOthers">Cancel</UiButton>
     </div>
-    <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
-    <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
+    <p
+      v-if="error"
+      ref="feedbackEl"
+      tabindex="-1"
+      class="pnl-note"
+      role="alert"
+      style="color: var(--err)"
+      >{{ error }}</p
+    >
+    <p v-else-if="note" ref="feedbackEl" tabindex="-1" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
     <div v-else-if="loaded" style="overflow-x: auto">
       <table class="tbl" style="width: 100%; min-width: 560px">

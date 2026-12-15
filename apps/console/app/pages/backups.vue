@@ -427,7 +427,6 @@ async function download(job: BackupJob) {
                       ? t('backups.disableDestinationAria', { name: dest.name })
                       : t('backups.enableDestinationAria', { name: dest.name })
                   "
-                  :aria-pressed="dest.enabled"
                   :disabled="action.pending.value"
                   @click="toggleDestination(dest)"
                 >
