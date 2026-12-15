@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
+
 definePageMeta({
   nav: 'Analytics',
   crumbs: () => [{ label: 'observability' }, { label: 'analytics engine' }],
@@ -33,7 +35,7 @@ interface DeclaredDataset {
 }
 // Datasets declared by the team's Worker bindings (active versions). A
 // declared dataset may still be empty; free-form names stay allowed.
-const { data: declaredData, pending: declaredPending } = useLazyAsyncData(
+const { data: declaredData, pending: declaredPending, error: declaredError, refresh: refreshDeclared } = useLazyAsyncData(
   () => `ae-datasets:${activeCell.value}:${activeTeam.value}`,
   async (): Promise<DeclaredDataset[]> => {
     if (!activeCell.value || !activeTeam.value || !enabled.value) return []
@@ -67,23 +69,67 @@ interface Op {
   result?: { rows_json?: string; rows?: number; truncated?: boolean } | null
   error?: string | null
 }
+// A run-sequence guard plus a wakeable wait timer: cancelling (the Cancel
+// button, switching cell/team, or leaving the page) stops the next poll and
+// makes any late response a no-op instead of writing under a new context.
+let runSeq = 0
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let pollWake: (() => void) | null = null
+function stopRun() {
+  runSeq++
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer)
+    pollTimer = undefined
+  }
+  const wake = pollWake
+  pollWake = null
+  wake?.()
+}
+function cancelRun() {
+  stopRun()
+  running.value = false
+}
+function wait(ms: number) {
+  return new Promise<void>((resolve) => {
+    pollWake = resolve
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined
+      pollWake = null
+      resolve()
+    }, ms)
+  })
+}
+watch([activeCell, activeTeam], () => {
+  if (running.value) cancelRun()
+})
+onBeforeUnmount(() => stopRun())
+
 async function run() {
   if (!activeCell.value || !activeTeam.value) return
+  stopRun()
+  const seq = ++runSeq
   running.value = true
   error.value = ''
   rows.value = []
   columns.value = []
   completed.value = null
   const queried = dataset.value
+  const cell = activeCell.value
+  const team = activeTeam.value
+  const querySql = sql.value
+  const isCurrent = () => seq === runSeq
   try {
-    const cell = encodeURIComponent(activeCell.value)
-    const submission = await consoleApi<{ opId: string }>(`/api/v1/cells/${cell}/analytics/query`, {
+    const encodedCell = encodeURIComponent(cell)
+    const submission = await consoleApi<{ opId: string }>(`/api/v1/cells/${encodedCell}/analytics/query`, {
       method: 'POST',
-      body: JSON.stringify({ teamId: activeTeam.value, dataset: dataset.value, sql: sql.value }),
+      body: JSON.stringify({ teamId: team, dataset: queried, sql: querySql }),
     })
+    if (!isCurrent()) return
     for (let attempt = 0; attempt < 120; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 500))
-      const data = await consoleApi<{ op: Op }>(`/api/v1/cells/${cell}/analytics/ops/${submission.opId}`)
+      await wait(500)
+      if (!isCurrent()) return
+      const data = await consoleApi<{ op: Op }>(`/api/v1/cells/${encodedCell}/analytics/ops/${submission.opId}`)
+      if (!isCurrent()) return
       if (data.op.status === 'DONE') {
         const parsed = JSON.parse(data.op.result?.rows_json || '[]') as Record<string, unknown>[]
         rows.value = parsed
@@ -93,11 +139,11 @@ async function run() {
       }
       if (data.op.status === 'FAILED' || data.op.status === 'EXPIRED') throw new Error(data.op.error || `Query ${data.op.status.toLowerCase()}`)
     }
-    throw new Error('Timed out waiting for the analytics query')
+    if (isCurrent()) throw new Error('Timed out waiting for the analytics query')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (isCurrent()) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    running.value = false
+    if (isCurrent()) running.value = false
   }
 }
 </script>
@@ -114,9 +160,10 @@ async function run() {
           <span class="muted">Declared by your Workers:</span>
           <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
         </div>
-        <div v-else-if="!declaredPending && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
+        <div v-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">Could not load declared datasets: {{ declaredError.message }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">Retry</UiButton></div>
+        <div v-if="!declared.length && !declaredPending && !declaredError && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
         <textarea v-model="sql" class="mono" rows="8" aria-label="SQL query" style="width:100%;resize:vertical" spellcheck="false" />
-        <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
+        <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><UiButton v-if="running" variant="secondary" data-testid="ae-cancel" style="margin-left:8px" @click="cancelRun">Cancel query</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">

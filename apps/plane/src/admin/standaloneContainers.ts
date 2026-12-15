@@ -111,11 +111,7 @@ import {
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
 import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
-import {
-  assertCredentialScope,
-  createImageDigestResolver,
-  type ResolveImageDigest,
-} from '../imageResolver.js'
+import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
   composeServiceCreateInput,
@@ -130,6 +126,7 @@ import {
   containerTemplate,
   createFromTemplateInput,
   expandTemplate,
+  mysqlFamilyCredentialMigration,
   templateCatalogEntry,
   templateConnection,
   templatePasswordEnv,
@@ -158,7 +155,7 @@ import {
   expireContainerExecs,
   validateContainerExecCommand,
 } from '../containerExec.js'
-import { loadRegistryCredential } from './registryCredentials.js'
+import { assertSpecCredentialScope, loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
   DEFAULT_ROLLBACK_RETENTION,
@@ -1931,10 +1928,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // the admission-time resolveImage path — re-prove the credential
       // scope against the current credential, which may have narrowed or
       // been deleted since the spec was first admitted (#915).
-      if (typeof spec.imageCredentialRef === 'string' && spec.imageCredentialRef) {
-        const credential = await loadRegistryCredential(deps, client, team, spec.imageCredentialRef)
-        assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
-      }
+      await assertSpecCredentialScope(deps, client, team, spec)
       const secrets = await secretKeys(client, id)
       assertContainerSpec(
         spec,
@@ -2981,13 +2975,53 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       currentSpec?.imageRef ?? currentSpec?.image,
       nextImage
     )
+    // A pre-hardening MySQL/MariaDB template container still carries the
+    // root secret under its legacy name and a data volume whose root account
+    // accepts logins from any host. Redeploying it moves the credential to
+    // the application-user name and installs the current template env/start
+    // command; the start command remediates the volume in place before
+    // serving traffic. The secret rename runs inside the redeploy
+    // transaction so the new spec never publishes without its credential.
+    let credentialMigration: string | null = null
     const mutation = await redeploy(
       c,
       cause,
-      (spec) => specFromPatch(spec, patch, image),
+      async (spec, client, row) => {
+        if (row.template_id != null) {
+          const secretNames = (await secretKeys(client, s(row.container_id))).map((x) => s(x.key))
+          const migration = mysqlFamilyCredentialMigration(s(row.template_id), spec, secretNames)
+          if (migration) {
+            const migrated = specFromPatch(
+              { ...spec, env: migration.env, command: migration.command },
+              patch,
+              image
+            )
+            // Only rename the credential when the patched spec still runs
+            // the remediating start command. A patch that replaces the
+            // command keeps the legacy credential name and rendering, so
+            // nothing is relabeled as application-scoped while the volume
+            // still holds its previous account layout.
+            const keepsRemediation = (migrated.command ?? []).some((part) =>
+              part.includes('.openflare-app-user')
+            )
+            if (keepsRemediation) {
+              await client.query(
+                'update plane_container_secrets set key=$3, updated_at=now() where container_id=$1 and key=$2',
+                [row.container_id, migration.legacySecret, migration.applicationSecret]
+              )
+              credentialMigration = migration.templateId
+              return migrated
+            }
+          }
+        }
+        return specFromPatch(spec, patch, image)
+      },
       {
         action,
-        detail: () => ({ fields: Object.keys(patch) }),
+        detail: () => ({
+          fields: Object.keys(patch),
+          ...(credentialMigration ? { templateCredentialMigration: credentialMigration } : {}),
+        }),
       },
       { preDeploy }
     )
@@ -3460,6 +3494,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const id = s(row.container_id)
       if (s(row.status) !== 'STOPPED')
         throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
+      // Starting re-runs the retained active deployment without passing
+      // the admission-time resolveImage path or the redeploy recheck —
+      // re-prove its credential scope against the live credential before
+      // the container flips back to ACTIVE (#915).
+      await assertSpecCredentialScope(deps, client, team, row.spec as ContainerSpec | null)
       await client.query(
         `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
         [id]

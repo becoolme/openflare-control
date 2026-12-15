@@ -189,7 +189,8 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
         :open="dialogOpen"
         :label="editing ? 'Edit installation' : 'Add installation'"
         width="620px"
-        @close="emit('cancel')"
+        :static="pending"
+        @close="!pending && emit('cancel')"
       >
         <div class="dlg-h">
           {{ editing ? 'Edit installation' : 'Add installation' }}

@@ -472,6 +472,56 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(complete.body.data.job.status).toBe('SUCCEEDED')
   })
 
+  it('replays a committed deploy when the success response was lost', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`replay-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const versionId = `v-${fixture.suffix}`
+    const body = deployBody(bundle, versionId)
+    const first = await deploy(fixture.jobId, body)
+    expect(first.status).toBe(201)
+    const revision = first.body.data.planeRevision
+    const publications = await pool.query(
+      'select count(*)::int as n from plane_publications where cell_id=$1',
+      [fixture.cell]
+    )
+
+    // The runner lost the success response and retries the identical deploy.
+    // The live version must not be reported as a failed job.
+    const replay = await deploy(fixture.jobId, body)
+    expect(replay.status).toBe(200)
+    expect(replay.body.data).toMatchObject({
+      jobId: fixture.jobId,
+      versionId,
+      artifactDigest: body.artifactDigest,
+      activated: true,
+      replayed: true,
+      created: false,
+      revision,
+      planeRevision: revision,
+      job: { status: 'VERIFYING' },
+    })
+    expect(replay.body.data.version).toMatchObject({ versionId })
+    const after = await pool.query(
+      'select count(*)::int as n from plane_publications where cell_id=$1',
+      [fixture.cell]
+    )
+    expect(after.rows[0].n).toBe(publications.rows[0].n)
+
+    // A VERIFYING job replayed with different coordinates is a mismatch, not
+    // a second activation.
+    const mismatch = await deploy(fixture.jobId, { ...body, artifactDigest: hex32() })
+    expect(mismatch.status).toBe(409)
+    expect(mismatch.body.error.code).toBe('OF_GIT_DEPLOYMENT_RESULT_MISMATCH')
+
+    // Another runner never gets the replay.
+    const foreign = await deploy(fixture.jobId, { ...body, runnerId: 'another-runner-01' })
+    expect(foreign.status).toBe(409)
+    expect(foreign.body.error.code).toBe('OF_GIT_DEPLOYMENT_INVALID_STATE')
+  })
+
   it('refuses activation when the binding is disabled after the claim', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')

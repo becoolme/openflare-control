@@ -275,6 +275,15 @@ describe('standalone container overview', () => {
     expect(w.find('[data-warn="rootfs"]').exists()).toBe(false)
   })
 
+  it('does not render root or disk-enforcement claims from phantom fields', async () => {
+    current = planeContainer({ runsAsRoot: true, diskEnforced: false })
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    expect(w.find('[data-warn="root"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('disk unlimited (not enforced)')
+    expect(w.text()).not.toContain('per replica')
+  })
+
   it('surfaces the runtime error and polls until the cell converges', async () => {
     current = planeContainer({
       runtime: {
@@ -432,6 +441,65 @@ describe('standalone container deployments', () => {
       },
     })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('retries a failed rollback plan from inside the dialog', async () => {
+    const plan = {
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId: 'dep_1',
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation: 'The frozen image digest is available from the registry.',
+    }
+    const envDiff = { frozenWins: [], removedSince: [], addedSince: [] }
+    let failPlan = true
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+            },
+          ],
+        }
+      if (path === `${PATH}/rollback/dep_1/plan`) {
+        if (failPlan) throw new Error('plan temporarily unavailable')
+        return { plan, envDiff }
+      }
+      return {}
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    await w
+      .findAll('[data-deployment="dep_1"] button')
+      .find((b) => b.text() === 'Roll back')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('plan temporarily unavailable')
+    const retry = w.findAll('button').find((b) => b.text() === 'Retry')!
+    expect(retry).toBeDefined()
+    const planCalls = () =>
+      api.mock.calls.filter(([p]) => String(p) === `${PATH}/rollback/dep_1/plan`).length
+    expect(planCalls()).toBe(1)
+
+    failPlan = false
+    await retry.trigger('click')
+    await flushPromises()
+    expect(planCalls()).toBe(2)
+    expect(w.text()).not.toContain('plan temporarily unavailable')
+    expect(w.text()).toContain('frozen image digest is available')
   })
 
   it('shows image and upload deployment status, source, build state and stage logs', async () => {
@@ -676,6 +744,45 @@ describe('standalone container deployments', () => {
     expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(3)
     expect(refresh).toHaveBeenCalledTimes(1)
     w.unmount()
+  })
+
+  it('pauses build polling while hidden and resumes on return', async () => {
+    const mockHidden = (hidden: boolean) =>
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            uploadDeployment({ status: 'BUILDING', build: buildSummary({ status: 'BUILDING' }) }),
+          ],
+        }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const reads = () => api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length
+    expect(reads()).toBe(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(7500)
+    await flushPromises()
+    expect(reads()).toBe(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    // Resumed polling issues a fresh read (other pages mounted earlier in
+    // this file share the document and the api mock, so assert an increase
+    // rather than an exact count here).
+    const afterResume = reads()
+    expect(afterResume).toBeGreaterThan(1)
+
+    await vi.advanceTimersByTimeAsync(2500)
+    await flushPromises()
+    expect(reads()).toBeGreaterThan(afterResume)
+    w.unmount()
+    mockHidden(false)
   })
 
   it('shows the failed build code and message on the deployment', async () => {

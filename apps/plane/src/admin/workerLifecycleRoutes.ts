@@ -24,6 +24,7 @@ import { assertWorkerCompatibility, OfControlError, missingCapabilities } from '
 import { isPreviewWorkerName } from '../gitPreviews.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
+import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
@@ -542,6 +543,15 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         })
       }
     )
+    // The metrics store is not transactional with Postgres: drop the
+    // worker's series once the delete has committed, and never fail a
+    // committed delete on it. Left behind, they reattach to a recreated
+    // worker carrying the same deterministic id.
+    try {
+      purgeWorkerMetrics(deps.metrics, cell, id)
+    } catch (error) {
+      console.warn('worker metrics cleanup failed', { cell, worker: id, error })
+    }
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

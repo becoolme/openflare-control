@@ -58,6 +58,20 @@ describe('WorkerVersionSettings deep link', () => {
     wrapper.unmount()
   })
 
+  it('includes the JSON parser detail in the invalid-JSON error', async () => {
+    const wrapper = mountSettings()
+    await flushPromises()
+    const editor = wrapper.get('textarea.vs-json')
+    await editor.setValue('{not valid json')
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"].vs-alert')
+    expect(alert.text()).toContain('Invalid JSON:')
+    // The parser's own position/reason follows the prefix — not a bare label.
+    expect(alert.text()).not.toMatch(/Invalid JSON\s+Discard/)
+    expect(alert.text().length).toBeGreaterThan('Invalid JSON:'.length + 10)
+    wrapper.unmount()
+  })
+
   it('stays collapsed on the default field without a deep link', async () => {
     const wrapper = mountSettings()
     await flushPromises()

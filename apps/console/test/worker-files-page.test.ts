@@ -4,6 +4,8 @@ import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
 
 const consoleApi = vi.fn()
+const toastOk = vi.fn()
+let failSourceLoads = false
 const apiDeploySource = vi.fn()
 const refresh = vi.fn()
 const detail = ref<unknown>(null)
@@ -40,9 +42,12 @@ function buttonContaining(wrapper: ReturnType<typeof mount>, text: string) {
 }
 
 beforeEach(() => {
+  failSourceLoads = false
   consoleApi.mockReset()
   apiDeploySource.mockReset()
   refresh.mockReset()
+  toastOk.mockReset()
+  vi.useRealTimers()
   actionPending.value = false
   actionError.value = null
   activeCell.value = 'local'
@@ -60,6 +65,7 @@ beforeEach(() => {
   }
   consoleApi.mockImplementation(async (path: string) => {
     if (path.includes('/versions/v-active/source')) {
+      if (failSourceLoads) throw new Error('source unavailable')
       return {
         mainModule: 'main.js',
         modules: [
@@ -96,7 +102,7 @@ beforeEach(() => {
     useWorkerDetail: () => ({ detail, pending: ref(false), refresh }),
     useCellSelection: () => ({ activeCell }),
     useAction: () => action,
-    useToasts: () => ({ ok: vi.fn() }),
+    useToasts: () => ({ ok: toastOk }),
     consoleApi,
     apiDeploySource,
     formatBytes: (bytes: number) => `${bytes} B`,
@@ -148,6 +154,34 @@ describe('worker files page', () => {
     )
   })
 
+  it('offers a retry that refetches the bundle after a load failure', async () => {
+    failSourceLoads = true
+    const wrapper = mount(FilesPage, {
+      global: {
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Could not load the version source.')
+    expect(wrapper.text()).toContain('source unavailable')
+    const retry = buttonContaining(wrapper, 'Retry')
+    expect(retry).toBeDefined()
+    failSourceLoads = false
+    await retry!.trigger('click')
+    await flushPromises()
+    const sourceCalls = consoleApi.mock.calls.filter(([path]) =>
+      String(path).includes('/versions/v-active/source')
+    )
+    expect(sourceCalls.length).toBe(2)
+    expect(wrapper.text()).not.toContain('Could not load the version source.')
+    expect(wrapper.text()).toContain('main.js')
+  })
+
   it('saves source edits against baseVersionId and preserves module types', async () => {
     const wrapper = mount(FilesPage, {
       global: {
@@ -193,5 +227,51 @@ describe('worker files page', () => {
     })
     expect(input.modules).toContainEqual({ name: 'data.bin', type: 'data', dataBase64: '/wA=' })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('stops edge-convergence polling and toasts after leaving the page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let applied = false
+    apiDeploySource.mockResolvedValue({ revision: 7, activated: true })
+    const cellPath = '/api/v1/cells/local'
+    const baseImpl = consoleApi.getMockImplementation()
+    consoleApi.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === cellPath)
+        return {
+          latestPublication: {
+            revision: 7,
+            ack_status: applied ? 'APPLIED' : 'PENDING',
+          },
+        }
+      return baseImpl!(path, ...rest)
+    })
+    const cellCalls = () => consoleApi.mock.calls.filter(([path]) => path === cellPath).length
+
+    const wrapper = mount(FilesPage, {
+      global: {
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+    await buttonContaining(wrapper, 'main.js')!.trigger('click')
+    await wrapper.get('textarea.editor-stub').setValue('export default { edited: true }\n')
+    await flushPromises()
+    await buttonContaining(wrapper, 'Save & deploy')!.trigger('click')
+    await flushPromises()
+    expect(toastOk).toHaveBeenCalledWith('deployed — waiting for the edge')
+    expect(cellCalls()).toBeGreaterThanOrEqual(1)
+    const callsAtUnmount = cellCalls()
+
+    wrapper.unmount()
+    applied = true
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(cellCalls()).toBe(callsAtUnmount)
+    expect(toastOk).not.toHaveBeenCalledWith('live on the edge')
   })
 })

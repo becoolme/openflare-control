@@ -1398,38 +1398,38 @@
           "fields": [
             {
               "path": "instances",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "instances[]",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-observation",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].labels",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-observation",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].metric",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].points[].t",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].points[].v",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             }
           ],
           "scenarios": [
@@ -8086,6 +8086,11 @@
           "key": "POST /api/v1/users",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "POST /api/v1/users/{login}/rename",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -8177,7 +8182,11 @@
         "derived.operation.POST_api_v1_users.body.role.invalid-choice",
         "derived.operation.POST_api_v1_users.body.role.null",
         "derived.operation.POST_api_v1_users.body.role.omit",
-        "derived.operation.POST_api_v1_users.body.role.wrong-type"
+        "derived.operation.POST_api_v1_users.body.role.wrong-type",
+        "derived.operation.POST_api_v1_users_login_rename.body.login.null",
+        "derived.operation.POST_api_v1_users_login_rename.body.login.omit",
+        "derived.operation.POST_api_v1_users_login_rename.body.login.pattern-negative",
+        "derived.operation.POST_api_v1_users_login_rename.body.login.wrong-type"
       ]
     },
     {
@@ -8819,8 +8828,8 @@
             },
             {
               "path": "points[].subrequests",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.binding.subrequest-accounting"
             },
             {
               "path": "source",

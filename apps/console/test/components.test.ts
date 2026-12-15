@@ -187,8 +187,9 @@ describe('UiMenu', () => {
     expect(linked.attributes('role')).toBe('menuitem')
     expect(linked.attributes('href')).toBe('/workers')
     const action = mount(MenuItem, { slots: { default: 'Rename' }, global })
+    expect(action.element.tagName).toBe('BUTTON')
     expect(action.attributes('role')).toBe('menuitem')
-    expect(action.attributes('href')).toBe('#')
+    expect(action.attributes('type')).toBe('button')
   })
 })
 

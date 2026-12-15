@@ -8,9 +8,12 @@ import { settingsPayload, type BackupSettings } from '~/utils/volumeBackups'
  * a blank field keeps the env default.
  */
 const action = useAction()
-const { data, refresh } = useLazyAsyncData('backup-settings', () =>
+const { data, pending, error, refresh } = useLazyAsyncData('backup-settings', () =>
   consoleApi<{ settings: BackupSettings }>('/api/v1/backups/settings')
 )
+// A settings object in hand (even if a later refresh failed, which the
+// error banner reports) is enough to save safely; no object at all is not.
+const settingsLoaded = computed(() => !!data.value)
 const form = reactive<{
   scheduleHours: number | string | null
   retentionCount: number | string | null
@@ -28,6 +31,9 @@ watch(
 )
 const errors = ref<string[]>([])
 async function save() {
+  // Saving before the stored settings load (or after that load failed) would
+  // send the blank fields as null and silently reset them to env defaults.
+  if (!settingsLoaded.value || pending.value) return
   const res = settingsPayload(form)
   errors.value = res.errors
   if (!res.body) return
@@ -91,6 +97,11 @@ async function save() {
         </p>
       </div>
     </header>
+    <p v-if="pending && !data" class="pnl-note" role="status">Loading backup settings…</p>
+    <p v-else-if="error" class="pnl-note" role="alert" style="color: var(--err)"
+      >Backup settings could not be loaded: {{ error.message }}
+      <UiButton size="sm" @click="refresh()">Retry</UiButton></p
+    >
     <form class="pnl-form pnl-grid" @submit.prevent="save">
       <label class="control-field"
         >Back up every (hours, 0 = off)
@@ -133,7 +144,11 @@ async function save() {
         <span v-else-if="data?.settings.updatedAt" class="muted sm"
           >saved {{ new Date(data.settings.updatedAt).toLocaleString() }}</span
         >
-        <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value"
+        <UiButton
+          variant="primary"
+          size="sm"
+          type="submit"
+          :disabled="action.pending.value || pending || !settingsLoaded"
           >Save settings</UiButton
         >
       </div>

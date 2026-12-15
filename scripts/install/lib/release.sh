@@ -145,6 +145,44 @@ release_verify_remote_or_die() {
     die_input 'E_CHECKOUT_REPO' "$OPENFLARE_INSTALL_DIR origin does not match the configured release repository"
 }
 
+# Network-bound git operations are never interactive and never unbounded:
+# credential and SSH prompts fail immediately, a transfer that effectively
+# stalls is cut by libcurl, and every operation still has a hard wall clock.
+# Checkout is included because a blob-filtered clone lazily backfills the
+# working tree through a network fetch. The wall clock is what bounds a peer
+# that trickles just enough bytes to satisfy the low-speed probe while never
+# completing the release transfer.
+release_git_network_exec() {
+  (
+    export GIT_TERMINAL_PROMPT=0
+    # Askpass helpers are evaluated before GIT_TERMINAL_PROMPT and can open
+    # their own credential dialog even when that variable is false. Explicitly
+    # empty values (not merely unset) disable both Git's direct askpass path
+    # and its SSH_ASKPASS fallback. credential.interactive=false tells helpers
+    # that understand the contract not to prompt, while still letting them
+    # answer silently from their stores.
+    export GIT_ASKPASS=''
+    export SSH_ASKPASS=''
+    export GIT_SSH_COMMAND='ssh -o BatchMode=yes'
+    installer_exec_with_timeout 900 git \
+      -c credential.interactive=false \
+      -c http.lowSpeedLimit=1 \
+      -c http.lowSpeedTime=30 \
+      "$@"
+  )
+}
+
+release_git_network_error_detail() {
+  local rc=$1
+  if ((rc == 124)); then
+    printf 'timed out after 900 seconds'
+  elif ((rc == 125)); then
+    printf 'unable to bound the git operation because no bounded executor is available'
+  else
+    printf 'git exited with status %s' "$rc"
+  fi
+}
+
 release_fetch_tag_or_die() {
   local before_object before_commit after_object after_commit err tag_ref
   err="$INSTALLER_TMPDIR/git-fetch.err"
@@ -152,9 +190,13 @@ release_fetch_tag_or_die() {
   before_object=$(git -C "$OPENFLARE_INSTALL_DIR" rev-parse -q --verify "$tag_ref" 2>/dev/null || true)
   before_commit=$(git -C "$OPENFLARE_INSTALL_DIR" rev-parse -q --verify "$tag_ref^{commit}" 2>/dev/null || true)
 
-  if ! git -C "$OPENFLARE_INSTALL_DIR" fetch --no-tags origin "$tag_ref:$tag_ref" >"$INSTALLER_TMPDIR/git-fetch.out" 2>"$err"; then
+  local rc=0
+  release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" fetch --no-tags origin "$tag_ref:$tag_ref" \
+    >"$INSTALLER_TMPDIR/git-fetch.out" 2>"$err" || rc=$?
+  if ((rc != 0)); then
     print_file_tail_sanitized "$err" 40 >&2
-    die_unavailable 'E_CHECKOUT_TAG' "unable to fetch exact release tag: $OPENFLARE_VERSION"
+    die_unavailable 'E_CHECKOUT_TAG' \
+      "unable to fetch exact release tag: $OPENFLARE_VERSION ($(release_git_network_error_detail "$rc"))"
   fi
 
   after_object=$(git -C "$OPENFLARE_INSTALL_DIR" rev-parse -q --verify "$tag_ref" 2>/dev/null || true)
@@ -184,9 +226,13 @@ release_checkout_exact_tag_or_die() {
   err="$INSTALLER_TMPDIR/git-checkout.err"
   tag_ref="refs/tags/$OPENFLARE_VERSION"
 
-  if ! git -C "$OPENFLARE_INSTALL_DIR" checkout --detach "$tag_ref" >"$INSTALLER_TMPDIR/git-checkout.out" 2>"$err"; then
+  local checkout_rc=0
+  release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" checkout --detach "$tag_ref" \
+    >"$INSTALLER_TMPDIR/git-checkout.out" 2>"$err" || checkout_rc=$?
+  if ((checkout_rc != 0)); then
     print_file_tail_sanitized "$err" 60 >&2
-    die_unavailable 'E_CHECKOUT' "unable to checkout exact release tag: $OPENFLARE_VERSION"
+    die_unavailable 'E_CHECKOUT' \
+      "unable to checkout exact release tag: $OPENFLARE_VERSION ($(release_git_network_error_detail "$checkout_rc"))"
   fi
 
   target=$(git -C "$OPENFLARE_INSTALL_DIR" rev-parse "$tag_ref^{commit}" 2>/dev/null || true)
@@ -204,11 +250,31 @@ release_remove_clone_staging_or_die() {
     die_unavailable 'E_CHECKOUT' "unable to remove failed clone staging directory: $staging"
 }
 
+# A SIGKILL/power-loss mid-clone cannot run the failure-path removals below,
+# so partial staging repositories accumulate beside the install directory.
+# Sweep them before creating a new staging directory — only while this
+# process holds the install lock, which proves no live peer owns a matching
+# directory; a lockless caller must sweep nothing. Only real directories
+# matching the exact mktemp suffix shape are removed, through the same
+# prefix-validated guard as the failure paths; symlinks and plain files with
+# a matching name are left for the operator.
+release_sweep_stale_clone_staging() {
+  local parent=$1 base=$2 candidate
+  [[ ${INSTALLER_DRY_RUN:-0} == 1 ]] && return 0
+  installer_holds_install_lock || return 0
+  for candidate in "$parent"/."$base".clone.??????; do
+    [[ -d $candidate && ! -L $candidate ]] || continue
+    release_remove_clone_staging_or_die "$candidate" "$parent" "$base"
+  done
+}
+
 # Clone into a private sibling first and publish only after git proves the
 # result is a checkout. A network/control-C failure can then never poison the
 # configured install path: the staging path is installer-created, uniquely
-# named, mode 0700, and safe to remove. Power loss may leave that hidden
-# staging directory behind, but it does not occupy or corrupt the install path.
+# named, mode 0700, and safe to remove. A SIGKILL/power loss that skips the
+# failure-path removal still leaves only a hidden sibling behind — never
+# occupying or corrupting the install path — and the next locked run sweeps
+# it before creating its own staging directory.
 release_clone_initial_checkout_or_die() {
   local parent base staging err
   parent=${OPENFLARE_INSTALL_DIR%/*}
@@ -218,15 +284,19 @@ release_clone_initial_checkout_or_die() {
     mkdir -p -- "$parent" || die_unavailable 'E_CHECKOUT' "unable to create parent directory: $parent"
   fi
 
+  release_sweep_stale_clone_staging "$parent" "$base"
   staging=$(mktemp -d "$parent/.${base}.clone.XXXXXX" 2>/dev/null) || \
     die_unavailable 'E_CHECKOUT' "unable to create private clone staging directory below $parent"
   chmod 0700 "$staging" 2>/dev/null || true
   err="$INSTALLER_TMPDIR/git-clone.err"
-  if ! git clone --no-checkout --filter=blob:none "$OPENFLARE_REPO_URL" "$staging" \
-    >"$INSTALLER_TMPDIR/git-clone.out" 2>"$err"; then
+  local rc=0
+  release_git_network_exec clone --no-checkout --filter=blob:none "$OPENFLARE_REPO_URL" "$staging" \
+    >"$INSTALLER_TMPDIR/git-clone.out" 2>"$err" || rc=$?
+  if ((rc != 0)); then
     release_remove_clone_staging_or_die "$staging" "$parent" "$base"
     print_file_tail_sanitized "$err" 60 >&2
-    die_unavailable 'E_CHECKOUT' "unable to clone release repository into $OPENFLARE_INSTALL_DIR"
+    die_unavailable 'E_CHECKOUT' \
+      "unable to clone release repository into $OPENFLARE_INSTALL_DIR ($(release_git_network_error_detail "$rc"))"
   fi
   if ! git -C "$staging" rev-parse --show-toplevel >/dev/null 2>&1; then
     release_remove_clone_staging_or_die "$staging" "$parent" "$base"

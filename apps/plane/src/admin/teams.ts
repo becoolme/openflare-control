@@ -4,6 +4,7 @@ import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
 import { lockTeamWorkerQuota } from '../teamQuotas.js'
+import { purgeTeamMetrics } from '../metrics/purge.js'
 import {
   DEFAULT_BUILD_CONCURRENCY,
   DEFAULT_BUILD_MINUTES_MONTH,
@@ -339,6 +340,13 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // can be. Left behind, a recreated team re-attaching a same-named
       // worker would inherit the dead tenant's retained logs.
       await client.query("delete from plane_logs where worker_id like $1 || ':%'", [id])
+      // Per-minute meter rollups carry team_id (derived from the deterministic
+      // worker id at fold time) but no FK to plane_teams. Left behind, a
+      // recreated team id re-attaching a same-named worker would inherit the
+      // dead tenant's retained usage counters; the usage/series query also
+      // bounds buckets by the team row's created_at for rows that somehow
+      // survive this delete (for example a late batch folded in afterwards).
+      await client.query('delete from plane_meter_usage_rollups where team_id=$1', [id])
       // Alert state rows carry team_id for every team-scoped rule (user
       // rules copy the rule's team, container_mem copies the series label);
       // the rules themselves cascade with the team, but their state rows
@@ -403,6 +411,19 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
             (error instanceof Error ? error.message : String(error))
         )
       }
+    }
+    // The SQLite metrics store is separate for the same reason; left
+    // behind, its tenant and worker series — keyed by the deterministic
+    // team and worker ids — reattach to a recreated team id and are
+    // readable through the per-worker metrics reads. Same loud failure as
+    // the logstore purge above: these rows stay queryable through the API.
+    try {
+      purgeTeamMetrics(deps.metrics, id)
+    } catch (error) {
+      console.error(
+        `team ${id} deleted but its metrics series survive: ` +
+          (error instanceof Error ? error.message : String(error))
+      )
     }
     if (assetRows && deps.assetStore) {
       // Best-effort, but never silent: with the row gone retention cannot see

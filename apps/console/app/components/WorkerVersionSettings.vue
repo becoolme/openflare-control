@@ -132,9 +132,10 @@ function editJson() {
     edits.value = { ...edits.value, [field.value]: value }
     error.value = ''
     fieldInvalid.value = false
-  } catch {
+  } catch (e) {
     fieldInvalid.value = true
-    error.value = 'Invalid JSON'
+    const detail = e instanceof Error ? e.message : ''
+    error.value = detail ? `Invalid JSON: ${detail}` : 'Invalid JSON'
   }
 }
 const triggers = computed(() => {
@@ -212,6 +213,7 @@ const types: BindingType[] = [
 ]
 const type = ref<BindingType>('KV')
 const options = ref<BindingOption[]>([])
+const resourcesLoading = ref(false)
 const resource = ref('')
 const bindingName = ref('')
 const resourceError = ref('')
@@ -289,12 +291,15 @@ watch(
     options.value = []
     resource.value = ''
     resourceError.value = ''
+    resourcesLoading.value = showResources.value && isCatalog(type.value)
     if (!showResources.value || !isCatalog(type.value)) return
     try {
       const data = await getOptions(type.value)
       if (!stale) options.value = data
     } catch (e) {
       if (!stale) resourceError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (!stale) resourcesLoading.value = false
     }
   }
 )
@@ -457,8 +462,14 @@ function addBinding() {
             <UiSelect v-model="type" aria-label="Binding type"
               ><option v-for="kind in types" :key="kind">{{ kind }}</option></UiSelect
             >
-            <UiSelect v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
-              ><option disabled value="">Resource</option
+            <UiSelect
+              v-if="isCatalog(type)"
+              v-model="resource"
+              :disabled="resourcesLoading"
+              aria-label="Resource"
+              ><option v-if="resourcesLoading" disabled value="">Loading resources…</option
+              ><option v-else-if="!options.length" disabled value="">No resources available</option
+              ><option v-else disabled value="">Resource</option
               ><option
                 v-for="r in options"
                 :key="r.binding.resourceId"

@@ -8,6 +8,7 @@ import {
   stageCapture,
   SUPERSEDED_ERROR_CODE,
   systemClock,
+  untypedErrorDiagnostic,
 } from 'openflare-runner-core'
 import {
   APP_BUILD_PRIVATE_DIR_NAME,
@@ -17,6 +18,7 @@ import {
 import { validateBuildClaim } from './claim.mjs'
 
 const BUILD_ID = /^bld_[0-9a-f]{24}$/
+const BUILD_RUNNER_MODULE_ROOT = new URL('./', import.meta.url)
 
 /** Fallback when a hand-built config carries no shutdown grace. */
 const DEFAULT_SHUTDOWN_GRACE_MS = 30_000
@@ -189,12 +191,21 @@ export class BuildRunnerService {
     }
   }
 
+  /**
+   * @param {unknown} error
+   * @returns {string}
+   */
+  untypedErrorDiagnosticSuffix(error) {
+    if (error instanceof RunnerError) return ''
+    return ` (${untypedErrorDiagnostic(error, { moduleRoots: [BUILD_RUNNER_MODULE_ROOT] })})`
+  }
+
   /** @param {unknown} error */
   formatErrorForLog(error) {
     if (error instanceof RunnerError) {
       return `${error.code}: ${this.redactor.redact(error.message)}`
     }
-    return 'RUNNER_INTERNAL_ERROR: unexpected runner error'
+    return `RUNNER_INTERNAL_ERROR: unexpected runner error${this.untypedErrorDiagnosticSuffix(error)}`
   }
 
   /**
@@ -295,7 +306,9 @@ export class BuildRunnerService {
       const failureReported = identity
         ? await this.reportFailure(identity.buildId, identity.attempt, failure)
         : false
-      this.logger.error(`image build claim rejected: ${failure.errorCode}: ${failure.errorMessage}`)
+      this.logger.error(
+        `image build claim rejected: ${failure.errorCode}: ${failure.errorMessage}${this.untypedErrorDiagnosticSuffix(error)}`
+      )
       return {
         claimed: true,
         outcome: 'failed',
@@ -563,7 +576,7 @@ export class BuildRunnerService {
       const failure = this.failureForExecutionError(error, supervisor)
       const failureReported = await this.reportFailure(claim.buildId, claim.attempt, failure)
       this.logger.error(
-        `build ${claim.buildId} failed: ${failure.errorCode}: ${failure.errorMessage}`
+        `build ${claim.buildId} failed: ${failure.errorCode}: ${failure.errorMessage}${this.untypedErrorDiagnosticSuffix(error)}`
       )
       return {
         claimed: true,

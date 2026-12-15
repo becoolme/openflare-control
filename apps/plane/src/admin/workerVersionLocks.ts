@@ -2,7 +2,7 @@ import { OfControlError } from 'openflare-control'
 import type { PoolClient } from 'pg'
 import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import { lockWorkerEnvBeforeCell } from '../publish.js'
-import { doClassLockKey, doWorkerLockKey } from './context.js'
+import { doClassLockKey, doWorkerLockKey, flagshipLockKey } from './context.js'
 
 type BindingLockShape = {
   readonly type?: string
@@ -55,6 +55,11 @@ export function versionAdmissionLockKeys(
       keys.add(`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`)
     }
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdPrefix}`)
+    // Flagship app delete/upsert holds this key across its reference/cap
+    // check and write; admission and activation hold it across the app
+    // existence recheck and publication so a delete cannot remove an app a
+    // version is about to publish.
+    if (binding.type === 'FLAGSHIP') keys.add(flagshipLockKey(teamIdPrefix))
   }
   for (const consumer of body.queueConsumers ?? []) {
     keys.add(`queue:${consumer.queueId}`)
@@ -80,6 +85,7 @@ export function versionActivationLockKeys(
   const keys = new Set<string>()
   for (const binding of version.bindings ?? []) {
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdValue}`)
+    if (binding.type === 'FLAGSHIP') keys.add(flagshipLockKey(teamIdValue))
     if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
     const sep = binding.resourceId.lastIndexOf(':')
     keys.add(doClassLockKey(binding.resourceId))

@@ -6,6 +6,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSelect from '~/components/ui/Select.vue'
+import { ConsoleApiError } from '~/composables/useConsoleApi'
 import type { GitDetectionPreview } from '~/types/generated/plane-openapi.v1'
 
 const api = vi.fn()
@@ -316,6 +317,53 @@ describe('GitHub app import', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
+  it('creates the catalog commit without a content preview when the installation is unclaimed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mockApi(() => {
+      throw new ConsoleApiError(
+        403,
+        'GitHub installation is not owned by this team',
+        'OF_GIT_INSTALLATION_NOT_OWNED'
+      )
+    })
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    const banner = w.get('[data-git-detection-error]')
+    expect(banner.text()).toContain(
+      'Build detection is unavailable before the installation is claimed.'
+    )
+    expect(banner.text()).toContain('creating the app claims the installation')
+    expect(banner.get('[data-git-detection-error-message]').text()).toBe(
+      'GitHub installation is not owned by this team'
+    )
+    expect(w.get('[data-git-review-commit]').text()).toContain(BRANCH_COMMIT.slice(0, 12))
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
+
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'site',
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+      instance: 'basic',
+      autoDomain: true,
+      source: {
+        github: {
+          installationId: '101',
+          repository: 'acme/site',
+          branch: 'main',
+          rootDirectory: '.',
+          commitSha: BRANCH_COMMIT,
+        },
+      },
+    })
+    expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
+  })
+
   it('shows a preview error usably and keeps Create disabled until a retry succeeds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let fail = true
@@ -348,6 +396,79 @@ describe('GitHub app import', () => {
     expect(w.find('[data-git-detection-error]').exists()).toBe(false)
     expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
     expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('offers a retry when loading GitHub installations fails', async () => {
+    let failInstallations = true
+    mockApi(dockerfilePreview())
+    const working = api.getMockImplementation()!
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      const url = new URL(path, 'http://console.test')
+      if (url.pathname === INSTALLATIONS && failInstallations) {
+        throw new Error('installations endpoint unavailable')
+      }
+      return working(path, options)
+    })
+    const w = mountImport()
+    await flushPromises()
+
+    const banner = w.get('[data-git-installations-error]')
+    expect(banner.text()).toContain('Could not load GitHub installations.')
+    expect(banner.text()).toContain('installations endpoint unavailable')
+    expect(w.findAll('button').some((b) => b.text() === 'Retry')).toBe(true)
+
+    failInstallations = false
+    await w.get('[data-git-installations-retry]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-git-installations-error]').exists()).toBe(false)
+    expect(
+      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
+    ).toBe('101')
+  })
+
+  it('retries the failed installations page, not page 1', async () => {
+    let failSecondPage = true
+    mockApi(dockerfilePreview())
+    const working = api.getMockImplementation()!
+    const installation = (id: string, login: string) => ({
+      installationId: id,
+      appId: '7',
+      accountLogin: login,
+      accountType: 'Organization',
+      status: 'ACTIVE',
+    })
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      const url = new URL(path, 'http://console.test')
+      if (url.pathname === INSTALLATIONS && url.searchParams.get('page') === '1') {
+        return { installations: [installation('101', 'acme')], nextPage: 2 }
+      }
+      if (url.pathname === INSTALLATIONS && url.searchParams.get('page') === '2') {
+        if (failSecondPage) throw new Error('second page unavailable')
+        return { installations: [installation('102', 'globex')], nextPage: null }
+      }
+      return working(path, options)
+    })
+    const w = mountImport()
+    await flushPromises()
+    expect(
+      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
+    ).toBe('101')
+
+    await w.get('[data-git-more-installations]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-git-installations-error]').text()).toContain('second page unavailable')
+
+    failSecondPage = false
+    await w.get('[data-git-installations-retry]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-git-installations-error]').exists()).toBe(false)
+    expect(
+      w.findAll('select[aria-label="GitHub installation"] option').map((o) => o.text())
+    ).toContain('globex · 102')
+    const pageTwoCalls = api.mock.calls.filter(([p]) =>
+      String(p).endsWith('installations?page=2')
+    ).length
+    expect(pageTwoCalls).toBe(2)
   })
 
   it('keeps the detection result when more branches load for the same selection', async () => {

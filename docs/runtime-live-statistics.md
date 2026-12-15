@@ -2,7 +2,8 @@
 
 本轮替换 6 个固定 null：Queue `delivered`，DO `activeInstances`，以及 Workflow 的
 `runningInstances`、`waitingInstances`、`completedInstances`、`erroredInstances`。
-Container 的 7 个字段仍保留 gVisor/standaloneContainers 环境阻塞，不改用 runc 或空数据通过。
+Container 的 7 个字段当时仍保留 gVisor/standaloneContainers 环境阻塞，不改用 runc 或空数据通过；
+该阻塞已由 #1706 专用 lane 在发布矩阵中实测关闭，见文末。
 
 API、binding、Runtime 协议、统计与测试的统一引用入口见 [统一资源目录](resource-catalog.md)。
 
@@ -101,3 +102,16 @@ Runtime PR 为 [openflare #319](https://github.com/becoolme/openflare/pull/319)�
 
 重启、服务代替换后的断言还必须满足 `sampledAt > completedAtMs`。
 报告同时保留 `sampledAt` 和 `requiredAfterMs`；旧采样、相同时间戳、缺失或无效时间戳均拒绝。
+
+## Container 指标与 usage subrequests 的实测证据（#1706）
+
+发布矩阵新增专用 `e2e-container-metrics` lane：注册 gVisor `runsc` 并启用 containers 与
+standalone overlays，cell 宣告 `standaloneContainers`；以 digest 固定的 nginx 为
+`CONTRACT_CONTAINER_IMAGE` 创建真实 standalone 容器。严格运行完整统计矩阵（不走允许
+Container 前置阻塞的本地 gate）后，16/16 场景通过、260 个字段断言通过：Container 端点从
+容器 agent 的用量文件经 cell report 入库后读回真实实例与 `memory_bytes` 序列（样本值为正），
+usage series 的 `points[].subrequests` 则按场景内精确账本总数严格求和断言。
+对账后，Container 的 7 个字段与 `points[].subrequests` 共 8 个字段由 `legacy-gap` 提升为
+已覆盖，并由 `contract/metrics.v1.json` 的 `coveredBy` 指回各自场景。
+本地 Docker 未注册 `runsc` 时仍按既有口径报告 blocked 并由本地 gate 明确保留，不计为通过；
+上文“完整统计实测结果”中的历史数字仍对应其记录的旧目标，不回写。

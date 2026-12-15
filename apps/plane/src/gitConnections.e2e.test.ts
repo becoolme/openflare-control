@@ -263,6 +263,52 @@ maybe('self-hosted forge connections', () => {
     expect(cipher.decrypt(row.webhook_secret)).toBe(rotated.body.data.webhookSecret)
   })
 
+  it('returns a rotated webhook secret from the UPDATE without a follow-up read', async () => {
+    const { connection, webhookSecret } = await createConnection('gitea')
+    // A transient failure on the old post-commit read must not lose the
+    // one-time rotated secret: the PATCH answers from its own UPDATE row.
+    const failingPool = new Proxy(pool, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return (text: unknown, values?: unknown[]) => {
+            if (String(text).includes('from plane_git_connections gc')) {
+              return Promise.reject(new Error('simulated dropped connection'))
+            }
+            return target.query(text as string, values as unknown[])
+          }
+        }
+        const value = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }) as unknown as Pool
+    const isolated = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool: failingPool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: cipher,
+      gitRunnerToken: RUNNER_TOKEN,
+      gitBinding: createGitHubBindingTestDeps().deps,
+    })
+    const res = await isolated.request(
+      `/api/v1/git-deploy/connections/${connection.connectionId}`,
+      {
+        method: 'PATCH',
+        headers: json,
+        body: JSON.stringify({ rotateWebhookSecret: true }),
+      }
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data: { connection: any; webhookSecret?: string } }
+    expect(body.data.webhookSecret).toEqual(expect.any(String))
+    expect(body.data.webhookSecret).not.toBe(webhookSecret)
+    expect(body.data.connection).toMatchObject({
+      connectionId: connection.connectionId,
+      bindings: expect.any(Number),
+    })
+  })
+
   it('claims a forge connection for the first team and refuses foreign active or disabled bindings', async () => {
     const { connection } = await createConnection('gitlab')
     const first = await createWorker()

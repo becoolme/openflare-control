@@ -15,9 +15,17 @@ const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
   if (!team.value) team.value = t
 })
-onMounted(() => {
-  if (!teams.value.length) void refreshTeams().catch(() => undefined)
-})
+const teamsError = ref<string | null>(null)
+async function loadTeams() {
+  if (teams.value.length) return
+  teamsError.value = null
+  try {
+    await refreshTeams()
+  } catch (e) {
+    teamsError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+onMounted(() => void loadTeams())
 
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `registry-credentials:${team.value}`,
@@ -132,7 +140,11 @@ function usedLabels(c: RegistryCredential): string[] {
           prefix, and only for containers of its own team.
         </p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center">
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+        <span v-if="teamsError" role="alert" style="color: var(--err); font-size: 12.5px"
+          >Team list could not be loaded — it may be incomplete: {{ teamsError }}
+          <UiButton size="sm" type="button" @click="loadTeams">Retry</UiButton></span
+        >
         <UiSelect v-model="team" aria-label="Team" style="min-width: 160px">
           <option v-if="!teams.length && team" :value="team">{{ team }}</option>
           <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{

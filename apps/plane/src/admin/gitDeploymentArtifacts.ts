@@ -18,6 +18,7 @@ import {
   mapGitDeployment,
   type GitDeploymentStatus,
 } from '../gitDeployments.js'
+import { deploymentForUpdate } from '../gitDeploymentPersistence.js'
 import { assertPreviewVersionAllowed, previewForWorker } from '../gitPreviews.js'
 import { createPlaneCellTx } from '../store.js'
 import { publishCellInTransaction } from '../publish.js'
@@ -39,6 +40,7 @@ import {
   readBoundedStream,
   readJson,
   resourceId,
+  s,
   sha256,
 } from './context.js'
 import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
@@ -797,6 +799,96 @@ async function lockCellForUpdate(client: import('pg').PoolClient, cellId: string
 }
 
 /**
+ * True when this deploy request is a replay of a job whose activation already
+ * committed. The runner makes a single deploy call, so a lost success response
+ * must replay the committed coordinates instead of failing the fence (which
+ * would let `failGitDeployment` mark a live deployment FAILED). A VERIFYING job
+ * replayed with different coordinates is refused rather than re-activated.
+ */
+function isCommittedDeployReplay(
+  row: Record<string, unknown>,
+  body: { runnerId: string; artifactDigest: string; version: { versionId: string } }
+): boolean {
+  if (String(row.status) !== 'VERIFYING') return false
+  if (String(row.runner_id) !== body.runnerId) return false
+  if (
+    String(row.artifact_digest) !== body.artifactDigest ||
+    String(row.version_id) !== body.version.versionId
+  ) {
+    throw new OfControlError(
+      409,
+      'deployment was already activated with different coordinates',
+      'OF_GIT_DEPLOYMENT_RESULT_MISMATCH'
+    )
+  }
+  return true
+}
+
+/** The replay response for a job `isCommittedDeployReplay` accepted. Reads the
+ * stored version through the store, so callers must not hold the job row lock. */
+async function committedDeployReplay(
+  deps: AdminDeps,
+  row: Record<string, unknown>,
+  body: { artifactDigest: string; version: { versionId: string } }
+): Promise<Record<string, unknown>> {
+  const revision = Number(row.plane_revision)
+  const scope = jobScope(row)
+  return {
+    jobId: s(row.deployment_id),
+    job: mapGitDeployment(row),
+    version: await deps.store.getVersionByVersionId(scope.workerId, body.version.versionId),
+    created: false,
+    activated: true,
+    replayed: true,
+    revision,
+    planeRevision: revision,
+    versionId: body.version.versionId,
+    artifactDigest: body.artifactDigest,
+  }
+}
+
+type DeployJobAccess = { replay: Record<string, unknown> } | { scope: JobScope }
+
+/**
+ * Deploy precheck. The job row is locked before the DEPLOYING fence is
+ * applied, so a deploy whose activation committed but whose response was lost
+ * returns its stored coordinates instead of a state error. The replay body is
+ * built after the precheck transaction commits so it never reads through the
+ * store while holding the job row lock.
+ */
+async function assertDeployJobAccess(
+  deps: AdminDeps,
+  jobId: string,
+  body: { runnerId: string; artifactDigest: string; version: { versionId: string } }
+): Promise<DeployJobAccess> {
+  const client = await deps.pool.connect()
+  let replayRow: Record<string, unknown> | null = null
+  let scope: JobScope | null = null
+  try {
+    await client.query('begin')
+    const row = await deploymentForUpdate(client, jobId)
+    if (isCommittedDeployReplay(row, body)) {
+      replayRow = row
+    } else {
+      const fenced = await lockGitDeploymentForArtifactAccess(client, jobId, body.runnerId, {
+        statuses: ['DEPLOYING'],
+        action: 'deploy artifacts for',
+        rejectCancelRequested: true,
+      })
+      scope = jobScope(fenced)
+    }
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback')
+    throw error
+  } finally {
+    client.release()
+  }
+  if (replayRow) return { replay: await committedDeployReplay(deps, replayRow, body) }
+  return { scope: scope! }
+}
+
+/**
  * Scoped trusted-runner artifact endpoints. These routes are registered under
  * the `/api/internal/git-deploy/*` middleware in admin/gitDeployments.ts.
  */
@@ -868,14 +960,13 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
     const body = parse(deployBody, await readJson(c, 2 * 1024 * 1024))
     if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
 
+    // A lost success response replays the committed activation instead of
+    // failing the DEPLOYING fence (the runner makes a single deploy call).
+    const access = await assertDeployJobAccess(deps, jobId, body)
+    if ('replay' in access) return c.json({ data: access.replay }, 200)
+    const scope = access.scope
+
     const deployStatuses = ['DEPLOYING'] as const
-    const scope = await assertArtifactJobAccess(
-      deps,
-      jobId,
-      body.runnerId,
-      'deploy artifacts for',
-      deployStatuses
-    )
 
     validateArtifactDeploymentRules(body.version)
     await validateBundleConsistency(deps, body.version)
@@ -885,6 +976,15 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // The status can only move to VERIFYING here if a duplicate deploy for
+      // this job committed after the probe; return its coordinates as well.
+      // The replay body is built after the commit so it never reads through
+      // the store while holding the job row lock.
+      const lockedRow = await deploymentForUpdate(client, jobId)
+      if (isCommittedDeployReplay(lockedRow, body)) {
+        await client.query('commit')
+        return c.json({ data: await committedDeployReplay(deps, lockedRow, body) }, 200)
+      }
       const row = await lockGitDeploymentForArtifactAccess(client, jobId, body.runnerId, {
         statuses: deployStatuses,
         action: 'deploy artifacts for',

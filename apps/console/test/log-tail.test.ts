@@ -93,8 +93,13 @@ beforeEach(() => {
   mockApi.mockReset()
 })
 
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
+
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
 })
 
 describe('useLogTail', () => {
@@ -169,6 +174,26 @@ describe('useLogTail', () => {
     expect(state.logs.value).toEqual([])
     expect(state.fetchError.value).toBe('')
     expect(mockApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses tail polling while the tab is hidden and refreshes on return', async () => {
+    mockApi.mockResolvedValue(page([row('2', 2000)]))
+    const { wrapper } = mountTail(options)
+    await flush()
+    expect(mockApi).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mockApi).toHaveBeenCalledTimes(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(mockApi).toHaveBeenCalledTimes(2)
+    expect(mockApi.mock.calls[1]![0]).toContain('afterId=2')
+
+    wrapper.unmount()
   })
 
   it('decodes URL filters into the form and pushes edited filters back', async () => {

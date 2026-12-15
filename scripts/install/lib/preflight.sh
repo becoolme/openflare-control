@@ -33,7 +33,7 @@ preflight_identity() {
 preflight_required_commands() {
   local missing=()
   local cmd
-  for cmd in uname id git curl openssl awk sed grep tail date df tr cat cp mv chmod mkdir find; do
+  for cmd in uname id git curl openssl awk sed grep tail date df tr cat cp mv chmod mkdir find stat dd; do
     command_exists "$cmd" || missing+=("$cmd")
   done
 
@@ -43,7 +43,7 @@ preflight_required_commands() {
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' "missing required command(s): ${joined% }"
   fi
   if ! command_exists perl && ! command_exists python3; then
-    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'perl or python3 is required for atomic directory fsync and controlled Docker execution'
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'perl or python3 is required for atomic directory fsync, bounded execution, and controlled Docker execution'
   fi
 
   if ! installer_system_ca_bundle_path >/dev/null 2>&1; then
