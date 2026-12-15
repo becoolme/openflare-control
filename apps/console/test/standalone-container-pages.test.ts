@@ -986,6 +986,31 @@ describe('public TCP access card', () => {
 })
 
 describe('standalone container settings', () => {
+  it('shows spec validation beside the invalid field and focuses it', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const image = w.get('input[aria-label="Image reference"]')
+    await image.setValue('')
+    expect(image.attributes('aria-invalid')).not.toBe('true')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(image.attributes('aria-invalid')).toBe('true')
+    const errorId = image.attributes('aria-describedby')
+    expect(errorId).toBeTruthy()
+    expect(w.find(`[id="${errorId}"]`).text()).toContain('Image is required')
+    expect(focused[0]).toBe(image.element)
+    expect(api.mock.calls.some(([, o]) => o?.method === 'PATCH')).toBe(false)
+    focusSpy.mockRestore()
+  })
+
   it('shows the build environment section for this app', async () => {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)

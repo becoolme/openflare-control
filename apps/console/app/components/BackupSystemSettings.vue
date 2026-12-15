@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { settingsPayload, type BackupSettings } from '~/utils/volumeBackups'
+import { nextTick, useTemplateRef } from 'vue'
+import {
+  settingsPayload,
+  type BackupSettings,
+  type SettingsFieldErrorKey,
+} from '~/utils/volumeBackups'
 
 /**
  * System backup scope + schedule/retention settings (Backups → System).
@@ -29,14 +34,33 @@ watch(
   },
   { immediate: true }
 )
+const settingsForm = useTemplateRef<HTMLFormElement>('settingsForm')
 const errors = ref<string[]>([])
+const fieldErrors = reactive<Record<SettingsFieldErrorKey, string>>({
+  scheduleHours: '',
+  retentionCount: '',
+  retentionDays: '',
+})
+function clearFieldErrors() {
+  for (const key of Object.keys(fieldErrors) as SettingsFieldErrorKey[]) fieldErrors[key] = ''
+}
+async function focusFirstInvalid() {
+  await nextTick()
+  settingsForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
 async function save() {
   // Saving before the stored settings load (or after that load failed) would
   // send the blank fields as null and silently reset them to env defaults.
   if (!settingsLoaded.value || pending.value) return
   const res = settingsPayload(form)
-  errors.value = res.errors
-  if (!res.body) return
+  clearFieldErrors()
+  Object.assign(fieldErrors, res.fieldErrors)
+  const attached = new Set(Object.values(res.fieldErrors))
+  errors.value = res.errors.filter((error) => !attached.has(error))
+  if (!res.body) {
+    await focusFirstInvalid()
+    return
+  }
   const body = res.body
   const done = await action.run(
     () => consoleApi('/api/v1/backups/settings', { method: 'PUT', body: JSON.stringify(body) }),
@@ -102,7 +126,7 @@ async function save() {
       >Backup settings could not be loaded: {{ error.message }}
       <UiButton size="sm" @click="refresh()">Retry</UiButton></p
     >
-    <form class="pnl-form pnl-grid" @submit.prevent="save">
+    <form ref="settingsForm" class="pnl-form pnl-grid" @submit.prevent="save">
       <label class="control-field"
         >Back up every (hours, 0 = off)
         <input
@@ -113,7 +137,17 @@ async function save() {
           max="720"
           placeholder="default"
           aria-label="Schedule interval hours"
+          :aria-invalid="!!fieldErrors.scheduleHours"
+          :aria-describedby="fieldErrors.scheduleHours ? 'backup-schedule-hours-error' : undefined"
+          @input="fieldErrors.scheduleHours = ''"
         />
+        <span
+          v-if="fieldErrors.scheduleHours"
+          id="backup-schedule-hours-error"
+          class="backup-field-error"
+          role="alert"
+          >{{ fieldErrors.scheduleHours }}</span
+        >
       </label>
       <label class="control-field"
         >Keep at most (backups)
@@ -125,7 +159,19 @@ async function save() {
           max="1000"
           placeholder="default"
           aria-label="Retention count"
+          :aria-invalid="!!fieldErrors.retentionCount"
+          :aria-describedby="
+            fieldErrors.retentionCount ? 'backup-retention-count-error' : undefined
+          "
+          @input="fieldErrors.retentionCount = ''"
         />
+        <span
+          v-if="fieldErrors.retentionCount"
+          id="backup-retention-count-error"
+          class="backup-field-error"
+          role="alert"
+          >{{ fieldErrors.retentionCount }}</span
+        >
       </label>
       <label class="control-field"
         >Keep for (days, 0 = no limit)
@@ -137,7 +183,17 @@ async function save() {
           max="3650"
           placeholder="default"
           aria-label="Retention days"
+          :aria-invalid="!!fieldErrors.retentionDays"
+          :aria-describedby="fieldErrors.retentionDays ? 'backup-retention-days-error' : undefined"
+          @input="fieldErrors.retentionDays = ''"
         />
+        <span
+          v-if="fieldErrors.retentionDays"
+          id="backup-retention-days-error"
+          class="backup-field-error"
+          role="alert"
+          >{{ fieldErrors.retentionDays }}</span
+        >
       </label>
       <div class="pnl-form-acts span-all">
         <span v-if="errors.length" role="alert">{{ errors.join(' ') }}</span>
@@ -173,5 +229,9 @@ async function save() {
 .scope-t {
   font-weight: 600;
   font-size: 12.5px;
+}
+.backup-field-error {
+  color: var(--err);
+  font-size: 12px;
 }
 </style>

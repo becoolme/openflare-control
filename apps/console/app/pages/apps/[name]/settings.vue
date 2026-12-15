@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
@@ -41,6 +42,7 @@ async function loadVolumeCount() {
 watch(apiPath, () => void loadVolumeCount(), { immediate: true })
 
 const submitted = ref(false)
+const specForm = useTemplateRef<HTMLFormElement>('specForm')
 const errors = computed(() => {
   if (!draft.value) return []
   if (volumeCount.value === null)
@@ -48,11 +50,18 @@ const errors = computed(() => {
   return specErrors(draft.value, volumeCount.value)
 })
 const saveError = ref<string | null>(null)
+async function focusFirstInvalid() {
+  await nextTick()
+  specForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
 async function save() {
   submitted.value = true
   saveError.value = null
   const d = draft.value
-  if (!d || errors.value.length) return
+  if (!d || errors.value.length) {
+    await focusFirstInvalid()
+    return
+  }
   const done = await action.run(
     () =>
       consoleApi(apiPath.value, {
@@ -136,8 +145,8 @@ async function submitDelete() {
     <UiBanner v-else-if="volumeLoading && volumeCount === null" tone="info" icon="info" role="status">
       Loading volume count…
     </UiBanner>
-    <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
-      <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" />
+    <form ref="specForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
+      <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" :show-errors="submitted" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
         <li v-for="e in errors" :key="e">{{ e }}</li>
       </ul>
