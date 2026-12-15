@@ -45,6 +45,10 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiSwitchUpdateChannel: mocks.switchChannel,
 }))
 
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
+
 const queuedJob = {
   id: 'job-1',
   targetVersion: '1.1.0',
@@ -80,7 +84,9 @@ function statusWithActiveJob() {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  mockHidden(false)
   for (const fn of Object.values(mocks)) fn.mockReset()
+  mocks.job.mockResolvedValue({ job: queuedJob })
   mocks.gitConnections.mockResolvedValue({ connections: [] })
   mocks.gitInstallations.mockResolvedValue({ installations: [] })
   mocks.gitHubApps.mockResolvedValue({ apps: [] })
@@ -110,6 +116,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
   vi.unstubAllGlobals()
 })
 
@@ -134,5 +141,33 @@ describe('settings update polling', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(10000)
     expect(mocks.job).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses update-job polling while hidden and resumes on visibility return', async () => {
+    mockHidden(true)
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.job).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(3)
+    page.unmount()
   })
 })

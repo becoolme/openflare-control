@@ -1,4 +1,5 @@
 import { apiUpdateCheck, apiUpdateStatus } from './useConsoleApi'
+import { useVisiblePolling } from './useVisiblePolling'
 
 const POLL_MS = 30 * 60 * 1000
 
@@ -14,7 +15,8 @@ export function useUpdateAvailable() {
 
 export function useUpdatePolling() {
   const { latest } = useUpdateAvailable()
-  let timer: ReturnType<typeof setInterval> | null = null
+  const pollingActive = ref(true)
+  const isHidden = () => typeof document !== 'undefined' && document.hidden
 
   async function tick() {
     try {
@@ -30,11 +32,8 @@ export function useUpdatePolling() {
     }
   }
 
+  useVisiblePolling(tick, POLL_MS, pollingActive)
   onMounted(() => {
-    void tick()
-    timer = setInterval(tick, POLL_MS)
-  })
-  onBeforeUnmount(() => {
-    if (timer) clearInterval(timer)
+    if (!isHidden()) void tick()
   })
 }

@@ -20,6 +20,7 @@ const base =
   '/git-deploy'
 const LIVE = ['AWAITING_APPROVAL', 'QUOTA_BLOCKED', 'BLOCKED', 'ACTIVE', 'TEARDOWN_PENDING']
 const APPROVABLE = ['AWAITING_APPROVAL', 'QUOTA_BLOCKED', 'BLOCKED']
+const PREVIEW_LIST_LIMIT = 200
 const settings = ref<GitPreviewSettingsInfo | null>(null)
 const form = reactive({
   enabled: false,
@@ -42,6 +43,7 @@ const { copy } = useCopy()
 const visible = computed(() =>
   showClosed.value ? previews.value : previews.value.filter((p) => LIVE.includes(p.status))
 )
+const previewListCapped = computed(() => previews.value.length >= PREVIEW_LIST_LIMIT)
 const liveCount = computed(() => previews.value.filter((p) => LIVE.includes(p.status)).length)
 /** Saving while turning previews off, or shortening the lifetime below the
  *  saved one, tears existing previews down on the server. */
@@ -66,7 +68,9 @@ function fill(next: GitPreviewSettingsInfo) {
 async function load() {
   const [s, list] = await Promise.all([
     consoleApi<{ settings: GitPreviewSettingsInfo }>(base + '/preview-settings'),
-    consoleApi<{ previews: GitPreviewInfo[] }>(base + '/previews?state=all&limit=100'),
+    consoleApi<{ previews: GitPreviewInfo[] }>(
+      base + '/previews?state=all&limit=' + PREVIEW_LIST_LIMIT
+    ),
   ])
   fill(s.settings)
   previews.value = list.previews
@@ -293,6 +297,12 @@ const label = (status: string) => {
       </div></form
     >
     <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="previews.length" class="pnl-note" data-preview-count
+      >{{ visible.length }} shown · {{ previews.length }} fetched<template v-if="previewListCapped">
+        — the {{ PREVIEW_LIST_LIMIT }}-preview server limit is reached, so older previews may be
+        missing</template
+      ></p
+    >
     <label v-if="previews.length" class="pv-check pv-filter"
       ><input v-model="showClosed" type="checkbox" name="showClosed" />
       {{ t('gitPreviews.showClosed') }}</label

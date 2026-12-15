@@ -51,8 +51,14 @@ async function submitEndpoints() {
     let hadEndpoints = (cell.endpoints ?? []).length > 0
     try {
       await refresh()
-    } catch {
-      // Fall back to the snapshot taken when the dialog opened.
+    } catch (refreshFailure) {
+      endpointError.value =
+        refreshFailure instanceof Error ? refreshFailure.message : String(refreshFailure)
+      return
+    }
+    if (error.value) {
+      endpointError.value = error.value.message || String(error.value)
+      return
     }
     const fresh = cells.value.find((c) => c.cellId === cell.cellId)
     if ((fresh?.endpoints ?? []).length > 0) hadEndpoints = true

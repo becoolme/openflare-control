@@ -578,11 +578,37 @@ const progress = computed(() => {
 })
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTick: (() => Promise<void>) | null = null
+let pollingJobId: string | null = null
+let inFlightJobId: string | null = null
 let disposed = false
-function stopPolling() {
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function clearPollTimer() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
 }
+function stopPolling() {
+  clearPollTimer()
+  pollTick = null
+  pollingJobId = null
+}
+function schedulePollTick() {
+  clearPollTimer()
+  if (disposed || !pollTick || isHidden()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    if (pollTick) void pollTick()
+  }, 1500)
+}
+function onPollVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && pollTick && pollingJobId && inFlightJobId !== pollingJobId) void pollTick()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onPollVisibilityChange)
 
 async function refreshStatus() {
   loadError.value = null
@@ -647,14 +673,17 @@ async function submitUpdate() {
 }
 
 async function pollJob(jobId: string) {
+  if (pollingJobId === jobId && pollTick) return
   stopPolling()
+  pollingJobId = jobId
   const tick = async () => {
-    if (disposed) return
+    if (disposed || pollingJobId !== jobId || isHidden() || inFlightJobId === jobId) return
+    inFlightJobId = jobId
     try {
       const found = await apiUpdateJob(jobId)
       // A request in flight at unmount must not touch page state or schedule
       // the next tick: that is how polling used to outlive the page.
-      if (disposed) return
+      if (disposed || pollingJobId !== jobId) return
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
@@ -697,10 +726,13 @@ async function pollJob(jobId: string) {
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null
     }
-    if (disposed) return
-    pollTimer = setTimeout(tick, 1500)
+    if (disposed || pollingJobId !== jobId) return
+    schedulePollTick()
   }
+  pollTick = tick
   void tick()
 }
 
@@ -777,6 +809,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onPollVisibilityChange)
 })
 </script>
 

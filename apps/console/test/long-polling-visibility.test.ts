@@ -1,0 +1,103 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AdvisoryNotice from '~/components/AdvisoryNotice.vue'
+import { useUpdatePolling } from '~/composables/useUpdateAvailable'
+
+const updateApi = vi.hoisted(() => ({
+  status: vi.fn(),
+  check: vi.fn(),
+}))
+
+vi.mock('~/composables/useConsoleApi', () => ({
+  apiUpdateStatus: updateApi.status,
+  apiUpdateCheck: updateApi.check,
+}))
+
+const POLL_MS = 30 * 60 * 1000
+
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  mockHidden(false)
+  updateApi.status.mockReset()
+  updateApi.check.mockReset()
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    onMounted,
+    useState: <T>(_key: string, init: () => T) => ref(init()),
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+  }))
+    vi.stubGlobal(name, value)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  mockHidden(false)
+  vi.unstubAllGlobals()
+})
+
+describe('long-interval polling visibility', () => {
+  it('pauses advisory refreshes while hidden and refreshes once when visible again', async () => {
+    const refresh = vi.fn(async () => undefined)
+    vi.stubGlobal('useAdvisories', () => ({
+      active: computed(() => []),
+      error: ref(null),
+      refresh,
+      dismiss: vi.fn(async () => undefined),
+    }))
+    mockHidden(true)
+    const wrapper = mount(AdvisoryNotice, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(refresh).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('pauses update checks while hidden and resumes them when visible again', async () => {
+    updateApi.status.mockResolvedValue({ support: { supported: true } })
+    updateApi.check.mockResolvedValue({ updateAvailable: true, latestVersion: '1.2.3' })
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    mockHidden(true)
+    const wrapper = mount(Harness)
+    await flushPromises()
+
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(updateApi.status).not.toHaveBeenCalled()
+    expect(updateApi.check).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(updateApi.status).toHaveBeenCalledTimes(1)
+    expect(updateApi.check).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(updateApi.status).toHaveBeenCalledTimes(1)
+    expect(updateApi.check).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
