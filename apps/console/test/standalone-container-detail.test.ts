@@ -275,6 +275,15 @@ describe('standalone container overview', () => {
     expect(w.find('[data-warn="rootfs"]').exists()).toBe(false)
   })
 
+  it('does not render root or disk-enforcement claims from phantom fields', async () => {
+    current = planeContainer({ runsAsRoot: true, diskEnforced: false })
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    expect(w.find('[data-warn="root"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('disk unlimited (not enforced)')
+    expect(w.text()).not.toContain('per replica')
+  })
+
   it('surfaces the runtime error and polls until the cell converges', async () => {
     current = planeContainer({
       runtime: {
