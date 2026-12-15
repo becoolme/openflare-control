@@ -1254,8 +1254,12 @@ link redirects there). Use it as the operator surface; it calls only the
 container-scoped migration API described above.
 
 1. **Plan.** Choose the target cell, cutover mode and source retention
-   window. The console keeps one browser-local caller key for the unchanged
-   draft, so retrying the same interrupted submission asks the plane to
+   window. When public TCP exposures exist, review the pre-creation
+   source/target edge-endpoint preview; the exact target host port is still
+   assigned during cutover. Automatic cutover cannot be armed from the
+   console without acknowledging a previewed edge-address change. The
+   console keeps one browser-local caller key for the unchanged draft, so
+   retrying the same interrupted submission asks the plane to
    resume the same migration rather than creating a duplicate. If planning
    answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
    created and the container was not frozen; do not treat the form as an
@@ -1269,11 +1273,11 @@ container-scoped migration API described above.
    the runbook evidence into the **Open migration id** form. Absence of the
    id in the console is not evidence that no migration exists.
 3. **Monitor.** The state banner and step table are the authoritative
-   migration state machine and executor evidence. Poll while the migration
-   is non-terminal; do not infer progress from cell ops, container status,
-   target shadows or volume rows alone. A step in `CONFLICT` or non-retryable
-   `FAILED` blocks that migration until the recovery procedure below is
-   completed.
+   migration state machine and executor evidence. The console polls while
+   the migration is non-terminal; do not infer progress from cell ops,
+   container status, target shadows or volume rows alone. A step in `CONFLICT`
+   or non-retryable `FAILED` blocks that migration until the recovery procedure
+   below is completed.
 4. **Confirm cutover.** In manual mode, confirmation is bound to the exact
    endpoint-diff digest shown by the plane. Review the planned source and
    target edge endpoints before submitting; the target host port is only

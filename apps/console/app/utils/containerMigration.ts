@@ -202,6 +202,74 @@ export function plannedMigrationEndpoints(plan: Record<string, unknown>): Migrat
   })
 }
 
+/** Address inside the non-boolean public-TCP cell capability. The console's
+ * cell list types most capabilities as booleans, so keep this wire value
+ * deliberately unknown and validate its shape here. */
+export function publicTcpCapabilityAddress(capabilities: unknown): string | null {
+  if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities)) return null
+  const capability = (capabilities as Record<string, unknown>).standaloneContainersPublicTcp
+  if (!capability || typeof capability !== 'object' || Array.isArray(capability)) return null
+  const record = capability as Record<string, unknown>
+  if (Object.keys(record).some((key) => key !== 'address' && key !== 'portRange')) return null
+  const address = record.address
+  const range = record.portRange
+  const validRange =
+    Array.isArray(range) &&
+    range.length === 2 &&
+    range.every(
+      (port) => typeof port === 'number' && Number.isInteger(port) && port >= 1024 && port <= 65535
+    ) &&
+    range[0] <= range[1]
+  if (
+    typeof address !== 'string' ||
+    address.length === 0 ||
+    address.length > 253 ||
+    !/^[A-Za-z0-9.:-]+$/.test(address) ||
+    !validRange
+  )
+    return null
+  return address
+}
+
+export interface MigrationPlanningPublicPort {
+  portName: string
+  hostPort: number
+  allowCidrs?: readonly string[]
+}
+
+/** Pre-creation preview of the same public-TCP plan the plane persists. The
+ * exact target host port remains unknown until cutover allocation. */
+export function migrationPlanningEndpoints(
+  publicPorts: readonly MigrationPlanningPublicPort[],
+  sourceCapabilities: unknown,
+  targetCapabilities: unknown
+): MigrationEndpointRow[] {
+  const sourceAddress = publicTcpCapabilityAddress(sourceCapabilities)
+  const targetAddress = publicTcpCapabilityAddress(targetCapabilities)
+  return publicPorts.flatMap((port) => {
+    if (!port.portName) return []
+    return [
+      {
+        portName: port.portName,
+        sourceHostPort: numberOrNull(port.hostPort),
+        targetHostPort: null,
+        sourceAddress,
+        targetAddress,
+        allowCidrs: Array.isArray(port.allowCidrs)
+          ? port.allowCidrs.filter((cidr): cidr is string => typeof cidr === 'string')
+          : [],
+        changed: sourceAddress !== targetAddress,
+        targetPortPending: true,
+      },
+    ]
+  })
+}
+
+export function migrationPlanningAckRequired(endpoints: readonly MigrationEndpointRow[]): boolean {
+  const first = endpoints[0]
+  return !!first && first.sourceAddress !== first.targetAddress
+}
+
 /** Must match the plane's acknowledgement rule: an address change with at
  * least one public TCP exposure requires the explicit checkbox. */
 export function migrationEndpointAckRequired(plan: Record<string, unknown>): boolean {
@@ -213,8 +281,9 @@ export function migrationEndpointAckRequired(plan: Record<string, unknown>): boo
 export function migrationEndpointText(address: string | null, hostPort: number | null): string {
   if (!address && !hostPort) return '—'
   if (!address) return `:${hostPort ?? '—'}`
-  if (!hostPort) return address
-  return `${address}:${hostPort}`
+  const host = address.includes(':') ? `[${address}]` : address
+  if (!hostPort) return host
+  return `${host}:${hostPort}`
 }
 
 /** Compact a JSON value for an operator-visible evidence table. Strings stay
@@ -282,6 +351,15 @@ export function migrationStepWaiting(step: ContainerMigrationStep): string | nul
   return typeof waiting === 'string' && waiting ? waiting : null
 }
 
+/** Structured details attached to a step error. Conflict rows copy these onto
+ * the migration itself, but non-retryable failures keep them only here. */
+export function migrationStepErrorDetails(step: ContainerMigrationStep): string | null {
+  const details = step.error?.details
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return null
+  if (Object.keys(details).length === 0) return null
+  return migrationEvidenceText(details)
+}
+
 export interface CutoverEndpointChange {
   portName: string
   sourceHostPort: number | null
@@ -293,13 +371,19 @@ export interface CutoverEndpointChange {
 /** Exact endpoint changes recorded by the completed cutover step. Earlier
  * attempts are ignored; the newest attempt is the authoritative evidence. */
 export function cutoverEndpointChanges(
-  steps: readonly ContainerMigrationStep[]
+  steps: readonly ContainerMigrationStep[],
+  plan: Record<string, unknown> | null = null
 ): CutoverEndpointChange[] {
   const cutover = [...steps]
     .filter((step) => step.stepKey === 'cutover')
     .sort((a, b) => b.attempt - a.attempt)[0]
   const changes = cutover?.output?.endpointChanges
   if (!Array.isArray(changes)) return []
+  // The backend only repeats the addresses when the edge address itself
+  // changes. For a host-port-only diff, fill the unchanged addresses from the
+  // persisted plan so the operator still sees complete endpoints.
+  const plannedSourceAddress = textOrNull(plan?.sourceAddress)
+  const plannedTargetAddress = textOrNull(plan?.targetAddress)
   return changes.flatMap((entry): CutoverEndpointChange[] => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
     const record = entry as Record<string, unknown>
@@ -310,8 +394,8 @@ export function cutoverEndpointChanges(
         portName,
         sourceHostPort: numberOrNull(record.sourceHostPort),
         targetHostPort: numberOrNull(record.targetHostPort),
-        sourceAddress: textOrNull(record.sourceAddress),
-        targetAddress: textOrNull(record.targetAddress),
+        sourceAddress: textOrNull(record.sourceAddress) ?? plannedSourceAddress,
+        targetAddress: textOrNull(record.targetAddress) ?? plannedTargetAddress,
       },
     ]
   })

@@ -16,7 +16,11 @@ import {
   cutoverEndpointChanges,
   migrationConflictRows,
   migrationEndpointAckRequired,
+  migrationEndpointText,
+  migrationPlanningAckRequired,
+  migrationPlanningEndpoints,
   plannedMigrationEndpoints,
+  publicTcpCapabilityAddress,
 } from '~/utils/containerMigration'
 import type { ContainerMigration, ContainerMigrationStep } from '~/types/generated/plane-openapi.v1'
 import type { StandaloneContainer } from '~/utils/standaloneContainers'
@@ -94,6 +98,16 @@ const container = {
   replicas: 1,
   restartPolicy: 'always',
   status: 'ACTIVE',
+  publicPorts: [
+    {
+      portName: 'db',
+      hostPort: 40001,
+      address: '192.0.2.10',
+      allowCidrs: ['203.0.113.0/24'],
+      openToInternet: false,
+      status: 'ACTIVE',
+    },
+  ],
 } as StandaloneContainer
 
 const api = vi.fn()
@@ -103,22 +117,35 @@ let currentMigration: ContainerMigration
 let currentSteps: ContainerMigrationStep[]
 let activeCellId: ReturnType<typeof ref<string>>
 let actionError: ReturnType<typeof ref<string | null>>
+let actionErrorDetail: ReturnType<
+  typeof ref<{ message: string; code?: string; status?: number; errorId?: string } | null>
+>
 let actionPending: ReturnType<typeof ref<boolean>>
 let pollTick: (() => void | Promise<unknown>) | null
+let pollingActive: ReturnType<typeof ref<boolean>> | null
 
 function actionMock() {
   return {
     pending: actionPending,
     error: actionError,
-    errorDetail: ref(null),
+    errorDetail: actionErrorDetail,
     async run<T>(fn: () => Promise<T>): Promise<T | undefined> {
       if (actionPending.value) return undefined
       actionPending.value = true
       actionError.value = null
+      actionErrorDetail.value = null
       try {
         return await fn()
       } catch (e) {
-        actionError.value = e instanceof Error ? e.message : String(e)
+        const message = e instanceof Error ? e.message : String(e)
+        actionError.value = message
+        const detail = e as { code?: unknown; status?: unknown; errorId?: unknown }
+        actionErrorDetail.value = {
+          message,
+          ...(typeof detail.code === 'string' ? { code: detail.code } : {}),
+          ...(typeof detail.status === 'number' ? { status: detail.status } : {}),
+          ...(typeof detail.errorId === 'string' ? { errorId: detail.errorId } : {}),
+        }
         return undefined
       } finally {
         actionPending.value = false
@@ -137,8 +164,10 @@ beforeEach(() => {
   currentSteps = [stepFixture()]
   activeCellId = ref('cell-1')
   actionError = ref(null)
+  actionErrorDetail = ref(null)
   actionPending = ref(false)
   pollTick = null
+  pollingActive = null
   api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
     if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
       return Promise.resolve({ migration: currentMigration, steps: currentSteps })
@@ -155,14 +184,44 @@ beforeEach(() => {
     useAction: actionMock,
     useCellSelection: () => ({
       cells: ref([
-        { cellId: 'cell-1', clusterId: 'cell-1', revision: 1, status: 'ACTIVE' },
-        { cellId: 'cell-2', clusterId: 'cell-2', revision: 1, status: 'ACTIVE' },
+        {
+          cellId: 'cell-1',
+          clusterId: 'cell-1',
+          revision: 1,
+          status: 'ACTIVE',
+          capabilities: {
+            standaloneContainersPublicTcp: { address: '192.0.2.10', portRange: [40000, 49999] },
+          },
+        },
+        {
+          cellId: 'cell-2',
+          clusterId: 'cell-2',
+          revision: 1,
+          status: 'ACTIVE',
+          capabilities: {
+            standaloneContainersPublicTcp: { address: '192.0.2.20', portRange: [40000, 49999] },
+          },
+        },
         { cellId: 'cell-3', clusterId: 'cell-3', revision: 1, status: 'DRAINING' },
+        {
+          cellId: 'cell-4',
+          clusterId: 'cell-4',
+          revision: 1,
+          status: 'ACTIVE',
+          capabilities: {
+            standaloneContainersPublicTcp: { address: '192.0.2.30', portRange: [40000, 49999] },
+          },
+        },
       ]),
       cellId: activeCellId,
     }),
-    useVisiblePolling: (tick: () => void | Promise<unknown>) => {
+    useVisiblePolling: (
+      tick: () => void | Promise<unknown>,
+      _intervalMs: number,
+      active: ReturnType<typeof ref<boolean>>
+    ) => {
       pollTick = tick
+      pollingActive = active
     },
     consoleApi: api,
   }))
@@ -244,6 +303,47 @@ describe('container migration presentation helpers', () => {
     expect(migrationEndpointAckRequired({ ...plan, ports: [] })).toBe(false)
   })
 
+  it('previews the pre-creation endpoint change from cell capabilities', () => {
+    const capabilities = (address: string) => ({
+      standaloneContainersPublicTcp: { address, portRange: [40000, 49999] },
+    })
+    expect(publicTcpCapabilityAddress(capabilities('192.0.2.10'))).toBe('192.0.2.10')
+    expect(publicTcpCapabilityAddress({ standaloneContainersPublicTcp: true })).toBeNull()
+    expect(
+      publicTcpCapabilityAddress({
+        standaloneContainersPublicTcp: { address: '192.0.2.10', portRange: [49999, 40000] },
+      })
+    ).toBeNull()
+    const rows = migrationPlanningEndpoints(
+      [{ portName: 'db', hostPort: 40001, allowCidrs: ['203.0.113.0/24'] }],
+      capabilities('192.0.2.10'),
+      capabilities('192.0.2.20')
+    )
+    expect(rows).toEqual([
+      {
+        portName: 'db',
+        sourceHostPort: 40001,
+        targetHostPort: null,
+        sourceAddress: '192.0.2.10',
+        targetAddress: '192.0.2.20',
+        allowCidrs: ['203.0.113.0/24'],
+        changed: true,
+        targetPortPending: true,
+      },
+    ])
+    expect(migrationPlanningAckRequired(rows)).toBe(true)
+    expect(migrationEndpointText('2001:db8::10', 40001)).toBe('[2001:db8::10]:40001')
+    expect(
+      migrationPlanningAckRequired(
+        migrationPlanningEndpoints(
+          [{ portName: 'db', hostPort: 40001, allowCidrs: [] }],
+          capabilities('192.0.2.10'),
+          capabilities('192.0.2.10')
+        )
+      )
+    ).toBe(false)
+  })
+
   it('formats conflict evidence without dropping nested structure', () => {
     expect(
       migrationConflictRows({ volumeName: 'data', nested: { preExisted: true }, phase: 'prepare' })
@@ -280,6 +380,28 @@ describe('container migration presentation helpers', () => {
         targetHostPort: 40009,
         sourceAddress: '192.0.2.10',
         targetAddress: '192.0.2.20',
+      },
+    ])
+    expect(
+      cutoverEndpointChanges(
+        [
+          stepFixture({
+            stepKey: 'cutover',
+            attempt: 1,
+            output: {
+              endpointChanges: [{ portName: 'db', sourceHostPort: 40001, targetHostPort: 40009 }],
+            },
+          }),
+        ],
+        { sourceAddress: '192.0.2.10', targetAddress: '192.0.2.10' }
+      )
+    ).toEqual([
+      {
+        portName: 'db',
+        sourceHostPort: 40001,
+        targetHostPort: 40009,
+        sourceAddress: '192.0.2.10',
+        targetAddress: '192.0.2.10',
       },
     ])
   })
@@ -334,6 +456,7 @@ describe('container migration console flow', () => {
           code: 'MIGRATION_RESTORE_APPLY_INCONCLUSIVE',
           message: 'apply is inconclusive',
           retryable: false,
+          details: { volumeName: 'data', restoreId: 'rst_1', phase: 'apply' },
         },
       }),
     ]
@@ -343,6 +466,9 @@ describe('container migration console flow', () => {
     expect(row.text()).toContain('cell operation op_restore_1')
     expect(row.text()).toContain('MIGRATION_RESTORE_APPLY_INCONCLUSIVE: apply is inconclusive')
     expect(row.text()).toContain('(non-retryable)')
+    expect(row.text()).toContain('error details')
+    expect(row.text()).toContain('"volumeName":"data"')
+    expect(row.text()).toContain('"restoreId":"rst_1"')
   })
 
   it('follows the migration onto the target cell when cutover moves the container', async () => {
@@ -382,6 +508,31 @@ describe('container migration console flow', () => {
     expect(w.find('[data-switch-target]').exists()).toBe(true)
   })
 
+  it('keeps monitoring enabled after a transient first read failure', async () => {
+    let reads = 0
+    api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
+      if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
+        reads += 1
+        if (reads === 1)
+          return Promise.reject(
+            Object.assign(new Error('plane temporarily unavailable'), { status: 503 })
+          )
+        return Promise.resolve({ migration: currentMigration, steps: currentSteps })
+      }
+      return Promise.reject(new Error(`unexpected ${options.method ?? 'GET'} ${path}`))
+    })
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.get('[data-migration-read-error]').text()).toContain('plane temporarily unavailable')
+    expect(pollingActive?.value).toBe(true)
+
+    await pollTick?.()
+    await flushPromises()
+    expect(w.find('[data-migration-read-error]').exists()).toBe(false)
+    expect(w.get('[data-migration-monitor]').exists()).toBe(true)
+    expect(pollingActive?.value).toBe(true)
+  })
+
   it('plans with an idempotency key, follows the returned migration and omits manual acknowledgement', async () => {
     routeQuery = {}
     api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
@@ -398,7 +549,15 @@ describe('container migration console flow', () => {
     })
     const w = mountPanel()
     await flushPromises()
-    expect(w.get('select[data-target-cell]').element).toBeInstanceOf(HTMLSelectElement)
+    const target = w.get('select[data-target-cell]')
+    expect(target.element).toBeInstanceOf(HTMLSelectElement)
+    expect((target.element as HTMLSelectElement).value).toBe('')
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeDefined()
+    await target.setValue('cell-2')
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeUndefined()
+    expect(w.get('[data-plan-endpoint-preview]').text()).toContain('192.0.2.10:40001')
+    expect(w.get('[data-plan-endpoint-preview]').text()).toContain('192.0.2.20')
+    expect(w.get('[data-plan-endpoint-preview]').text()).toContain('port assigned at cutover')
     await w.get('[data-plan-form]').trigger('submit')
     await flushPromises()
     const post = api.mock.calls.find(
@@ -415,6 +574,39 @@ describe('container migration console flow', () => {
     expect(body).not.toHaveProperty('acknowledgeEndpointChange')
     expect(routerReplace).toHaveBeenCalledWith({ query: { migration: MIGRATION_ID } })
     expect(w.get('[data-migration-monitor]').attributes('data-migration-state')).toBe('planned')
+  })
+
+  it('reuses the caller key when an unchanged draft is retried after a transport failure', async () => {
+    routeQuery = {}
+    let posts = 0
+    api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
+      if (options.method === 'POST' && path === `${PATH}/migrations`) {
+        posts += 1
+        if (posts === 1) return Promise.reject(new Error('network disconnected'))
+        return Promise.resolve({
+          migration: migrationFixture({ state: 'planned' }),
+          resumed: true,
+        })
+      }
+      if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
+        return Promise.resolve({ migration: migrationFixture({ state: 'planned' }), steps: [] })
+      }
+      return Promise.reject(new Error(`unexpected ${options.method ?? 'GET'} ${path}`))
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('select[data-target-cell]').setValue('cell-2')
+    await w.get('[data-plan-form]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-plan-error]').text()).toContain('network disconnected')
+    await w.get('[data-plan-form]').trigger('submit')
+    await flushPromises()
+    const keys = api.mock.calls
+      .filter(([path, options]) => path === `${PATH}/migrations` && options?.method === 'POST')
+      .map(([, options]) => (options.body as Record<string, unknown>).callerKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+    expect(String(keys[0])).toMatch(/^console-/)
   })
 
   it('sends the endpoint-change acknowledgement for automatic cutover creation', async () => {
@@ -436,8 +628,12 @@ describe('container migration console flow', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await w.get('select[data-target-cell]').setValue('cell-2')
     await w.get('select[data-cutover-mode]').setValue('automatic')
+    expect(w.get('[data-planning-endpoint-change]').text()).toContain('edge address changes')
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeDefined()
     await w.get('[data-automatic-ack]').setValue(true)
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeUndefined()
     await w.get('[data-plan-form]').trigger('submit')
     await flushPromises()
     const post = api.mock.calls.find(
@@ -450,13 +646,33 @@ describe('container migration console flow', () => {
     })
   })
 
+  it('requires a fresh automatic acknowledgement when the target endpoint diff changes', async () => {
+    routeQuery = {}
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('select[data-target-cell]').setValue('cell-2')
+    await w.get('select[data-cutover-mode]').setValue('automatic')
+    await w.get('[data-automatic-ack]').setValue(true)
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeUndefined()
+
+    await w.get('select[data-target-cell]').setValue('cell-4')
+    await flushPromises()
+    expect((w.get('[data-automatic-ack]').element as HTMLInputElement).checked).toBe(false)
+    expect(w.get('[data-plan-submit]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-plan-endpoint-preview]').text()).toContain('192.0.2.30')
+    expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
   it('surfaces the exact plane refusal when planning is unavailable', async () => {
     routeQuery = {}
     api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
       if (options.method === 'POST' && path === `${PATH}/migrations`) {
         return Promise.reject(
-          new Error(
-            'Cross-cell container migration creation is unavailable: no migration was created'
+          Object.assign(
+            new Error(
+              'Cross-cell container migration creation is unavailable: no migration was created'
+            ),
+            { status: 501, code: 'OF_CONTAINER_MIGRATION_UNAVAILABLE' }
           )
         )
       }
@@ -464,8 +680,10 @@ describe('container migration console flow', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await w.get('select[data-target-cell]').setValue('cell-2')
     await w.get('[data-plan-form]').trigger('submit')
     await flushPromises()
+    expect(w.get('[data-plan-error]').text()).toContain('OF_CONTAINER_MIGRATION_UNAVAILABLE')
     expect(w.get('[data-plan-error]').text()).toContain('migration creation is unavailable')
     expect(w.find('[data-migration-monitor]').exists()).toBe(false)
   })

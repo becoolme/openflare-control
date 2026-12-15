@@ -14,8 +14,11 @@ import {
   migrationEndpointAckRequired,
   migrationEndpointText,
   migrationEvidenceText,
+  migrationPlanningAckRequired,
+  migrationPlanningEndpoints,
   migrationStateLabel,
   migrationStateTone,
+  migrationStepErrorDetails,
   migrationStepStatusTone,
   migrationStepWaiting,
   orderedMigrationSteps,
@@ -91,7 +94,9 @@ const plannedEndpoints = computed(() =>
 const endpointAckNeeded = computed(() =>
   migration.value ? migrationEndpointAckRequired(migration.value.publicTcpPlan) : false
 )
-const recordedEndpointChanges = computed(() => cutoverEndpointChanges(steps.value))
+const recordedEndpointChanges = computed(() =>
+  cutoverEndpointChanges(steps.value, migration.value?.publicTcpPlan ?? null)
+)
 const conflictRows = computed(() =>
   migration.value?.conflict ? migrationConflictRows(migration.value.conflict) : []
 )
@@ -114,6 +119,23 @@ function statusMessage(e: unknown): string {
 function statusCode(e: unknown): number | null {
   const status = (e as { status?: unknown })?.status
   return typeof status === 'number' ? status : null
+}
+function errorCode(e: unknown): string | null {
+  const code = (e as { code?: unknown })?.code
+  return typeof code === 'string' && code ? code : null
+}
+function errorText(e: unknown): string {
+  const message = statusMessage(e)
+  const code = errorCode(e)
+  return code && !message.includes(code) ? `${code}: ${message}` : message
+}
+function mutationErrorText(): string | null {
+  const detail = action.errorDetail.value
+  if (detail?.code && !detail.message.includes(detail.code)) {
+    const errorId = detail.errorId ? ` (errorId: ${detail.errorId})` : ''
+    return `${detail.code}: ${detail.message}${errorId}`
+  }
+  return action.error.value
 }
 
 async function refreshMigration(force = false) {
@@ -154,7 +176,7 @@ async function refreshMigration(force = false) {
     // the last good evidence visible and explain the cell switch instead of
     // blanking the operator's only copy of the migration state.
     readNotFound.value = statusCode(e) === 404
-    readError.value = statusMessage(e)
+    readError.value = errorText(e)
   } finally {
     if (seq === readSeq) readPending.value = false
   }
@@ -178,7 +200,15 @@ watch(
   }
 )
 
-const polling = computed(() => activeMigration.value)
+const polling = computed(
+  () =>
+    activeMigration.value ||
+    // A transient failed first read must not permanently silence the monitor.
+    // A plain 404 is different: the id/container path itself is wrong (or the
+    // canonical row moved before any successful read), so retrying the same
+    // source-cell URL forever would only hide that operator action is needed.
+    (!!selectedMigrationId.value && readError.value !== null && !readNotFound.value)
+)
 useVisiblePolling(() => refreshMigration(), 4000, polling)
 
 function replaceMigrationQuery(id: string | null) {
@@ -238,12 +268,56 @@ const targetCells = computed(() =>
 watch(
   targetCells,
   (list) => {
-    if (!list.some((cell) => cell.cellId === targetCellId.value)) {
-      targetCellId.value = list[0]?.cellId ?? ''
+    // A migration moves secrets and causes downtime, so the target is never
+    // pre-selected: require the operator to make that choice explicitly.
+    if (targetCellId.value && !list.some((cell) => cell.cellId === targetCellId.value)) {
+      targetCellId.value = ''
     }
   },
   { immediate: true }
 )
+
+const sourceCell = computed(() => cells.value.find((cell) => cell.cellId === props.cell))
+const selectedTargetCell = computed(() =>
+  cells.value.find((cell) => cell.cellId === targetCellId.value)
+)
+const planningEndpoints = computed(() =>
+  targetCellId.value
+    ? migrationPlanningEndpoints(
+        props.container.publicPorts ?? [],
+        sourceCell.value?.capabilities ?? null,
+        selectedTargetCell.value?.capabilities ?? null
+      )
+    : []
+)
+const planningAckNeeded = computed(() => migrationPlanningAckRequired(planningEndpoints.value))
+const targetPublicTcpMissing = computed(
+  () =>
+    planningEndpoints.value.length > 0 &&
+    planningEndpoints.value.some((row) => row.targetAddress === null)
+)
+const automaticAckMissing = computed(
+  () =>
+    cutoverMode.value === 'automatic' &&
+    planningAckNeeded.value &&
+    !acknowledgeAutomaticEndpointChange.value
+)
+const planningEndpointFingerprint = computed(() =>
+  JSON.stringify(
+    planningEndpoints.value.map((row) => [
+      row.portName,
+      row.sourceHostPort,
+      row.sourceAddress,
+      row.targetAddress,
+    ])
+  )
+)
+// The acknowledgement is for the exact previewed endpoint diff, not for
+// automatic cutover in general: changing the target or the diff requires a
+// fresh deliberate check.
+watch([targetCellId, planningEndpointFingerprint], () => {
+  acknowledgeAutomaticEndpointChange.value = false
+})
 
 const callerKeyMemory = new Map<string, string>()
 function attemptId(): string {
@@ -293,13 +367,16 @@ const canSubmitPlan = computed(
     Number.isInteger(sourceRetentionHours.value) &&
     sourceRetentionHours.value >= 1 &&
     sourceRetentionHours.value <= 168 &&
+    !automaticAckMissing.value &&
     !action.pending.value
 )
 
 async function submitPlan() {
   planError.value = null
   if (!canSubmitPlan.value) {
-    planError.value = 'Choose a target cell and a source retention window from 1 to 168 hours.'
+    planError.value = automaticAckMissing.value
+      ? 'Acknowledge the public TCP endpoint change before arming automatic cutover.'
+      : 'Choose a target cell and a source retention window from 1 to 168 hours.'
     return
   }
   const attempt = callerKeyForDraft()
@@ -324,7 +401,7 @@ async function submitPlan() {
     }
   )
   if (created === undefined) {
-    planError.value = action.error.value
+    planError.value = mutationErrorText()
     return
   }
   clearCallerKey(attempt.draftKey)
@@ -359,7 +436,7 @@ async function submitRollback() {
     { success: 'migration rollback requested' }
   )
   if (done === undefined) {
-    rollbackError.value = action.error.value
+    rollbackError.value = mutationErrorText()
     return
   }
   rollbackOpen.value = false
@@ -400,7 +477,7 @@ async function submitCutover() {
     { success: 'cutover confirmed — point of no return reached' }
   )
   if (done === undefined) {
-    cutoverError.value = action.error.value
+    cutoverError.value = mutationErrorText()
     return
   }
   cutoverOpen.value = false
@@ -672,7 +749,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
               </tr>
             </tbody>
           </table>
-          <div class="muted mono" style="font-size: 11.5px; margin-top: 6px" data-endpoint-digest>
+          <div
+            class="muted mono"
+            style="font-size: 11.5px; margin-top: 6px; overflow-wrap: anywhere"
+            data-endpoint-digest
+          >
             endpoint diff digest {{ migration.endpointDiffDigest }}
           </div>
           <div
@@ -734,6 +815,18 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                     {{ step.error.code }}: {{ step.error.message }}
                     <span v-if="step.error.retryable === false">(non-retryable)</span>
                   </div>
+                  <details v-if="migrationStepErrorDetails(step)" style="margin-top: 4px">
+                    <summary class="muted">error details</summary>
+                    <pre
+                      class="mono"
+                      style="
+                        white-space: pre-wrap;
+                        overflow-wrap: anywhere;
+                        margin: 5px 0 0;
+                        font-size: 11.5px;
+                      "
+                      >{{ migrationStepErrorDetails(step) }}</pre>
+                  </details>
                   <div v-if="step.cellOpId" class="muted mono"
                     >cell operation {{ step.cellOpId }}</div
                   >
@@ -837,6 +930,45 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             data-retention
           />
         </label>
+        <div v-if="planningEndpoints.length" style="grid-column: 1 / -1" data-plan-endpoint-preview>
+          <div class="sec-t" style="font-size: 12.5px; margin-bottom: 5px">
+            Public TCP endpoint preview
+          </div>
+          <table class="tbl">
+            <thead
+              ><tr><th>Port</th><th>Source endpoint</th><th>Target endpoint</th></tr></thead
+            >
+            <tbody>
+              <tr v-for="row in planningEndpoints" :key="row.portName">
+                <td class="mono">{{ row.portName }}</td>
+                <td class="mono">{{
+                  migrationEndpointText(row.sourceAddress, row.sourceHostPort)
+                }}</td>
+                <td class="mono">
+                  {{ migrationEndpointText(row.targetAddress, row.targetHostPort) }}
+                  <span class="muted">· port assigned at cutover</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p
+            v-if="targetPublicTcpMissing"
+            style="color: var(--err); font-size: 12px; margin: 6px 0 0"
+            data-target-public-tcp-missing
+          >
+            The selected target does not report a public TCP pool; the plane will refuse this plan
+            until that capability exists.
+          </p>
+          <p
+            v-else-if="planningAckNeeded"
+            class="muted"
+            style="font-size: 12px; margin: 6px 0 0"
+            data-planning-endpoint-change
+          >
+            The public TCP edge address changes. Automatic cutover requires the acknowledgement
+            below before it can be armed.
+          </p>
+        </div>
         <label v-if="cutoverMode === 'automatic'" class="chk-inline" style="align-self: center">
           <input
             v-model="acknowledgeAutomaticEndpointChange"
