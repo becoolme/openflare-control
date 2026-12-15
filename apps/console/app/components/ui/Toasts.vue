@@ -8,7 +8,7 @@ const { t: translate } = useI18n()
 <template>
   <div class="toasts" aria-live="polite">
     <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" role="status">
-      <span style="flex: 1">{{ t.text }}</span>
+      <span style="flex: 1; min-width: 0; overflow-wrap: anywhere">{{ t.text }}</span>
       <button class="x" :aria-label="translate('common.dismiss')" @click="dismiss(t.id)">×</button>
     </div>
   </div>

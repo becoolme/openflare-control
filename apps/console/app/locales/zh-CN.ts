@@ -214,6 +214,13 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'account.backToSignIn': '返回登录',
   'account.error.passwordShort': '密码至少需要 {min} 个字符。',
   'account.error.passwordMismatch': '两次输入的密码不一致。',
+  'account.error.passwordLong': '密码太长。',
+  'account.error.passwordFewCharacters': '请使用更多不同的字符。',
+  'account.error.passwordCommon':
+    '这个密码太常见或容易被猜到。请用一句由不相关词语组成的长短语，或用密码管理器生成。',
+  'account.error.passwordContainsLogin': '密码不能包含登录名。',
+  'account.error.passwordContainsEmail': '密码不能包含邮箱地址。',
+  'account.passwordHint': '至少 {min} 个字符。常见密码、键盘连续字符和重复字符都不能用。',
   'account.error.passwordWeak': '请选择更强的密码。',
   'account.error.passwordWeakDetail': '请换一个密码：{detail}。',
   'account.error.setupTokenInvalid': '设置令牌无效。',

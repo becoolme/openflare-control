@@ -9,6 +9,11 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  /* Safety net for unbreakable tokens in plane/user-supplied text (URLs,
+     connection strings, ids, hashes): break them only when they would
+     otherwise overflow their box. Unlike `anywhere`, this leaves min-content
+     sizing alone, so tables and flex layouts keep their natural widths. */
+  overflow-wrap: break-word;
 }
 /* Custom properties live on :root so <Teleport to="body"> overlays
    (every dialog, row menu, toast and the command palette) resolve them —

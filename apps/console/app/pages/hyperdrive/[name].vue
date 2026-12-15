@@ -457,6 +457,8 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   font-size: 13px;
 }
 .hd-origin {
+  /* .kvr .v is nowrap; without this the clamp never gets a second line. */
+  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

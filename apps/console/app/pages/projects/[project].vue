@@ -80,8 +80,8 @@ async function createEnv() {
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">
+      <div style="min-width: 0; overflow-wrap: anywhere">
         <div class="gl" style="margin-bottom: 6px">Project</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ projectName }}</h1>
         <p v-if="project?.description" class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ project.description }}</p>
@@ -99,8 +99,8 @@ async function createEnv() {
       <section class="card" style="padding: 16px" data-env-workers>
         <div class="ch-h"><span class="t">Workers</span><span class="mono dim" style="font-size: 12px">{{ workers.length }}</span></div>
         <p v-if="!graphPending && !graphError && !workers.length" class="muted" style="font-size: 13px; margin: 0">No Workers in {{ env }}.</p>
-        <div v-for="w in workers" :key="w.name" style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px">
-          <NuxtLink :to="workerPath({ name: w.name, teamId: team })" class="mono" style="color: inherit"><UiIcon name="zap" :size="12" /> {{ w.name }}</NuxtLink>
+        <div v-for="w in workers" :key="w.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
+          <NuxtLink :to="workerPath({ name: w.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="zap" :size="12" /> {{ w.name }}</NuxtLink>
           <UiBadge v-if="w.status" :tone="containerStatusTone(w.status)" dot>{{ w.status }}</UiBadge>
         </div>
       </section>
@@ -108,8 +108,8 @@ async function createEnv() {
         <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
         <p v-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
         <div v-for="c in containers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
-          <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
-          <span style="display: flex; gap: 6px"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
+          <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
+          <span style="display: flex; gap: 6px; flex: none"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
         </div>
       </section>
     </div>

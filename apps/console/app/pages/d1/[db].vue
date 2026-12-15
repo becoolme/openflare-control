@@ -380,8 +380,8 @@ async function submitCreate() {
     <div>
       <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />{{ t('d1db.eyebrow') }}</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center">
-        <span class="mono">{{ db?.database_id }}</span>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+        <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ db?.database_id }}</span>
         <UiIconButton icon="copy" :label="t('d1db.copyId')" @click="copyId" />
         <span v-if="db">{{ t('d1db.team') }} <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
       </p>

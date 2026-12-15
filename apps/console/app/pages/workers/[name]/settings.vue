@@ -259,9 +259,9 @@ const gitInlineError = computed(
     <section v-if="detail?.activeCompatibility" class="card pnl" :aria-label="t('workerSettings.compatibility')">
       <div class="pnl-h"><h2 class="pnl-t">{{ t('workerSettings.compatibility') }}</h2></div>
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
-        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
-        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('workerSettings.flags') }}</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || t('workerSettings.none') }}</span></div>
-        <div v-if="detail.versionMetadata" style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('workerSettings.versionMetadataBinding') }}</span><span class="mono">{{ detail.versionMetadata }}</span></div>
+        <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
+        <div class="kv-line"><span class="muted">{{ t('workerSettings.flags') }}</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || t('workerSettings.none') }}</span></div>
+        <div v-if="detail.versionMetadata" class="kv-line"><span class="muted">{{ t('workerSettings.versionMetadataBinding') }}</span><span class="mono">{{ detail.versionMetadata }}</span></div>
       </div>
     </section>
     <WorkerExecutionLimits

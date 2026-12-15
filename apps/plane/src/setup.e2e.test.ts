@@ -25,7 +25,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'setup-admin-token-0123456789abcdef0000'
 const SETUP_TOKEN = 'ofs_' + 'a1'.repeat(32)
-const PASSWORD = 'setup-owner-password-0123456789'
+const PASSWORD = 'violet-harbor-lamp-0472'
 const anon = { 'content-type': 'application/json' }
 
 class NoBundles implements BundleStore {

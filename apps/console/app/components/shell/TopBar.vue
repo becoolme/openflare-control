@@ -194,11 +194,23 @@ function onPaletteKeydown(event: KeyboardEvent) {
     </label>
     <template v-for="(crumb, index) in crumbs" :key="index">
       <span class="sep" aria-hidden="true">/</span>
-      <span v-if="index === crumbs.length - 1" class="crumb" style="color: var(--t1)">{{
-        crumbLabel(crumb)
-      }}</span>
-      <NuxtLink v-else-if="crumb.to" :to="crumb.to" class="crumb">{{ crumbLabel(crumb) }}</NuxtLink>
-      <span v-else class="crumb">{{ crumbLabel(crumb) }}</span>
+      <span
+        v-if="index === crumbs.length - 1"
+        class="crumb crumb-data"
+        style="color: var(--t1)"
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
+      >
+      <NuxtLink
+        v-else-if="crumb.to"
+        :to="crumb.to"
+        class="crumb crumb-data"
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></NuxtLink
+      >
+      <span v-else class="crumb crumb-data" :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
+      >
     </template>
     <div style="flex: 1; min-width: 12px"></div>
     <button ref="searchButton" type="button" class="search" @click="paletteOpen = true">
@@ -323,6 +335,18 @@ function onPaletteKeydown(event: KeyboardEvent) {
 </template>
 
 <style>
+/* Route-param crumbs (worker / bucket / project names) are unbounded:
+   cap them and ellipsize instead of pushing search and account off-screen. */
+.crumb-data {
+  min-width: 0;
+  max-width: 40ch;
+}
+.crumb-data > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .acct {
   display: inline-flex;
   align-items: center;
