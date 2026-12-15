@@ -476,7 +476,7 @@ export async function runLiveRecipe({
             ? [metricField(value, a.path, `${team}:${name}`)]
             : recipeValues(value, a.path)
           )
-            .filter((v) => a.samples !== 'observed' || v !== null)
+            .filter((v) => v !== undefined && (a.samples !== 'observed' || v !== null))
             .slice(0, 8),
         })
     checks.push({

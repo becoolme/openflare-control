@@ -134,6 +134,8 @@ test('metric sum assertions run end to end through a live recipe metric step', a
       observedValues: [1, 2],
     },
   ])
+  const withEmptyBucket = await run([{ subrequests: {} }, { subrequests: { kv: 3 } }])
+  assert.deepEqual(withEmptyBucket.metricChecks[0].observedValues, [3])
   // A series that only proves some traffic (>= 1) must not satisfy an exact
   // total, and a missing key must not be read as a passing zero-only series.
   await assert.rejects(() => run([{ subrequests: { kv: 1 } }]))
