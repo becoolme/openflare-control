@@ -518,7 +518,7 @@ async function submit() {
     const status = (error as { status?: number } | null | undefined)?.status
     const code = (error as { code?: string } | null | undefined)?.code
     const field = serverErrorField(message, [
-      ['port', ['containerport', 'container port', 'ports.0', 'port']],
+      ['port', ['containerport', 'container port', 'ports.0']],
       ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],
     ] as const)
     const serverField =

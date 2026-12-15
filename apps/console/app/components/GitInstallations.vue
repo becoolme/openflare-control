@@ -47,6 +47,8 @@ function pickInstallation(
     'accountLogin',
     'accountType',
     'status',
+    'privateKeySecretRef',
+    'webhookSecretRef',
   ] as const) {
     emit('clearField', field)
   }

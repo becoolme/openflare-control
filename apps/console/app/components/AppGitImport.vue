@@ -370,7 +370,7 @@ async function submit() {
     const status = error instanceof ConsoleApiError ? error.status : undefined
     const code = error instanceof ConsoleApiError ? error.code : undefined
     const field = serverErrorField(message, [
-      ['port', ['containerport', 'container port', 'ports.0', 'port']],
+      ['port', ['containerport', 'container port', 'ports.0']],
       ['source', ['repository', 'branch', 'commitsha', 'commit']],
       ['installation', ['installationid', 'installation']],
       ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],

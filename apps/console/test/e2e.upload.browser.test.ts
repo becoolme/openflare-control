@@ -201,6 +201,7 @@ describe.skipIf(!run)('console browser e2e: drop-to-deploy', () => {
 
         // Invalid input stays in the browser: the control is marked, the
         // message is linked to it, and focus moves there before any upload.
+        await expect.poll(() => page.locator('[data-upload-submit]').isEnabled(), T).toBe(true)
         await page.locator('[data-upload-submit]').click()
         await page.waitForFunction(() => document.activeElement?.id === 'app-upload-name')
         const invalidName = page.locator('#app-upload-name')

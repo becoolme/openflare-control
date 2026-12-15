@@ -129,7 +129,7 @@ async function add() {
   const message = action.error.value ?? ''
   const field = serverErrorField(message, [
     ['hostname', ['hostname', 'host name', 'domain']],
-    ['portName', ['portname', 'port name', 'port']],
+    ['portName', ['portname', 'port name']],
   ] as const)
   if (field && isFieldValidationStatus(detail?.status)) {
     if (field === 'hostname') serverHostError.value = message
