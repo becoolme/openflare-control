@@ -5,6 +5,13 @@ import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/membe
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import {
+  acceptInviteAsUserInput,
+  acceptInviteInput,
+  createInviteInput,
+  inspectInviteInput,
+} from '../admin/invites.js'
+import { completePasswordResetInput, requestPasswordResetInput } from '../admin/passwordResets.js'
+import {
   PLATFORM_ROLES,
   changePasswordInput,
   createUserInput,
@@ -294,6 +301,20 @@ const SessionPrincipal = z.looseObject({
   login: z.string(),
 })
 
+const Invite = z.looseObject({
+  id: z.string(),
+  email: z.string(),
+  platformRole: z.enum(['admin', 'member']),
+  teamId: z.string().nullable(),
+  teamRole: z.enum(['deployer', 'viewer']).nullable(),
+  status: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+  createdBy: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  acceptedBy: z.string().nullable(),
+  acceptedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+})
 const User = z.looseObject({
   login: z.string(),
   email: z.string().nullable(),
@@ -3282,6 +3303,95 @@ export const contracts: Record<string, OperationContract> = {
     body: updateProfileInput,
     response: User,
   },
+  // ------------------------------------------------- invitations and resets
+  'POST /api/v1/invites': {
+    summary: 'Invite someone to become a console user',
+    description:
+      'Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.',
+    body: createInviteInput,
+    status: 201,
+    response: z.looseObject({
+      invite: Invite,
+      token: z.string(),
+      url: z.string().nullable().describe('Absolute link when CONSOLE_PUBLIC_ORIGIN is set.'),
+      path: z.string().describe('Console page path of the link.'),
+      emailSent: z.boolean(),
+    }),
+  },
+  'GET /api/v1/invites': {
+    summary: 'List invitations',
+    description: 'Owner or admin only. The newest 200, any status.',
+    response: z.looseObject({ invites: z.array(Invite) }),
+  },
+  'DELETE /api/v1/invites/:id': {
+    summary: 'Revoke an invitation',
+    description:
+      'Owner or admin only; an admin invitation needs an owner. Only a pending invitation can be revoked (409 OF_INVITE_NOT_PENDING). Audited as `invite.revoke`.',
+    response: z.looseObject({ invite: Invite }),
+  },
+  'POST /api/v1/invites/inspect': {
+    summary: 'Describe an invitation by its token',
+    description:
+      'Unauthenticated. 404 OF_INVITE_INVALID for an unknown, used, revoked or expired token; failures are limited per client address (429 OF_RATE_LIMITED with Retry-After). `existingUser` means the email already has a user, which signs in and accepts with `POST /api/v1/auth/invites/accept`.',
+    body: inspectInviteInput,
+    public: true,
+    response: z.looseObject({
+      email: z.string(),
+      platformRole: z.enum(['admin', 'member']),
+      teamId: z.string().nullable(),
+      teamName: z.string().nullable(),
+      teamRole: z.enum(['deployer', 'viewer']).nullable(),
+      invitedBy: z.string(),
+      expiresAt: z.string(),
+      existingUser: z.boolean(),
+    }),
+  },
+  'POST /api/v1/invites/accept': {
+    summary: 'Accept an invitation as a new console user',
+    description:
+      "Unauthenticated. Creates the user with the invitation's email and role, the chosen login and password, and for a member the invitation's team grant; then sign in with `POST /api/v1/auth/sign-in`. The token works once (404 OF_INVITE_INVALID otherwise, limited per client address like inspect). Taken, retired or reserved logins are refused (409 OF_USER_EXISTS), as is an email that meanwhile has a user (409 OF_USER_EMAIL_TAKEN); weak passwords 400 OF_PASSWORD_WEAK. Audited as `invite.accept`.",
+    body: acceptInviteInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User }),
+  },
+  'POST /api/v1/auth/invites/accept': {
+    summary: 'Accept an invitation as your existing member user',
+    description:
+      "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+    body: acceptInviteAsUserInput,
+    response: z.looseObject({ teamId: z.string(), teamRole: z.enum(['deployer', 'viewer']) }),
+  },
+  'POST /api/v1/auth/password-reset': {
+    summary: 'Ask for a password reset link by email',
+    description:
+      'Unauthenticated. Always 202, whether or not the address has a user. With SMTP and CONSOLE_PUBLIC_ORIGIN configured (`emailDelivery`), the enabled user that owns the address gets a single-use `ofr_` link valid for one hour. Requests are limited per client address (429 OF_RATE_LIMITED with Retry-After) and per email address (silently: no further email).',
+    body: requestPasswordResetInput,
+    status: 202,
+    public: true,
+    response: z.looseObject({ accepted: z.literal(true), emailDelivery: z.boolean() }),
+  },
+  'POST /api/v1/auth/password-reset/complete': {
+    summary: 'Set a new password with a reset link',
+    description:
+      "Unauthenticated. Sets the password of the link's user and ends every session it has (for an owner or admin also the `ofk_` API keys its sessions minted; for a member its credential-derived MCP grants). Second factors stay. The link and the user's other open links stop working. 404 OF_PASSWORD_RESET_INVALID for an unknown, used or expired link or a disabled user, limited per client address (429 OF_RATE_LIMITED); weak passwords 400 OF_PASSWORD_WEAK. Audited as `auth.password_reset.completed`.",
+    body: completePasswordResetInput,
+    public: true,
+    response: z.looseObject({ login: z.string(), sessionsRevoked: z.number().int() }),
+  },
+  'POST /api/v1/users/:login/password-reset-link': {
+    summary: 'Generate a password reset link for a console user',
+    description:
+      'Owner or admin only; an owner or admin target needs an owner (403 OF_USERS_OWNER_REQUIRED). For installations without SMTP: hand the single-use link over yourself. It is valid for 24 hours and returned once. Disabled users are refused (409 OF_USER_DISABLED). Audited as `user.password_reset_link`.',
+    status: 201,
+    response: z.looseObject({
+      login: z.string(),
+      token: z.string(),
+      url: z.string().nullable(),
+      path: z.string(),
+      expiresAt: z.string(),
+    }),
+  },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
     summary: 'List audit events',
@@ -3648,14 +3758,14 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
-    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    summary: 'Preview app build detection for a team-bound GitHub App installation',
     description:
       'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
       'the installation, with no clone, checkout or build job, and returns the same result as the ' +
       'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
-      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
-      'one this team already binds, is accepted; one another team has claimed is ' +
-      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+      'discovery authorization and requires the team to bind the installation already; an ' +
+      'installation the team does not bind, whether unclaimed or claimed only by another team, is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED` before GitHub is called.',
     query: appGitDetectionPreviewQuery,
     response: GitDetectionPreview,
   },

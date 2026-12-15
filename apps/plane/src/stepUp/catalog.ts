@@ -80,6 +80,31 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       'Establishes the session that step-up later raises; it runs before any principal exists, and the second factor at sign-in is the `sign_in` policy, not a step-up action.',
   },
   {
+    route: 'POST /api/v1/invites/inspect',
+    reason:
+      'Unauthenticated: describes the invitation its single-use token names, before any principal exists.',
+  },
+  {
+    route: 'POST /api/v1/invites/accept',
+    reason:
+      'Unauthenticated: the single-use invitation token an owner or admin issued (itself `invites.create`) is the authorization; it creates the user that step-up later applies to.',
+  },
+  {
+    route: 'POST /api/v1/auth/invites/accept',
+    reason:
+      "Adds the team grant an owner or admin offered (itself `invites.create`) to the caller's own member user; the single-use token sent to the user's email is the authorization and it only adds access the inviter chose.",
+  },
+  {
+    route: 'POST /api/v1/auth/password-reset',
+    reason:
+      'Unauthenticated: asks for a reset link by email and changes nothing; it runs for users who cannot sign in.',
+  },
+  {
+    route: 'POST /api/v1/auth/password-reset/complete',
+    reason:
+      'Unauthenticated: the single-use reset token (emailed, or `users.password_reset_link`) is the authorization. It ends every session and keeps second factors, so the next sign-in still asks for one.',
+  },
+  {
     route: 'POST /api/v1/auth/sign-out',
     reason:
       "Ends the caller's own session. It only removes access, so confirming it would add friction without protecting anything.",
@@ -209,6 +234,14 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Rename a console user (yourself, or as an owner or admin anyone)',
       ['POST /api/v1/users/:login/rename'],
     ],
+    [
+      'users.password_reset_link',
+      'high',
+      'Generate a password reset link for a console user',
+      ['POST /api/v1/users/:login/password-reset-link'],
+    ],
+    ['invites.create', 'high', 'Invite someone to become a console user', ['POST /api/v1/invites']],
+    ['invites.revoke', 'medium', 'Revoke an invitation', ['DELETE /api/v1/invites/:id']],
     [
       'auth.profile.update',
       'medium',

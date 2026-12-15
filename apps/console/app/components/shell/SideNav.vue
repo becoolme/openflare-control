@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem, type NavKey } from '../../utils/nav'
 import UiNavIcon from '../ui/NavIcon.vue'
@@ -25,11 +25,19 @@ const inSettings = computed(
 )
 const menuOpen = ref(false)
 const wrap = ref<HTMLElement | null>(null)
+const menu = ref<HTMLElement | null>(null)
+const settingsButton = ref<HTMLElement | null>(null)
+function closeMenu(restoreFocus = false) {
+  const hadMenuFocus =
+    typeof document !== 'undefined' && menu.value?.contains(document.activeElement) === true
+  menuOpen.value = false
+  if (restoreFocus || hadMenuFocus) void nextTick(() => settingsButton.value?.focus())
+}
 const onPointer = (e: PointerEvent) => {
   if (wrap.value && !wrap.value.contains(e.target as Node)) menuOpen.value = false
 }
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') menuOpen.value = false
+  if (e.key === 'Escape' && menuOpen.value) closeMenu(true)
 }
 const unlisten = () => {
   document.removeEventListener('pointerdown', onPointer)
@@ -80,7 +88,13 @@ useUpdatePolling()
       ><UiNavIcon :name="item.key" /><span>{{ label(item) }}</span></component
     >
     <div ref="wrap" class="nv-set">
-      <div v-if="menuOpen" class="menu nv-pop" role="menu" :aria-label="t('nav.Settings')">
+      <div
+        v-if="menuOpen"
+        ref="menu"
+        class="menu nv-pop"
+        role="menu"
+        :aria-label="t('nav.Settings')"
+      >
         <NuxtLink
           v-for="item in settingsPages"
           :key="item.key"
@@ -89,11 +103,12 @@ useUpdatePolling()
           :class="{ hl: item.key === active }"
           :aria-current="item.key === active ? 'page' : undefined"
           :data-k="item.key === 'Settings' ? 'General' : item.key"
-          @click="menuOpen = false"
+          @click="closeMenu()"
           >{{ item.key === 'Settings' ? t('nav.general') : label(item) }}</NuxtLink
         >
       </div>
       <button
+        ref="settingsButton"
         type="button"
         class="nv"
         :class="{ on: inSettings }"

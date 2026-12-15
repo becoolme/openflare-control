@@ -14,9 +14,11 @@ import {
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
   type PasskeyItem,
   type PasskeyStatus,
 } from '~/utils/passkeys'
+import { useI18n } from '~/composables/useI18n'
 
 interface MfaStatus {
   totp: { enrolled: boolean; confirmedAt: string | null; pendingExpiresAt: string | null }
@@ -36,6 +38,7 @@ type Gated =
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
+const { t } = useI18n()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
@@ -98,7 +101,7 @@ async function run(action: () => Promise<void>) {
     error.value =
       e instanceof ConsoleApiError || e instanceof PasskeyRequestError
         ? e.message
-        : passkeyErrorMessage(e)
+        : passkeyErrorMessage(e, t)
   } finally {
     busy.value = false
   }
@@ -252,7 +255,7 @@ function submitGated() {
   return run(async () => {
     const body =
       method.value === 'passkey'
-        ? await passkeyProof('step_up')
+        ? await passkeyProof('step_up', undefined, t)
         : { method: method.value, code: code.value.trim() }
     let message: string
     if (action.kind === 'regenerate') {
@@ -377,7 +380,7 @@ const proofLabel: Record<ProofMethod, string> = {
           v-if="passkeyAvailability && !passkeyAvailability.ok"
           class="pnl-note"
           data-test="passkey-unavailable"
-          >{{ passkeyAvailability.message }}</p
+          >{{ passkeyAvailability ? passkeySupportText(passkeyAvailability, t) : '' }}</p
         >
         <p v-else-if="passkeyLimit" class="pnl-note"
           >You have the maximum of {{ status.passkeys?.max }} passkeys. Remove one to add

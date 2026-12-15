@@ -237,6 +237,42 @@ create table if not exists plane_retired_logins (
   renamed_to text not null,
   retired_at timestamptz not null default now()
 );
+-- Invitations to become a console user (admin/invites.ts). Only the SHA-256
+-- of the `ofi_` token is stored; the link is shown once. Accepting creates
+-- the user with the invite's email and role (and, for a member, the team
+-- grant), or adds the team grant to the existing member user that owns the
+-- email. Single use; expires after seven days; an owner or admin can revoke
+-- it.
+create table if not exists plane_invites (
+  id text primary key,
+  token_hash text not null unique,
+  email text not null,
+  platform_role text not null check (platform_role in ('admin','member')),
+  team_id text references plane_teams(team_id) on delete cascade,
+  team_role text check (team_role in ('deployer','viewer')),
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  accepted_by text,
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  check ((team_id is null) = (team_role is null)),
+  check (team_id is null or platform_role = 'member')
+);
+create index if not exists plane_invites_created on plane_invites(created_at desc);
+-- Password reset links (admin/passwordResets.ts): the SHA-256 of an `ofr_`
+-- token. Self-service links (`created_by` null) last an hour, links an owner
+-- or admin generates 24 hours. Using one sets the password and ends every
+-- session of the user; it also spends the user's other open links.
+create table if not exists plane_password_resets (
+  token_hash text primary key,
+  login text not null references plane_users(login) on update cascade on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index if not exists plane_password_resets_login on plane_password_resets(login);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display
