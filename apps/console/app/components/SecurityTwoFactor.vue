@@ -99,7 +99,7 @@ async function run(action: () => Promise<void>) {
     error.value =
       e instanceof ConsoleApiError || e instanceof PasskeyRequestError
         ? e.message
-        : passkeyErrorMessage(e)
+        : passkeyErrorMessage(e, t)
   } finally {
     busy.value = false
   }
@@ -241,7 +241,7 @@ function submitGated() {
   return run(async () => {
     const body =
       method.value === 'passkey'
-        ? await passkeyProof('step_up')
+        ? await passkeyProof('step_up', undefined, t)
         : { method: method.value, code: code.value.trim() }
     let message: string
     if (action.kind === 'regenerate') {

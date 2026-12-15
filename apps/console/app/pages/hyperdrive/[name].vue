@@ -271,7 +271,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.notFoundBody', { name: hname }) }}</p>
+      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.notFoundBodyBefore') }} <span class="mono">{{ hname }}</span> {{ t('hyperdrive.detail.notFoundBodyAfter') }}</p>
       <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
@@ -301,7 +301,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         </UiMetricCard>
         <UiMetricCard :label="t('hyperdrive.detail.caching')">
           <template #value><UiBadge tone="neu">{{ hd.caching ? t('hyperdrive.cacheOn') : t('hyperdrive.cacheOff') }}</UiBadge></template>
-          <UiMetricFoot>{{ t('hyperdrive.cacheTitle') }}</UiMetricFoot>
+          <UiMetricFoot>{{ t('hyperdrive.detail.cacheFoot') }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('hyperdrive.detail.boundWorkers')">
           <template #value>{{ workers ? workers.length : '—' }}</template>

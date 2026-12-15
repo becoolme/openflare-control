@@ -166,7 +166,7 @@ const LOCALIZED_SOURCES = [
   'app/pages/workflows/index.vue',
   'app/pages/workflows/[name].vue',
   'app/components/WorkerHostnames.vue',
-  'app/components/SecurityTwoFactor.vue',
+  'app/components/HyperdriveConnectionDialog.vue',
 ]
 
 describe('localized page sources', () => {
@@ -183,6 +183,27 @@ describe('localized page sources', () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it('does not reintroduce literal toast or validation strings', () => {
+    const literalPatterns = [
+      /success:\s*['`][A-Z]/,
+      /\.(?:ok|err)\(\s*['`][A-Za-z]/,
+      /Error\.value\s*=\s*['`][A-Z]/,
+      /message:\s*['`][A-Z]/,
+      // eslint-disable-next-line no-useless-escape
+      /(?:^|[\s<])(?:label|aria-label)="(?![`{:/][^"]*$)[A-Z][^"]*"/,
+    ]
+    const offenders: string[] = []
+    for (const rel of LOCALIZED_SOURCES) {
+      const source = readFileSync(join(process.cwd(), rel), 'utf8')
+      for (const pattern of literalPatterns) {
+        for (const match of source.matchAll(new RegExp(pattern.source, 'gm'))) {
+          offenders.push(`${rel}: ${match[0].slice(0, 60)}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
   })
 
   it('has catalog entries for every dynamically built key family', () => {
@@ -205,6 +226,34 @@ describe('localized page sources', () => {
           'pushover',
           'lark',
           'mattermost',
+        ],
+      ],
+      [
+        'worker.hostnames.dcFallback',
+        [
+          'no_domain_connect',
+          'template_not_supported',
+          'no_synchronous_flow',
+          'apex_not_supported',
+          'unavailable',
+        ],
+      ],
+      ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      [
+        'worker.hostnames.tls.hint',
+        [
+          'renewalOverdue',
+          'dnsPending',
+          'dnsFailed',
+          'connectPending',
+          'connectFailed',
+          'noCertPending',
+          'noCertFailed',
+          'certExpired',
+          'certMismatch',
+          'certUntrusted',
+          'tlsHandshake',
+          'blocked',
         ],
       ],
     ]

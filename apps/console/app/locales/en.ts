@@ -154,6 +154,13 @@ export const en = {
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',
   'signIn.passkey.wrongOrigin':
     'Passkeys work on {origin} (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.',
+  'signIn.passkey.errorDismissed': 'The passkey prompt was dismissed or timed out.',
+  'signIn.passkey.errorAlreadyHeld': 'This authenticator already holds a passkey for this account.',
+  'signIn.passkey.errorSecurity':
+    'The browser refused this site for passkeys. Check CONSOLE_PUBLIC_ORIGIN matches the address in the address bar.',
+  'signIn.passkey.errorCancelled': 'The passkey prompt was cancelled.',
+  'signIn.passkey.errorFailed': 'The passkey prompt failed.',
+  'signIn.passkey.errorStart': 'Could not start the passkey check.',
 
   'workers.title': 'Workers',
   'workers.subtitle':
@@ -476,6 +483,19 @@ export const en = {
   'settings.updateLabel': 'update',
   'settings.unknownWord': 'unknown',
   'settings.disabledWord': 'disabled',
+  'settings.failedWord': 'failed',
+  'settings.interruptedWord': 'interrupted',
+  'settings.typeToConfirmBefore': 'Type',
+  'settings.typeToConfirmAfter': 'to confirm',
+  'settings.releaseCheckComplete': 'release check complete',
+  'settings.updateStarted': 'update to {version} started',
+  'settings.githubAppCreated': 'GitHub App created',
+  'settings.githubAppInstalled': 'GitHub App installed',
+  'settings.githubAppRequested': 'Installation requested; an owner must approve it',
+  'settings.githubAppFailed': 'GitHub App setup failed: {marker}',
+  'settings.updateNotesLabel': 'Included in this upgrade',
+  'settings.updateNotesAria': 'Included update entries',
+  'settings.updateNotesEmpty': 'The changelog entry for this version has no summary bullets.',
 
   'd1.title': 'D1 SQL databases',
   'd1.subtitle':
@@ -577,6 +597,7 @@ export const en = {
   'r2.jurisdiction': 'Jurisdiction',
   'r2.accessKeyId': 'Access Key ID',
   'r2.secretAccessKey': 'Secret Access Key',
+  'worker.bindings.sampledTitle': '{exact} · sampled {iso}',
   'r2.testWrite': 'Test write and cleanup',
   'r2.rotateTitle': 'Rotate credentials · {name}',
   'r2.rotateHint': 'The new keys are probed with a write test before they replace the stored ones.',
@@ -787,6 +808,51 @@ export const en = {
   'worker.hostnames.tls.active': 'TLS active',
   'worker.hostnames.tls.pending': 'TLS pending',
   'worker.hostnames.tls.failed': 'TLS failed',
+  'worker.hostnames.tls.certExpires': 'cert expires {date}',
+  'worker.hostnames.tls.renewalOverdueSuffix': ' — renewal appears overdue',
+  'worker.hostnames.tls.hint.renewalOverdue':
+    'Automatic renewal should have completed by now — check the edge’s ACME state and logs.',
+  'worker.hostnames.tls.hint.dnsPending':
+    'Waiting for DNS — create the CNAME record pointing this hostname at {target} if you have not yet.',
+  'worker.hostnames.tls.hint.dnsFailed':
+    'The hostname does not resolve — create or fix the CNAME record pointing it at {target}.',
+  'worker.hostnames.tls.hint.connectPending':
+    'The edge is not answering yet at the resolved address — DNS may still be propagating.',
+  'worker.hostnames.tls.hint.connectFailed':
+    'Nothing answers on port 443 at the resolved address — check the CNAME target and that the edge is publicly reachable.',
+  'worker.hostnames.tls.hint.noCertPending':
+    'Certificate issuance is in progress — this typically completes within a few minutes of DNS propagating.',
+  'worker.hostnames.tls.hint.noCertFailed':
+    'No certificate has been issued — ACME issuance is failing. Check the CNAME target and that port 80 is publicly reachable for the HTTP-01 challenge.',
+  'worker.hostnames.tls.hint.certExpired':
+    'The served certificate has expired — automatic renewal is failing. Check the edge’s ACME state and logs.',
+  'worker.hostnames.tls.hint.certMismatch':
+    'The served certificate covers different names — the hostname probably does not point at this edge.',
+  'worker.hostnames.tls.hint.certUntrusted':
+    'The served certificate is not publicly trusted — the hostname may not point at this edge.',
+  'worker.hostnames.tls.hint.tlsHandshake':
+    'The resolved address does not complete a TLS handshake — the hostname may not point at this edge.',
+  'worker.hostnames.tls.hint.blocked':
+    'The hostname resolves only to non-public addresses — point its DNS at a public address so the edge can be reached and checked.',
+  'worker.hostnames.tls.edgeTargetGeneric': 'this platform’s edge',
+  'worker.hostnames.tls.ageJustNow': 'just now',
+  'worker.hostnames.tls.ageMinutes': '{count}m ago',
+  'worker.hostnames.tls.ageHours': '{count}h ago',
+  'worker.hostnames.tls.ageDays': '{count}d ago',
+  'worker.hostnames.tls.retryDueNow': 'retry due now',
+  'worker.hostnames.tls.retryInMinutes': 'retry in {count}m',
+  'worker.hostnames.tls.retryInHours': 'retry in {count}h',
+  'worker.hostnames.tls.retryInDays': 'retry in {count}d',
+  'worker.hostnames.dcFallback.no_domain_connect':
+    'This domain’s DNS provider does not offer one-click setup. Add the records below manually.',
+  'worker.hostnames.dcFallback.template_not_supported':
+    'Your DNS provider has not enabled automatic setup for this service yet. Add the records below manually.',
+  'worker.hostnames.dcFallback.no_synchronous_flow':
+    'Your DNS provider does not support the synchronous Domain Connect flow. Add the records below manually.',
+  'worker.hostnames.dcFallback.apex_not_supported':
+    'One-click setup needs a subdomain such as www; apex domains need the manual records below.',
+  'worker.hostnames.dcFallback.unavailable':
+    'The DNS provider could not be reached just now. Retry later or add the records below manually.',
 
   'worker.files.deployed': 'deployed',
   'worker.files.deployedWaiting': 'deployed — waiting for the edge',
@@ -877,6 +943,21 @@ export const en = {
     'Bound Workers unknown ({error}) — the delete is refused if any Worker version still binds this config.',
   'hyperdrive.checkingBoundWorkers': 'Checking bound Workers…',
   'hyperdrive.cannotUndo': 'This cannot be undone.',
+  'hyperdrive.connection.title': 'Edit connection · {name}',
+  'hyperdrive.connection.pasteLabel': 'Paste a connection URL (optional)',
+  'hyperdrive.connection.error.notPostgresUrl':
+    'Not a postgres URL, like postgres://user:pass@host:5432/dbname.',
+  'hyperdrive.connection.error.hostDatabaseRequired': 'Host and database are required.',
+  'hyperdrive.connection.error.portRange': 'Port must be a number from 1 to 65535.',
+  'hyperdrive.connection.error.credentialsRequired':
+    'Enter the username and password — stored credentials are never shown, so they are always re-entered.',
+  'hyperdrive.connection.updated': 'Connection updated',
+  'hyperdrive.connection.notSet': '(not set)',
+  'hyperdrive.connection.caHint': 'CA certificate: configured — kept on save.',
+  'hyperdrive.connection.remove': 'Remove',
+  'hyperdrive.connection.hint':
+    'Replaces the host, port, database and credentials. The password is stored encrypted and never shown again; bound Workers switch over on the next render.',
+  'hyperdrive.connection.save': 'Save connection',
 
   'hyperdrive.detail.noCellSelected': 'No cell selected',
   'hyperdrive.detail.noCellBodyBefore':
@@ -884,6 +965,9 @@ export const en = {
   'hyperdrive.detail.back': '← Back to Hyperdrive',
   'hyperdrive.detail.notFoundTitle': 'Config not found',
   'hyperdrive.detail.notFoundBody': 'No Hyperdrive config named {name} on this cell.',
+  'hyperdrive.detail.notFoundBodyBefore': 'No Hyperdrive config named',
+  'hyperdrive.detail.notFoundBodyAfter': 'on this cell.',
+  'hyperdrive.detail.cacheFoot': 'recorded, not yet enforced',
   'hyperdrive.detail.eyebrow': 'Hyperdrive config',
   'hyperdrive.detail.teamWord': 'team',
   'hyperdrive.detail.rotatePassword': 'Rotate password',
@@ -1020,6 +1104,13 @@ export const en = {
   'workflowDetail.opDidNotComplete': 'op did not complete',
   'workflowDetail.actionSent': '{verb} sent to {id}',
   'workflowDetail.actionFailed': '{verb} {status}: {error}',
+  'workflowDetail.failedWord': 'failed',
+  'workflowDetail.verb.pause': 'pause',
+  'workflowDetail.verb.resume': 'resume',
+  'workflowDetail.verb.restart': 'restart',
+  'workflowDetail.verb.terminate': 'terminate',
+  'workflowDetail.notFoundBodyBefore': 'No workflow named',
+  'workflowDetail.notFoundBodyAfter': 'on this cell.',
 
   'notifications.title': 'Notifications',
   'notifications.subtitle': 'Send platform and team events to webhooks, chat services and email.',

@@ -148,7 +148,7 @@ async function verify() {
     let proof: unknown
     if (method.value === 'passkey') {
       try {
-        proof = await passkeyProof('sign_in')
+        proof = await passkeyProof('sign_in', undefined, t)
       } catch (e) {
         if (e instanceof PasskeyRequestError) {
           if (e.code === 'OF_PASSKEYS_UNAVAILABLE') {
@@ -166,7 +166,7 @@ async function verify() {
             e.code === 'OF_PASSKEYS_UNAVAILABLE'
               ? null
               : describe(e.status, e.code, e.retryAfter ?? null)
-        } else error.value = passkeyErrorMessage(e)
+        } else error.value = passkeyErrorMessage(e, t)
         return
       }
     } else proof = { method: method.value, code: code.value.replace(/\s+/g, '') }

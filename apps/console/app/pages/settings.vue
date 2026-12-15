@@ -450,7 +450,7 @@ async function checkUpdates(silent = false) {
   try {
     await apiUpdateCheck()
     await refreshStatus()
-    if (!silent) toasts.ok('release check complete')
+    if (!silent) toasts.ok(t('settings.releaseCheckComplete'))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     checkError.value = message
@@ -473,7 +473,7 @@ async function submitUpdate() {
     const started = await apiStartUpdate(target)
     job.value = started.job
     confirmOpen.value = false
-    toasts.ok(`update to ${target} started`)
+    toasts.ok(t('settings.updateStarted', { version: target }))
     void pollJob(started.job.id)
   } catch (error) {
     toasts.err(error instanceof Error ? error.message : String(error))
@@ -518,7 +518,10 @@ async function pollJob(jobId: string) {
                   : found.job.kind === 'scale-zero'
                     ? t('settings.scaleZeroSwitchLabel')
                     : t('settings.updateLabel'),
-              status: found.job.status.toLowerCase(),
+              status:
+                found.job.status === 'INTERRUPTED'
+                  ? t('settings.interruptedWord')
+                  : t('settings.failedWord'),
             })
         )
         stopPolling()
@@ -589,10 +592,10 @@ onMounted(async () => {
   void refreshAdvisories()
   const appMarker = route.query.githubApp
   if (typeof appMarker === 'string') {
-    if (appMarker === 'created') toasts.ok('GitHub App created')
-    else if (appMarker === 'installed') toasts.ok('GitHub App installed')
-    else if (appMarker === 'requested') toasts.ok('Installation requested; an owner must approve it')
-    else toasts.err(`GitHub App setup failed: ${appMarker}`)
+    if (appMarker === 'created') toasts.ok(t('settings.githubAppCreated'))
+    else if (appMarker === 'installed') toasts.ok(t('settings.githubAppInstalled'))
+    else if (appMarker === 'requested') toasts.ok(t('settings.githubAppRequested'))
+    else toasts.err(t('settings.githubAppFailed', { marker: appMarker }))
     const query = { ...route.query }
     delete query.githubApp
     void router.replace({ query })
@@ -920,8 +923,8 @@ onBeforeUnmount(() => {
               {{ t('settings.upgradeBody') }}
             </p>
             <div v-if="upgradeReleaseNotes.length" class="update-notes">
-              <div class="update-notes-label">Included in this upgrade</div>
-              <div class="update-notes-scroll" tabindex="0" aria-label="Included update entries">
+              <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
+              <div class="update-notes-scroll" tabindex="0" :aria-label="t('settings.updateNotesAria')">
                 <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
                   <div class="update-notes-version">
                     <span class="mono">{{ notesVersion.version }}</span>
@@ -930,7 +933,7 @@ onBeforeUnmount(() => {
                   <ul v-if="notesVersion.entries.length">
                     <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
                   </ul>
-                  <p v-else class="update-notes-empty">The changelog entry for this version has no summary bullets.</p>
+                  <p v-else class="update-notes-empty">{{ t('settings.updateNotesEmpty') }}</p>
                 </section>
               </div>
             </div>
@@ -965,7 +968,7 @@ onBeforeUnmount(() => {
           </template>
         </p>
         <label>
-          <span class="muted">{{ t('settings.typeToConfirm', { version: updateChannelTarget }) }}</span>
+          <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ updateChannelTarget }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
           <input
             v-model="channelSwitchText"
             :placeholder="updateChannelTarget"
@@ -996,7 +999,7 @@ onBeforeUnmount(() => {
               {{ t('settings.scaleDisabledAfter') }}
             </p>
             <label>
-              <span class="muted">{{ t('settings.typeToConfirm', { version: scaleZeroTargetLabel }) }}</span>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ scaleZeroTargetLabel }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
               <input
                 v-model="scaleSwitchText"
                 :placeholder="scaleZeroTargetLabel"
@@ -1033,7 +1036,7 @@ onBeforeUnmount(() => {
               {{ t('settings.edgePreflightBefore') }} <strong>Full</strong> {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>. {{ t('settings.edgePreflightAfter') }}
             </p>
             <label>
-              <span class="muted">{{ t('settings.typeToConfirm', { version: edgeTargetMode }) }}</span>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ edgeTargetMode }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
               <input
                 v-model="edgeSwitchText"
                 :placeholder="edgeTargetMode"

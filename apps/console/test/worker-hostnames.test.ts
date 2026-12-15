@@ -502,6 +502,29 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
   })
 
+  it('renders the TLS hint and check age in zh-CN when that locale is selected', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = setup({
+        hostnames: [
+          {
+            ...verified,
+            tlsStatus: 'PENDING',
+            tlsErrorKind: 'dns',
+            tlsError: 'NXDOMAIN',
+            tlsCheckedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          },
+        ],
+      })
+      expect(w.text()).toContain('\u6b63\u5728\u7b49\u5f85 DNS')
+      expect(w.text()).toContain('5\u5206\u949f\u524d')
+      expect(w.text()).not.toContain('Waiting for DNS')
+      expect(w.text()).not.toContain('5m ago')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
   it('renders failure detail and the remediation hint', () => {
     const w = setup({
       hostnames: [

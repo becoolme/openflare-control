@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bindingSizeLabel, bindingSizeTitle } from '../app/utils/bindingSize'
+import { translate } from '../app/composables/useI18n'
 
 describe('binding size formatting', () => {
   it('formats observed sizes and missing observations', () => {
@@ -18,5 +19,13 @@ describe('binding size formatting', () => {
     )
     expect(bindingSizeTitle({ bytes: 1536, sampledAt: 'not-a-date' })).toBe('1,536 bytes')
     expect(bindingSizeTitle(null)).toBeUndefined()
+  })
+
+  it('localizes the sampled wording when given a translator', () => {
+    const zh = (key: string, params?: Record<string, string | number>) =>
+      translate('zh-CN', key, params)
+    expect(bindingSizeTitle({ bytes: 1536, sampledAt: '2026-12-12T10:00:00.000Z' }, zh)).toBe(
+      '1,536 bytes · \u91c7\u6837\u4e8e 2026-12-12T10:00:00.000Z'
+    )
   })
 })

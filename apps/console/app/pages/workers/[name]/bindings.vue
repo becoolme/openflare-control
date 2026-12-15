@@ -150,7 +150,7 @@ const permissions = (b: BindingInfo) =>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td>
-              <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b))">{{ bindingSizeLabel(sizeFor(b)) }}</span>
+              <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b), t)">{{ bindingSizeLabel(sizeFor(b)) }}</span>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
             <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>

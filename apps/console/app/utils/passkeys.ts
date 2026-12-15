@@ -11,6 +11,9 @@ import {
   type AuthenticationResponseJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser'
+import { translate } from '~/composables/useI18n'
+
+const englishPasskey: TranslateFn = (key, params) => translate('en', key, params)
 
 export type SecondFactorMethod = 'passkey' | 'totp' | 'recovery'
 export type PasskeyPurpose = 'sign_in' | 'step_up'
@@ -112,18 +115,19 @@ export function orderedMethods(
   return out
 }
 
-/** A sentence for an error thrown by the browser's WebAuthn prompt. */
-export function passkeyErrorMessage(error: unknown): string {
+/** A sentence for an error thrown by the browser's WebAuthn prompt.
+ *  Named browser errors go through `signIn.passkey.error*` keys (English by
+ *  default); any other error keeps its own message. */
+export function passkeyErrorMessage(error: unknown, t: TranslateFn = englishPasskey): string {
   const name = (error as { name?: string } | null)?.name ?? ''
   const code = (error as { code?: string } | null)?.code ?? ''
   if (name === 'NotAllowedError' || code === 'ERROR_CEREMONY_ABORTED')
-    return 'The passkey prompt was dismissed or timed out.'
+    return t('signIn.passkey.errorDismissed')
   if (name === 'InvalidStateError' || code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED')
-    return 'This authenticator already holds a passkey for this account.'
-  if (name === 'SecurityError')
-    return 'The browser refused this site for passkeys. Check CONSOLE_PUBLIC_ORIGIN matches the address in the address bar.'
-  if (name === 'AbortError') return 'The passkey prompt was cancelled.'
-  return error instanceof Error && error.message ? error.message : 'The passkey prompt failed.'
+    return t('signIn.passkey.errorAlreadyHeld')
+  if (name === 'SecurityError') return t('signIn.passkey.errorSecurity')
+  if (name === 'AbortError') return t('signIn.passkey.errorCancelled')
+  return error instanceof Error && error.message ? error.message : t('signIn.passkey.errorFailed')
 }
 
 export class PasskeyRequestError extends Error {
@@ -146,7 +150,8 @@ export class PasskeyRequestError extends Error {
  *  threw. */
 export async function passkeyProof(
   purpose: PasskeyPurpose,
-  binding?: { action: string; resource: string }
+  binding?: { action: string; resource: string },
+  t: TranslateFn = englishPasskey
 ): Promise<{ method: 'passkey'; response: AuthenticationResponseJSON }> {
   const res = await fetch('/api/v1/auth/verify/options', {
     method: 'POST',
@@ -163,7 +168,7 @@ export async function passkeyProof(
   if (!res.ok || !body?.data?.options) {
     throw new PasskeyRequestError(
       res.status,
-      body?.error?.message ?? 'Could not start the passkey check.',
+      body?.error?.message ?? t('signIn.passkey.errorStart'),
       body?.error?.code,
       res.headers.get('retry-after')
     )

@@ -75,6 +75,16 @@ function statusLabel(status: string): string {
   return translated === key ? status : translated
 }
 
+/** Display label for an engine action verb; unknown verbs stay verbatim.
+ *  The verb sent to the plane remains the raw engine value. */
+function verbLabel(verb: string): string {
+  const key = `workflowDetail.verb.${verb}`
+  const translated = t(key)
+  return translated === key ? verb : translated
+}
+
+const failedWord = () => t('workflowDetail.failedWord')
+
 const eventType = ref('')
 const eventPayload = ref('{}')
 const observedStatus = ref('')
@@ -116,7 +126,7 @@ async function submitCreate() {
     await refreshInstances()
     instanceParams.value = '{}'
   } else {
-    useToasts().err(t('workflowDetail.createFailed', { status: op?.status ?? 'failed', error: op?.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
+    useToasts().err(t('workflowDetail.createFailed', { status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
   }
 }
 
@@ -132,7 +142,7 @@ async function submitInspect() {
     inspecting.value = { id, body: JSON.stringify(op.result, null, 2) }
     await refreshInstances()
   } else {
-    useToasts().err(t('workflowDetail.getFailed', { status: op?.status ?? 'failed', error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
+    useToasts().err(t('workflowDetail.getFailed', { status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
   }
 }
 
@@ -143,10 +153,10 @@ async function sendAction(verb: string) {
   if (!inspectId.value.trim()) return
   const op = await runOp('WF_ACTION', { instanceId: inspectId.value.trim(), action: verb })
   if (op?.status === 'DONE') {
-    useToasts().ok(t('workflowDetail.actionSent', { verb, id: inspectId.value.trim() }))
+    useToasts().ok(t('workflowDetail.actionSent', { verb: verbLabel(verb), id: inspectId.value.trim() }))
     await submitInspect()
   } else {
-    useToasts().err(t('workflowDetail.actionFailed', { verb, status: op?.status ?? 'failed', error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
+    useToasts().err(t('workflowDetail.actionFailed', { verb: verbLabel(verb), status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
   }
 }
 </script>
@@ -154,7 +164,7 @@ async function sendAction(verb: string) {
 <template><div class="wrap pg-workflow" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('workflowDetail.notFoundBody', { name: wfName }) }}</p>
+      <p class="muted" style="font-size: 13.5px">{{ t('workflowDetail.notFoundBodyBefore') }} <span class="mono">{{ wfName }}</span> {{ t('workflowDetail.notFoundBodyAfter') }}</p>
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <template v-else-if="wf">

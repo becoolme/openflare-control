@@ -128,6 +128,15 @@ describe('passkeyErrorMessage', () => {
     expect(passkeyErrorMessage(new Error('boom'))).toBe('boom')
     expect(passkeyErrorMessage(null)).toBe('The passkey prompt failed.')
   })
+
+  it('localizes named errors when given a translator', () => {
+    const zh = (key: string, params?: Record<string, string | number>) =>
+      translate('zh-CN', key, params)
+    expect(passkeyErrorMessage(named('NotAllowedError'), zh)).toBe(
+      '\u901a\u884c\u5bc6\u94a5\u63d0\u793a\u5df2\u88ab\u5173\u95ed\u6216\u8d85\u65f6\u3002'
+    )
+    expect(passkeyErrorMessage(null, zh)).not.toBe('The passkey prompt failed.')
+  })
 })
 
 describe('passkeyProof', () => {

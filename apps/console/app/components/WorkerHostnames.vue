@@ -54,7 +54,7 @@ const emit = defineEmits<{
 }>()
 
 function tlsView(h: WorkerHostname) {
-  return tlsStateView(h)
+  return tlsStateView(h, { t })
 }
 function domainConnectState(h: WorkerHostname) {
   return props.domainConnect?.[h.hostname]
@@ -63,7 +63,7 @@ function domainConnectHref(h: WorkerHostname) {
   return domainConnectApplyUrl(domainConnectState(h))
 }
 function domainConnectNote(h: WorkerHostname) {
-  return domainConnectFallback(domainConnectState(h))
+  return domainConnectFallback(domainConnectState(h), t)
 }
 function domainConnectProvider(h: WorkerHostname) {
   const state = domainConnectState(h)
@@ -111,7 +111,7 @@ function domainConnectProvider(h: WorkerHostname) {
                   <span>{{ t('worker.hostnames.dnsVerified') }}</span>
                   <span class="dim">·</span>
                   <span class="tls-state" :class="`tls-${tlsView(h).tone}`">{{
-                    t(`worker.hostnames.tls.${tlsView(h).state}`)
+                    tlsView(h).label
                   }}</span>
                   <span v-if="tlsView(h).expiringSoon" class="dim">{{
                     t('worker.hostnames.renewalOverdue')

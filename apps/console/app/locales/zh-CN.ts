@@ -149,6 +149,13 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.passkey.unsupported': '此浏览器不支持通行密钥。',
   'signIn.passkey.wrongOrigin':
     '通行密钥只能在 {origin}（CONSOLE_PUBLIC_ORIGIN）上使用。请在该地址打开控制台。',
+  'signIn.passkey.errorDismissed': '通行密钥提示已被关闭或超时。',
+  'signIn.passkey.errorAlreadyHeld': '此身份验证器已为该账户保存了通行密钥。',
+  'signIn.passkey.errorSecurity':
+    '浏览器拒绝了对通行密钥的站点访问。请确认 CONSOLE_PUBLIC_ORIGIN 与地址栏中的地址一致。',
+  'signIn.passkey.errorCancelled': '通行密钥提示已取消。',
+  'signIn.passkey.errorFailed': '通行密钥提示失败。',
+  'signIn.passkey.errorStart': '无法开始通行密钥验证。',
 
   'workers.title': 'Workers',
   'workers.subtitle':
@@ -457,6 +464,19 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'settings.updateLabel': '更新',
   'settings.unknownWord': '未知',
   'settings.disabledWord': '已禁用',
+  'settings.failedWord': '失败',
+  'settings.interruptedWord': '已中断',
+  'settings.typeToConfirmBefore': '输入',
+  'settings.typeToConfirmAfter': '以确认',
+  'settings.releaseCheckComplete': '版本检查完成',
+  'settings.updateStarted': '已开始更新到 {version}',
+  'settings.githubAppCreated': 'GitHub App 已创建',
+  'settings.githubAppInstalled': 'GitHub App 已安装',
+  'settings.githubAppRequested': '已请求安装；需要所有者批准',
+  'settings.githubAppFailed': 'GitHub App 设置失败：{marker}',
+  'settings.updateNotesLabel': '本次升级包含',
+  'settings.updateNotesAria': '包含的更新条目',
+  'settings.updateNotesEmpty': '此版本的更新日志没有摘要条目。',
 
   'd1.title': 'D1 SQL 数据库',
   'd1.subtitle':
@@ -554,8 +574,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2.awsRegion': 'AWS 区域',
   'r2.accountId': '账户 ID',
   'r2.jurisdiction': '管辖区',
-  'r2.accessKeyId': 'Access Key ID',
-  'r2.secretAccessKey': 'Secret Access Key',
+  'r2.accessKeyId': '访问密钥 ID',
+  'r2.secretAccessKey': '秘密访问密钥',
+  'worker.bindings.sampledTitle': '{exact} · 采样于 {iso}',
   'r2.testWrite': '测试写入并清理',
   'r2.rotateTitle': '轮换凭据 · {name}',
   'r2.rotateHint': '新密钥会先通过写入测试，然后才会替换已存储的密钥。',
@@ -756,6 +777,49 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.hostnames.tls.active': 'TLS 活跃',
   'worker.hostnames.tls.pending': 'TLS 待处理',
   'worker.hostnames.tls.failed': 'TLS 失败',
+  'worker.hostnames.tls.certExpires': '证书将于 {date} 到期',
+  'worker.hostnames.tls.renewalOverdueSuffix': ' — 续期似乎逾期',
+  'worker.hostnames.tls.hint.renewalOverdue':
+    '自动续期本应已经完成 — 请检查边缘的 ACME 状态和日志。',
+  'worker.hostnames.tls.hint.dnsPending':
+    '正在等待 DNS — 如尚未创建，请创建指向 {target} 的 CNAME 记录。',
+  'worker.hostnames.tls.hint.dnsFailed':
+    '主机名无法解析 — 请创建或修复指向 {target} 的 CNAME 记录。',
+  'worker.hostnames.tls.hint.connectPending': '边缘在解析地址尚未应答 — DNS 可能仍在传播。',
+  'worker.hostnames.tls.hint.connectFailed':
+    '解析地址的 443 端口无人应答 — 请检查 CNAME 目标，并确认边缘可公开访问。',
+  'worker.hostnames.tls.hint.noCertPending': '证书签发中 — DNS 传播后通常几分钟内即可完成。',
+  'worker.hostnames.tls.hint.noCertFailed':
+    '尚无证书签发 — ACME 签发失败。请检查 CNAME 目标，并确认 80 端口可公开访问以完成 HTTP-01 挑战。',
+  'worker.hostnames.tls.hint.certExpired':
+    '已服务的证书已过期 — 自动续期失败。请检查边缘的 ACME 状态和日志。',
+  'worker.hostnames.tls.hint.certMismatch':
+    '已服务的证书覆盖的域名不同 — 该主机名可能未指向此边缘。',
+  'worker.hostnames.tls.hint.certUntrusted':
+    '已服务的证书未受公共信任 — 该主机名可能未指向此边缘。',
+  'worker.hostnames.tls.hint.tlsHandshake':
+    '解析地址无法完成 TLS 握手 — 该主机名可能未指向此边缘。',
+  'worker.hostnames.tls.hint.blocked':
+    '该主机名仅解析到非公网地址 — 请将 DNS 指向公网地址，以便访问和检查边缘。',
+  'worker.hostnames.tls.edgeTargetGeneric': '本平台边缘',
+  'worker.hostnames.tls.ageJustNow': '刚刚',
+  'worker.hostnames.tls.ageMinutes': '{count}分钟前',
+  'worker.hostnames.tls.ageHours': '{count}小时前',
+  'worker.hostnames.tls.ageDays': '{count}天前',
+  'worker.hostnames.tls.retryDueNow': '现在重试',
+  'worker.hostnames.tls.retryInMinutes': '{count}分钟后重试',
+  'worker.hostnames.tls.retryInHours': '{count}小时后重试',
+  'worker.hostnames.tls.retryInDays': '{count}天后重试',
+  'worker.hostnames.dcFallback.no_domain_connect':
+    '此域名的 DNS 服务商不提供一键设置。请手动添加下方记录。',
+  'worker.hostnames.dcFallback.template_not_supported':
+    '你的 DNS 服务商尚未为此服务启用自动设置。请手动添加下方记录。',
+  'worker.hostnames.dcFallback.no_synchronous_flow':
+    '你的 DNS 服务商不支持同步 Domain Connect 流程。请手动添加下方记录。',
+  'worker.hostnames.dcFallback.apex_not_supported':
+    '一键设置需要子域名（例如 www）；顶级域名需要下方手动记录。',
+  'worker.hostnames.dcFallback.unavailable':
+    '暂时无法连接 DNS 服务商。请稍后重试，或手动添加下方记录。',
 
   'worker.files.deployed': '已部署',
   'worker.files.deployedWaiting': '已部署 — 正在等待边缘',
@@ -844,12 +908,30 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '尚不清楚绑定此配置的 Worker（{error}）— 若仍有 Worker 版本绑定，删除会被拒绝。',
   'hyperdrive.checkingBoundWorkers': '正在检查绑定的 Worker…',
   'hyperdrive.cannotUndo': '此操作无法撤销。',
+  'hyperdrive.connection.title': '编辑连接 · {name}',
+  'hyperdrive.connection.pasteLabel': '粘贴连接 URL（可选）',
+  'hyperdrive.connection.error.notPostgresUrl':
+    '不是 postgres URL，例如 postgres://user:pass@host:5432/dbname。',
+  'hyperdrive.connection.error.hostDatabaseRequired': '主机和数据库为必填项。',
+  'hyperdrive.connection.error.portRange': '端口必须是 1 到 65535 之间的数字。',
+  'hyperdrive.connection.error.credentialsRequired':
+    '请输入用户名和密码 — 已存储的凭据不会显示，因此必须重新输入。',
+  'hyperdrive.connection.updated': '连接已更新',
+  'hyperdrive.connection.notSet': '（未设置）',
+  'hyperdrive.connection.caHint': 'CA 证书：已配置 — 保存时保留。',
+  'hyperdrive.connection.remove': '移除',
+  'hyperdrive.connection.hint':
+    '替换主机、端口、数据库和凭据。密码会加密存储且不再显示；绑定的 Worker 会在下次渲染时切换。',
+  'hyperdrive.connection.save': '保存连接',
 
   'hyperdrive.detail.noCellSelected': '未选择单元',
   'hyperdrive.detail.noCellBodyBefore': 'Hyperdrive 配置位于某个单元上 — 请选择或添加单元以查看',
   'hyperdrive.detail.back': '← 返回 Hyperdrive',
   'hyperdrive.detail.notFoundTitle': '未找到配置',
   'hyperdrive.detail.notFoundBody': '此单元上不存在名为 {name} 的 Hyperdrive 配置。',
+  'hyperdrive.detail.notFoundBodyBefore': '此单元上不存在名为',
+  'hyperdrive.detail.notFoundBodyAfter': '的 Hyperdrive 配置。',
+  'hyperdrive.detail.cacheFoot': '已记录，尚未生效',
   'hyperdrive.detail.eyebrow': 'Hyperdrive 配置',
   'hyperdrive.detail.teamWord': '团队',
   'hyperdrive.detail.rotatePassword': '轮换密码',
@@ -982,6 +1064,13 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflowDetail.opDidNotComplete': '操作未完成',
   'workflowDetail.actionSent': '{verb} 已发送到 {id}',
   'workflowDetail.actionFailed': '{verb} {status}：{error}',
+  'workflowDetail.failedWord': '失败',
+  'workflowDetail.verb.pause': '暂停',
+  'workflowDetail.verb.resume': '恢复',
+  'workflowDetail.verb.restart': '重启',
+  'workflowDetail.verb.terminate': '终止',
+  'workflowDetail.notFoundBodyBefore': '此单元上不存在名为',
+  'workflowDetail.notFoundBodyAfter': '的工作流。',
 
   'notifications.title': '通知',
   'notifications.subtitle': '将平台和团队事件发送到 Webhook、聊天服务和电子邮件。',
