@@ -146,8 +146,10 @@ const wantsAuth = (req) => {
  */
 const basicFailures = createFailureLimiter()
 const BASIC_AUDIT_PER_MINUTE = 300
+const BASIC_AUDIT_MAX_IN_FLIGHT = 32
 let basicAuditWindowStart = 0
 let basicAuditUsed = 0
+let basicAuditInFlight = 0
 const takeBasicAuditBudget = (now = Date.now()) => {
   if (now - basicAuditWindowStart >= 60_000) {
     basicAuditWindowStart = now
@@ -157,7 +159,7 @@ const takeBasicAuditBudget = (now = Date.now()) => {
   return basicAuditUsed <= BASIC_AUDIT_PER_MINUTE
 }
 const reportBasicAuthFailure = (ip, lockedForSeconds) => {
-  if (!takeBasicAuditBudget()) return
+  if (!takeBasicAuditBudget() || basicAuditInFlight >= BASIC_AUDIT_MAX_IN_FLIGHT) return
   const payload = JSON.stringify({
     action: 'console.login.failed',
     outcome: 'failed',
@@ -168,6 +170,7 @@ const reportBasicAuthFailure = (ip, lockedForSeconds) => {
       ...(lockedForSeconds ? { lockedForSeconds } : {}),
     },
   })
+  basicAuditInFlight += 1
   fetch(`${planeUrl}/api/v1/audit-events`, {
     method: 'POST',
     headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
@@ -181,6 +184,9 @@ const reportBasicAuthFailure = (ip, lockedForSeconds) => {
         error instanceof Error ? error.message : error
       )
     )
+    .finally(() => {
+      basicAuditInFlight -= 1
+    })
 }
 const sendBasicRateLimited = (res, retryAfter) => {
   res
