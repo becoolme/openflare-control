@@ -57,8 +57,6 @@ const metricsUnavailable = computed(() => Boolean(metricsError.value))
 /** Freshness label for the runtime-source header values: they trail real
  *  time by one report interval, so a zero reads as "as of <sample>" rather
  *  than current traffic. */
-const formatSampleInterval = (ms: number) =>
-  ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`
 const metricsFreshness = computed(() => {
   const m = metrics.value
   if (!m?.sampledAt) return null

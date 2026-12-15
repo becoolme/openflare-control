@@ -1136,7 +1136,12 @@ maybe('cell report e2e', () => {
       errors: 1,
       cpuMs: null,
       coldStarts: null,
+      // Logs have no sampling cadence: freshness is the newest log only.
+      sampleIntervalMs: null,
+      nextExpectedSampleAt: null,
     })
+    expect(metrics.body.data.sampledAt).toBe(metrics.body.data.lastEventAt)
+    expect(Number.isFinite(Date.parse(metrics.body.data.sampledAt))).toBe(true)
     expect((await call('DELETE', `/api/v1/cells/${other}`)).status).toBe(200)
   })
 

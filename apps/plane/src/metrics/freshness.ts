@@ -26,7 +26,8 @@ export function sampleFreshness(
   sampledAtMs: number | null,
   sampleIntervalMs: number | null
 ): SampleFreshness {
-  const sampled = sampledAtMs !== null && Number.isFinite(sampledAtMs) ? sampledAtMs : null
+  const sampled =
+    sampledAtMs !== null && Number.isFinite(sampledAtMs) && sampledAtMs > 0 ? sampledAtMs : null
   const interval =
     sampleIntervalMs !== null && Number.isFinite(sampleIntervalMs) && sampleIntervalMs > 0
       ? Math.trunc(sampleIntervalMs)
