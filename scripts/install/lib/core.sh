@@ -140,6 +140,50 @@ installer_file_size_bytes() {
   printf '%s' "$bytes"
 }
 
+# Download one curl response body into a file while enforcing a byte ceiling
+# during the transfer. curl's --max-filesize is only early evidence for peers
+# that declare a length, so curl instead writes into a process-substitution
+# pipe whose sink accepts max_bytes + 1 bytes and then closes it. This keeps
+# curl running as a direct child: transport failures keep their exact status
+# and curl stdout (for example a -w status write-out) remains available to the
+# caller. Return 0 for a complete in-bound download, 63 when the byte ceiling
+# was exceeded, 62 for a sink failure, or the curl failure status otherwise.
+# The fifth argument is the downloader command or function (usually curl;
+# probe seams can pass their mockable wrapper), followed by curl options before
+# the URL. Callers must not pass their own -o/--output option. Callers own the
+# output path and error-message policy.
+installer_curl_download_capped() {
+  local url=$1
+  local output_file=$2
+  local max_bytes=$3
+  local err_file=$4
+  shift 4
+  [[ $max_bytes =~ ^[0-9]+$ ]] || return 64
+  (($# > 1)) || return 64
+  local downloader=$1
+  shift
+
+  local capped_bytes=$((max_bytes + 1))
+  local rc=0 sink_rc=0 sink_pid size=0
+  "$downloader" "$@" -o >(head -c "$capped_bytes" >"$output_file") "$url" \
+    2>"$err_file" || rc=$?
+  sink_pid=$!
+  wait "$sink_pid" 2>/dev/null || sink_rc=$?
+  if [[ -f $output_file ]]; then
+    size=$(installer_file_size_bytes "$output_file" 2>/dev/null || printf '0')
+  fi
+  if ((size > max_bytes)); then
+    return 63
+  fi
+  if ((rc != 0)); then
+    return "$rc"
+  fi
+  if ((sink_rc != 0)); then
+    return 62
+  fi
+  return 0
+}
+
 # timeout implementations do not share GNU's exit-status contract (BusyBox,
 # for example, kills the child with TERM instead of returning 124). Use the
 # external applet only when it identifies as GNU coreutils; the Perl/Python
