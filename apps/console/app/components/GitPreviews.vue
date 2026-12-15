@@ -298,9 +298,9 @@ const label = (status: string) => {
     >
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="previews.length" class="pnl-note" data-preview-count
-      >{{ visible.length }} shown · {{ previews.length }} fetched<template v-if="previewListCapped">
-        — the {{ PREVIEW_LIST_LIMIT }}-preview server limit is reached, so older previews may be
-        missing</template
+      >{{ t('gitPreviews.listCount', { shown: visible.length, fetched: previews.length })
+      }}<template v-if="previewListCapped">
+        — {{ t('gitPreviews.listTruncated', { limit: PREVIEW_LIST_LIMIT }) }}</template
       ></p
     >
     <label v-if="previews.length" class="pv-check pv-filter"

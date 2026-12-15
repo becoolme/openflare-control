@@ -1246,6 +1246,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitPreviews.saved': '已保存',
   'gitPreviews.saveSettings': '保存预览设置',
   'gitPreviews.showClosed': '显示已关闭和过期的预览',
+  'gitPreviews.listCount': '显示 {shown} 个 · 已获取 {fetched} 个',
+  'gitPreviews.listTruncated': '已达到服务器 {limit} 个预览的限制，较旧的预览可能缺失',
   'gitPreviews.pullRequest': 'Pull request',
   'gitPreviews.preview': '预览',
   'gitPreviews.expires': '过期时间',
