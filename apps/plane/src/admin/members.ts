@@ -245,7 +245,8 @@ export async function authorizeMemberRoute(
   } else if (route) {
     const action = route[4]!
     deployer =
-      (c.req.method === 'POST' && (action === 'deploy-source' || action === 'cron/run')) ||
+      (c.req.method === 'POST' &&
+        (action === 'deploy-source' || action === 'cron/run' || action === 'deploy-hook')) ||
       (read && /^versions\/[^/]+\/source$/.test(action))
     if (
       deployer ||

@@ -72,7 +72,11 @@ export async function authorizeWorkerToken(
     if (path === worker + '/metrics' || path === worker + '/usage/series') scope = 'metrics:read'
     if (path === worker + '/deployment-state') scope = 'code:deploy'
     if (path.startsWith('/api/v1/observability/')) scope = 'logs:read'
-  } else if (c.req.method === 'POST' && path === worker + '/deploy-source') scope = 'code:deploy'
+  } else if (
+    c.req.method === 'POST' &&
+    (path === worker + '/deploy-source' || path === worker + '/deploy-hook')
+  )
+    scope = 'code:deploy'
   if (!scope || !grant.scopes.includes(scope))
     throw new OfControlError(403, 'Worker token does not grant this operation')
   c.set('workerToken', { id: grant.id, workerId: grant.worker_id })

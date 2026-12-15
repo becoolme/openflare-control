@@ -232,6 +232,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
@@ -420,6 +421,7 @@
         "GET /api/v1/git-deploy/installations/{installationId}",
         "GET /api/v1/git-deploy/installations/{installationId}/catalog",
         "PATCH /api/v1/git-deploy/connections/{connectionId}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
@@ -1153,6 +1155,7 @@
       "worker-deploy-assets": ["assets", "workers"],
       "cell-resource-ops": ["d1", "kv", "queues", "r2", "workflows"],
       "manual-actions": ["browser", "cache", "cron", "git-deploy", "workers"],
+      "deploy-hook": ["workers", "containers"],
       "system-control-typed": ["backups", "maintenance", "edge-tokens", "members"],
       "cell-protocol-typed": ["cells"],
       "storage-lifecycle-typed": [

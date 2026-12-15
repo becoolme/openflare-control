@@ -1910,6 +1910,25 @@ export const GitCommitStatus = named(
     '`deliveredAt` is null until the delivery succeeds.'
 )
 
+export const DeployHookParams = named(
+  'DeployHookParams',
+  z.looseObject({
+    env: z.string().nullable(),
+    build: z.enum(['latest', 'current']),
+    cache: z.boolean(),
+  }),
+  'Normalized deploy-hook parameters echoed in a deploy-hook response: the resolved environment, the requested build mode, and whether image builds may use the cache.'
+)
+
+const deployHookQuery = z.object({
+  env: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+    .optional(),
+  build: z.enum(['latest', 'current']).optional(),
+  cache: z.enum(['0', '1', 'true', 'false']).optional(),
+})
+
 export const WorkerGitDeployment = named(
   'WorkerGitDeployment',
   z.looseObject({
@@ -4706,6 +4725,32 @@ export const contracts: Record<string, OperationContract> = {
       supersededDeploymentIds: z.array(z.string()),
     }),
   },
+  [`POST ${W}/deploy-hook`]: {
+    summary: 'Trigger a Worker deploy hook',
+    description:
+      'Per-request redeploy trigger for CI and other external callers. Query parameters: `env` selects the ' +
+      'project environment when the same Worker name exists in several (a missing `env` with several ' +
+      'candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); ' +
+      '`build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or ' +
+      're-activates the active version otherwise, while `build=current` always re-activates the active version; ' +
+      '`cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 ' +
+      'naming the key. Authentication is the ordinary management API authentication; a Worker token needs only ' +
+      'the `code:deploy` scope and can only trigger its own Worker.',
+    query: deployHookQuery,
+    alsoStatus: [201],
+    response: z.looseObject({
+      workerId: z.string(),
+      env: z.string().nullable(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'reactivate']),
+      built: z.boolean(),
+      job: WorkerGitDeployment.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      versionId: z.string().optional(),
+      activated: z.boolean().optional(),
+      revision: z.number().int().nullable().optional(),
+    }),
+  },
   [`POST ${W}/git-deploy/jobs/:jobId/cancel`]: {
     summary: 'Cancel a Worker git deployment job',
     description:
@@ -4830,6 +4875,32 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       job: AppGitSourceJob,
       supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
+  [`POST ${C}/:name/deploy-hook`]: {
+    summary: 'Trigger a standalone app deploy hook',
+    description:
+      'Per-request redeploy trigger for CI and other external callers. Query parameters: `env` must match the ' +
+      'app environment when given (409 OF_DEPLOY_HOOK_ENV_MISMATCH otherwise); `build=latest` (default) queues a ' +
+      'git redeploy for apps with an ACTIVE git binding, rebuilds the active build-backed deployment from its ' +
+      'last build context (409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED when that context is gone), or re-resolves the ' +
+      'direct image reference, while `build=current` redeploys the active spec unchanged; `cache=0` records an ' +
+      'image-build cache policy of `off` for any build the hook enqueues, including the git handoff. Unknown or ' +
+      'repeated parameters are a 400 naming the key. Returns 202 when an image build was enqueued, 201 when a ' +
+      'deployment or git job was queued immediately.',
+    query: deployHookQuery,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({
+      container: Container.optional(),
+      deployment: ContainerDeploymentWithBuild.optional(),
+      build: ContainerBuildSummary.optional(),
+      job: AppGitSourceJob.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      revision: z.number().int().nullable().optional(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'rebuild', 'image-redeploy', 'redeploy-current']),
+      built: z.boolean(),
     }),
   },
   'GET /api/v1/image-builds/settings': {

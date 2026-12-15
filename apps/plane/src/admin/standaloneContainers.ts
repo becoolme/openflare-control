@@ -127,7 +127,14 @@ import {
   estimateBuildMinutes,
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
-import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
+import { DEFAULT_IMAGE_BUILD_CACHE_POLICY, type ImageBuildCachePolicy } from '../imageBuilds.js'
+import {
+  assertDeployHookEnv,
+  deployHookCachePolicy,
+  deployHookEcho,
+  parseDeployHookParams,
+} from './deployHook.js'
+import { redeployAppGitDeployment } from '../gitDeployments.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -1371,6 +1378,9 @@ export interface EnqueueContainerBuildInput {
   overrides?: AppBuildOverrides | null
   createdBy: string
   auditActor?: AuditActor
+  /** Cache policy recorded on the build row; omitted means the default
+   * per-project policy. Deploy hooks pass `off` for `cache=0`. */
+  cachePolicy?: ImageBuildCachePolicy
   /** Create the container with this build in the same transaction instead of
    * requiring an existing container (§9.3). */
   create?: CreateContainerWithBuild
@@ -1833,7 +1843,7 @@ export async function enqueueContainerBuildWithClient(
       s(upload.sha256),
       input.sourceCommit,
       Number(upload.bytes),
-      JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
+      JSON.stringify(input.cachePolicy ?? DEFAULT_IMAGE_BUILD_CACHE_POLICY),
     ]
   )
   const deploymentRows = await client.query(
@@ -1882,6 +1892,7 @@ export async function enqueueContainerBuildWithClient(
       strategy: strategyPreference,
       strategyVersion,
       strategyPreference,
+      cacheMode: (input.cachePolicy ?? DEFAULT_IMAGE_BUILD_CACHE_POLICY).mode,
       // Override values (commands included) are never audited; only which
       // fields were set.
       ...(overrides.framework ? { framework: overrides.framework } : {}),
@@ -3977,6 +3988,163 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       return c.json({ data: await deployFromUpload(c, body.source) }, 202)
     }
     return c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy', body) }, 201)
+  })
+
+  // Deploy hook: per-request redeploy trigger (see deployHook.ts). Container
+  // names are unique per team+cell, so `?env=` is a guard here rather than a
+  // selector: a mismatch is a 409 instead of deploying the wrong environment.
+  app.post(`${base}/:name/deploy-hook`, async (c) => {
+    const params = parseDeployHookParams(new URL(c.req.url).searchParams)
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const current = await loadContainer(deps, team, cell, name)
+    const currentEnv = current.environment_name == null ? null : s(current.environment_name)
+    assertDeployHookEnv(currentEnv, params, `Container "${name}"`)
+    const hook = deployHookEcho(params, currentEnv)
+    const containerId = s(current.container_id)
+    const noActive = () =>
+      new OfControlError(
+        409,
+        'Container has no active deployment to redeploy; create or deploy it first',
+        'OF_DEPLOY_HOOK_NO_ACTIVE_DEPLOYMENT'
+      )
+
+    if (params.build === 'current') {
+      if (!current.spec) throw noActive()
+      const data = await deployFromPatch(c, 'DEPLOY', 'container.deploy_hook', {})
+      return c.json({ data: { ...data, hook, action: 'redeploy-current', built: false } }, 201)
+    }
+
+    // build=latest, in source-of-truth order: an ACTIVE git binding, then
+    // the active deployment's build context, then the direct image.
+    const [binding] = await rows(
+      deps,
+      `select binding_id from plane_git_repositories
+        where target_type='app' and container_id=$1 and status='ACTIVE' limit 1`,
+      [containerId]
+    )
+    if (binding) {
+      const result = await redeployAppGitDeployment(deps.pool, containerId, { deployHook: hook }, deps.secrets)
+      const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+      return c.json(
+        {
+          data: {
+            container,
+            hook,
+            action: 'git-redeploy',
+            built: true,
+            job: result.job,
+            supersededDeploymentIds: result.supersededDeploymentIds,
+          },
+        },
+        201
+      )
+    }
+
+    const activeId = current.active_deployment_id == null ? null : s(current.active_deployment_id)
+    let buildRow: Row | undefined
+    if (activeId) {
+      const [active] = await rows(
+        deps,
+        `select build_id, source from plane_container_deployments where deployment_id=$1`,
+        [activeId]
+      )
+      if (
+        active?.build_id != null &&
+        (s(active.source) === 'upload' || s(active.source) === 'github')
+      ) {
+        const [build] = await rows(deps, 'select * from plane_image_builds where build_id=$1', [
+          s(active.build_id),
+        ])
+        buildRow = build
+      }
+    }
+    if (!buildRow && !activeId) {
+      // Never activated (e.g. a first build that failed): rebuild the newest
+      // build context rather than reporting nothing to redeploy.
+      const [build] = await rows(
+        deps,
+        `select * from plane_image_builds where container_id=$1
+          order by created_at desc, build_id desc limit 1`,
+        [containerId]
+      )
+      buildRow = build
+    }
+    if (buildRow) {
+      const [upload] = await rows(
+        deps,
+        `select upload_id, expires_at from plane_container_uploads
+          where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
+          order by created_at desc limit 1`,
+        [team, cell, name, s(buildRow.source_ref)]
+      )
+      if (
+        !upload ||
+        s(upload.expires_at) === '' ||
+        new Date(String(upload.expires_at)).getTime() <= Date.now()
+      ) {
+        throw new OfControlError(
+          409,
+          'The last build context has expired; upload a new context or use git/deployments to build again',
+          'OF_DEPLOY_HOOK_CONTEXT_EXPIRED'
+        )
+      }
+      const buildArgs =
+        buildRow.build_args != null && typeof buildRow.build_args === 'object'
+          ? (buildRow.build_args as Record<string, string>)
+          : {}
+      const outcome = await enqueueContainerBuild(deps, c, {
+        team,
+        cell,
+        name,
+        uploadId: s(upload.upload_id),
+        sourceKind: s(buildRow.source_kind) === 'github' ? 'github' : 'upload',
+        sourceCommit: buildRow.source_commit == null ? null : s(buildRow.source_commit),
+        dockerfile: s(buildRow.dockerfile_path) || 'Dockerfile',
+        target: buildRow.target == null ? null : s(buildRow.target),
+        buildArgs,
+        strategyPreference:
+          (s(buildRow.strategy_preference) as 'auto' | 'dockerfile' | 'generated') || undefined,
+        overrides:
+          buildRow.build_overrides != null && typeof buildRow.build_overrides === 'object'
+            ? (buildRow.build_overrides as AppBuildOverrides)
+            : null,
+        createdBy: actorOf(c),
+        cachePolicy: deployHookCachePolicy(params),
+      })
+      const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+      return c.json(
+        {
+          data: {
+            container,
+            deployment: mapDeployment(
+              outcome.deployment,
+              container.activeDeploymentId,
+              outcome.build
+            ),
+            build: mapContainerBuild(outcome.build),
+            hook,
+            action: 'rebuild',
+            built: true,
+          },
+        },
+        202
+      )
+    }
+
+    if (!current.spec) throw noActive()
+    const spec = current.spec as ContainerSpec
+    const data = await deployFromPatch(c, 'DEPLOY', 'container.deploy_hook', {
+      image: spec.imageRef ?? spec.image,
+    })
+    return c.json({ data: { ...data, hook, action: 'image-redeploy', built: false } }, 201)
   })
 
   async function cancelDeploymentBuild(c: Context) {

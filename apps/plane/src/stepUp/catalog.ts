@@ -689,6 +689,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [
+      'workers.deploy_hook',
+      'medium',
+      'Trigger a worker deploy hook',
+      [`POST ${WORKER}/deploy-hook`],
+    ],
+    [
       'workers.deploy_source',
       'medium',
       'Deploy a worker from source',
@@ -921,6 +927,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Redeploy a container from git',
       [`POST ${CONTAINER}/git-deploy/redeploy`],
+    ],
+    [
+      'containers.deploy_hook',
+      'medium',
+      'Trigger a container deploy hook',
+      [`POST ${CONTAINER}/deploy-hook`],
     ],
     [
       'containers.git.preview_settings.set',

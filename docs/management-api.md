@@ -778,6 +778,37 @@ its second factor within the grace window before the token is revealed. A
 `PUBLIC` preview's URL is also returned by the preview reads themselves and
 needs no link minting from the console.
 
+### Deploy hooks
+
+A deploy hook is a per-request redeploy trigger for external callers (CI,
+chatops, uptime tooling), addressed like a Cloudflare deploy hook but with
+its parameters in the query string of each request instead of stored hook
+configuration:
+
+```http
+POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hook?env=prod&build=latest&cache=0
+POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hook?env=prod&build=latest&cache=0
+```
+
+| Parameter | Values                            | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env`     | environment slug                  | Selects the project environment when the same Worker name exists in several (missing `env` with several candidates is `409 OF_DEPLOY_HOOK_ENV_REQUIRED`; a non-matching `env` is `409 OF_DEPLOY_HOOK_ENV_MISMATCH`). For containers, whose names are unique per team and cell, `env` is a guard: a mismatch is the same 409 instead of deploying the wrong environment.                                                                                                                                                                                         |
+| `build`   | `latest` (default), `current`     | `latest` redeploys the newest available source: for git-bound targets the newest commit already known for the binding (the branch head is not fetched again, exactly like `git-deploy/redeploy`); for a build-backed container a rebuild from its last build context; for a direct-image container a re-resolution of its image reference; for a Worker without a git binding a re-activation of its active version. `current` redeploys exactly what is active now (active Worker version or active container spec) without fetching or building anything new. |
+| `cache`   | `1`/`true` (default), `0`/`false` | `0` records an image-build cache policy of `off` for any build the hook enqueues (including the git-to-image-build handoff for apps), instead of the default per-project policy. It has no effect when no build runs.                                                                                                                                                                                                                                                                                                                                           |
+
+Unknown or repeated parameters are a `400 OF_DEPLOY_HOOK_PARAM_INVALID`
+naming the key. Authentication is the ordinary management API
+authentication: CI should use a scoped API key (`workers:write` or
+`containers:write`), and a Worker token with the `code:deploy` scope may
+trigger only its own Worker. The response echoes the normalized
+`hook: {env, build, cache}` plus an `action` (`git-redeploy`, `rebuild`,
+`image-redeploy`, `redeploy-current`, `reactivate`) and `built`, and
+returns `202` when an image build was enqueued, `201` when a deployment or
+git job was queued immediately. A build-backed container whose last build
+context has expired fails `build=latest` with
+`409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED`; upload a new context or use the
+deployments API to build again.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`

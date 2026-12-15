@@ -18,6 +18,7 @@ import {
 import { registerMfa } from './mfa.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
+import { registerWorkerDeployHook } from './deployHook.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerContainerBuildLogs } from './containerBuildLogs.js'
@@ -249,6 +250,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerLogs(app, normalizedDeps)
   registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerWorkerDeployHook(app, normalizedDeps)
   registerGitHubApps(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)

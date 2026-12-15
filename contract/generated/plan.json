@@ -4938,6 +4938,353 @@
     },
     {
       "schemaVersion": 1,
+      "id": "deploy-hook",
+      "version": 1,
+      "owner": "workers",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+          "io": "query",
+          "fields": [
+            "build",
+            "cache",
+            "env"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "io": "query",
+          "fields": [
+            "build",
+            "cache",
+            "env"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/standaloneContainers.ts registers POST containers/{name}/deploy-hook: env guards the container environment, build=latest prefers an ACTIVE git binding (redeployAppGitDeployment with deployHook metadata, whose cache choice the git handoff in apps/plane/src/admin/gitDeployments.ts records as cache_policy off), then rebuilds the active build-backed deployment from its last upload context via enqueueContainerBuild, then re-resolves the direct image; build=current redeploys the active spec unchanged. apps/plane/src/admin/deployHook.test.ts pins parameter parsing; apps/plane/src/deployHook.e2e.test.ts exercises current/latest redeploys, the cache=0 cache_policy on the enqueued build, env mismatch, and the containers:write API-key scope over HTTP against a real database."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+          "fields": [
+            "action",
+            "activated",
+            "built",
+            "env",
+            "hook.build",
+            "hook.cache",
+            "hook.env",
+            "job.actorLogin",
+            "job.artifactDigest",
+            "job.attemptCount",
+            "job.beforeCommitSha",
+            "job.bindingId",
+            "job.branch",
+            "job.buildArgs.*",
+            "job.buildCommand",
+            "job.buildTarget",
+            "job.cancelRequestedAt",
+            "job.cellId",
+            "job.claimedAt",
+            "job.commitAuthorLogin",
+            "job.commitMessage",
+            "job.commitSha",
+            "job.connectionId",
+            "job.containerDeploymentId",
+            "job.containerId",
+            "job.containerName",
+            "job.createdAt",
+            "job.deliveryId",
+            "job.deploymentId",
+            "job.dockerfilePath",
+            "job.errorCode",
+            "job.errorMessage",
+            "job.finishedAt",
+            "job.heartbeatAt",
+            "job.imageBuildId",
+            "job.installCommand",
+            "job.installationId",
+            "job.leaseExpiresAt",
+            "job.logRef",
+            "job.planeRevision",
+            "job.provider",
+            "job.ref",
+            "job.repository",
+            "job.repositoryName",
+            "job.repositoryOwner",
+            "job.rootDirectory",
+            "job.runnerId",
+            "job.status",
+            "job.strategy",
+            "job.supersedeRequestedAt",
+            "job.supersededByDeploymentId",
+            "job.target.id",
+            "job.target.name",
+            "job.target.type",
+            "job.targetType",
+            "job.teamId",
+            "job.updatedAt",
+            "job.versionId",
+            "job.workerId",
+            "job.workerName",
+            "revision",
+            "supersededDeploymentIds[]",
+            "versionId",
+            "workerId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "fields": [
+            "action",
+            "build.buildArgs.*",
+            "build.buildId",
+            "build.detection.build",
+            "build.detection.confidence",
+            "build.detection.evidence[]",
+            "build.detection.framework",
+            "build.detection.hasPublicDir",
+            "build.detection.install",
+            "build.detection.lockfile",
+            "build.detection.manifestFiles[]",
+            "build.detection.outputDir",
+            "build.detection.outputMode",
+            "build.detection.packageManager",
+            "build.detection.packageManagerVersion",
+            "build.detection.port",
+            "build.detection.runtimeVersion",
+            "build.detection.start",
+            "build.detection.templateId",
+            "build.dockerfilePath",
+            "build.evidence[]",
+            "build.framework",
+            "build.overrides.build",
+            "build.overrides.framework",
+            "build.overrides.install",
+            "build.overrides.outputDir",
+            "build.overrides.port",
+            "build.overrides.runtimeVersion",
+            "build.overrides.start",
+            "build.sourceBytes",
+            "build.sourceCommit",
+            "build.sourceKind",
+            "build.sourceRef",
+            "build.status",
+            "build.strategy",
+            "build.strategyPreference",
+            "build.strategyVersion",
+            "build.target",
+            "build.templateId",
+            "built",
+            "container.activeDeploymentId",
+            "container.cellId",
+            "container.containerId",
+            "container.createdAt",
+            "container.environmentId",
+            "container.environmentName",
+            "container.hostnames[].certExpiresAt",
+            "container.hostnames[].hostname",
+            "container.hostnames[].kind",
+            "container.hostnames[].portName",
+            "container.hostnames[].preemption",
+            "container.hostnames[].status",
+            "container.hostnames[].tlsActionRequired",
+            "container.hostnames[].tlsCheckedAt",
+            "container.hostnames[].tlsError",
+            "container.hostnames[].tlsErrorKind",
+            "container.hostnames[].tlsNextRetryAt",
+            "container.hostnames[].tlsStale",
+            "container.hostnames[].tlsStatus",
+            "container.hostnames[].verification.expiresAt",
+            "container.hostnames[].verification.name",
+            "container.hostnames[].verification.value",
+            "container.name",
+            "container.projectName",
+            "container.publicPorts[].address",
+            "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].createdAt",
+            "container.publicPorts[].createdBy",
+            "container.publicPorts[].hostPort",
+            "container.publicPorts[].listener.error",
+            "container.publicPorts[].listener.state",
+            "container.publicPorts[].openToInternet",
+            "container.publicPorts[].portName",
+            "container.publicPorts[].showUnverifiedConnection",
+            "container.publicPorts[].status",
+            "container.publicPorts[].updatedAt",
+            "container.rollbackRetention",
+            "container.secrets[]",
+            "container.status",
+            "container.teamId",
+            "container.template.connection.cli",
+            "container.template.connection.internal",
+            "container.template.connection.public",
+            "container.template.id",
+            "container.template.major",
+            "container.template.passwordEnv",
+            "container.template.unverifiedConnectionPort",
+            "container.updatedAt",
+            "deployment.active",
+            "deployment.build.buildArgs.*",
+            "deployment.build.buildId",
+            "deployment.build.detection.build",
+            "deployment.build.detection.confidence",
+            "deployment.build.detection.evidence[]",
+            "deployment.build.detection.framework",
+            "deployment.build.detection.hasPublicDir",
+            "deployment.build.detection.install",
+            "deployment.build.detection.lockfile",
+            "deployment.build.detection.manifestFiles[]",
+            "deployment.build.detection.outputDir",
+            "deployment.build.detection.outputMode",
+            "deployment.build.detection.packageManager",
+            "deployment.build.detection.packageManagerVersion",
+            "deployment.build.detection.port",
+            "deployment.build.detection.runtimeVersion",
+            "deployment.build.detection.start",
+            "deployment.build.detection.templateId",
+            "deployment.build.dockerfilePath",
+            "deployment.build.evidence[]",
+            "deployment.build.framework",
+            "deployment.build.overrides.build",
+            "deployment.build.overrides.framework",
+            "deployment.build.overrides.install",
+            "deployment.build.overrides.outputDir",
+            "deployment.build.overrides.port",
+            "deployment.build.overrides.runtimeVersion",
+            "deployment.build.overrides.start",
+            "deployment.build.sourceBytes",
+            "deployment.build.sourceCommit",
+            "deployment.build.sourceKind",
+            "deployment.build.sourceRef",
+            "deployment.build.status",
+            "deployment.build.strategy",
+            "deployment.build.strategyPreference",
+            "deployment.build.strategyVersion",
+            "deployment.build.target",
+            "deployment.build.templateId",
+            "deployment.buildId",
+            "deployment.cause",
+            "deployment.createdAt",
+            "deployment.createdBy",
+            "deployment.deploymentId",
+            "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
+            "deployment.freezeState",
+            "deployment.git.actorLogin",
+            "deployment.git.authorLogin",
+            "deployment.git.branch",
+            "deployment.git.commitMessage",
+            "deployment.git.commitSha",
+            "deployment.git.dockerfilePath",
+            "deployment.git.provider",
+            "deployment.git.repository",
+            "deployment.git.rootDirectory",
+            "deployment.git.sourceJobId",
+            "deployment.imageDigest",
+            "deployment.preDeployBackups[].backupId",
+            "deployment.preDeployBackups[].bytes",
+            "deployment.preDeployBackups[].sha256",
+            "deployment.preDeployBackups[].status",
+            "deployment.preDeployBackups[].volumeId",
+            "deployment.source",
+            "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status",
+            "deployment.tlsAudit.checkedAt",
+            "deployment.tlsAudit.error",
+            "deployment.tlsAudit.hostnames[].actionRequired",
+            "deployment.tlsAudit.hostnames[].certExpiresAt",
+            "deployment.tlsAudit.hostnames[].error",
+            "deployment.tlsAudit.hostnames[].errorKind",
+            "deployment.tlsAudit.hostnames[].hostname",
+            "deployment.tlsAudit.hostnames[].status",
+            "deployment.tlsAudit.status",
+            "deployment.tlsAudit.version",
+            "hook.build",
+            "hook.cache",
+            "hook.env",
+            "job.actorLogin",
+            "job.attemptCount",
+            "job.beforeCommitSha",
+            "job.bindingId",
+            "job.branch",
+            "job.buildArgs.*",
+            "job.buildCommand",
+            "job.buildTarget",
+            "job.cellId",
+            "job.claimedAt",
+            "job.commitAuthorLogin",
+            "job.commitMessage",
+            "job.commitSha",
+            "job.connectionId",
+            "job.containerDeploymentId",
+            "job.containerId",
+            "job.containerName",
+            "job.createdAt",
+            "job.deliveryId",
+            "job.deploymentId",
+            "job.dockerfilePath",
+            "job.errorCode",
+            "job.errorMessage",
+            "job.finishedAt",
+            "job.imageBuildId",
+            "job.installCommand",
+            "job.installationId",
+            "job.provider",
+            "job.ref",
+            "job.repository",
+            "job.repositoryName",
+            "job.repositoryOwner",
+            "job.rootDirectory",
+            "job.status",
+            "job.strategy",
+            "job.supersedeRequestedAt",
+            "job.supersededByDeploymentId",
+            "job.target.id",
+            "job.target.name",
+            "job.target.type",
+            "job.targetType",
+            "job.teamId",
+            "job.updatedAt",
+            "job.workerId",
+            "job.workerName",
+            "revision",
+            "supersededDeploymentIds[]"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/standaloneContainers.ts registers POST containers/{name}/deploy-hook: env guards the container environment, build=latest prefers an ACTIVE git binding (redeployAppGitDeployment with deployHook metadata, whose cache choice the git handoff in apps/plane/src/admin/gitDeployments.ts records as cache_policy off), then rebuilds the active build-backed deployment from its last upload context via enqueueContainerBuild, then re-resolves the direct image; build=current redeploys the active spec unchanged. apps/plane/src/admin/deployHook.test.ts pins parameter parsing; apps/plane/src/deployHook.e2e.test.ts exercises current/latest redeploys, the cache=0 cache_policy on the enqueued build, env mismatch, and the containers:write API-key scope over HTTP against a real database."
+        }
+      ],
+      "file": "deploy-hook.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "domain-connect",
       "version": 1,
       "owner": "domains-tls",
@@ -169922,6 +170269,568 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.cache.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.cache.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.cache.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.cache.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.root-union.image-and-source",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -278589,6 +279498,568 @@
         "expiresAt": 0,
         "expression": "valid",
         "scheduleId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.build.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.build.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.build.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.build.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "build",
+      "derivedField": {
+        "path": "build",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "latest",
+            "current"
+          ]
+        },
+        "values": [
+          "latest",
+          "current"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.cache.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.cache.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.cache.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.cache.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "cache",
+      "derivedField": {
+        "path": "cache",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "0",
+            "1",
+            "true",
+            "false"
+          ]
+        },
+        "values": [
+          "0",
+          "1",
+          "true",
+          "false"
+        ]
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "operationPart": "query",
+      "path": "env",
+      "derivedField": {
+        "path": "env",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "build": "latest",
+        "cache": "0",
+        "env": "valid-name"
       },
       "input": {
         "kind": "invalid",
