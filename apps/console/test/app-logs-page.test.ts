@@ -126,4 +126,26 @@ describe('app logs page', () => {
     })
     w.unmount()
   })
+
+  it('explains an empty filtered result and clears every filter in one action', async () => {
+    route.query = { team: 'team-1', q: 'missing', level: 'error', kind: 'stderr' }
+    route.fullPath = '/apps/pg/logs?team=team-1&q=missing&level=error&kind=stderr'
+    api.mockResolvedValue({ logs: [], nextCursor: null, hasMore: false })
+    const w = mountPage()
+    await flushPromises()
+
+    const empty = w.get('[data-logs-empty]')
+    expect(empty.text()).toContain('No matching logs.')
+    expect(empty.text()).toContain('search, level or time range')
+    const clear = empty.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flushPromises()
+
+    expect(push).toHaveBeenCalledWith({ path: '/apps/pg/logs', query: { team: 'team-1' } })
+    expect((w.get('input[type="search"]').element as HTMLInputElement).value).toBe('')
+    expect((w.get('select[aria-label="Level"]').element as HTMLSelectElement).value).toBe('')
+    expect((w.get('select[aria-label="Stream"]').element as HTMLSelectElement).value).toBe('')
+    w.unmount()
+  })
 })

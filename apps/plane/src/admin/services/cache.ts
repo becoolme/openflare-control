@@ -23,6 +23,21 @@ import {
 // purges SHOULD die: an op the cell FAILs costs a pointless round trip.
 // `tenantId` is server-injected from the verified team, never caller input
 // (the generic ops endpoint already rejects it as a scope key).
+export const cachePurgeInput = z
+  .object({
+    // Purge one worker's entries, addressed by NAME like every other
+    // worker endpoint — the wire `team:name` id is derived here. The
+    // worker need not still exist: purge means "no matching entries
+    // may survive", trivially true for an absent worker, and residue
+    // from a deleted worker is a legitimate target.
+    workerName: workerName.optional(),
+    // Host bound is `wc::MAX_TAGS` — keep byte-identical.
+    tags: z.array(z.string().min(1)).min(1).max(1000).optional(),
+    pathPrefix: z.string().startsWith('/').max(2048).optional(),
+    all: z.boolean().optional(),
+  })
+  .strict()
+
 export function registerCacheService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/cache/purges', async (c) => {
     const team = parse(teamId, c.req.param('teamId'))
@@ -39,23 +54,7 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/cache/purge', async (c) => {
     const cell = c.req.param('cellId')
     const team = parse(teamId, c.req.param('teamId'))
-    const body = parse(
-      z
-        .object({
-          // Purge one worker's entries, addressed by NAME like every other
-          // worker endpoint — the wire `team:name` id is derived here. The
-          // worker need not still exist: purge means "no matching entries
-          // may survive", trivially true for an absent worker, and residue
-          // from a deleted worker is a legitimate target.
-          workerName: workerName.optional(),
-          // Host bound is `wc::MAX_TAGS` — keep byte-identical.
-          tags: z.array(z.string().min(1)).min(1).max(1000).optional(),
-          pathPrefix: z.string().startsWith('/').max(2048).optional(),
-          all: z.boolean().optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(cachePurgeInput, await readJson(c))
     const modes = [
       body.workerName !== undefined,
       body.tags !== undefined,

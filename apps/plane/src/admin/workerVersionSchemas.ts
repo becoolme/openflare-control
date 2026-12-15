@@ -265,6 +265,23 @@ export const deploySourceBody = versionBody
   })
   .strict()
 
+/**
+ * Wire shape of `POST .../workers/:name/deploy-source`. The handler strips
+ * `baseVersionId`/`jsonVars`, inherits omitted configuration fields from the
+ * base version (or the `deploySourceBody` defaults), then validates the
+ * merged body with `deploySourceBody`; this schema is that merged-body schema
+ * plus the two selector fields, in the exact shapes the handler parses them
+ * (`baseVersionSchema` and `jsonVariableMap`). `jsonVars` additionally
+ * requires `baseVersionId` and cannot be combined with `vars` — handler-level
+ * checks that a per-field schema cannot express.
+ */
+export const deploySourceInput = deploySourceBody
+  .extend({
+    baseVersionId: baseVersionSchema.optional(),
+    jsonVars: jsonVariableMap.optional(),
+  })
+  .strict()
+
 export const deployBody = versionBody.extend({
   activate: z.boolean().default(true),
   publish: z.boolean().default(false),

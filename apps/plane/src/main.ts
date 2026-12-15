@@ -81,6 +81,7 @@ import {
 } from './tlsProbe.js'
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
 import { SETUP_TOKEN_MIN_LENGTH } from './admin/setup.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
@@ -1208,6 +1209,42 @@ if (containerMigrationReconcileMs > 0) {
   timer.unref()
 }
 
+// PostgreSQL template server certificates rotate in bounded batches. The
+// minute scan itself is cheap; issuance only happens for certificates inside
+// their renewal window or whose SAN inventory no longer matches the cell.
+// PLANE_POSTGRES_TLS_ROTATION_SCAN_MS=0 disables the scan (certificates then
+// expire without replacement, so disabling is a deliberate operator choice).
+const postgresTlsRotationScanMs = intEnv(
+  'PLANE_POSTGRES_TLS_ROTATION_SCAN_MS',
+  60_000,
+  0,
+  86_400_000
+)
+let postgresTlsRotationWarmup: ReturnType<typeof setTimeout> | undefined
+let postgresTlsRotationTimer: ReturnType<typeof setInterval> | undefined
+if (postgresTlsRotationScanMs > 0) {
+  const scanPostgresTlsRotations = (): Promise<void> =>
+    runPlaneJob(
+      'postgres-tls-rotation',
+      async () => {
+        const report = await rotatePostgresTemplateCertificatesOnce({ pool, signing, secrets })
+        if (report.rotated > 0 || report.errors.length > 0) {
+          logPlaneEvent(report.errors.length ? 'warn' : 'info', 'postgres tls rotation', {
+            details: { ...report },
+          })
+        }
+      },
+      { intervalMs: postgresTlsRotationScanMs }
+    ).then(() => undefined)
+  postgresTlsRotationWarmup = setTimeout(() => void scanPostgresTlsRotations(), 30_000)
+  postgresTlsRotationWarmup.unref()
+  postgresTlsRotationTimer = setInterval(
+    () => void scanPostgresTlsRotations(),
+    postgresTlsRotationScanMs
+  )
+  postgresTlsRotationTimer.unref()
+}
+
 // B5 job sweeper: resolve jobs whose owner disappeared — expired git runner
 // leases, backup jobs whose runner stopped heartbeating, publications a cell
 // never acknowledged. The first pass runs immediately so jobs orphaned by a
@@ -1291,6 +1328,8 @@ const shutdown = async (signal: string): Promise<void> => {
   imageBuildQueueSampler.stop()
   clearInterval(settingsTimer)
   clearInterval(r2PublicDomainSweepTimer)
+  clearTimeout(postgresTlsRotationWarmup)
+  clearInterval(postgresTlsRotationTimer)
   retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()

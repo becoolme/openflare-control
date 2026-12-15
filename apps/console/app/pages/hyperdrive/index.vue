@@ -212,7 +212,8 @@ async function submitDelete() {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
+          <tr v-else-if="items.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
+          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
             <td><div class="nm"><NuxtLink :to="hyperdrivePath(h)">{{ h.name }}</NuxtLink></div><div class="sm">{{ h.hyperdrive_id }}</div></td>
             <td class="mono sm" :title="elideSslRootCert(h.origin)" style="overflow-wrap: anywhere; max-width: 360px">{{ elideSslRootCert(h.origin) }}</td>

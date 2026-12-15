@@ -354,7 +354,7 @@ export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
 export const flagshipLockKey = (teamId: string): string => `flagship:${teamId}`
 
 export const rows = async (
-  deps: AdminDeps | PoolClient,
+  deps: AdminDeps | PoolClient | { pool: Pool },
   sql: string,
   params: unknown[] = []
 ): Promise<Row[]> => {

@@ -265,17 +265,22 @@ beforeEach(() => {
     // through consoleApi; refresh re-runs the fetcher.
     useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
       const data = shallowRef<unknown>(null)
+      const pending = ref(false)
       const error = ref<Error | null>(null)
       const refresh = async () => {
+        pending.value = true
+        error.value = null
         try {
           data.value = await fn()
         } catch (e) {
           error.value = e as Error
+        } finally {
+          pending.value = false
         }
       }
       void refresh()
       asyncData.set(key, data)
-      return { data, pending: ref(false), error, refresh }
+      return { data, pending, error, refresh }
     },
     consoleApi: api,
   }))
@@ -777,6 +782,48 @@ describe('backups page tabs', () => {
     expect(w.find('[data-system-tab]').exists()).toBe(false)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Back up now')
+  })
+
+  it('keeps the empty destination message hidden while the first request loads', async () => {
+    route.query = { tab: 'destinations' }
+    const response = deferred<{ destinations: unknown[] }>()
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      return response.promise
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('No offsite destinations')
+    response.resolve({ destinations: [] })
+    await flushPromises()
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('distinguishes a destination load failure from an empty list and retries it', async () => {
+    route.query = { tab: 'destinations' }
+    let destinationFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      destinationFetches += 1
+      if (destinationFetches === 1) throw new Error('destination service unavailable')
+      return { destinations: [] }
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.text()).toContain('Offsite destinations could not be loaded')
+    expect(w.text()).toContain('destination service unavailable')
+    expect(w.text()).not.toContain('No offsite destinations')
+
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(destinationFetches).toBe(2)
+    expect(w.text()).toContain('No offsite destinations')
   })
 
   it('edits a destination in place, sending only changed fields and omitting a blank secret key', async () => {
