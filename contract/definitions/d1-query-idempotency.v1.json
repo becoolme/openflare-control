@@ -16,5 +16,18 @@
       },
       "evidence": "apps/plane/src/d1OpSerialization.e2e.test.ts exercises the real endpoint: sequential and racing retries with one key enqueue one EXECUTE op, the same key with a different payload is refused, and a new key is a new statement; derived parser replay covers the 1-256 character constraints"
     }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "d1.query.idempotency",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/d1.ts returns {opId, channel: 'd1', statusUrl} with 202 (the same opId on an idempotent replay); apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId."
+    }
   ]
 }

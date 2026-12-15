@@ -26,7 +26,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions (apps/plane/src/admin/opStatusUrl.test.ts asserts the returned opId/statusUrl), while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/publish",
@@ -103,12 +103,12 @@
       "operation": "POST /api/v1/cells/{cellId}/cell-ops",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/cell-ops",
-      "fields": ["channel", "id", "seq"],
+      "fields": ["channel", "id", "opId", "seq", "statusUrl"],
       "owner": "cells",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions (apps/plane/src/admin/opStatusUrl.test.ts asserts the returned opId/statusUrl), while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/publish",

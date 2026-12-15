@@ -2365,13 +2365,27 @@ export const MetricSeries = named(
 
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
-const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']) })
-const cellAsyncOp = z.looseObject({ opId: z.string(), channel: z.literal('cell') })
+const statusUrl = z
+  .string()
+  .describe(
+    'Relative URL to poll for the terminal result: `GET <statusUrl>?waitMs=<milliseconds>` (authenticated like the submitting request).'
+  )
+const asyncOp = z.looseObject({
+  opId: z.string(),
+  channel: z.enum(['cell', 'd1']),
+  statusUrl,
+})
+const cellAsyncOp = z.looseObject({
+  opId: z.string(),
+  channel: z.literal('cell'),
+  statusUrl,
+})
 const purgePendingOp = z.looseObject({
   opId: z.string(),
   seq: z.number().int(),
   channel: z.literal('cell'),
   status: z.literal('PURGE_PENDING'),
+  statusUrl,
 })
 const teamQuery = z.object({
   teamId: z.string().optional().describe('Only return resources owned by this team.'),
@@ -3256,8 +3270,10 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({
       id: z.string(),
+      opId: z.string(),
       seq: z.number().int(),
       channel: z.literal('cell'),
+      statusUrl,
     }),
   },
   'POST /api/v1/cells/:cellId/analytics/query': {
@@ -3310,7 +3326,7 @@ export const contracts: Record<string, OperationContract> = {
       'Creates a ten-minute temporary mount and queues a probe. The response prefix is the isolated probe namespace; remote credentials are write-only.',
     body: testR2BackendInput,
     status: 202,
-    response: z.looseObject({ opId: z.string(), prefix: z.string() }),
+    response: z.looseObject({ opId: z.string(), prefix: z.string(), statusUrl }),
   },
   'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/probe': {
     summary: 'Queue a probe of an R2 proxy backend',
@@ -3318,7 +3334,7 @@ export const contracts: Record<string, OperationContract> = {
       'Optionally stages replacement credentials for the probe. Credentials are write-only; a successful probe promotes them to the mount.',
     body: probeR2BucketInput,
     status: 202,
-    response: z.looseObject({ queued: z.literal(true), opId: z.string() }),
+    response: z.looseObject({ queued: z.literal(true), opId: z.string(), statusUrl }),
   },
   'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
     summary: 'Delete an R2 bucket',
@@ -3419,8 +3435,10 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({
       id: z.string(),
+      opId: z.string(),
       seq: z.number().int(),
       channel: z.literal('d1'),
+      statusUrl,
     }),
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
@@ -3544,6 +3562,12 @@ export const contracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
+    description:
+      'Body is `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?,"expiresAt"?}` ' +
+      '(1-100 messages); a bare `{"body"}` is rejected naming this shape. `idempotencyKey` (1-256 characters, ' +
+      'or the `Idempotency-Key` header) makes a retried POST replay the original op: the same key with the same ' +
+      'payload returns the same `opId`, and the same key with a different payload is a 409. Asynchronous: poll ' +
+      '`statusUrl` from the 202 response (`GET /api/v1/cells/{cellId}/ops/{opId}`) for the result.',
     body: sendQueueMessagesInput,
     status: 202,
     response: asyncOp.extend({ messages: z.number().int() }),
@@ -3706,12 +3730,7 @@ export const contracts: Record<string, OperationContract> = {
       'Asynchronous: poll the cell ops for the `CACHE_PURGE` result.',
     body: cachePurgeInput,
     status: 202,
-    response: z.looseObject({
-      opId: z.string(),
-      seq: z.number().int(),
-      channel: z.literal('cell'),
-      status: z.literal('PURGE_PENDING'),
-    }),
+    response: purgePendingOp,
   },
   'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner': {
     summary: 'Provision the Browser Run runner for a team',
@@ -3740,6 +3759,7 @@ export const contracts: Record<string, OperationContract> = {
       channel: z.literal('cell'),
       action: z.enum(QUICK_ACTIONS),
       runner: z.string(),
+      statusUrl,
     }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive': {

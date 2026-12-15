@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   type AdminDeps,
   generatedId,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -147,6 +148,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
               seq: Number(pending.seq),
               channel: 'cell',
               status: 'PURGE_PENDING',
+              statusUrl: opStatusUrl(cell, String(pending.id)),
             },
           },
           202
@@ -172,6 +174,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
             seq: Number(inserted.rows[0]!.seq),
             channel: 'cell',
             status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, opId),
           },
         },
         202

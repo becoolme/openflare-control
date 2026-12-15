@@ -16,6 +16,7 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   parse,
   readJson,
   rows,
@@ -399,7 +400,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
        values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'))`,
       [opId, cell, id, workflowName, body.kind, payload, body.expiresAt ?? null]
     )
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   app.get(`${base}/:workflowName/instances`, async (c) => {
