@@ -346,6 +346,13 @@ maybe('reference store revisions and versions', () => {
     expect((await store.getVersionByVersionId(workerId, second.versionId))?.status).toBe(
       'SUPERSEDED'
     )
+
+    await pool.query(`update plane_versions set status='ACTIVE' where worker_id=$1`, [workerId])
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    expect((await store.getVersionByVersionId(workerId, first.versionId))?.status).toBe('ACTIVE')
+    expect((await store.getVersionByVersionId(workerId, second.versionId))?.status).toBe(
+      'SUPERSEDED'
+    )
   })
 
   it('marks an uploaded version failed but never an active one', async () => {

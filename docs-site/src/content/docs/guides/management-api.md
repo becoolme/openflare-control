@@ -86,9 +86,11 @@ Some routes need the cell to advertise a capability and otherwise return `409` w
 
 `deploy` and `deploy-source` accept version fields such as `bundleSha256`, `bundleBytes`, `mainModule`, `modules`, `compatibilityDate`, `compatibilityFlags`, `crons`, `quotas`, `vars`, `bindings`, `queueConsumers`, `tailConsumers`, `streamingTailConsumers`, `versionMetadata`, `observability`, `cache`, `exportedClassNames`, `durableObjectClasses`, `assetsRouting` and `assetsRunWorkerFirst`. Errors you may see include `OF_BUNDLE_NOT_UPLOADED` and `OF_BUNDLE_SIZE_MISMATCH` (`409`), `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` and `COMPAT_FLAG_CONFLICT`. `GET /worker-compatibility` returns the pinned runtime's `workerdVersion`, `maxDate`, `maxFlags`, `flags` and `conflicts`.
 
+Version rows distinguish the user-visible `versionId` from the immutable `rowId` UUID (`id` remains as a legacy alias of `rowId`). Worker detail and version-list responses mark the selected row with `isActive`; activation accepts either identifier and always returns the canonical `versionId`.
+
 ### Variables
 
-`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. `POST {w}/json-vars` takes `baseVersionId`, `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
+`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. `POST {w}/json-vars` takes `baseVersionId` (either identifier form), `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
 
 ### Usage and limits
 

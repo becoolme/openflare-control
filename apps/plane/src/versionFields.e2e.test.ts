@@ -940,6 +940,60 @@ maybe('version-scoped fields', () => {
     expect(stale.body.error.message).toContain('versionId')
     expect(stale.body.error.message).toContain('rowId')
   })
+  it('includes the serving row in worker detail even outside the newest-version window', async () => {
+    const name = `paged-${suffix}`
+    const id = `${team}:${name}`
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1,$2) on conflict (team_id) do nothing',
+      [team, 'E2E']
+    )
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)
+       on conflict (id) do nothing`,
+      [id, team, cell, name]
+    )
+    const make = async (versionId: string, ordinal: number) => {
+      const digest = sha256(`${versionId}-${ordinal}`)
+      return (
+        await store.createVersionWithBindings({
+          workerId: id,
+          versionId,
+          bundleSha256: digest,
+          bundleKey: `workers/v1/bundles/${digest}`,
+          bundleBytes: 1,
+          mainModule: 'index.js',
+          modules: [],
+          compatibilityDate: '2024-01-01',
+          compatibilityFlags: [],
+          crons: [],
+          quotas: { cpuMs: 1000, memoryMb: 64, subrequests: 1, outboundConnections: 1 },
+          varValues: {},
+          bindingsFingerprint: digest,
+          runtimeConfigDigest: digest,
+          bindings: [],
+          createdById: 'test',
+        })
+      ).version
+    }
+    const active = await make(`v-paged-active-${suffix}`, 0)
+    for (let ordinal = 1; ordinal <= 55; ordinal += 1) {
+      await make(`v-paged-${ordinal}-${suffix}`, ordinal)
+    }
+    await store.runCellTransaction(cell, (tx) => tx.activateVersion(id, active.versionId))
+    await pool.query(
+      `update plane_versions set created_at=clock_timestamp() - interval '1 hour'
+       where worker_id=$1 and version_id=$2`,
+      [id, active.versionId]
+    )
+
+    const detail = await call('GET', `${base}/teams/${team}/workers/${name}`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.versions).toHaveLength(51)
+    const serving = detail.body.data.versions.find((v: any) => v.versionId === active.versionId)
+    expect(serving).toMatchObject({ isActive: true, rowId: active.id })
+    expect(detail.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
+  })
+
   it('refuses typed variables the runtime JSON parser cannot read at every intake path', async () => {
     const target = 'jsonlim-' + suffix
     const root = '/api/v1/cells/' + target
