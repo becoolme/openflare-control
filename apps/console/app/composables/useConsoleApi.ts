@@ -801,7 +801,7 @@ function isTransientOpPollError(error: unknown): boolean {
   return true
 }
 
-export interface WaitForOpDeps {
+interface WaitForOpDeps {
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }
