@@ -268,17 +268,7 @@ const quickResultLang = computed(() =>
       </UiButton>
     </div>
 
-    <form
-      v-else
-      style="
-        display: grid;
-        grid-template-columns: 170px minmax(220px, 1fr) auto;
-        gap: 10px;
-        padding: 14px 16px;
-        align-items: end;
-      "
-      @submit.prevent="runQuickAction"
-    >
+    <form v-else class="bra-form" @submit.prevent="runQuickAction">
       <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
         <span class="muted">Action</span>
         <UiSelect v-model="quickAction">
@@ -365,3 +355,21 @@ const quickResultLang = computed(() =>
     </div>
   </section>
 </template>
+
+<style scoped>
+.bra-form {
+  display: grid;
+  grid-template-columns: 170px minmax(220px, 1fr) auto;
+  gap: 10px;
+  padding: 14px 16px;
+  align-items: end;
+}
+.bra-form > * {
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .bra-form {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

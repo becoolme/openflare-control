@@ -121,7 +121,13 @@ const fmtTime = (iso: string | null | undefined) =>
       <div class="d1s-h"><span class="sec-t">Database</span></div>
       <div class="d1s-kv">
         <UiKeyValueRow label="Name" value-class="mono">{{ db.name }}</UiKeyValueRow>
-        <UiKeyValueRow label="Database ID" value-class="mono">{{ db.database_id }}</UiKeyValueRow>
+        <UiKeyValueRow
+          label="Database ID"
+          value-class="mono"
+          :value-title="db.database_id"
+          value-wrap
+          >{{ db.database_id }}</UiKeyValueRow
+        >
         <UiKeyValueRow label="Team" value-class="mono">{{ db.team_id }}</UiKeyValueRow>
         <UiKeyValueRow label="Cell" value-class="mono">{{ db.cluster_id }}</UiKeyValueRow>
       </div>
@@ -181,9 +187,13 @@ const fmtTime = (iso: string | null | undefined) =>
       }}</div>
       <div v-else-if="writer" class="d1s-kv">
         <UiKeyValueRow label="Epoch" value-class="mono">{{ writer.epoch }}</UiKeyValueRow>
-        <UiKeyValueRow label="Address" value-class="mono">{{
-          writer.addr ?? 'cell default'
-        }}</UiKeyValueRow>
+        <UiKeyValueRow
+          label="Address"
+          value-class="mono"
+          :value-title="writer.addr ?? undefined"
+          value-wrap
+          >{{ writer.addr ?? 'cell default' }}</UiKeyValueRow
+        >
         <UiKeyValueRow label="LSN" value-class="mono">{{ writer.lsn ?? '—' }}</UiKeyValueRow>
         <UiKeyValueRow label="Updated" value-class="mono">{{
           fmtTime(writer.updatedAt)
