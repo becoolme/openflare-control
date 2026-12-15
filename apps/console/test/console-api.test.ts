@@ -152,24 +152,29 @@ describe('useTeamSelection failures', () => {
     expect(selection.activeTeam.value).toBe('team-1')
   })
 
-  it('dedupes concurrent refreshes so one response owns the shared error state', async () => {
+  it('keeps pending until overlapping refreshes finish and reflects their latest completion', async () => {
     const { useTeamSelection } = await import('~/composables/useConsoleApi')
     const selection = useTeamSelection()
     let resolveFetch!: (value: { data: { teams: { teamId: string }[] } }) => void
-    fetchMock.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveFetch = resolve
-      })
-    )
+    fetchMock
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        })
+      )
+      .mockRejectedValueOnce({ statusCode: 503, data: { error: { message: 'teams down' } } })
     const first = selection.refresh()
     const second = selection.refresh()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    resolveFetch({ data: { teams: [] } })
-    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
-    expect(selection.pending.value).toBe(false)
-
-    fetchMock.mockResolvedValueOnce({ data: { teams: [] } })
-    await selection.refresh()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await second
+    expect(selection.error.value).toContain('teams down')
+    expect(selection.pending.value).toBe(true)
+
+    resolveFetch({ data: { teams: [{ teamId: 'team-1' }] } })
+    await first
+    expect(selection.pending.value).toBe(false)
+    expect(selection.error.value).toBeNull()
+    expect(selection.teams.value).toEqual([{ teamId: 'team-1' }])
   })
 })

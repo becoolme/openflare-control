@@ -743,30 +743,24 @@ export function useCellSelection() {
   const cells = useState<CellInfo[]>('openflare-cells', () => [])
   const pending = useState('openflare-cells-pending', () => false)
   const error = useState<string | null>('openflare-cells-error', () => null)
-  const inflight = useState<Promise<void> | null>('openflare-cells-inflight', () => null)
+  const activeRequests = useState('openflare-cells-active-requests', () => 0)
 
   async function refresh() {
-    if (inflight.value) return inflight.value
-    const run = (async () => {
-      pending.value = true
-      error.value = null
-      try {
-        const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
-        cells.value = data.cells
-        if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
-          cellId.value = data.cells[0]?.cellId ?? null
-        }
-      } catch (e) {
-        error.value = e instanceof Error ? e.message : String(e)
-      } finally {
-        pending.value = false
-      }
-    })()
-    inflight.value = run
+    activeRequests.value += 1
+    pending.value = true
+    error.value = null
     try {
-      await run
+      const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
+      cells.value = data.cells
+      error.value = null
+      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
+        cellId.value = data.cells[0]?.cellId ?? null
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
     } finally {
-      if (inflight.value === run) inflight.value = null
+      activeRequests.value -= 1
+      pending.value = activeRequests.value > 0
     }
   }
 
@@ -1573,30 +1567,24 @@ export function useTeamSelection() {
   const teams = useState<TeamInfo[]>('openflare-teams', () => [])
   const pending = useState('openflare-teams-pending', () => false)
   const error = useState<string | null>('openflare-teams-error', () => null)
-  const inflight = useState<Promise<void> | null>('openflare-teams-inflight', () => null)
+  const activeRequests = useState('openflare-teams-active-requests', () => 0)
 
   async function refresh() {
-    if (inflight.value) return inflight.value
-    const run = (async () => {
-      pending.value = true
-      error.value = null
-      try {
-        const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
-        teams.value = data.teams
-        if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
-          teamId.value = data.teams[0]?.teamId ?? null
-        }
-      } catch (e) {
-        error.value = e instanceof Error ? e.message : String(e)
-      } finally {
-        pending.value = false
-      }
-    })()
-    inflight.value = run
+    activeRequests.value += 1
+    pending.value = true
+    error.value = null
     try {
-      await run
+      const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
+      teams.value = data.teams
+      error.value = null
+      if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
+        teamId.value = data.teams[0]?.teamId ?? null
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
     } finally {
-      if (inflight.value === run) inflight.value = null
+      activeRequests.value -= 1
+      pending.value = activeRequests.value > 0
     }
   }
 
