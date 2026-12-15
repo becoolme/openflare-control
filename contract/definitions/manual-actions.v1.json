@@ -55,23 +55,23 @@
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "cron",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/cronRun.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/cronRun.e2e.test.ts asserts the op response and the executed run."
+      "evidence": "apps/plane/src/admin/cronRun.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cronRun.e2e.test.ts asserts the op response and the executed run."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
-      "fields": ["channel", "opId", "seq", "status"],
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
       "owner": "cache",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/cache.ts returns {opId, seq, channel: 'cell', status: 'PURGE_PENDING'} with 202. apps/plane/src/cachePurge.e2e.test.ts asserts the pending purge response and its history entry."
+      "evidence": "apps/plane/src/admin/services/cache.ts returns {opId, seq, channel: 'cell', status: 'PURGE_PENDING', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cachePurge.e2e.test.ts asserts the pending purge response and its history entry."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
@@ -88,12 +88,12 @@
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
-      "fields": ["action", "channel", "opId", "runner"],
+      "fields": ["action", "channel", "opId", "runner", "statusUrl"],
       "owner": "browser",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/browserRun.ts returns {opId, channel: 'cell', action, runner} with 202. apps/plane/src/browserRun.e2e.test.ts asserts the op response and the captured result."
+      "evidence": "apps/plane/src/admin/browserRun.ts returns {opId, channel: 'cell', action, runner, statusUrl} with 202. apps/plane/src/browserRun.e2e.test.ts asserts the op response (including statusUrl, which it polls for the captured result) and the captured result."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",

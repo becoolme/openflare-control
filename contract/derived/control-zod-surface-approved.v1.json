@@ -3704,6 +3704,13 @@
             "literalValues": ["PURGE_PENDING"]
           },
           "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -3786,6 +3793,13 @@
             "literalValues": ["PURGE_PENDING"]
           },
           "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -3872,6 +3886,13 @@
             "literalValues": ["PURGE_PENDING"]
           },
           "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -3919,6 +3940,13 @@
                   "literalValues": ["cell"]
                 },
                 "values": ["cell"]
+              },
+              {
+                "path": "statusUrl",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
               }
             ]
           ]
@@ -5158,6 +5186,13 @@
             "literalValues": ["PURGE_PENDING"]
           },
           "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -36021,6 +36056,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -36104,6 +36146,13 @@
           "defaulted": false
         },
         {
+          "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "seq",
           "type": "number",
           "optional": false,
@@ -36113,6 +36162,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -36186,6 +36242,13 @@
           "defaulted": false
         },
         {
+          "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "seq",
           "type": "number",
           "optional": false,
@@ -36195,6 +36258,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -36372,6 +36442,13 @@
         },
         {
           "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -36685,6 +36762,13 @@
         },
         {
           "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -37058,6 +37142,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37170,6 +37261,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37235,6 +37333,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37294,6 +37399,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37339,6 +37451,13 @@
         },
         {
           "path": "prefix",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -37577,6 +37696,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37634,6 +37760,13 @@
             "literalValues": [true]
           },
           "values": [true]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -37763,6 +37896,13 @@
         },
         {
           "path": "runner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -37926,6 +38066,13 @@
             "literalValues": ["PURGE_PENDING"]
           },
           "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -50351,6 +50498,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -55130,6 +55284,13 @@
         },
         {
           "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,

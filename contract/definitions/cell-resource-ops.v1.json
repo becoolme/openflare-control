@@ -115,67 +115,67 @@
       "operation": "POST /api/v1/cells/{cellId}/d1-ops",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/d1-ops",
-      "fields": ["channel", "id", "seq"],
+      "fields": ["channel", "id", "opId", "seq", "statusUrl"],
       "owner": "d1",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/ops.ts returns {id, seq, channel: 'd1'} with 201. apps/plane/src/services.e2e.test.ts asserts the returned op identity and polls it to completion."
+      "evidence": "apps/plane/src/admin/ops.ts returns {id, opId: id, seq, channel: 'd1', statusUrl} with 201; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the returned op identity and polls it to completion."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "kv",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/kv.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
+      "evidence": "apps/plane/src/admin/services/kv.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "r2",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/r2.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
+      "evidence": "apps/plane/src/admin/services/r2.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "queues",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response for enable, disable and dead-letter updates."
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for enable, disable and dead-letter updates."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "queues",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response and reads leased messages from the polled result."
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response and reads leased messages from the polled result."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "queues",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response for ack and retry submissions."
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for ack and retry submissions."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
@@ -209,12 +209,12 @@
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "fields": ["channel", "opId"],
+      "fields": ["channel", "opId", "statusUrl"],
       "owner": "workflows",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/services/workflows.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op response for workflow instance operations."
+      "evidence": "apps/plane/src/admin/services/workflows.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op response for workflow instance operations."
     }
   ]
 }

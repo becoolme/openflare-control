@@ -72,7 +72,7 @@ All paths are under `/api/v1`. `{w}` stands for `/cells/{cell}/teams/{team}/work
 | Secrets Store | `GET /cells/{cell}/teams/{team}/secrets-store`, `PUT/DELETE .../secrets-store/{storeId}/{secretName}`, `.../{secretName}/references` |
 | R2 | `GET/POST /cells/{cell}/r2/buckets`, `POST /cells/{cell}/r2/backend-tests`, `POST .../r2/buckets/{name}/probe`, `DELETE .../r2/buckets/{name}`, `.../r2/buckets/{name}/ops` |
 
-Resources such as KV, D1, queues and Hyperdrive have their own team-scoped routes; the CLI (`of kv`, `of d1`, and others) is the most convenient client for them. KV and R2 data operations, and D1 queries, are asynchronous: the plane returns `202` with an `opId` (D1 `query` returns `{opId, channel: "d1"}`), and you read the result with the ops route.
+Resources such as KV, D1, queues and Hyperdrive have their own team-scoped routes; the CLI (`of kv`, `of d1`, and others) is the most convenient client for them. KV and R2 data operations, D1 queries, queue sends, workflow operations and cache purges are asynchronous: the plane returns `202` with an `opId`, a `channel`, and a relative `statusUrl` (for example `/api/v1/cells/$CELL/ops/<opId>`). Poll that URL — `GET $PLANE<statusUrl>?waitMs=10000`, with the same credentials — for the terminal result, instead of constructing the ops path yourself. See [Follow an asynchronous operation](#12-follow-an-asynchronous-operation).
 
 ### Capabilities
 
@@ -219,13 +219,24 @@ You should get `201` with the bucket and its `backend_state` (`pending` until th
 
 ### 12. Follow an asynchronous operation
 
-Long operations (KV/R2 data ops, D1 queries, cache purges) return `202` with an `opId` first; poll that id here:
+Long operations (KV/R2 data ops, D1 queries, queue sends, workflow operations, cache purges) are accepted (`202`) first and finish later. The acceptance response carries everything you need to read the result — the `opId` and a relative `statusUrl` — so you never have to construct the ops path yourself. Sending queue messages shows the whole submit -> poll -> result sequence (set `$QUEUE` to a queue id from `GET /api/v1/cells/$CELL/queues?teamId=$TEAM`):
 
 ```sh
-curl -sS -H "$AUTH" "$PLANE/api/v1/cells/$CELL/ops/$OPID?waitMs=10000"
+# Submit: the body is an envelope, not a bare message. "idempotencyKey" (or
+# the Idempotency-Key header) makes a retry replay this same op instead of
+# delivering the messages twice.
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  $PLANE/api/v1/cells/$CELL/queues/$QUEUE/messages \
+  -d '{"messages":[{"body":"hello","delaySecs":0}],"idempotencyKey":"send-hello-1"}'
+# {"data":{"opId":"<id>","channel":"cell","messages":1,"statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
 ```
 
-`waitMs` holds the request open up to that long. You should see the operation's status move to a completed state with its result in `data`; a failed operation reports its error there instead of looking stuck.
+```sh
+# Poll the returned statusUrl (append ?waitMs= to long-poll).
+curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
+```
+
+`waitMs` holds the poll open up to that long (30 seconds maximum). The response wraps the operation as `{channel, op}`: `op.status` moves from `PENDING` to a terminal state (`DONE`, `FAILED` or `EXPIRED` — an op the cell never received before its expiry reads `EXPIRED`), with the result in `op.result` and any failure in `op.error`. The same `statusUrl` pattern applies to every asynchronous operation in this guide — D1 `query` returns `{opId, channel: "d1", statusUrl}` the same way.
 
 ## Related
 

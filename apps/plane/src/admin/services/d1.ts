@@ -9,6 +9,7 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -263,7 +264,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         lockClient
       )
       return c.json(
-        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        {
+          data: {
+            opId: op.opId,
+            seq: op.seq,
+            channel: 'cell',
+            status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, op.opId),
+          },
+        },
         202
       )
     })
@@ -491,7 +500,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       // this only fires if a row with the deterministic id appeared anyway.
       if (body.idempotencyKey && inserted.rows.length === 0) await replayMatches()
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json({ data: { opId, channel: 'd1', statusUrl: opStatusUrl(cellId, opId) } }, 202)
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/migrations', async (c) => {
@@ -617,6 +626,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           opId: outcome.opId,
           seq: outcome.seq,
           channel: 'd1',
+          statusUrl: opStatusUrl(cellId, outcome.opId),
           status: 'PENDING',
           reused: outcome.reused,
           alreadyApplied: outcome.alreadyApplied,
@@ -819,7 +829,10 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json(
+      { data: { opId, channel: 'd1', statusUrl: opStatusUrl(c.req.param('cellId'), opId) } },
+      202
+    )
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/time-travel', async (c) => {
@@ -878,7 +891,10 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json(
+      { data: { opId, channel: 'd1', statusUrl: opStatusUrl(c.req.param('cellId'), opId) } },
+      202
+    )
   })
 
   // ---------- D1 transfer (EXPORT/IMPORT). Both directions ride the
@@ -945,7 +961,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Aggregate quota on the shared transfer store. Per-request caps alone
@@ -1242,7 +1258,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'import asset is already bound to an op')
       }
     })
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Mint a short-lived signed download URL for a DONE export. The URL
