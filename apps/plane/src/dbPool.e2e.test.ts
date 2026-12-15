@@ -148,8 +148,10 @@ maybe('plane pool and advisory-lock wait bounds', () => {
         throw new Error('callback failed after aborting its transaction')
       }).catch((error: unknown) => error)
       expect((failure as Error).message).toBe('callback failed after aborting its transaction')
-      // Destroying the connection releases the held session lock too.
-      expect(await isFree(key)).toBe(true)
+      // Destroying the connection releases the held session lock too. The
+      // server tears the backend down asynchronously after the socket closes,
+      // so the lock frees shortly after, not necessarily before this query.
+      await expect.poll(() => isFree(key), { timeout: 5_000 }).toBe(true)
       // The broken connection was not returned to the pool.
       expect(pool.totalCount).toBe(0)
     } finally {

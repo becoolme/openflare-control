@@ -211,6 +211,8 @@ async function sendTest(channel: Channel) {
 }
 
 async function rotate(channel: Channel) {
+  if (channelBusy(channel)) return
+  if (!window.confirm(t('notifications.rotateSecretConfirm', { name: channel.name }))) return
   const result = await withChannelBusy(channel, () =>
     rotateAction.run(
       () =>
@@ -350,7 +352,7 @@ async function copySecret(secret: string) {
         </thead>
         <tbody v-if="(pending && !data) || error || channels.length === 0">
           <UiSkeletonRows v-if="pending && !data" :cols="5" />
-          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}<UiButton size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="channels.length === 0">
             <td colspan="5" class="muted" style="padding: 18px">{{ t('notifications.empty') }}</td>
           </tr>

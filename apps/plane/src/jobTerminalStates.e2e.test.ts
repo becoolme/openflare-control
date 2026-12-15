@@ -300,6 +300,112 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
     })
   })
 
+  it('git: lease expiry after activation committed reconciles to SUCCEEDED, never FAILED', async () => {
+    const fixture = await gitFixture()
+    const deploymentId = await pushCommit(fixture)
+    await call('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'dead-after-activate' })
+    // The atomic deploy fence committed activation and the job coordinates,
+    // then the runner died before completeJob landed and its lease lapsed.
+    await pool.query(
+      `update plane_git_deployments
+          set status='VERIFYING', version_id='version-activated',
+              artifact_digest=$2, plane_revision=42,
+              lease_expires_at=now() - interval '1 second'
+        where deployment_id=$1`,
+      [deploymentId, 'a'.repeat(64)]
+    )
+    const swept = await sweepStuckJobs(pool)
+    expect(swept.git.succeededDeploymentIds).toEqual([deploymentId])
+    expect(swept.git.failedDeploymentIds).toEqual([])
+    const row = await gitRow(deploymentId)
+    expect(row).toMatchObject({
+      status: 'SUCCEEDED',
+      version_id: 'version-activated',
+      artifact_digest: 'a'.repeat(64),
+      error_code: null,
+      error_message: null,
+    })
+    expect(row.finished_at).not.toBeNull()
+    const last = (await gitEvents(deploymentId)).at(-1)
+    expect(last).toMatchObject({ state: 'SUCCEEDED', step: 'lease-expired' })
+    expect(last.metadata).toMatchObject({
+      previousStatus: 'VERIFYING',
+      leaseExpiredAfterActivation: true,
+      versionId: 'version-activated',
+      planeRevision: 42,
+    })
+    // History read shows the live truth, not a FAILED contradiction.
+    const listed = await call(
+      'GET',
+      `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/workers/${fixture.worker}/git-deploy/jobs/${deploymentId}`
+    )
+    expect(listed.body.data.job).toMatchObject({ status: 'SUCCEEDED', errorCode: null })
+  })
+
+  it('git: VERIFYING without stored coordinates still fails on lease expiry', async () => {
+    const fixture = await gitFixture()
+    const deploymentId = await pushCommit(fixture)
+    await call('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'dead' })
+    // Defensive branch: VERIFYING is only reachable through the activation
+    // fence, which always writes coordinates — a row without them proves no
+    // activation, so the honest outcome stays FAILED.
+    await pool.query(
+      `update plane_git_deployments
+          set status='VERIFYING', lease_expires_at=now() - interval '1 second'
+        where deployment_id=$1`,
+      [deploymentId]
+    )
+    const swept = await sweepStuckJobs(pool)
+    expect(swept.git.failedDeploymentIds).toEqual([deploymentId])
+    expect(swept.git.succeededDeploymentIds).toEqual([])
+    expect((await gitRow(deploymentId)).status).toBe('FAILED')
+  })
+
+  it('git: a complete report after lease expiry is acknowledged from stored coordinates and replays idempotently', async () => {
+    const fixture = await gitFixture()
+    const deploymentId = await pushCommit(fixture)
+    await call('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'slow-reporter' })
+    const artifactDigest = 'b'.repeat(64)
+    await pool.query(
+      `update plane_git_deployments
+          set status='VERIFYING', version_id='version-late',
+              artifact_digest=$2, plane_revision=7,
+              lease_expires_at=now() - interval '1 second'
+        where deployment_id=$1`,
+      [deploymentId, artifactDigest]
+    )
+    const completeBody = {
+      runnerId: 'slow-reporter',
+      versionId: 'version-late',
+      artifactDigest,
+      planeRevision: 7,
+    }
+    const complete = await call(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      completeBody
+    )
+    expect(complete.status).toBe(200)
+    expect(complete.body.data.job).toMatchObject({ status: 'SUCCEEDED', versionId: 'version-late' })
+    // A retry of the same completion (lost success response) settles on the
+    // same SUCCEEDED instead of a transition fence error…
+    const replay = await call(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      completeBody
+    )
+    expect(replay.status).toBe(200)
+    expect(replay.body.data.job.status).toBe('SUCCEEDED')
+    // …but different coordinates are still refused, never a rewrite.
+    const mismatch = await call('POST', `/api/internal/git-deploy/jobs/${deploymentId}/complete`, {
+      ...completeBody,
+      planeRevision: 8,
+    })
+    expect(mismatch.status).toBe(409)
+    expect(mismatch.body.error.code).toBe('OF_GIT_DEPLOYMENT_RESULT_MISMATCH')
+    expect(Number((await gitRow(deploymentId)).plane_revision)).toBe(7)
+  })
+
   it('git: a plane restart mid-job recovers the in-flight deployment on startup', async () => {
     const fixture = await gitFixture()
     const deploymentId = await pushCommit(fixture)
@@ -380,31 +486,44 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
     expect(leaseMs).toBeGreaterThan(BACKUP_LEGACY_LEASE_MS - 5_000)
   })
 
-  it('backup: crashed runner mid-job is failed with a reason and its late complete is fenced', async () => {
+  it('backup: crashed runner mid-job is requeued once, then failed terminally when the attempt budget is exhausted', async () => {
     const id = await startBackup()
     await killBackupRunner(id)
-    // Before the fix this row stayed 'running' forever and every later
-    // enqueue answered 409 OF_BACKUP_BUSY.
-    const swept = await sweepStuckJobs(pool)
-    expect(swept.backups.failedJobIds).toEqual([id])
+    // Before leases existed this row stayed 'running' forever and every
+    // later enqueue answered 409 OF_BACKUP_BUSY. The first lease expiry now
+    // requeues it (a lost claim response leaves exactly this shape: a
+    // running row nobody is executing), still holding the single slot.
+    const first = await sweepStuckJobs(pool)
+    expect(first.backups.requeuedJobIds).toEqual([id])
+    expect(first.backups.failedJobIds).toEqual([])
+    const requeued = await backupRow(id)
+    expect(requeued.status).toBe('pending')
+    expect(requeued.started_at).toBeNull()
+    expect(requeued.finished_at).toBeNull()
+    expect(requeued.error).toBeNull()
+    expect(requeued.requeued_at).not.toBeNull()
+    expect((await call('POST', '/api/v1/backups', { kind: 'manual' })).status).toBe(409)
+
+    // The retry is claimed as attempt 2; a runner that crashes again burns
+    // the budget and the job fails terminally with the heartbeat reason.
+    const retry = await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    expect(retry.body.data.job).toMatchObject({ id, attemptCount: 2 })
+    await killBackupRunner(id)
+    const second = await sweepStuckJobs(pool)
+    expect(second.backups.failedJobIds).toEqual([id])
+    expect(second.backups.requeuedJobIds).toEqual([])
     const failed = await backupRow(id)
     expect(failed.status).toBe('failed')
     expect(failed.finished_at).not.toBeNull()
     expect(failed.error).toMatch(/heartbeat/i)
 
-    const late = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
-      outcome: 'done',
-      artifact: {
-        file: `openflare-backup-${id}.tar.gz`,
-        bytes: 10,
-        sha256: 'a'.repeat(64),
-      },
+    // A late failure report has nothing to reconcile and stays fenced.
+    const lateFailure = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
+      outcome: 'failed',
+      error: 'late failure',
     })
-    expect(late.status).toBe(404)
-    expect(late.body.error.code).toBe('OF_BACKUP_JOB_NOT_RUNNING')
-    const after = await backupRow(id)
-    expect(after.status).toBe('failed')
-    expect(after.artifact_file).toBeNull()
+    expect(lateFailure.status).toBe(404)
+    expect(lateFailure.body.error.code).toBe('OF_BACKUP_JOB_NOT_RUNNING')
     const beat = await call('POST', `/api/internal/backup/jobs/${id}/heartbeat`)
     expect(beat.status).toBe(404)
 
@@ -414,15 +533,61 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
     expect((await call('POST', '/api/v1/backups', { kind: 'manual' })).status).toBe(201)
   })
 
+  it('backup: a claim whose response was lost is requeued and runs to done on the next claim', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const id = created.body.data.id
+    // The claim flips the row to running but the response is lost (proxy
+    // timeout, plane restart): this runner never learns the job id and
+    // keeps polling idle, claiming nothing while the row sits running.
+    const lost = await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    expect(lost.body.data.job.id).toBe(id)
+    const idle = await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    expect(idle.body.data.job).toBeNull()
+
+    await killBackupRunner(id)
+    const swept = await sweepStuckJobs(pool)
+    expect(swept.backups.requeuedJobIds).toEqual([id])
+    expect((await backupRow(id)).status).toBe('pending')
+
+    // The next poll claims the same job again and completes it normally.
+    const reclaimed = await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    expect(reclaimed.body.data.job).toMatchObject({ id, attemptCount: 2 })
+    const done = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
+      outcome: 'done',
+      artifact: { file: `openflare-backup-${id}.tar.gz`, bytes: 10, sha256: 'a'.repeat(64) },
+    })
+    expect(done.status).toBe(200)
+    expect(done.body.data.late).toBeUndefined()
+    const row = await backupRow(id)
+    expect(row.status).toBe('done')
+    expect(row.late).toBe(false)
+    expect(Number(row.attempt_count)).toBe(2)
+  })
+
   it('backup: an expired lease is fenced at complete even before any sweep ran', async () => {
     const id = await startBackup()
     await killBackupRunner(id)
+    // The complete handler reaps first: attempt 1 requeues to pending, and a
+    // late *failure* report has no artifact to reconcile, so it is fenced.
     const late = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
       outcome: 'failed',
       error: 'late failure',
     })
     expect(late.status).toBe(404)
-    expect((await backupRow(id)).error).toMatch(/heartbeat/i)
+    expect((await backupRow(id)).status).toBe('pending')
+
+    // On the final attempt the same late failure report leaves the terminal
+    // heartbeat-expiry failure untouched.
+    await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    await killBackupRunner(id)
+    const lateFinal = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
+      outcome: 'failed',
+      error: 'late failure',
+    })
+    expect(lateFinal.status).toBe(404)
+    const failed = await backupRow(id)
+    expect(failed.status).toBe('failed')
+    expect(failed.error).toMatch(/heartbeat/i)
   })
 
   it('backup: enqueue reaps a dead job instead of answering busy forever', async () => {
@@ -432,10 +597,26 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
       409
     )
     await killBackupRunner(id)
+    // First expiry requeues: the job is still owed its backup, so the slot
+    // stays taken and enqueue stays busy — it no longer blocks forever,
+    // because the requeued job itself is claimable again.
+    await sweepStuckJobs(pool)
+    expect((await backupRow(id)).status).toBe('pending')
+    expect((await call('POST', '/api/internal/backup/jobs', { kind: 'scheduled' })).status).toBe(
+      409
+    )
+    // Exhausting the attempt budget frees the slot for a fresh backup.
+    await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
+    await killBackupRunner(id)
+    await sweepStuckJobs(pool)
+    expect((await backupRow(id)).status).toBe('failed')
     expect((await call('POST', '/api/internal/backup/jobs', { kind: 'scheduled' })).status).toBe(
       201
     )
-    expect((await backupRow(id)).status).toBe('failed')
+    const fresh = (await call('GET', '/api/v1/backups')).body.data.backups.find(
+      (b: any) => b.status === 'pending'
+    )
+    expect(fresh).toBeDefined()
   })
 
   it('backup: a job no runner ever claims does not stay pending forever', async () => {
@@ -455,14 +636,23 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
   it('backup: a plane restart mid-job resolves the orphaned job on startup', async () => {
     const id = await startBackup()
     await killBackupRunner(id)
-    makePlane()
+    const restarted = makePlane()
     const sweeper = startJobSweeper({ pool, intervalMs: 0, log: () => {} })
     try {
       await sweeper.firstSweep
     } finally {
       sweeper.stop()
     }
-    expect((await backupRow(id)).status).toBe('failed')
+    // Resolved, not stranded running: the startup sweep requeued the orphan
+    // for its bounded retry, and the restarted plane hands it out again.
+    expect((await backupRow(id)).status).toBe('pending')
+    const claim = await call(
+      'POST',
+      '/api/internal/backup/jobs/claim',
+      { heartbeat: true },
+      restarted
+    )
+    expect(claim.body.data.job).toMatchObject({ id, attemptCount: 2 })
   })
 
   // -------------------------------------------------------------------------

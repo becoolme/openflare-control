@@ -29,6 +29,7 @@ import {
 } from './appGitBinding.js'
 import { containerName } from '../containerSpec.js'
 import {
+  GIT_STALE_DEPLOYMENT_SQL,
   mapGitRepositoryBinding,
   normalizeRootDirectory,
   providerValue,
@@ -123,6 +124,7 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
           and installation_id is not distinct from $5
           and provider=$6
           and connection_id is not distinct from $7
+          and not ${GIT_STALE_DEPLOYMENT_SQL}
         order by created_at desc, deployment_id desc limit 1`,
       [
         s(container.container_id),

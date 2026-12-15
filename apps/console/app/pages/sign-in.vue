@@ -163,7 +163,7 @@ async function verify() {
             method.value = methods.value[0] ?? 'recovery'
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
-            if (await startOver()) error.value = t('signIn.error.expired')
+            if (await signOutAndReset()) error.value = t('signIn.error.expired')
             return
           }
           // Unavailable: the notice under the hint already says why.
@@ -192,7 +192,7 @@ async function verify() {
     }
     const ended = ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(body?.error?.code ?? '')
     if (ended) {
-      if (await startOver()) error.value = t('signIn.error.expired')
+      if (await signOutAndReset()) error.value = t('signIn.error.expired')
       return
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
@@ -204,6 +204,7 @@ async function verify() {
 }
 
 function useMethod(next: SecondFactorMethod) {
+  if (pending.value) return
   method.value = next
   code.value = ''
   error.value = null
@@ -214,11 +215,21 @@ const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
   recovery: t('signIn.method.recovery'),
 }))
 
+/** The Start-over button: inert while a sign-in or verification is already
+ *  pending, so a double-click cannot issue a second sign-out POST or clear
+ *  the code/error mid-flight. */
+async function startOver(): Promise<boolean> {
+  if (pending.value) return false
+  return signOutAndReset()
+}
+
 /** Back to the password step, once the half-finished session is confirmed
  *  ended. On failure the second-factor step stays up with an error: the
  *  cookie still presents that session, so claiming a fresh start would be
- *  wrong. Returns whether the password step was restored. */
-async function startOver(): Promise<boolean> {
+ *  wrong. Returns whether the password step was restored. This is the
+ *  unguarded worker: verify() calls it while its own pending flag is set,
+ *  on the session-ended paths. */
+async function signOutAndReset(): Promise<boolean> {
   pending.value = true
   try {
     const res = await fetch('/api/v1/auth/sign-out', {
@@ -316,12 +327,13 @@ async function startOver(): Promise<boolean> {
               :key="m"
               type="button"
               class="signin-link"
+              :disabled="pending"
               :data-test="`switch-method-${m}`"
               @click="useMethod(m)"
               >{{ methodLabel[m] }}</button
             >
           </span>
-          <button type="button" class="signin-link" @click="startOver">{{
+          <button type="button" class="signin-link" :disabled="pending" @click="startOver">{{
             t('signIn.startOver')
           }}</button>
         </div>
@@ -412,6 +424,10 @@ async function startOver(): Promise<boolean> {
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
+}
+.signin-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .signin-hint {
   margin: 0;
