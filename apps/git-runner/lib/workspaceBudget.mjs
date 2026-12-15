@@ -134,7 +134,11 @@ export async function measureWorkspaceUsage(roots, limits) {
       // remainder as gone, exactly like a missing root above.
       if (!isMissingPath(error)) throw error
     } finally {
-      await handle.close().catch(() => {})
+      try {
+        await handle.close()
+      } catch {
+        // Closing an already-finished stream must never mask the result.
+      }
     }
   }
   return { bytes, entries, exceeded: null }
