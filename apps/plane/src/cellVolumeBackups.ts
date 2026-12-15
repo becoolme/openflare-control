@@ -10,6 +10,7 @@ import {
   completeMultipartUpload,
   createMultipartUpload,
   deleteObject,
+  getObjectSha256,
   headObject,
   presignUploadPart,
   type S3Destination,
@@ -152,6 +153,14 @@ const MD5_HEX = /^[0-9a-f]{32}$/i
 const MULTIPART_ETAG = /^[0-9a-f]{32}-\d+$/i
 const unquote = (etag: string) => etag.trim().replace(/^"|"$/g, '').toLowerCase()
 
+/** verifyCompletedObject verdicts that condemn the stored object (as
+ * opposed to retryable OF_VOLUME_BACKUP_S3 read failures, which keep it). */
+const OBJECT_MISMATCH_CODES = new Set([
+  'OF_VOLUME_BACKUP_SIZE',
+  'OF_VOLUME_BACKUP_ETAG_MISMATCH',
+  'OF_VOLUME_BACKUP_SHA256_MISMATCH',
+])
+
 /** The multipart completion ETag S3 derives from the uploaded parts:
  * md5 of the concatenated binary part md5s, suffixed with the part count.
  * Because completion already validated every part ETag against the bytes
@@ -177,24 +186,29 @@ export function expectedMultipartEtag(
 
 export interface CompletedObjectS3 {
   headObject: typeof headObject
+  getObjectSha256: typeof getObjectSha256
   deleteObject: typeof deleteObject
 }
 
 /** Independent measurement of a completed multipart object before anything
- * is recorded: it must exist with exactly the declared size, and — when the
- * ETags allow the comparison — its ETag must be the composite of the part
- * ETags completion validated. Otherwise the DONE ack would certify an object
- * that is empty, truncated, oversized or not what the cell uploaded.
+ * is recorded: it must exist with exactly the declared size, its SHA-256
+ * over the streamed object bytes must equal the declared digest, and — when
+ * the ETags allow the comparison — its ETag must be the composite of the
+ * part ETags completion validated. Size and that composite only prove the
+ * object matches the parts that were listed, so the digest is always
+ * computed from the stored bytes, including where the ETag proof cannot
+ * apply. Otherwise the DONE ack would certify an object that is empty,
+ * truncated, oversized or not what the cell declared.
  *
  * Only a real mismatch deletes the object, so a retry starts clean instead
- * of completing over bad bytes. A failed HEAD (5xx, timeout, network) says
- * nothing about the object: it is kept and the failure surfaces as the
+ * of completing over bad bytes. A failed HEAD or GET (5xx, timeout, network)
+ * says nothing about the object: it is kept and the failure surfaces as the
  * retryable OF_VOLUME_BACKUP_S3 upstream error, like every other S3 call. */
 export async function verifyCompletedObject(
   dest: S3Destination,
   key: string,
-  expected: { bytes: number; parts: readonly { n: number; etag: string }[] },
-  s3: CompletedObjectS3 = { headObject, deleteObject }
+  expected: { bytes: number; sha256: string; parts: readonly { n: number; etag: string }[] },
+  s3: CompletedObjectS3 = { headObject, getObjectSha256, deleteObject }
 ): Promise<void> {
   let head: Awaited<ReturnType<typeof headObject>>
   try {
@@ -214,7 +228,7 @@ export async function verifyCompletedObject(
     // part ETags and a "<md5>-<parts>" object ETag on an object that is not
     // SSE-KMS/SSE-C encrypted. Anything else (encrypted buckets, stores
     // with their own ETag schemes) cannot be compared, so the proof is
-    // skipped and the size check above stands alone.
+    // skipped; the digest check below still applies.
     const composite = expectedMultipartEtag(expected.parts)
     const actual = head.etag === null ? null : unquote(head.etag)
     if (
@@ -234,6 +248,20 @@ export async function verifyCompletedObject(
   if (mismatch) {
     await s3.deleteObject(dest, key).catch(() => undefined)
     throw mismatch
+  }
+  let digest: Awaited<ReturnType<typeof getObjectSha256>>
+  try {
+    digest = await s3.getObjectSha256(dest, key, expected.bytes)
+  } catch (error) {
+    throw s3Failure(error)
+  }
+  if (digest.bytes !== expected.bytes || digest.sha256 !== expected.sha256) {
+    await s3.deleteObject(dest, key).catch(() => undefined)
+    throw new OfControlError(
+      502,
+      'completed object sha256 does not match the declared digest',
+      'OF_VOLUME_BACKUP_SHA256_MISMATCH'
+    )
   }
 }
 
@@ -288,17 +316,39 @@ export function registerCellVolumeBackupRoutes(
         `update plane_volume_backups
             set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
                 upload_completed_at=null, started_at=coalesce(started_at, now()),
-                declared_bytes=$5, declared_sha256=$6, declared_parts=$7
+                declared_bytes=$5, declared_sha256=$6, declared_parts=$7,
+                destination_endpoint=$8, destination_bucket=$9, destination_region=$10
           where id=$1 and upload_id is not distinct from $4
             and status in ('PENDING','RUNNING','UPLOADING')
           returning id`,
-        [row.id, key, uploadId, row.upload_id ?? null, body.bytes, body.sha256, body.parts]
+        [
+          row.id,
+          key,
+          uploadId,
+          row.upload_id ?? null,
+          body.bytes,
+          body.sha256,
+          body.parts,
+          target.dest.endpoint,
+          target.dest.bucket,
+          target.dest.region,
+        ]
       )
       if (!res.rowCount) {
         // A concurrent start (or the op ending) won: give our upload back.
+        // The snapshot override names the destination this upload was just
+        // created against — the row's stored snapshot may predate it.
         await releaseUpload(
           deps,
-          { ...row, object_key: key, upload_id: uploadId, upload_completed_at: null },
+          {
+            ...row,
+            object_key: key,
+            upload_id: uploadId,
+            upload_completed_at: null,
+            destination_endpoint: target.dest.endpoint,
+            destination_bucket: target.dest.bucket,
+            destination_region: target.dest.region,
+          },
           { clear: false }
         )
         throw new OfControlError(
@@ -383,17 +433,57 @@ export function registerCellVolumeBackupRoutes(
         }
       }
       const row = await activeBackup(deps, cellId, opId)
-      if (row.upload_completed_at) {
-        if (Number(row.bytes) === body.bytes && row.sha256 === body.sha256) {
-          return c.json({
-            data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 },
-          })
+      const loadTarget = async () => {
+        const loaded = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+        if (!loaded) {
+          throw new OfControlError(
+            409,
+            'The backup destination no longer exists',
+            'OF_VOLUME_BACKUP_NO_DESTINATION'
+          )
         }
-        throw new OfControlError(
-          409,
-          'Upload already completed with different bytes/sha256',
-          'OF_VOLUME_BACKUP_CONFLICT'
-        )
+        return loaded
+      }
+      if (row.upload_completed_at) {
+        if (Number(row.bytes) !== body.bytes || row.sha256 !== body.sha256) {
+          throw new OfControlError(
+            409,
+            'Upload already completed with different bytes/sha256',
+            'OF_VOLUME_BACKUP_CONFLICT'
+          )
+        }
+        if (!row.object_key) {
+          throw new OfControlError(
+            409,
+            'No open upload for this backup',
+            'OF_VOLUME_BACKUP_NOT_STARTED'
+          )
+        }
+        const target = await loadTarget()
+        // A replay confirms an already-recorded completion, so it is
+        // measured again before being confirmed: accepting no new bytes,
+        // the read-only re-measurement uses the any-state destination
+        // rather than the enabled gate for fresh completions below. A
+        // mismatch condemns the object, so the recorded completion is
+        // cleared with it — a later DONE ack must not certify it. A row a
+        // DONE ack finished while this re-hash ran keeps its record.
+        try {
+          await verifyCompletedObject(target.dest, String(row.object_key), body)
+        } catch (error) {
+          if (error instanceof OfControlError && OBJECT_MISMATCH_CODES.has(error.errorCode ?? '')) {
+            await deps.pool.query(
+              `update plane_volume_backups
+                  set bytes=null, sha256=null, upload_completed_at=null
+                where id=$1 and upload_completed_at is not null
+                  and status in ('PENDING','RUNNING','UPLOADING')`,
+              [row.id]
+            )
+          }
+          throw error
+        }
+        return c.json({
+          data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 },
+        })
       }
       if (!row.upload_id || !row.object_key) {
         throw new OfControlError(
@@ -402,14 +492,7 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NOT_STARTED'
         )
       }
-      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
-      if (!target) {
-        throw new OfControlError(
-          409,
-          'The backup destination no longer exists',
-          'OF_VOLUME_BACKUP_NO_DESTINATION'
-        )
-      }
+      const target = await loadTarget()
       assertDestinationEnabled(target)
       // The completion must agree with what the cell declared when it opened
       // the upload: the declaration is the value the op payload budgeted, and

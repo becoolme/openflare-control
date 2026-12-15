@@ -313,9 +313,11 @@ export async function sampleImageBuildQueue(
 
 /**
  * Periodic queue sampler, mirroring the host sampler: an immediate sample,
- * then one per interval; failures are reported/logged and never escape the
- * timer. Several plane replicas sampling the same rows write the same gauge
- * values, so last-writer-wins within a minute is harmless.
+ * then one per interval. A tick that arrives while the previous sample is
+ * still running is skipped, so a slow query cannot stack pooled connections.
+ * Failures are reported/logged and never escape the timer. Several plane
+ * replicas sampling the same rows write the same gauge values, so
+ * last-writer-wins within a minute is harmless.
  */
 export function startImageBuildQueueSampler(
   pool: ImageBuildQueueQueryable,
@@ -327,9 +329,11 @@ export function startImageBuildQueueSampler(
   } = {}
 ): { stop(): void } {
   let stopped = false
-  const tick = (): Promise<void> =>
-    runWithJobContext('image-build-queue-metrics', async () => {
-      if (stopped) return
+  let running: Promise<void> | null = null
+  const tick = (): Promise<void> => {
+    if (running) return running
+    if (stopped) return Promise.resolve()
+    running = runWithJobContext('image-build-queue-metrics', async () => {
       try {
         await sampleImageBuildQueue(pool, sink)
       } catch (error) {
@@ -339,7 +343,11 @@ export function startImageBuildQueueSampler(
             error: error instanceof Error ? error.message : String(error),
           })
       }
+    }).finally(() => {
+      running = null
     })
+    return running
+  }
   void tick()
   const timer = setInterval(() => void tick(), opts.intervalMs ?? 60_000)
   timer.unref()

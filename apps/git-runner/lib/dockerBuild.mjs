@@ -304,7 +304,7 @@ export function assertBuildContainerSpecIsolated(spec) {
     }
   }
   for (const [key, value] of Object.entries(spec.env)) {
-    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|GITHUB|PLANE)/i.test(key)) {
+    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_?KEY|_KEY|GITHUB|PLANE)/i.test(key)) {
       fail('build container environment contains a credential-shaped key')
     }
     if (/github_pat_|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\./.test(value)) {

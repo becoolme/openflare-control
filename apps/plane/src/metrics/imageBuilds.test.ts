@@ -377,4 +377,32 @@ describe('startImageBuildQueueSampler', () => {
     expect(log).toHaveBeenCalledTimes(3)
     handle.stop()
   })
+
+  it('skips ticks while the previous sample is still running', async () => {
+    type QueryResult = Awaited<ReturnType<ImageBuildQueueQueryable['query']>>
+    let calls = 0
+    let resolveFirst: (result: QueryResult) => void = () => {}
+    const firstQuery = new Promise<QueryResult>((resolve) => {
+      resolveFirst = resolve
+    })
+    const pool: ImageBuildQueueQueryable = {
+      query: () => {
+        calls++
+        if (calls === 1) return firstQuery
+        return Promise.resolve({ rows: [] })
+      },
+    }
+    const handle = startImageBuildQueueSampler(pool, store, { intervalMs: 1000 })
+    expect(calls).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toBe(1)
+
+    resolveFirst({ rows: [] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toBe(2)
+    handle.stop()
+  })
 })

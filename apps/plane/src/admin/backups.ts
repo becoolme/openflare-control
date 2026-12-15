@@ -67,7 +67,15 @@ export function mapBackupJob(r: Record<string, unknown>) {
     // Derived, not stored: the runner names sealed artifacts `.tar.gz.age`,
     // so the filename is the single source of truth for this flag.
     encrypted: r.artifact_file ? s(r.artifact_file).endsWith('.age') : null,
-    uploads: Array.isArray(r.uploads) ? r.uploads : [],
+    // Upload entries record the endpoint they targeted (#872); mask legacy
+    // userinfo the same way destination reads do.
+    uploads: Array.isArray(r.uploads)
+      ? r.uploads.map((u: unknown) =>
+          u && typeof u === 'object' && 'endpoint' in u
+            ? { ...u, endpoint: maskEndpointUserinfo((u as { endpoint: unknown }).endpoint) }
+            : u
+        )
+      : [],
     error: r.error ? s(r.error) : null,
   }
 }

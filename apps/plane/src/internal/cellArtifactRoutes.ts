@@ -15,6 +15,7 @@ import {
   D1_TRANSFER_SHA256_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
   D1TransferArtifactTooLargeError,
+  D1TransferQuota,
   mintD1TransferArtifactId,
 } from '../d1TransferArtifacts.js'
 
@@ -31,6 +32,13 @@ export function registerCellArtifactRoutes(
   auth: CellAuthenticator,
   respondError: ErrorResponder
 ): void {
+  // Export ingest shares one quota ledger with the operator-facing import
+  // upload routers. createApp injects that ledger; the fallback keeps direct
+  // router construction usable in tests.
+  const transferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
+
   // Browser Run artifact side channel: the cell uploads decoded output bytes
   // before its op ack may carry a reference. Keeping these bytes out of op
   // JSON preserves the journal/ledger contract without truncating truthful
@@ -248,70 +256,93 @@ export function registerCellArtifactRoutes(
             return { artifactId: prior.artifact_id, bytes: Number(prior.bytes), replay: true }
           }
 
-          const { Readable } = await import('node:stream')
-          const source = Readable.fromWeb(c.req.raw.body as never)
-          // Mint the artifact id up front: export rows are keyed by their op,
-          // and the id is what every later consumer (signed download URL)
-          // addresses.
-          const artifactId = mintD1TransferArtifactId()
-          let stored: { sha256: string; bytes: number }
-          try {
-            stored = await store.putStream(cellId, artifactId, source, maxBytes)
-          } catch (error) {
-            // Only the byte cap is a client error. A disk-full or backend
-            // outage must stay a retryable server error: reporting it as 413
-            // would tell the cell to stop retrying a transient failure.
-            if (error instanceof D1TransferArtifactTooLargeError)
-              throw new OfControlError(
-                413,
-                'Transfer artifact stream failed or exceeds the byte cap'
-              )
-            console.error(
-              `[openflare-plane] D1 transfer artifact upload failed for cell ${cellId} op ${opId}:`,
-              error instanceof Error ? error.message : String(error)
-            )
+          // Reserve before the first byte reaches the store. The attested
+          // byte count is also the stream cap below, so the reservation
+          // honestly covers both the durable object and the transient file
+          // written before digest verification finishes.
+          const releaseQuota = await transferQuota.reserve(
+            client,
+            String(op.team_id),
+            declaredBytes
+          )
+          if (!releaseQuota) {
             throw new OfControlError(
-              503,
-              'Transfer artifact storage is unavailable; retry shortly',
-              'OF_D1_TRANSFER_STORAGE_UNAVAILABLE'
+              429,
+              'D1 transfer artifact team quota exceeded',
+              'OF_D1_TRANSFER_QUOTA'
             )
           }
-          // The object exists from here on, and because its id is random per
-          // attempt no retry can ever reuse it: every failure exit deletes
-          // it. Orphans should come from process crashes only — the prune
-          // scan's job — never from a request the plane finished handling.
           try {
-            if (stored.bytes !== declaredBytes) {
-              throw new OfControlError(400, 'Transfer artifact byte count mismatch')
+            const { Readable } = await import('node:stream')
+            const source = Readable.fromWeb(c.req.raw.body as never)
+            // Mint the artifact id up front: export rows are keyed by their op,
+            // and the id is what every later consumer (signed download URL)
+            // addresses.
+            const artifactId = mintD1TransferArtifactId()
+            let stored: { sha256: string; bytes: number }
+            try {
+              stored = await store.putStream(cellId, artifactId, source, declaredBytes)
+            } catch (error) {
+              // Only the byte cap is a client error. A disk-full or backend
+              // outage must stay a retryable server error: reporting it as 413
+              // would tell the cell to stop retrying a transient failure.
+              if (error instanceof D1TransferArtifactTooLargeError)
+                throw new OfControlError(
+                  413,
+                  'Transfer artifact stream failed or exceeds the byte cap'
+                )
+              console.error(
+                `[openflare-plane] D1 transfer artifact upload failed for cell ${cellId} op ${opId}:`,
+                error instanceof Error ? error.message : String(error)
+              )
+              throw new OfControlError(
+                503,
+                'Transfer artifact storage is unavailable; retry shortly',
+                'OF_D1_TRANSFER_STORAGE_UNAVAILABLE'
+              )
             }
-            if (stored.sha256 !== digest) {
-              throw new OfControlError(400, 'Transfer artifact digest mismatch')
+            // The object exists from here on, and because its id is random per
+            // attempt no retry can ever reuse it: every failure exit deletes
+            // it. Orphans should come from process crashes only — the prune
+            // scan's job — never from a request the plane finished handling.
+            try {
+              if (stored.bytes !== declaredBytes) {
+                throw new OfControlError(400, 'Transfer artifact byte count mismatch')
+              }
+              if (stored.sha256 !== digest) {
+                throw new OfControlError(400, 'Transfer artifact digest mismatch')
+              }
+              await client.query('begin')
+              const current = await client.query(
+                `select status, expires_at from plane_cell_ops
+                   where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
+                [cellId, opId]
+              )
+              const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
+              if (!row || row.status !== 'PENDING') {
+                throw new OfControlError(409, 'D1 export op is already terminal')
+              }
+              if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
+                throw new OfControlError(410, 'D1 export op has expired')
+              }
+              await client.query(
+                `insert into plane_d1_transfer_artifacts
+                   (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+                 values ($1,$2,$3,$4,'export',$5,$6,$7)`,
+                [artifactId, cellId, op.team_id, op.database_id, opId, digest, stored.bytes]
+              )
+              await client.query('commit')
+              return { artifactId, bytes: stored.bytes, replay: false }
+            } catch (error) {
+              await client.query('rollback').catch(() => undefined)
+              await store.delete(cellId, artifactId)
+              throw error
             }
-            await client.query('begin')
-            const current = await client.query(
-              `select status, expires_at from plane_cell_ops
-                 where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
-              [cellId, opId]
-            )
-            const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
-            if (!row || row.status !== 'PENDING') {
-              throw new OfControlError(409, 'D1 export op is already terminal')
-            }
-            if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
-              throw new OfControlError(410, 'D1 export op has expired')
-            }
-            await client.query(
-              `insert into plane_d1_transfer_artifacts
-                 (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
-               values ($1,$2,$3,$4,'export',$5,$6,$7)`,
-              [artifactId, cellId, op.team_id, op.database_id, opId, digest, stored.bytes]
-            )
-            await client.query('commit')
-            return { artifactId, bytes: stored.bytes, replay: false }
-          } catch (error) {
-            await client.query('rollback').catch(() => undefined)
-            await store.delete(cellId, artifactId)
-            throw error
+          } finally {
+            // The metadata row is committed before this runs, so durable bytes
+            // hand off from the reservation ledger to the database ledger
+            // with no uncovered window.
+            releaseQuota()
           }
         }
       )
