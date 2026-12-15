@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+
 const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean }>()
 const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
+const uid = useId()
+const nameHintId = `${uid}-name-hint`
+const nameErrorId = `${uid}-name-error`
+const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
 const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
@@ -23,7 +29,7 @@ function kind(value: unknown): string {
   return Array.isArray(value) ? 'array' : typeof value
 }
 const parsed = computed(() => {
-  if (!source.value.trim()) return { error: 'Enter a JSON value' }
+  if (!source.value.trim()) return { error: 'Enter a JSON value, for example {"enabled": true}' }
   try {
     const value: unknown = JSON.parse(source.value, (_, v) => {
       if (typeof v === 'number' && !Number.isFinite(v)) throw new Error()
@@ -38,7 +44,8 @@ const parsed = computed(() => {
   }
 })
 const keyError = computed(() => {
-  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value)) return 'Enter a valid binding name'
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value))
+    return 'Use 1–64 letters, digits, underscores or $; start with a letter, underscore or $'
   if (original.value === null && Object.hasOwn(props.values, name.value))
     return 'Name already exists'
   return ''
@@ -106,13 +113,31 @@ function remove(key: string) {
           class="inp mono"
           aria-label="JSON variable name"
           :readonly="original !== null"
-      /></label>
-      <label class="control-field"
-        >JSON value <textarea v-model="source" class="inp mono" rows="4" spellcheck="false" />
+          :aria-invalid="!!keyError"
+          :aria-describedby="keyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
+        />
+        <span :id="nameHintId" class="csf-hint"
+          >Letters, digits, underscores and $; start with a letter, underscore or $.</span
+        >
+        <span v-if="keyError" :id="nameErrorId" class="json-error" role="alert">{{
+          keyError
+        }}</span>
       </label>
-      <p v-if="(name && keyError) || (source && parsed.error)" role="alert">{{
-        (name && keyError) || parsed.error
-      }}</p>
+      <label class="control-field"
+        >JSON value
+        <textarea
+          v-model="source"
+          class="inp mono"
+          aria-label="JSON value"
+          rows="4"
+          spellcheck="false"
+          :aria-invalid="!!parsed.error"
+          :aria-describedby="parsed.error ? valueErrorId : undefined"
+        />
+        <span v-if="parsed.error" :id="valueErrorId" class="json-error" role="alert">{{
+          parsed.error
+        }}</span>
+      </label>
       <output v-if="!parsed.error" class="json-preview" aria-label="JSON preview"
         ><UiBadge tone="neu">{{ kind(parsed.value) }}</UiBadge
         ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
@@ -192,6 +217,10 @@ function remove(key: string) {
   display: grid;
   gap: 6px;
   justify-items: start;
+}
+.json-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 pre {
   margin: 6px 0 0;

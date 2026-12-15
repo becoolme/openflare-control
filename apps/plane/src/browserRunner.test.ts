@@ -112,7 +112,8 @@ class FakeCdpSocket {
     private readonly paused?: {
       url: string
       resourceType?: string
-    }
+    },
+    private readonly output: { html?: string; screenshot?: string; pdf?: string } = {}
   ) {}
 
   addEventListener(type: string, listener: (event: { data: string }) => void) {
@@ -160,9 +161,13 @@ class FakeCdpSocket {
         return { result: { value: 'https://public.example/\ncomplete' } }
       }
       if (expression.includes('document.documentElement.outerHTML')) {
-        return { result: { value: '<html><body>rendered</body></html>' } }
+        return {
+          result: { value: this.output.html ?? '<html><body>rendered</body></html>' },
+        }
       }
     }
+    if (message.method === 'Page.captureScreenshot') return { data: this.output.screenshot ?? '' }
+    if (message.method === 'Page.printToPDF') return { data: this.output.pdf ?? '' }
     return {}
   }
 
@@ -174,17 +179,19 @@ class FakeCdpSocket {
 
 async function runEmbeddedQuickAction(
   input: Record<string, unknown>,
-  paused?: { url: string; resourceType?: string }
+  paused?: { url: string; resourceType?: string },
+  action: 'content' | 'screenshot' | 'pdf' = 'content',
+  output: { html?: string; screenshot?: string; pdf?: string } = {}
 ) {
   const token = 'browser-run-token-0123456789abcdef'
-  const socket = new FakeCdpSocket(paused)
+  const socket = new FakeCdpSocket(paused, output)
   let browserConnects = 0
   const runner = await loadRunner()
   const response = await runner.default.fetch(
     new Request('https://runner.example/__openflare/browser-run', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ action: 'content', input }),
+      body: JSON.stringify({ action, input }),
     }),
     {
       BROWSER_RUN_TOKEN: token,
@@ -277,5 +284,77 @@ describe('browser-run runner egress guard', () => {
     expect(result.response.status).toBe(200)
     expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(true)
     expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+})
+
+describe('browser-run runner memory bounds', () => {
+  it('rejects an oversized request body before parsing it', async () => {
+    const token = 'browser-run-token-0123456789abcdef'
+    let browserConnects = 0
+    const runner = await loadRunner()
+    const response = await runner.default.fetch(
+      new Request('https://runner.example/__openflare/browser-run', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: 'content',
+          input: { html: 'x'.repeat(1024 * 1024) },
+        }),
+      }),
+      {
+        BROWSER_RUN_TOKEN: token,
+        BROWSER: {
+          fetch: async () => {
+            browserConnects += 1
+            return { status: 101, webSocket: new FakeCdpSocket() }
+          },
+        },
+      }
+    )
+
+    expect(response.status).toBe(413)
+    expect(await response.json()).toEqual({ error: 'request body too large' })
+    expect(browserConnects).toBe(0)
+  })
+
+  it('accepts valid unicode HTML whose wire form is larger than 256 KiB', async () => {
+    const html = `<html><body>${'界'.repeat(90_000)}</body></html>`
+    const wire = JSON.stringify({ action: 'content', input: { html } })
+    expect(Buffer.byteLength(wire, 'utf8')).toBeGreaterThan(256 * 1024)
+    expect(Buffer.byteLength(wire, 'utf8')).toBeLessThan(1024 * 1024)
+
+    const result = await runEmbeddedQuickAction({ html })
+    expect(result.response.status).toBe(200)
+  })
+
+  it('rejects oversized HTML captures before serializing the result', async () => {
+    const result = await runEmbeddedQuickAction(
+      { html: '<html><body>capture</body></html>' },
+      undefined,
+      'content',
+      { html: `<html>${'x'.repeat(16 * 1024 * 1024)}</html>` }
+    )
+    expect(result.response.status).toBe(502)
+    expect(String(result.payload.error)).toContain(
+      'content result exceeds the 16 MiB capture limit'
+    )
+  })
+
+  it('rejects oversized screenshot and PDF captures before serializing them', async () => {
+    // This base64 string decodes well beyond the 16 MiB artifact ceiling. The
+    // runner must reject on the encoded length before embedding it in JSON.
+    const oversizedBase64 = 'A'.repeat(23 * 1024 * 1024)
+    for (const action of ['screenshot', 'pdf'] as const) {
+      const result = await runEmbeddedQuickAction(
+        { html: '<html><body>capture</body></html>' },
+        undefined,
+        action,
+        action === 'screenshot' ? { screenshot: oversizedBase64 } : { pdf: oversizedBase64 }
+      )
+      expect(result.response.status, action).toBe(502)
+      expect(String(result.payload.error), action).toContain(
+        `${action} result exceeds the 16 MiB capture limit`
+      )
+    }
   })
 })

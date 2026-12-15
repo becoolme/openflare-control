@@ -148,6 +148,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid;
+  /* overflow:hidden makes a flex item's automatic minimum width 0, so a long
+     neighbour (name, id) squeezed the badge to "Deployab…". Keep its natural
+     width; max-width still caps it at the row and the ellipsis still applies. */
+  flex-shrink: 0;
 }
 .badge i {
   width: 6px;

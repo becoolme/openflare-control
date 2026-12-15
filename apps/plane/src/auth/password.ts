@@ -12,6 +12,7 @@
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
+import { passwordWeakness, passwordWeaknessMessage } from './passwordStrength.js'
 
 const LOG_N = 15
 const R = 8
@@ -21,8 +22,7 @@ const SALT_LENGTH = 16
 /** scrypt needs 128 * N * r bytes; leave headroom over Node's 32 MiB default. */
 const MAX_MEMORY = 64 * 1024 * 1024
 
-export const PASSWORD_MIN_LENGTH = 12
-export const PASSWORD_MAX_LENGTH = 1024
+export { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from './passwordStrength.js'
 
 /**
  * Each derivation holds ~32 MiB and a libuv worker thread for tens of
@@ -124,12 +124,10 @@ export async function burnPasswordCheck(password: string): Promise<void> {
   await verifyPassword(password, await burnHash)
 }
 
-/** Reasons a new password is refused, or null when it is acceptable. */
-export function passwordProblem(password: string, login: string): string | null {
-  if (password.length < PASSWORD_MIN_LENGTH) return `Use at least ${PASSWORD_MIN_LENGTH} characters`
-  if (password.length > PASSWORD_MAX_LENGTH) return 'Password is too long'
-  if (password.toLowerCase().includes(login.toLowerCase()) && login.length >= 3)
-    return 'The password must not contain the login'
+/** Reasons a new password is refused, or null when it is acceptable. See
+ * passwordStrength.ts for what counts as weak. */
+export function passwordProblem(password: string, login: string, email?: string): string | null {
   if (/^ofm_[0-9a-f]{64}$/.test(password)) return 'Choose a password, not a member credential'
-  return null
+  const weakness = passwordWeakness(password, { login, email })
+  return weakness ? passwordWeaknessMessage(weakness) : null
 }

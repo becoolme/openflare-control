@@ -173,6 +173,14 @@ export const en = {
   'account.backToSignIn': 'Back to sign in',
   'account.error.passwordShort': 'Use at least {min} characters.',
   'account.error.passwordMismatch': 'The passwords do not match.',
+  'account.error.passwordLong': 'The password is too long.',
+  'account.error.passwordFewCharacters': 'Use more different characters.',
+  'account.error.passwordCommon':
+    'This password is too common or easy to guess. Use a longer phrase of unrelated words, or a password manager.',
+  'account.error.passwordContainsLogin': 'The password must not contain the login.',
+  'account.error.passwordContainsEmail': 'The password must not contain the email address.',
+  'account.passwordHint':
+    'At least {min} characters. Common passwords, keyboard runs and repeated characters are refused.',
   'account.error.passwordWeak': 'Choose a stronger password.',
   'account.error.passwordWeakDetail': 'Choose a different password: {detail}.',
   'account.error.setupTokenInvalid': 'That setup token is not valid.',
@@ -257,6 +265,7 @@ export const en = {
   'workers.neverDeployed': 'never deployed',
   'workers.workerName': 'Worker name',
   'workers.nameHint': 'Lowercase letters, digits and dashes; must start with a letter or digit.',
+  'workers.invalidName': 'Invalid worker name.',
   'workers.noSelection': 'No cell or team selected.',
   'workers.selectRepository': 'Select a repository and branch.',
   'workers.createFailed': 'Could not create the worker.',
@@ -370,6 +379,7 @@ export const en = {
   'worker.versionSaved': 'Version saved',
   'worker.deployed': 'deployed {name}',
   'worker.deployFailed': 'Deploy failed',
+  'worker.discardDeployChanges': 'Discard unsaved source and version-setting changes?',
   'worker.deleteTitle': 'Delete {name}?',
   'worker.deleteBody':
     'This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
@@ -845,6 +855,7 @@ export const en = {
 
   'worker.domains.invalidHostname': 'Enter a valid hostname like api.example.com',
   'worker.domains.attached': 'hostname {hostname} attached',
+  'worker.domains.challengeRenewed': 'challenge renewed for {hostname}',
   'worker.domains.detached': 'hostname {hostname} detached',
 
   'worker.hostnames.title': 'Hostnames',
@@ -956,6 +967,7 @@ export const en = {
   'worker.files.deploying': 'Deploying…',
   'worker.files.converging': 'Converging…',
   'worker.files.saveDeploy': 'Save & deploy',
+  'worker.files.discardConfirm': 'Discard unsaved file changes?',
   'worker.files.noDeployedVersion': 'No deployed version yet.',
   'worker.files.generatedTitle': '{name} · generated from the active version',
   'worker.files.generatedNote':
@@ -1043,10 +1055,13 @@ export const en = {
   'hyperdrive.connection.pasteLabel': 'Paste a connection URL (optional)',
   'hyperdrive.connection.error.notPostgresUrl':
     'Not a postgres URL, like postgres://user:pass@host:5432/dbname.',
-  'hyperdrive.connection.error.hostDatabaseRequired': 'Host and database are required.',
   'hyperdrive.connection.error.portRange': 'Port must be a number from 1 to 65535.',
-  'hyperdrive.connection.error.credentialsRequired':
-    'Enter the username and password — stored credentials are never shown, so they are always re-entered.',
+  'hyperdrive.connection.error.hostRequired': 'Host is required.',
+  'hyperdrive.connection.error.databaseRequired': 'Database is required.',
+  'hyperdrive.connection.error.userRequired':
+    'Username is required; stored credentials are never shown, so re-enter them.',
+  'hyperdrive.connection.error.passwordRequired':
+    'Password is required; stored credentials are never shown, so re-enter it.',
   'hyperdrive.connection.updated': 'Connection updated',
   'hyperdrive.connection.notSet': '(not set)',
   'hyperdrive.connection.caHint': 'CA certificate: configured — kept on save.',
@@ -1203,9 +1218,9 @@ export const en = {
   'workflowDetail.terminateBody': 'The instance is destroyed immediately. This cannot be undone.',
   'workflowDetail.terminating': 'Terminating…',
   'workflowDetail.terminateConfirm': 'Terminate instance',
-  'workflowDetail.error.invalidEventJson': 'Invalid event JSON',
+  'workflowDetail.error.invalidEventJson': 'Event payload must be valid JSON.',
   'workflowDetail.eventSent': 'Event sent',
-  'workflowDetail.error.paramsInvalidJson': 'params must be valid JSON',
+  'workflowDetail.error.paramsInvalidJson': 'Params must be valid JSON.',
   'workflowDetail.instanceCreated': 'instance created{detail}',
   'workflowDetail.createFailed': 'create {status}: {error}',
   'workflowDetail.opDidNotCompleteNoCell': 'op did not complete (no cell?)',

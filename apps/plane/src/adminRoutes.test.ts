@@ -1648,7 +1648,7 @@ maybe('management API edges', () => {
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
     expect(ok.status).toBe(200)
-    expect(ok.body.data.nodes).toEqual([node])
+    expect(ok.body.data.nodes).toContain(node)
     const latest = (metric: string) =>
       ok.body.data.series
         .find((s: any) => s.metric === metric)
@@ -1695,6 +1695,66 @@ maybe('management API edges', () => {
     }
   })
 
+  it('lists every machine node whatever node narrows, and not growth-only ones', async () => {
+    const cellNode = `cell-node-${suffix}`
+    const planeNode = `plane-node-${suffix}`
+    const growthOnly = `growth-only-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (
+      node: string,
+      metric: string,
+      value: number,
+      labels: Record<string, string> = {}
+    ) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { node, ...labels },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g(cellNode, 'cpu_usage_ratio', 0.5, { cell: `c-${suffix}` }),
+      g(cellNode, 'mem_total_bytes', 1000, { cell: `c-${suffix}` }),
+      g(cellNode, 'mem_available_bytes', 400, { cell: `c-${suffix}` }),
+      g(planeNode, 'disk_total_bytes', 2000, { cell: 'plane', mount: '/' }),
+      g(planeNode, 'disk_free_bytes', 500, { cell: 'plane', mount: '/' }),
+      // Plane growth/job gauges alone (PLANE_HOST_METRICS=off) are no machine.
+      g(growthOnly, 'plane_table_rows', 42, { cell: 'plane', table: 'plane_logs' }),
+      g(growthOnly, 'plane_job_skipped_total', 1, {
+        cell: 'plane',
+        job: 'retention',
+        outcome: 'skipped_overlap',
+      }),
+    ])
+    const window = `from=${ts - 60_000}&to=${ts + 60_000}`
+    for (const query of [window, `node=${cellNode}&${window}`, `node=${growthOnly}&${window}`]) {
+      const res = await call(app, 'GET', `/api/v1/metrics/host?${query}`, undefined, json)
+      expect(res.status).toBe(200)
+      expect(res.body.data.nodes).toEqual(expect.arrayContaining([cellNode, planeNode]))
+      expect(res.body.data.nodes).not.toContain(growthOnly)
+    }
+
+    // The series stay narrowed to the picked node.
+    const narrowed = await call(
+      app,
+      'GET',
+      `/api/v1/metrics/host?node=${cellNode}&${window}`,
+      undefined,
+      json
+    )
+    const seriesNodes = new Set(narrowed.body.data.series.map((s: any) => s.labels.node))
+    expect([...seriesNodes]).toEqual([cellNode])
+    // Growth series are still served for the node that carries them.
+    const growth = await call(
+      app,
+      'GET',
+      `/api/v1/metrics/host?node=${growthOnly}&${window}`,
+      undefined,
+      json
+    )
+    expect(growth.body.data.series.map((s: any) => s.metric)).toContain('plane_table_rows')
+  })
+
   it('keeps the same node name reported by two cells apart', async () => {
     const node = `shared-${suffix}`
     const ts = Date.now() - 60_000
@@ -1714,7 +1774,7 @@ maybe('management API edges', () => {
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
     expect(ok.status).toBe(200)
-    expect(ok.body.data.nodes).toEqual([node])
+    expect(ok.body.data.nodes).toContain(node)
     const used = ok.body.data.series
       .filter((s: any) => s.metric === 'mem_used_ratio')
       .map((s: any) => [
