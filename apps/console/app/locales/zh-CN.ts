@@ -1239,4 +1239,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'backups.tab.system': '系统',
   'backups.tab.apps': '应用',
   'backups.tab.destinations': '目标',
+  'apps.catalog.stack.badge': '{count} 个服务',
+  'apps.catalog.stack.servicesTitle': '服务',
+  'apps.catalog.stack.primary': '主服务',
+  'apps.catalog.stack.dependsOn': '依赖 {services}',
+  'apps.catalog.stack.containerNames': '该应用栈将创建 {count} 个应用：{names}。',
+  'apps.catalog.stack.createdApps': '已创建的应用',
+  'apps.catalog.stack.generatedFor': '为 {service} 生成',
 }

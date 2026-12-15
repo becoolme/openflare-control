@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
@@ -17,7 +18,11 @@ import {
   standalonePath,
   appCatalogApiPath,
   catalogDraftErrors,
+  catalogContainerNames,
+  catalogDomainRequests,
   catalogDraftFor,
+  catalogIsStack,
+  catalogRecipeGroups,
   catalogPayload,
   emptyCatalogDraft,
   splitCatalogSettings,
@@ -399,19 +404,30 @@ watch(
 )
 
 const catalogErrs = computed(() => catalogDraftErrors(ddraft, selectedCatalogTemplate.value))
-const catalogPortsByName = computed(
-  () => new Map((selectedCatalogTemplate.value?.recipe?.ports ?? []).map((port) => [port.name, port]))
-)
+const catalogStack = computed(() => catalogIsStack(selectedCatalogTemplate.value))
 const catalogShowAdvanced = ref(false)
-const catalogSettingsSplit = computed(() =>
-  splitCatalogSettings(selectedCatalogTemplate.value?.recipe?.settings ?? [])
+/** One entry per service (a single null-key entry for ordinary templates) with
+ * its settings split and the draft objects its inputs bind to. */
+const catalogGroups = computed(() =>
+  catalogRecipeGroups(selectedCatalogTemplate.value).map((group) => {
+    const split = splitCatalogSettings(group.recipe.settings)
+    const input = group.key ? ddraft.services[group.key] : undefined
+    return {
+      ...group,
+      portsByName: new Map(group.recipe.ports.map((port) => [port.name, port])),
+      advancedSettings: split.advanced,
+      visibleSettings: catalogShowAdvanced.value ? [...split.primary, ...split.advanced] : split.primary,
+      values: group.key ? (input?.values ?? {}) : ddraft.settings,
+      sizes: group.key ? (input?.volumes ?? {}) : ddraft.volumes,
+      domainRequests: catalogDomainRequests(selectedCatalogTemplate.value).filter(
+        (request) => request.service === group.key
+      ),
+    }
+  })
 )
-const catalogPrimarySettings = computed(() => catalogSettingsSplit.value.primary)
-const catalogAdvancedSettings = computed(() => catalogSettingsSplit.value.advanced)
-const catalogVisibleSettings = computed(() =>
-  catalogShowAdvanced.value
-    ? [...catalogPrimarySettings.value, ...catalogAdvancedSettings.value]
-    : catalogPrimarySettings.value
+const catalogHasDomains = computed(() => catalogDomainRequests(selectedCatalogTemplate.value).length > 0)
+const catalogContainerNameList = computed(() =>
+  catalogContainerNames(ddraft.name || selectedCatalogTemplate.value?.id || '', selectedCatalogTemplate.value)
 )
 const catalogOptionalDiagnostics = computed(() =>
   (selectedCatalogTemplate.value?.diagnostics ?? []).filter((reason) => reason.optional === true)
@@ -434,11 +450,24 @@ function catalogSettingPlaceholder(setting: {
 
 interface TemplateCreated {
   container: StandaloneContainer & { name: string; teamId: string }
-  generatedSecrets?: { name: string; value: string }[]
+  generatedSecrets?: { name: string; value: string; service?: string }[]
+  /** Present for stack templates: every created service, primary included. */
+  services?: { key: string; name: string }[]
   connection?: TemplateConnection | null
 }
 const created = ref<TemplateCreated | null>(null)
 const { copy } = useCopy()
+const { t: tr } = useI18n()
+
+/** Generated secrets grouped by service; ordinary templates form one unnamed group. */
+const createdSecretGroups = computed(() => {
+  const groups = new Map<string, { name: string; value: string }[]>()
+  for (const secret of created.value?.generatedSecrets ?? []) {
+    const key = secret.service ?? ''
+    groups.set(key, [...(groups.get(key) ?? []), secret])
+  }
+  return [...groups].map(([service, secrets]) => ({ service, secrets }))
+})
 
 const createdHostnames = computed(() =>
   (created.value?.container.hostnames ?? []).map((entry) => hostnameText(entry))
@@ -668,11 +697,30 @@ const activeErrors = computed(() =>
     <section v-else-if="created" class="card csf-sec" data-template-created>
       <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
       <UiBanner v-if="created.generatedSecrets?.length" tone="warn" icon="lock" role="status">Generated secrets are shown <b>only once</b>. Copy them now — afterwards they can only be replaced, not read.</UiBanner>
-      <div class="nc-kv">
-        <div v-for="sec in created.generatedSecrets ?? []" :key="sec.name" data-generated-secret>
-          <span class="muted mono">{{ sec.name }}</span>
-          <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+      <div v-if="created.services?.length" data-created-apps>
+        <div class="ch-h"><span class="t">{{ tr('apps.catalog.stack.createdApps') }}</span></div>
+        <div class="nc-kv">
+          <div v-for="svc in created.services" :key="svc.key" :data-created-app="svc.name">
+            <span class="mono">{{ svc.name }}</span><span class="muted mono">{{ svc.key }}</span>
+          </div>
         </div>
+      </div>
+      <div class="nc-kv">
+        <template v-for="group in createdSecretGroups" :key="group.service">
+          <div v-if="group.service" class="muted" :data-generated-service="group.service" style="margin-top: 6px">
+            {{ tr('apps.catalog.stack.generatedFor', { service: group.service }) }}
+            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
+              <span class="muted mono">{{ sec.name }}</span>
+              <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+            </div>
+          </div>
+          <template v-else>
+            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
+              <span class="muted mono">{{ sec.name }}</span>
+              <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+            </div>
+          </template>
+        </template>
         <template v-if="created.connection">
           <div data-connection="internal">
             <span class="muted">Internal URL</span>
@@ -831,11 +879,14 @@ const activeErrors = computed(() =>
               >
                 <span style="display: flex; justify-content: space-between; gap: 8px; align-items: center">
                   <span style="font-weight: 600">{{ t.name }}</span>
-                  <UiBadge :tone="catalogStatusMeta(t).tone">{{ catalogStatusMeta(t).label }}</UiBadge>
+                  <span style="display: flex; gap: 6px; align-items: center">
+                    <UiBadge v-if="t.multiService" tone="info" data-catalog-stack-badge>{{ tr('apps.catalog.stack.badge', { count: t.serviceCount }) }}</UiBadge>
+                    <UiBadge :tone="catalogStatusMeta(t).tone">{{ catalogStatusMeta(t).label }}</UiBadge>
+                  </span>
                 </span>
                 <span class="muted" style="font-size: 12.5px">{{ t.description || t.id }}</span>
                 <span class="dim mono" style="font-size: 11.5px">
-                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }} · verification {{ t.verification }}
+                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template> <template v-if="!t.multiService"> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }}</template> · verification {{ t.verification }}
                 </span>
                 <span v-if="!t.available && t.reasons[0]" class="dim" style="font-size: 12px">{{ t.reasons[0].message }}</span>
               </button>
@@ -864,7 +915,7 @@ const activeErrors = computed(() =>
               Boot-verified: the pinned image was started, probed and restarted successfully in a real container environment. Unsupported templates are visible but cannot be created.
             </UiBanner>
             <div class="nc-kv" style="margin-top: 10px">
-              <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ selectedCatalogTemplate.recipe?.image ?? '—' }}</span></div>
+              <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ catalogGroups.find((group) => group.primary)?.recipe.image ?? '—' }}</span></div>
               <div><span class="muted">Template id</span><span class="mono">{{ selectedCatalogTemplate.id }}</span></div>
               <div><span class="muted">Runtime verification</span><span class="mono">{{ selectedCatalogTemplate.verification }}</span></div>
             </div>
@@ -874,7 +925,7 @@ const activeErrors = computed(() =>
               </UiBanner>
             </div>
 
-            <section v-if="selectedCatalogTemplate.recipe?.ports.length" style="margin-top: 14px" data-catalog-ports>
+            <section v-if="!catalogStack && selectedCatalogTemplate.recipe?.ports.length" style="margin-top: 14px" data-catalog-ports>
               <div class="ch-h"><span class="t">Ports</span></div>
               <div class="nc-kv">
                 <div v-for="port in selectedCatalogTemplate.recipe.ports" :key="port.name">
@@ -887,7 +938,7 @@ const activeErrors = computed(() =>
               </p>
             </section>
 
-            <template v-if="!selectedCatalogTemplate.available || !selectedCatalogTemplate.recipe">
+            <template v-if="!selectedCatalogTemplate.available || !catalogGroups.length">
               <h3 style="margin: 14px 0 6px; font-size: 14px">Why it cannot be created</h3>
               <ul class="nc-cat-reasons" data-catalog-reasons>
                 <li v-for="reason in (selectedCatalogTemplate.diagnostics ?? selectedCatalogTemplate.reasons).slice(0, 8)" :key="`${reason.code}:${reason.service ?? ''}:${reason.directive ?? ''}`">
@@ -902,7 +953,8 @@ const activeErrors = computed(() =>
               <div class="csf-row csf-row-top" style="margin-top: 14px">
                 <label class="csf-f"><span class="csf-l">Name</span>
                   <input v-model="ddraft.name" class="inp mono" :placeholder="selectedCatalogTemplate.id" aria-label="Catalog app name" spellcheck="false" />
-                  <span class="csf-hint">Other services connect to <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.</span>
+                  <span v-if="catalogStack" class="csf-hint" data-catalog-container-names>{{ tr('apps.catalog.stack.containerNames', { count: catalogContainerNameList.length, names: catalogContainerNameList.join(', ') }) }}</span>
+                  <span v-else class="csf-hint">Other services connect to <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.</span>
                 </label>
                 <label class="csf-f" style="max-width: 190px"><span class="csf-l">Instance</span>
                   <UiSelect v-model="ddraft.instancePreset" aria-label="Catalog instance size">
@@ -914,7 +966,7 @@ const activeErrors = computed(() =>
 
               <section style="margin-top: 14px" data-catalog-domains>
                 <div class="ch-h"><span class="t">Domains</span></div>
-                <template v-if="selectedCatalogTemplate.recipe.domainRequests.length">
+                <template v-if="catalogHasDomains">
                   <UiSelect v-model="ddraft.domainMode" aria-label="Catalog domain mode">
                     <option value="auto">Automatic managed hostnames</option>
                     <option value="custom">Custom hostnames</option>
@@ -926,11 +978,11 @@ const activeErrors = computed(() =>
                   <p v-else-if="ddraft.domainMode === 'internal'" class="csf-hint">
                     Reachable only inside its environment. Host-dependent settings use <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.
                   </p>
-                  <div v-else>
-                    <div v-for="request in selectedCatalogTemplate.recipe.domainRequests" :key="request.portName" class="csf-row" :data-catalog-domain="request.portName">
+                  <div v-else-if="!catalogStack">
+                    <div v-for="request in catalogGroups[0]?.domainRequests ?? []" :key="request.draftKey" class="csf-row" :data-catalog-domain="request.portName">
                       <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
-                        <input v-model="ddraft.domains[request.portName]" class="inp mono" placeholder="app.example.com" :aria-label="`Hostname for ${request.portName}`" spellcheck="false" />
-                        <span class="csf-hint">Routes to container port {{ catalogPortsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
+                        <input v-model="ddraft.domains[request.draftKey]" class="inp mono" placeholder="app.example.com" :aria-label="`Hostname for ${request.portName}`" spellcheck="false" />
+                        <span class="csf-hint">Routes to container port {{ catalogGroups[0]?.portsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
                       </label>
                     </div>
                   </div>
@@ -938,45 +990,79 @@ const activeErrors = computed(() =>
                 <p v-else class="csf-hint">This template does not declare a public HTTP domain.</p>
               </section>
 
-              <section v-if="selectedCatalogTemplate.recipe.volumes.length" style="margin-top: 14px" data-catalog-volumes>
-                <div class="ch-h"><span class="t">Volumes</span></div>
-                <div v-for="volume in selectedCatalogTemplate.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
-                  <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
-                  <label class="csf-f" style="max-width: 130px"><span class="csf-l">Size (GB)</span>
-                    <input v-model.number="ddraft.volumes[volume.name]" class="inp mono" type="number" min="1" max="100" :aria-label="`Volume ${volume.name} size`" />
-                  </label>
-                </div>
-              </section>
-
-              <section style="margin-top: 14px" data-catalog-settings>
-                <div class="ch-h"><span class="t">Settings</span><span class="muted" style="font-size: 12px">blank keeps the template default or generated value</span></div>
-                <p v-if="!catalogVisibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
-                <div v-for="setting in catalogVisibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
-                  <label class="csf-f">
-                    <span class="csf-l" style="display: flex; gap: 6px; align-items: center">
-                      <span class="mono">{{ setting.key }}</span>
-                      <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
-                      <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
-                      <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
-                      <UiBadge v-if="setting.inputPlaceholder" :tone="setting.required ? 'warn' : 'neu'">{{ setting.required ? 'required' : 'blank default' }}</UiBadge>
+              <section
+                v-for="group in catalogGroups"
+                :key="group.key ?? ''"
+                :data-catalog-service="group.key ?? undefined"
+                :class="group.key ? 'card csf-sec' : undefined"
+                :style="group.key ? 'margin-top: 14px' : undefined"
+              >
+                <template v-if="group.key">
+                  <div class="ch-h">
+                    <span class="t mono">{{ group.key }}</span>
+                    <span style="display: flex; gap: 6px; align-items: center">
+                      <UiBadge v-if="group.primary" tone="info">{{ tr('apps.catalog.stack.primary') }}</UiBadge>
+                      <span v-if="group.dependsOn.length" class="muted" style="font-size: 12px">{{ tr('apps.catalog.stack.dependsOn', { services: group.dependsOn.join(', ') }) }}</span>
                     </span>
-                    <input
-                      v-model="ddraft.settings[setting.key]"
-                      class="inp mono"
-                      :type="setting.sensitive ? 'password' : 'text'"
-                      autocomplete="off"
-                      spellcheck="false"
-                      :placeholder="catalogSettingPlaceholder(setting)"
-                      :disabled="!setting.editable"
-                      :aria-label="`Setting ${setting.key}`"
-                    />
-                  </label>
-                </div>
-                <div v-if="catalogAdvancedSettings.length" style="margin-top: 8px">
-                  <UiButton variant="secondary" size="sm" type="button" @click="catalogShowAdvanced = !catalogShowAdvanced">
-                    {{ catalogShowAdvanced ? 'Hide' : 'Show' }} advanced settings ({{ catalogAdvancedSettings.length }})
-                  </UiButton>
-                </div>
+                  </div>
+                  <div class="nc-kv">
+                    <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ group.recipe.image }}</span></div>
+                    <div v-for="port in group.recipe.ports" :key="port.name">
+                      <span class="mono">{{ port.name }}</span>
+                      <span class="muted mono">{{ port.containerPort }} · {{ port.protocol ?? 'http' }}</span>
+                    </div>
+                  </div>
+                  <div v-if="ddraft.domainMode === 'custom'">
+                    <div v-for="request in group.domainRequests" :key="request.draftKey" class="csf-row" :data-catalog-domain="request.draftKey">
+                      <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
+                        <input v-model="ddraft.domains[request.draftKey]" class="inp mono" placeholder="app.example.com" :aria-label="`Hostname for ${group.key} ${request.portName}`" spellcheck="false" />
+                        <span class="csf-hint">Routes to container port {{ group.portsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
+                      </label>
+                    </div>
+                  </div>
+                </template>
+
+                <section v-if="group.recipe.volumes.length" style="margin-top: 14px" data-catalog-volumes>
+                  <div class="ch-h"><span class="t">Volumes</span></div>
+                  <div v-for="volume in group.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
+                    <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
+                    <label class="csf-f" style="max-width: 130px"><span class="csf-l">Size (GB)</span>
+                      <input v-model.number="group.sizes[volume.name]" class="inp mono" type="number" min="1" max="100" :aria-label="`Volume ${volume.name} size`" />
+                    </label>
+                  </div>
+                </section>
+
+                <section style="margin-top: 14px" data-catalog-settings>
+                  <div class="ch-h"><span class="t">Settings</span><span class="muted" style="font-size: 12px">blank keeps the template default or generated value</span></div>
+                  <p v-if="!group.visibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
+                  <div v-for="setting in group.visibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
+                    <label class="csf-f">
+                      <span class="csf-l" style="display: flex; gap: 6px; align-items: center">
+                        <span class="mono">{{ setting.key }}</span>
+                        <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
+                        <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
+                        <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
+                        <UiBadge v-if="setting.inputPlaceholder" :tone="setting.required ? 'warn' : 'neu'">{{ setting.required ? 'required' : 'blank default' }}</UiBadge>
+                      </span>
+                      <input
+                        v-model="group.values[setting.key]"
+                        class="inp mono"
+                        :type="setting.sensitive ? 'password' : 'text'"
+                        autocomplete="off"
+                        spellcheck="false"
+                        :placeholder="catalogSettingPlaceholder(setting)"
+                        :disabled="!setting.editable"
+                        :readonly="!setting.editable"
+                        :aria-label="`Setting ${setting.key}`"
+                      />
+                    </label>
+                  </div>
+                  <div v-if="group.advancedSettings.length" style="margin-top: 8px">
+                    <UiButton variant="secondary" size="sm" type="button" @click="catalogShowAdvanced = !catalogShowAdvanced">
+                      {{ catalogShowAdvanced ? 'Hide' : 'Show' }} advanced settings ({{ group.advancedSettings.length }})
+                    </UiButton>
+                  </div>
+                </section>
               </section>
             </template>
           </template>

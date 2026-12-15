@@ -1293,6 +1293,13 @@ export const en = {
   'backups.tab.system': 'System',
   'backups.tab.apps': 'Apps',
   'backups.tab.destinations': 'Destinations',
+  'apps.catalog.stack.badge': '{count} services',
+  'apps.catalog.stack.servicesTitle': 'Services',
+  'apps.catalog.stack.primary': 'primary',
+  'apps.catalog.stack.dependsOn': 'depends on {services}',
+  'apps.catalog.stack.containerNames': 'This stack creates {count} apps: {names}.',
+  'apps.catalog.stack.createdApps': 'Created apps',
+  'apps.catalog.stack.generatedFor': 'Generated for {service}',
 } as const
 
 export type ConsoleMessages = typeof en
