@@ -59,17 +59,30 @@ const PREVIEW_PATH = `/api/v1/cells/${CELL}/teams/${TEAM}/containers/demo/upload
  * held mid-inflation deterministically instead of racing real CPU work. */
 class GatedStore implements ContainerUploadStore {
   openCount = 0
+  /** Streams handed out by `open`, for asserting a late open was destroyed. */
+  readonly streams: Readable[] = []
+  /** When true, `open` itself waits on the open gate before resolving. */
+  gateOpenPhase = false
   private gate: Promise<void>
   private releaseGate: () => void = () => undefined
+  private openGatePromise: Promise<void>
+  private releaseOpenGate: () => void = () => undefined
 
   constructor() {
     this.gate = new Promise<void>((resolve) => {
       this.releaseGate = resolve
     })
+    this.openGatePromise = new Promise<void>((resolve) => {
+      this.releaseOpenGate = resolve
+    })
   }
 
   openGate(): void {
     this.releaseGate()
+  }
+
+  releaseOpen(): void {
+    this.releaseOpenGate()
   }
 
   async putStream(): Promise<{ sha256: string; bytes: number }> {
@@ -80,13 +93,16 @@ class GatedStore implements ContainerUploadStore {
   }
   async open(): Promise<Readable | null> {
     this.openCount += 1
+    if (this.gateOpenPhase) await this.openGatePromise
     const gate = this.gate
-    return Readable.from(
+    const stream = Readable.from(
       (async function* () {
         await gate
         yield BODY
       })()
     )
+    this.streams.push(stream)
+    return stream
   }
   async delete(): Promise<void> {}
   async list(): Promise<{ uploadId: string; createdAtMs: number | null }[]> {
@@ -241,5 +257,31 @@ describe('container upload detection preview bounds', () => {
     const next = await settleWithin(app.request(PREVIEW_PATH), 5_000, 'preview after disconnect')
     expect(next.status).toBe(200)
     expect(((await next.json()) as any).data.plan.ok).toBe(true)
+  })
+
+  it('deadline also bounds a stalled store open and destroys the late stream', async () => {
+    const store = new GatedStore()
+    store.gateOpenPhase = true
+    const app = makeApp(store, {
+      detectionPreviewMaxConcurrent: 1,
+      detectionPreviewMaxPerPrincipal: 1,
+      detectionPreviewMaxPerTeam: 1,
+      detectionPreviewTimeoutMs: 60,
+    })
+
+    const res = await settleWithin(app.request(PREVIEW_PATH), 2_000, 'stalled-open preview')
+    expect(res.status).toBe(504)
+    expect(((await res.json()) as any).error.code).toBe('OF_BUILD_CONTEXT_TIMEOUT')
+    expect(store.streams).toHaveLength(0)
+
+    // The open eventually lands: its stream is destroyed, not leaked, and
+    // the slot is already free for the next preview.
+    store.releaseOpen()
+    store.openGate()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(store.streams[0]?.destroyed).toBe(true)
+
+    const next = await settleWithin(app.request(PREVIEW_PATH), 5_000, 'preview after stalled open')
+    expect(next.status).toBe(200)
   })
 })

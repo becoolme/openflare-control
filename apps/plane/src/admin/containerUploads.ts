@@ -538,7 +538,34 @@ export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
         else clientSignal.addEventListener('abort', forwardClientAbort, { once: true })
         if (controller.signal.aborted) throw abortedPreviewError()
 
-        const source = await store.open(s(String(row.storage_key)))
+        // The deadline also bounds opening the stored object: a store whose
+        // open stalls must not hold the limiter slot past the deadline. When
+        // the deadline wins the race the open may still land later, so its
+        // stream is destroyed (and a late failure swallowed) instead of
+        // leaking a reader nobody owns.
+        const openPromise = store.open(s(String(row.storage_key)))
+        let rejectOpenOnAbort: ((error: unknown) => void) | undefined
+        const abortedOpen = new Promise<never>((_, reject) => {
+          rejectOpenOnAbort = reject
+        })
+        const onControllerAbort = () =>
+          rejectOpenOnAbort?.(new ContainerUploadDetectionAbortedError())
+        controller.signal.addEventListener('abort', onControllerAbort, { once: true })
+        let source: Readable | null
+        try {
+          source = await Promise.race([openPromise, abortedOpen])
+        } catch (error) {
+          if (error instanceof ContainerUploadDetectionAbortedError) {
+            void openPromise.then(
+              (lateSource) => lateSource?.destroy(),
+              () => undefined
+            )
+            throw abortedPreviewError()
+          }
+          throw error
+        } finally {
+          controller.signal.removeEventListener('abort', onControllerAbort)
+        }
         if (!source) {
           throw new OfControlError(
             410,

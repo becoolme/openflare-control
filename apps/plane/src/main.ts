@@ -488,13 +488,18 @@ const containerUploadDetectionMaxConcurrent = intEnv(
 )
 const containerUploadDetectionMaxPerPrincipal = intEnv(
   'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_PRINCIPAL',
-  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+  // Clamp the fallback so lowering only the global cap does not make the
+  // unset per-principal default suddenly out of range at startup.
+  Math.min(
+    DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+    containerUploadDetectionMaxConcurrent
+  ),
   1,
   containerUploadDetectionMaxConcurrent
 )
 const containerUploadDetectionMaxPerTeam = intEnv(
   'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_TEAM',
-  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM,
+  Math.min(DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM, containerUploadDetectionMaxConcurrent),
   1,
   containerUploadDetectionMaxConcurrent
 )

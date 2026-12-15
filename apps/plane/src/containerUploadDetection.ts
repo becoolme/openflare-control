@@ -55,7 +55,7 @@ export interface ContainerUploadDetectionOptions {
   maxReadBytes?: number
   /** Cancellation from the caller: an overall deadline, an HTTP client
    * disconnect, or both combined by the caller. Firing it destroys the
-   * source and gunzip streams so a pending read rejects at once instead of
+   * source and gunzip streams so a pending read settles at once instead of
    * inflating to the decompressed cap; the detection rejects with
    * {@link ContainerUploadDetectionAbortedError}. */
   signal?: AbortSignal
@@ -420,6 +420,10 @@ export async function detectUploadedAppBuild(
     files: fileList,
     read: async (path) => contents.get(path) ?? null,
   })
+  // The abort listener was removed with the streams above, so an abort that
+  // landed while the plan was being built is only visible on the signal.
+  if (abortError) throw abortError
+  if (signal?.aborted) throw new ContainerUploadDetectionAbortedError()
   const dockerfilePresent = fileList.includes('Dockerfile')
   const dockerfile = dockerfilePresent ? (contents.get('Dockerfile') ?? null) : null
   const detectionPort = plan.ok ? plan.plan.port : null
