@@ -57,7 +57,7 @@ describe('internal build registry revision routes', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     await expect(response.json()).resolves.toEqual({ data: { teamId: 'team-a', revision: 3 } })
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.values).toEqual(['team-a'])
+    expect(calls[0]?.values).toEqual(['team-a', 'build_registry_pull'])
   })
 
   it('returns revision 1 when the hidden row does not exist yet', async () => {

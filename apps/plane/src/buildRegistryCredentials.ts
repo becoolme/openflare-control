@@ -30,6 +30,9 @@ export type BuildRegistryPurpose = (typeof BUILD_REGISTRY_PURPOSES)[number]
 /** The registry credential username prefix, versioned with the derivation. */
 export const BUILD_REGISTRY_USERNAME_PREFIX = 'of1'
 
+/** Hidden per-team pull-credential row kind used as the revision source of truth. */
+export const BUILD_REGISTRY_PULL_CREDENTIAL_KIND = 'build_registry_pull'
+
 /**
  * Mirrors the plane team-id pattern (`apps/plane/src/admin/context.ts`). The
  * team id is the first repository path component, so it must also be a

@@ -17,9 +17,12 @@ const pushA = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-a
 const pullB = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-b', revision: 1 })
 const pushB = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-b', revision: 1 })
 
-const currentRevisions = new Map<string, number>()
-const currentRevisionForTeam = async (teamId: string): Promise<number> =>
-  currentRevisions.get(teamId) ?? 1
+const currentRevisions = new Map<string, number | Error>()
+const currentRevisionForTeam = async (teamId: string): Promise<number> => {
+  const revision = currentRevisions.get(teamId) ?? 1
+  if (revision instanceof Error) throw revision
+  return revision
+}
 
 const basic = (credential: { username: string; password: string }): string =>
   `Basic ${Buffer.from(`${credential.username}:${credential.password}`).toString('base64')}`
@@ -368,16 +371,18 @@ describe('build registry auth shim', () => {
   })
 
   it('fails closed with a retryable error when the current revision cannot be established', async () => {
-    currentRevisions.set('team-a', 0)
-    try {
-      const res = await fetch(
-        `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
-        { headers: { authorization: basic(pullA) } }
-      )
-      expect(res.status).toBe(503)
-      expect(res.headers.get('retry-after')).toBe('1')
-    } finally {
-      currentRevisions.delete('team-a')
+    for (const failure of [0, new Error('plane unreachable')] as const) {
+      currentRevisions.set('team-a', failure)
+      try {
+        const res = await fetch(
+          `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+          { headers: { authorization: basic(pullA) } }
+        )
+        expect(res.status, `revision state ${String(failure)}`).toBe(503)
+        expect(res.headers.get('retry-after')).toBe('1')
+      } finally {
+        currentRevisions.delete('team-a')
+      }
     }
   })
 

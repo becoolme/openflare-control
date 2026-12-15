@@ -26,8 +26,8 @@ describe('build registry revision lookup', () => {
     const { pool, calls } = queryRunner([{ revision: '3' }])
     await expect(readBuildRegistryCurrentRevision(pool, 'team-a')).resolves.toBe(3)
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.text).toContain("kind='build_registry_pull'")
-    expect(calls[0]?.values).toEqual(['team-a'])
+    expect(calls[0]?.text).toContain('kind=$2')
+    expect(calls[0]?.values).toEqual(['team-a', 'build_registry_pull'])
   })
 
   it('uses revision 1 before the first build completion creates the hidden row', async () => {

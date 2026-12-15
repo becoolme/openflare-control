@@ -10,6 +10,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { Pool } from 'pg'
+import { BUILD_REGISTRY_PULL_CREDENTIAL_KIND } from './buildRegistryCredentials.js'
 import { readBoundedResponseJson } from './httpResponse.js'
 
 export type BuildRegistryCurrentRevisionLookup = (teamId: string) => Promise<number>
@@ -44,8 +45,8 @@ export async function readBuildRegistryCurrentRevision(
   const { rows } = await pool.query<{ revision: string | number }>(
     `select revision
        from plane_registry_credentials
-      where team_id=$1 and kind='build_registry_pull'`,
-    [teamId]
+      where team_id=$1 and kind=$2`,
+    [teamId, BUILD_REGISTRY_PULL_CREDENTIAL_KIND]
   )
   const row = rows[0]
   if (!row) return FIRST_REVISION
@@ -76,6 +77,10 @@ export function createHttpBuildRegistryCurrentRevisionLookup(input: {
       `${base}/api/internal/build-registry/credential-revisions/${encodeURIComponent(teamId)}`,
       {
         headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+        // The plane answers this endpoint directly; a redirect is either a
+        // misconfiguration or an attempt to move the bearer token, so fail
+        // closed instead of following it.
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       }
     )

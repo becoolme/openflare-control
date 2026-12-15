@@ -25,6 +25,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
+  BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
   buildRegistryCredential,
   type BuildRegistryCredential,
   type BuildRegistryPurpose,
@@ -33,7 +34,7 @@ import { normalizeRegistryHost } from './imageResolver.js'
 import type { ImageBuildPushCredentialProvider } from './imageBuilds.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
-export const BUILD_REGISTRY_PULL_CREDENTIAL_KIND = 'build_registry_pull'
+export { BUILD_REGISTRY_PULL_CREDENTIAL_KIND }
 export const BUILD_REGISTRY_PULL_CREDENTIAL_NAME = '__build_registry_pull'
 const CREDENTIAL_LOCK_PREFIX = 'registry-credentials:'
 const MAX_REVISION = 1_000_000

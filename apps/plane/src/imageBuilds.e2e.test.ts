@@ -1318,10 +1318,11 @@ maybe('internal image-build runner queue e2e', () => {
     await expect(readBuildRegistryCurrentRevision(pool, otherTeam)).resolves.toBe(1)
     const revisionUrl = (teamId: string) =>
       `/api/internal/build-registry/credential-revisions/${teamId}`
-    const wrongRevisionToken = await rotationApp.request(revisionUrl(team), {
+    // A token derived from the pre-rotation secret no longer authenticates.
+    const staleSecretToken = await rotationApp.request(revisionUrl(team), {
       headers: { authorization: `Bearer ${buildRegistryRevisionAccessToken(credentialSecret)}` },
     })
-    expect(wrongRevisionToken.status).toBe(401)
+    expect(staleSecretToken.status).toBe(401)
     for (const [teamId, revision] of [
       [team, 2],
       [otherTeam, 1],

@@ -864,6 +864,12 @@ test(
       shim.environment?.BUILD_REGISTRY_CREDENTIAL_SECRET_FILE,
       '/run/secrets/build_registry_credential_secret'
     )
+    assert.equal(shim.environment?.BUILD_REGISTRY_PLANE_URL, 'http://plane:8787')
+    assert.equal(
+      shim.depends_on?.plane?.condition,
+      'service_healthy',
+      'shim waits for the plane revision endpoint'
+    )
     assert.equal(shim.environment?.BUILD_REGISTRY_HOSTNAME, 'registry.example.com')
     assert.equal(shim.environment?.BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES, '2147483648')
     assert.equal(
@@ -883,6 +889,11 @@ test(
     assert.ok(
       (shim.ports ?? []).some((port) => port.host_ip === '127.0.0.1' && port.published === '5000'),
       'shim published on loopback by default'
+    )
+    assert.equal(
+      (shim.secrets ?? []).some((secret) => String(secret.source ?? secret) === 'database_url'),
+      false,
+      'shim must not mount the control-plane database credential'
     )
     for (const name of [
       'build_registry_credential_secret',
