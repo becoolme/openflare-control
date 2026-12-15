@@ -356,7 +356,7 @@ async function copySecret(secret: string) {
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
           <UiButton size="sm" @click="showCreate = false; resetForm()">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="createAction.pending.value">Create channel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="createAction.pending.value || !!catalogError || (catalogPending && !catalog)">Create channel</UiButton>
         </div>
       </form>
     </section>

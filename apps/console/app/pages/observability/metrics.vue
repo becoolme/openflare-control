@@ -91,7 +91,7 @@ function errorRate(w: UsageWorker): string {
     <div class="card">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; align-items: baseline; gap: 10px">
         <span class="sec-t" style="font-size: 14px">Workers</span>
-        <span class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
+        <span v-if="!error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
         <span v-if="data" class="muted" style="font-size: 12px; margin-left: auto">
           {{ data.batches }} meter batches · {{ data.entries }} entries<span v-if="data.newestWindow"> · latest {{ new Date(data.newestWindow).toLocaleTimeString() }}</span>
         </span>

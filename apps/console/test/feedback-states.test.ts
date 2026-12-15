@@ -865,11 +865,15 @@ describe('notifications event-type catalog failure', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Could not load event types: event types down')
     expect(wrapper.text()).not.toContain('No event types available')
+    // While the catalog failed there is nothing to subscribe to, so the
+    // form must not silently create an event-less channel.
+    expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeDefined()
     failCatalog = false
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).not.toContain('event types down')
     expect(wrapper.text()).toContain('worker.failed')
+    expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeUndefined()
   })
 })
 
@@ -982,5 +986,10 @@ describe('feedback wiring in larger pages (source assertions)', () => {
   it('handles both KV clipboard writes with an error toast', () => {
     const src = read('kv/[namespace].vue')
     expect(src.match(/copy failed — clipboard unavailable/g)).toHaveLength(2)
+  })
+
+  it('does not render stale KV rows underneath a list load error', () => {
+    const src = read('kv/index.vue')
+    expect(src).toContain('v-for="n in (error ? [] : filtered)"')
   })
 })
