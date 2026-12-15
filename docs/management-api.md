@@ -742,6 +742,14 @@ Preview Workers (`pr-<n>--<worker>`) are excluded from Worker lists and
 refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 `docs/previews.md` for the lifecycle and safety model.
 
+Minting a share link is a sensitive-read step-up action
+(`workers.git.preview.link` for Workers, `containers.git.preview.link` for
+standalone apps; Recommended `grace`): for `TOKEN` previews the link carries
+the decrypted preview access token, so a console session must have confirmed
+its second factor within the grace window before the token is revealed. A
+`PUBLIC` preview's URL is also returned by the preview reads themselves and
+needs no link minting from the console.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`

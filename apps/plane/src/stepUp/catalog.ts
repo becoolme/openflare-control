@@ -596,6 +596,22 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a template database password',
       [`POST ${CONTAINER}/secrets/:key/reveal`],
     ],
+    [
+      // Both preview-link POSTs only read, but for TOKEN previews the answer
+      // decrypts the persistent preview access token into a share URL, so
+      // minting one is a sensitive read like `containers.secret.reveal`
+      // (both routes are already denied to MCP as secret-bearing).
+      'workers.git.preview.link',
+      'critical',
+      'Reveal a pull request preview access token in a share link',
+      [`POST ${WORKER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'containers.git.preview.link',
+      'critical',
+      'Reveal a standalone app preview access token in a share link',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -723,12 +739,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${WORKER}/git-deploy/previews/:previewId/approve`],
     ],
     [
-      'workers.git.preview.link',
-      'low',
-      'Create a pull request preview link',
-      [`POST ${WORKER}/git-deploy/previews/:previewId/link`],
-    ],
-    [
       'workers.git.preview.delete',
       'low',
       'Delete a pull request preview',
@@ -847,12 +857,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Approve a standalone app preview',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/approve`],
-    ],
-    [
-      'containers.git.preview.link',
-      'low',
-      'Create a standalone app preview link',
-      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
     [
       'containers.git.preview.resume',
