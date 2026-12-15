@@ -139,6 +139,42 @@ describe('analytics engine page', () => {
     expect(page.text()).not.toContain('Run a query to see results.')
   })
 
+  it('stops polling when the running query is cancelled', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-1' }).mockResolvedValue({ op: { status: 'PENDING' } })
+    const page = mountPage()
+    await page.find('[data-testid="ae-run"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    const callsWhileRunning = api.mock.calls.length
+    expect(callsWhileRunning).toBeGreaterThan(1)
+    expect(page.text()).toContain('Waiting for the cell to finish the query')
+
+    await page.get('[data-testid="ae-cancel"]').trigger('click')
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(callsWhileRunning)
+    expect(page.text()).not.toContain('Timed out waiting')
+    expect(page.text()).toContain('Run a query to see results.')
+  })
+
+  it('stops polling when the page unmounts mid-query', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-1' }).mockResolvedValue({ op: { status: 'PENDING' } })
+    const page = mountPage()
+    await page.find('[data-testid="ae-run"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    const callsAtUnmount = api.mock.calls.length
+    page.unmount()
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(callsAtUnmount)
+  })
+
   it('renders returned rows in a table', async () => {
     api.mockResolvedValueOnce({ opId: 'op-2' }).mockResolvedValueOnce({
       op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/a","double1":3}]' } },
