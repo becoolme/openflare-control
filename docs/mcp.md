@@ -6,6 +6,12 @@ The control plane exposes a Streamable HTTP Model Context Protocol endpoint at
 per management route. The server also serves versioned task guides as MCP
 resources and prompts.
 
+If you are evaluating this endpoint from a terminal, start with the
+[terminal walkthrough](#terminal-walkthrough-zero-to-toolslist). It is the
+complete path from a local plane to a successful `tools/list` and one read-only
+`execute`, using only `curl` and `openssl`, and it states which credential
+classes `/mcp` accepts and which it refuses.
+
 - `search` runs model-written JavaScript in a QuickJS sandbox with no network,
   process, filesystem, or host access. The sandbox receives `spec`, a catalog
   generated from the plane's registered Hono management routes plus the prose
@@ -55,6 +61,341 @@ A human administrator must review the audit event and change permissions
 through the normal management API or console. Text supplied to the tool is
 untrusted data and is displayed to the administrator as such; credential-shaped
 input is rejected before the audit row is written.
+
+## Terminal walkthrough: zero to tools/list
+
+This is the shortest path from a freshly started local plane to a successful
+`tools/list` and one read-only `execute`, using only `curl` and `openssl` once
+the plane is running. It is the practical route through the [OAuth](#oauth)
+rules below; read that section when you need the security model rather than the
+mechanics. The shell blocks are sequential: paste them in order into one shell,
+because each step exports the variables the next one uses.
+
+### Which credential may call `/mcp`
+
+`/mcp` accepts exactly one credential class: an OAuth access token that this
+plane issued from `/oauth/token` (`mcp_at_…`). Every other management credential
+is refused at `POST /mcp` with HTTP 401 and `"error":"invalid_token"` before any
+JSON-RPC method runs:
+
+| Credential presented to `/mcp`                                       | Result                                                     |
+| -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| plane admin bearer (`PLANE_ADMIN_TOKEN`)                             | `401 invalid_token`                                        |
+| operator API key (`ofk_…`)                                           | `401 invalid_token`                                        |
+| member credential (`ofm_…`)                                          | `401 invalid_token`                                        |
+| worker token (`ofw_…`)                                               | `401 invalid_token`                                        |
+| member API key (`ofp_…`)                                             | `401 invalid_token` (never delegable through OAuth either) |
+| `mcp_at_…` that is expired, revoked or issued for another `resource` | `401 invalid_token`                                        |
+| `mcp_at_…` without the `mcp` scope                                   | `403 insufficient_scope`                                   |
+
+Those management credentials are not useless here: the admin token, an `ofk_…`
+API key, an `ofm_…` member credential without a second factor, or an `ofw_…`
+worker token is what you paste into the consent step (step 4). The plane then
+mints the `mcp_at_…` token that `/mcp` accepts, and every call it makes is still
+authorized as that credential. There is no `of mcp` command family yet, so these
+steps are the manual equivalent.
+
+### 0. A local plane
+
+The [all-in-one stack](../README.md#try-it-the-whole-platform-in-one-command)
+serves the plane on `http://127.0.0.1:8787` and writes the admin token into
+`.env`:
+
+```sh
+node scripts/all-in-one-setup.mjs
+docker compose -f docker-compose.all-in-one.yml up -d
+
+export PLANE=http://127.0.0.1:8787
+export PLANE_ADMIN_TOKEN=$(sed -n 's/^PLANE_ADMIN_TOKEN=//p' .env)
+```
+
+Every step below assumes those two variables. Plain HTTP is fine on loopback
+because the consent page accepts a management credential. A deployment that is
+reachable from another host must publish HTTPS and set `PLANE_MCP_PUBLIC_URL`;
+the `resource` value used in steps 4 and 5 must then be that published URL.
+
+### 1. Discovery needs no credential
+
+```sh
+curl -sS "$PLANE/.well-known/oauth-protected-resource/mcp"
+curl -sS "$PLANE/.well-known/oauth-authorization-server"
+```
+
+```json
+{
+  "resource": "http://127.0.0.1:8787/mcp",
+  "authorization_servers": ["http://127.0.0.1:8787"],
+  "bearer_methods_supported": ["header"],
+  "scopes_supported": ["mcp"],
+  "resource_name": "OpenFlare management API"
+}
+```
+
+The `resource` value (`http://127.0.0.1:8787/mcp` here) is the audience. Use
+exactly that string as `resource` in steps 4 and 5: RFC 8707 audience binding
+compares it after URL normalization, and a token minted for a different
+`resource` is refused at `/mcp`.
+
+### 2. Watch the admin bearer get refused
+
+```sh
+curl -sS -i -X POST "$PLANE/mcp" \
+  -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+```
+
+```http
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer resource_metadata="http://127.0.0.1:8787/.well-known/oauth-protected-resource/mcp", scope="mcp", error="invalid_token", error_description="access token is invalid, expired or revoked"
+
+{"error":"invalid_token","error_description":"access token is invalid, expired or revoked","errorId":"err_..."}
+```
+
+`errorId` is added to every JSON error body by the plane's error-identity
+middleware. It is a correlation id for the plane logs, not something you act on.
+The `resource_metadata` URL is the discovery document from step 1, which is how
+an MCP client learns where to authenticate.
+
+### 3. Register a public client
+
+```sh
+export REDIRECT_URI='http://127.0.0.1:39123/callback'
+export CLIENT_ID=$(curl -sS -X POST "$PLANE/oauth/register" \
+  -H 'Content-Type: application/json' \
+  -d "{\"client_name\":\"terminal walkthrough\",\"redirect_uris\":[\"$REDIRECT_URI\"]}" \
+  | sed -n 's/.*"client_id":"\([^"]*\)".*/\1/p')
+echo "$CLIENT_ID"
+```
+
+The response is `201` with `client_id` `mcp_client_…`, no `client_secret`
+(this is a public client, `token_endpoint_auth_method: "none"`) and
+`scope: "mcp"`. A loopback `http` redirect URI is allowed; every other redirect
+URI must be `https`. Nothing listens on `127.0.0.1:39123` and nothing needs to:
+the redirect is only where the browser, or step 4, delivers the authorization
+code. Dynamic registration has no delete endpoint, so the client row stays as
+audit evidence.
+
+### 4. Approve the client (consent)
+
+Build a PKCE pair. The verifier must be 43–128 characters from
+`A-Z a-z 0-9 . _ ~ -`, and only `S256` is accepted:
+
+```sh
+export VERIFIER=$(openssl rand -base64 48 | tr -d '\n=+/' | cut -c1-64)
+export CHALLENGE=$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary \
+  | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+```
+
+In a browser, open the consent page and paste `$PLANE_ADMIN_TOKEN` (or a scoped
+`ofk_…` key) into the form:
+
+```sh
+echo "$PLANE/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$REDIRECT_URI&scope=mcp&state=walkthrough&resource=$PLANE/mcp&code_challenge=$CHALLENGE&code_challenge_method=S256"
+```
+
+From a terminal with no browser, post the same fields the form posts, with the
+credential in the `credential` field:
+
+```sh
+export LOCATION=$(curl -sS -o /dev/null -D - -X POST "$PLANE/oauth/authorize" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode response_type=code \
+  --data-urlencode client_id="$CLIENT_ID" \
+  --data-urlencode redirect_uri="$REDIRECT_URI" \
+  --data-urlencode scope=mcp \
+  --data-urlencode state=walkthrough \
+  --data-urlencode resource="$PLANE/mcp" \
+  --data-urlencode code_challenge="$CHALLENGE" \
+  --data-urlencode code_challenge_method=S256 \
+  --data-urlencode credential="$PLANE_ADMIN_TOKEN" \
+  | sed -n 's/^[Ll]ocation: //p' | tr -d '\r')
+printf '%s\n' "$LOCATION"
+```
+
+Either way the answer is a `303` whose `Location` is the redirect URI plus
+`code`, `iss` and your `state`:
+
+```http
+HTTP/1.1 303 See Other
+location: http://127.0.0.1:39123/callback?code=mcp_code_...&iss=http%3A%2F%2F127.0.0.1%3A8787&state=walkthrough
+```
+
+The POST is the same request the form makes; it does not skip the human
+decision, because you supply the management credential yourself. The code is
+single-use and expires after five minutes, and an unrecognized credential
+re-renders the form with HTTP 401 instead of issuing a code. If `$LOCATION` is
+empty, the request was refused: repeat it with `-i` instead of `-o /dev/null`
+and read the status and body against the error table at the end of this
+walkthrough.
+
+### 5. Exchange the code for an access token
+
+```sh
+export CODE=$(printf '%s' "$LOCATION" | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
+
+export TOKEN_RESPONSE=$(curl -sS -X POST "$PLANE/oauth/token" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode grant_type=authorization_code \
+  --data-urlencode client_id="$CLIENT_ID" \
+  --data-urlencode code="$CODE" \
+  --data-urlencode redirect_uri="$REDIRECT_URI" \
+  --data-urlencode code_verifier="$VERIFIER" \
+  --data-urlencode resource="$PLANE/mcp")
+printf '%s\n' "$TOKEN_RESPONSE"
+
+export MCP_TOKEN=$(printf '%s' "$TOKEN_RESPONSE" \
+  | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+```
+
+```json
+{
+  "access_token": "mcp_at_...",
+  "refresh_token": "mcp_rt_...",
+  "token_type": "Bearer",
+  "expires_in": 3599,
+  "scope": "mcp"
+}
+```
+
+`expires_in` follows `PLANE_MCP_ACCESS_TOKEN_TTL_S` (default 3600). Keep the
+refresh token: `grant_type=refresh_token` with the same `client_id` and
+`resource` rotates it, and reusing a rotated refresh token revokes the whole
+grant family. Tokens and codes are stored only as SHA-256 hashes, so nothing
+here can be recovered later. The code is single-use, so an exchange of the same
+code a second time fails with `invalid_grant` and revokes the grant that the
+first exchange minted.
+
+### 6. `initialize`
+
+Every `/mcp` request carries the bearer token, both Streamable HTTP media types
+and the protocol version. `curl`'s default `Accept: */*` also passes, but the
+explicit form below matches what an MCP client sends:
+
+```sh
+curl -sS -X POST "$PLANE/mcp" \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {
+      "tools": { "listChanged": false },
+      "resources": { "listChanged": false, "subscribe": false },
+      "prompts": { "listChanged": false }
+    },
+    "serverInfo": { "name": "openflare-control-plane", "version": "0.1.0" },
+    "instructions": "Use search to inspect spec.operations …"
+  }
+}
+```
+
+The server is stateless: there is no `Mcp-Session-Id` to carry forward and no
+`notifications/initialized` to send, though a notification is accepted with
+`202 Accepted` if your client sends one.
+
+### 7. `tools/list`
+
+```sh
+curl -sS -X POST "$PLANE/mcp" \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+The result contains exactly three tools: `search`, `execute` and
+`access-request`. Reaching this response means registration, consent, PKCE
+exchange and bearer validation all worked.
+
+### 8. One read-only `execute`
+
+`execute` runs JavaScript that evaluates to an async function. Its only
+privileged capability is `openflare.request()`, and the delegated credential is
+injected by the plane, never exposed to the code:
+
+```sh
+curl -sS -X POST "$PLANE/mcp" \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"code":"async () => await openflare.request({ method: \"GET\", path: \"/api/v1/cells\" })"}}}'
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\n  \"status\": 200,\n  \"ok\": true,\n  \"headers\": {\n    \"cache-control\": \"no-store\",\n    \"content-type\": \"application/json\",\n    \"x-request-id\": \"…\"\n  },\n  \"body\": {\n    \"data\": {\n      \"cells\": []\n    }\n  }\n}"
+      }
+    ]
+  }
+}
+```
+
+`GET /api/v1/cells` is the read-only call to use here: it works on a plane with
+no cell, team or worker yet. A credential-minting route such as
+`POST /api/v1/cells/example/token` is hard-denied before dispatch and returns a
+tool result whose body is
+`{"error":{"code":"OF_MCP_OPERATION_DENIED","message":"operation not available via MCP"}}`.
+Tool results are always HTTP 200 with a JSON-RPC `result`; failures inside the
+tool set `isError: true` on the content, and only protocol-level problems use a
+JSON-RPC `error`.
+
+### 9. Revoke the grant
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$PLANE/oauth/revoke" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode token="$MCP_TOKEN" \
+  --data-urlencode client_id="$CLIENT_ID"
+```
+
+Revocation returns `200` with an empty body and revokes the complete grant
+family, including tokens the presented one was rotated into. The next `/mcp`
+request with that token returns `401 invalid_token`.
+
+### Error shapes along the way
+
+| Step                    | Condition                                            | Response                                                                                     |
+| ----------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `POST /mcp`             | no `Authorization` header                            | `401` `invalid_token`, `a valid MCP OAuth bearer token is required`                          |
+| `POST /mcp`             | non-OAuth management credential                      | `401` `invalid_token`, `access token is invalid, expired or revoked`                         |
+| `POST /mcp`             | token issued for another `resource`                  | `401` `invalid_token`, `access token was issued for a different protected resource`          |
+| `POST /mcp`             | `Accept` without both media types                    | `406` plain text `Accept must include application/json and text/event-stream`                |
+| `POST /mcp`             | `Content-Type` that is not JSON                      | `415` plain text `Content-Type must be application/json`                                     |
+| `POST /mcp`             | unsupported `MCP-Protocol-Version`                   | `400` JSON-RPC `-32022`, `Unsupported protocol version`, with `data.supported`               |
+| `POST /mcp`             | batch JSON-RPC array                                 | `400` JSON-RPC `-32600`, `batch requests are not supported by this stateless MCP server`     |
+| `POST /mcp`             | unknown method                                       | `200` JSON-RPC `-32601`, `method not found: <method>`                                        |
+| `POST /mcp`             | unknown tool name                                    | `200` JSON-RPC `-32602`, `unknown tool: <name>`                                              |
+| `GET`/`DELETE /mcp`     | any credential                                       | `405` plain text `method not allowed`                                                        |
+| `POST /oauth/register`  | body carries a `client_id`                           | `400` `invalid_client_metadata`, `client_id is server-assigned`                              |
+| `POST /oauth/register`  | redirect URI with a fragment, or non-loopback `http` | `400` `invalid_client_metadata`, `invalid redirect_uri`                                      |
+| `POST /oauth/authorize` | missing `code_challenge`, or `plain`                 | `303` redirect with `error=invalid_request`, `PKCE S256 is required`                         |
+| `POST /oauth/authorize` | `resource` does not match this endpoint              | `400` plain text `resource does not match this MCP server`                                   |
+| `POST /oauth/authorize` | unrecognized or inactive credential                  | `401` consent page: `Credential was not recognized or is no longer active.`                  |
+| `POST /oauth/token`     | unknown client                                       | `401` `invalid_client`, `unknown client`                                                     |
+| `POST /oauth/token`     | wrong `code_verifier`                                | `400` `invalid_grant`, `PKCE verification failed`                                            |
+| `POST /oauth/token`     | reused authorization code                            | `400` `invalid_grant`, `authorization code was already used; the issued grant was revoked`   |
+| `POST /oauth/token`     | reused rotated refresh token                         | `400` `invalid_grant`, `refresh token is invalid, expired or revoked`; the family is revoked |
+| `POST /oauth/token`     | grant other than code/refresh                        | `400` `unsupported_grant_type`                                                               |
+| any OAuth endpoint      | over the per-IP rate limit                           | `429` `temporarily_unavailable` with `retry-after`                                           |
 
 ## Task guides
 
