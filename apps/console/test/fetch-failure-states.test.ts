@@ -287,6 +287,8 @@ describe('D1 list stats failures', () => {
   const api = vi.fn()
   let failStats = true
   let databaseCount = 101
+  let holdStatsRetry = false
+  let releaseStatsRetry: (() => void) | null = null
 
   const database = (index: number) => ({
     database_id: `db-${index}`,
@@ -312,6 +314,8 @@ describe('D1 list stats failures', () => {
   beforeEach(() => {
     failStats = true
     databaseCount = 101
+    holdStatsRetry = false
+    releaseStatsRetry = null
     api.mockReset()
     stubVueGlobals()
     stubAction()
@@ -332,6 +336,11 @@ describe('D1 list stats failures', () => {
       if (match) {
         const index = Number(match[1])
         if (index === 1 && failStats) throw new Error('stats down')
+        if (index === 1 && holdStatsRetry) {
+          return new Promise((resolve) => {
+            releaseStatsRetry = () => resolve(stats(index))
+          })
+        }
         return stats(index)
       }
       throw new Error(`unexpected ${path}`)
@@ -372,7 +381,12 @@ describe('D1 list stats failures', () => {
     expect(wrapper.get('[data-d1-stats-error]').text()).toContain('1 database excluded from totals')
 
     failStats = false
+    holdStatsRetry = true
     await wrapper.get('[data-d1-stats-error] button').trigger('click')
+    await nextTick()
+    expect(releaseStatsRetry).not.toBeNull()
+    expect(wrapper.find('[data-d1-stats-error]').exists()).toBe(false)
+    releaseStatsRetry?.()
     await flushPromises()
     await nextTick()
     expect(wrapper.find('[data-d1-stats-error]').exists()).toBe(false)

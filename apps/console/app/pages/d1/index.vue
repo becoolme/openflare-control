@@ -46,6 +46,7 @@ async function loadStats() {
     return
   }
   statsLoading.value = true
+  failedStats.value = {}
   const cell = encodeURIComponent(activeCell.value)
   const entries = await Promise.all(
     databases.value.slice(0, STATS_LIMIT).map(async (db) => {
