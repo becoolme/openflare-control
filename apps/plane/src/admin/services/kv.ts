@@ -18,6 +18,13 @@ import {
 } from '../context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
+/** Column list for namespace responses, aliased to the camelCase wire keys
+ * the management API uses everywhere else. Shared by the list and create
+ * reads so the two shapes cannot drift. */
+const KV_NAMESPACE_COLUMNS = `namespace_id as "namespaceId", physical_id as "physicalId",
+  team_id as "teamId", cluster_id as "clusterId", title,
+  shared_storage as "sharedStorage", created_at as "createdAt"`
+
 const KV_KINDS = [
   'KV_GET',
   'KV_PUT',
@@ -134,9 +141,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select namespace_id as "namespaceId", physical_id as "physicalId", team_id as "teamId",
-              cluster_id as "clusterId", title, shared_storage as "sharedStorage",
-              created_at as "createdAt"
+      `select ${KV_NAMESPACE_COLUMNS}
          from plane_kv_namespaces
         where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, title`,
@@ -158,9 +163,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     )
     const [namespace] = await rows(
       deps,
-      `select namespace_id as "namespaceId", physical_id as "physicalId", team_id as "teamId",
-              cluster_id as "clusterId", title, shared_storage as "sharedStorage",
-              created_at as "createdAt"
+      `select ${KV_NAMESPACE_COLUMNS}
          from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3`,
       [body.teamId, cell, body.title]
     )

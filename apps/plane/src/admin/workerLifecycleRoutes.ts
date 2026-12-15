@@ -118,6 +118,9 @@ async function listWorkerHostnames(deps: AdminDeps, id: string) {
       ...(challenge.competing ? { preemption: true } : {}),
     })
   }
+  // Stored claims arrive sorted by hostname; preemption entries are appended
+  // after them, so sort the merged list for one deterministic order.
+  hosts.sort((a, b) => String(a.hostname).localeCompare(String(b.hostname)))
   return hosts.map(
     ({
       route_enabled,
