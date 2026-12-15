@@ -38,21 +38,23 @@ const releaseTag = `v${JSON.parse(readFileSync(join(root, 'packages', 'control',
 // secret sources resolve.
 const configRoot = join(root, '.aio-config')
 const writeDatabaseUrlSecret = (postgresPassword) => {
+  const databaseUrlPath = join(configRoot, 'secrets', 'database_url')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true, mode: 0o700 })
-  writeFileSync(
-    join(configRoot, 'secrets', 'database_url'),
-    `postgresql://of:${postgresPassword}@postgres:5432/of_plane`,
-    { mode: 0o600 }
-  )
   // The mode option applies only at creation: a pre-existing permissive
   // database_url would keep its group/other bits otherwise, and the file
-  // carries the Postgres password.
-  chmodSync(join(configRoot, 'secrets', 'database_url'), 0o600)
+  // carries the Postgres password. Tighten before writing so the new
+  // secret never lands in a group/other-readable file, and again after
+  // writing so the result does not depend on the creation-time mode.
+  if (existsSync(databaseUrlPath)) chmodSync(databaseUrlPath, 0o600)
+  writeFileSync(databaseUrlPath, `postgresql://of:${postgresPassword}@postgres:5432/of_plane`, {
+    mode: 0o600,
+  })
+  chmodSync(databaseUrlPath, 0o600)
   // The plane container reads this bind-mounted file as uid 1000. Dev setups
   // are either on macOS (ownership transparently mapped) or on Linux where
   // the first user is uid 1000 already; enforce the contract when root.
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
-    chownSync(join(configRoot, 'secrets', 'database_url'), 1000, 1000)
+    chownSync(databaseUrlPath, 1000, 1000)
   }
 }
 
@@ -127,6 +129,9 @@ if (existsSync(target) && !force) {
   const inherited = statSync(target).mode & 0o777
   const mode = inherited & ~0o077
   const tmp = `${target}.setup-${process.pid}.tmp`
+  // A leftover temp file keeps its mode on rewrite, so tighten it before
+  // the additions are written into it as well.
+  if (existsSync(tmp)) chmodSync(tmp, mode)
   writeFileSync(tmp, `${before.replace(/\n?$/, '\n')}${additions.join('\n')}\n`, { mode })
   chmodSync(tmp, mode)
   renameSync(tmp, target)
@@ -177,7 +182,14 @@ const lines = [
   '# OF_TLS_EMAIL=you@example.com',
   '',
 ]
+// The mode option applies only at creation: a --force rewrite of a
+// pre-existing .env would keep that file's mode while replacing every
+// secret in it. Tighten an existing file before writing the generated
+// secrets, and enforce 0600 afterwards so a fresh file does not rely on
+// the creation-time mode either.
+if (existsSync(target)) chmodSync(target, 0o600)
 writeFileSync(target, lines.join('\n'), { mode: 0o600 })
+chmodSync(target, 0o600)
 writeDatabaseUrlSecret(postgresPassword)
 console.log(`wrote ${target} (mode 0600)`)
 console.log(`wrote ${join(configRoot, 'secrets', 'database_url')} (mode 0600)`)
