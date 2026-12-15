@@ -99,6 +99,7 @@ function describe(status: number, code: string | undefined, retryAfter: string |
   }
   if (status === 401) return t('signIn.error.invalidCredentials')
   if (code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('signIn.error.insecureOrigin')
+  if (code === 'OF_SIGN_IN_FAILED') return t('signIn.error.generic')
   if (status === 502 || status === 503) return t('signIn.error.unreachablePlane')
   return t('signIn.error.generic')
 }
@@ -208,6 +209,7 @@ const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
  *  cookie still presents that session, so claiming a fresh start would be
  *  wrong. Returns whether the password step was restored. */
 async function startOver(): Promise<boolean> {
+  pending.value = true
   try {
     const res = await fetch('/api/v1/auth/sign-out', {
       method: 'POST',
@@ -221,6 +223,8 @@ async function startOver(): Promise<boolean> {
   } catch {
     error.value = t('signIn.error.unreachablePlane')
     return false
+  } finally {
+    pending.value = false
   }
   step.value = 'password'
   method.value = 'totp'

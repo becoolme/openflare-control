@@ -177,6 +177,15 @@ describe('console server sign-in replacing a previous session', () => {
     expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
   })
 
+  it('issues the new cookie when the plane positively rejects the previous session as dead', async () => {
+    planeBehavior = { status: 400 }
+    planeRequests.length = 0
+    const res = await signInRequest()
+    expect(res.status).toBe(201)
+    expect(setCookies(res)).toContain(`of_session=${NEW_TOKEN}`)
+    expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
+  })
+
   it('issues no new cookie and answers 502 when the plane does not confirm the previous session ended', async () => {
     planeBehavior = { status: 500 }
     planeRequests.length = 0
