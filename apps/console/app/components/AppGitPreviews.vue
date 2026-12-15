@@ -350,7 +350,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               Previews never receive production variables, secrets or build secrets. Only these
               preview-specific variables are injected.
             </p>
-            <GitBuildVariables v-model="environment" @update:model-value="saved = false" />
+            <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
           </div>
         </fieldset>
         <div class="pv-foot">

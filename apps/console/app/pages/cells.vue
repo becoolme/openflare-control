@@ -23,6 +23,7 @@ const endpointError = ref<string | null>(null)
 
 const confirmClearEndpoints = ref(false)
 function closeEndpoints() {
+  if (action.pending.value) return
   endpointDialog.value = false
   confirmClearEndpoints.value = false
 }
@@ -45,7 +46,17 @@ async function submitEndpoints() {
   if (endpoints.length === 0) {
     // Clearing a cell that had endpoints unwires it from the edge, so it
     // needs an explicit second confirmation before the DELETE goes out.
-    if ((cell.endpoints ?? []).length > 0 && !confirmClearEndpoints.value) {
+    // Decide from the freshest list we can get: the dialog's snapshot may be
+    // stale if another operator wired endpoints after this page loaded.
+    let hadEndpoints = (cell.endpoints ?? []).length > 0
+    try {
+      await refresh()
+    } catch {
+      // Fall back to the snapshot taken when the dialog opened.
+    }
+    const fresh = cells.value.find((c) => c.cellId === cell.cellId)
+    if ((fresh?.endpoints ?? []).length > 0) hadEndpoints = true
+    if (hadEndpoints && !confirmClearEndpoints.value) {
       confirmClearEndpoints.value = true
       return
     }

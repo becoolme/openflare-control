@@ -14,7 +14,7 @@
  * Saving is itself the always-protected `auth.policy.update`, so the shared
  * "Confirm it's you" dialog asks for a factor first.
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 
@@ -157,8 +157,16 @@ const pendingPreset = ref<Preset | null>(null)
 const pendingPresetLabel = computed(
   () => PRESETS.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
 )
+// Once the draft is clean again there is nothing for an armed preset
+// confirmation to discard, so it must not lie in wait for the next edit.
+watch(changes, (next) => {
+  if (!next) pendingPreset.value = null
+})
 function applyPreset(preset: Preset) {
-  if (policy.value?.preset === preset) return
+  if (policy.value?.preset === preset) {
+    pendingPreset.value = null
+    return
+  }
   // A preset saves immediately and resets every action mode, so unsaved draft
   // edits need an explicit confirmation first.
   if (changes.value) {

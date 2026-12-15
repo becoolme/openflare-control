@@ -196,5 +196,8 @@ describe('Pull request previews panel', () => {
     await panel.get('form').trigger('submit')
     await flushPromises()
     expect(panel.text().replace(/\s+/g, ' ')).toContain('Saved — 2 previews torn down')
+    // Editing the form afterwards invalidates the stale saved/teardown note.
+    await panel.get('input[name="ttl"]').setValue(5)
+    expect(panel.text()).not.toContain('previews torn down')
   })
 })

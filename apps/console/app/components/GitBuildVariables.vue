@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
 const entries = defineModel<GitBuildVariable[]>({ required: true })
@@ -44,6 +44,11 @@ function addRow() {
   confirmRemove.value = null
   entries.value = [...entries.value, { name: '', value: '', secret: false }]
 }
+// A wholesale replacement by the parent (Reload, save echo, conflict reload)
+// is a new list generation: an armed confirmation must not survive onto it.
+watch(entries, () => {
+  confirmRemove.value = null
+})
 </script>
 <template>
   <div class="build-vars">

@@ -86,6 +86,9 @@ async function sendEvent() {
 }
 /* create instance */
 const createOpen = ref(false)
+function closeCreate() {
+  if (!action.pending.value) createOpen.value = false
+}
 const instanceParams = ref('{}')
 const lastCreated = ref<string | null>(null)
 async function submitCreate() {
@@ -226,7 +229,7 @@ async function confirmTerminate() {
       </div>
     </UiDialog>
 
-    <UiDialog :open="createOpen" width="460px" @close="createOpen = false">
+    <UiDialog :open="createOpen" width="460px" @close="closeCreate">
       <template #title>New instance of {{ wf.name }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
@@ -234,7 +237,7 @@ async function confirmTerminate() {
               <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Start instance</UiButton>
             </div>
           </form>

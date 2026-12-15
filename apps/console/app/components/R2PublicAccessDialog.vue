@@ -62,7 +62,16 @@ function onPublicChange(enabled: boolean) {
     confirmPublic.value = true
     return
   }
+  // Unchecking while the enable-confirmation is armed just disarms it — the
+  // bucket was never enabled, so there is nothing to PUT.
+  if (!enabled && confirmPublic.value && !current.value.public_access) {
+    confirmPublic.value = false
+    return
+  }
   void togglePublic(enabled)
+}
+function closeDialog() {
+  if (!busy.value && !action.pending.value) emit('close')
 }
 async function togglePublic(enabled: boolean) {
   confirmPublic.value = false
@@ -89,7 +98,7 @@ async function removeDomain(hostname: string) {
 </script>
 
 <template>
-  <UiDialog :open="true" label="Public access" width="min(480px, 100%)" @close="emit('close')">
+  <UiDialog :open="true" label="Public access" width="min(480px, 100%)" @close="closeDialog">
     <template #title>Public access · {{ current.bucket_name }}</template>
     <div class="dlg-body">
       <label>
@@ -173,7 +182,9 @@ async function removeDomain(hostname: string) {
         </form>
       </div>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="emit('close')">Close</UiButton>
+        <UiButton variant="secondary" :disabled="busy || action.pending.value" @click="closeDialog"
+          >Close</UiButton
+        >
       </div>
     </div>
   </UiDialog>

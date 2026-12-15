@@ -204,18 +204,28 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               maxlength="100"
               name="approvalLabel"
               placeholder="none (approve in console)"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >Access
-            <UiSelect v-model="form.accessMode" name="accessMode"
+            <UiSelect
+              v-model="form.accessMode"
+              name="accessMode"
+              @update:model-value="invalidateSave"
               ><option value="TOKEN">Protected (share link)</option
               ><option value="PUBLIC">Public</option></UiSelect
             ></label
           >
         </div>
         <label class="pv-check"
-          ><input v-model="form.allowResourceBindings" type="checkbox" name="resources" /> Allow KV,
-          R2, D1, queue producer, service and Hyperdrive bindings (shared with production)</label
+          ><input
+            v-model="form.allowResourceBindings"
+            type="checkbox"
+            name="resources"
+            @change="invalidateSave"
+          />
+          Allow KV, R2, D1, queue producer, service and Hyperdrive bindings (shared with
+          production)</label
         >
         <p v-if="saveRisk" class="pnl-note" role="alert">
           Warning: saving {{ saveRisk }}. Existing previews may be torn down.
@@ -224,7 +234,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
           >Previews never receive production variables or build secrets. Only the preview variables
           below are injected.</p
         >
-        <GitBuildVariables v-model="environment" @update:model-value="saved = false" />
+        <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
       </fieldset>
       <div class="pv-foot">
         <span v-if="settings?.previewDomain" class="pnl-note mono"

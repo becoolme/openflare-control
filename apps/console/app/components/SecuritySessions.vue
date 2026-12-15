@@ -33,6 +33,11 @@ onMounted(async () => {
 })
 
 const others = computed(() => sessions.value.filter((s) => !s.current).length)
+// Revoking down to zero other sessions disarms the sign-out-everywhere
+// confirmation instead of leaving it armed for a future session.
+watch(others, (count) => {
+  if (count === 0) confirmOthers.value = false
+})
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 function device(ua: string | null) {
   if (!ua) return 'Unknown client'

@@ -86,6 +86,7 @@ function openPolicy() {
   policyOpen.value = true
 }
 function closePolicy() {
+  if (action.pending.value) return
   confirmRemovePolicy.value = false
   policyOpen.value = false
 }
@@ -494,7 +495,13 @@ async function toggleProtected(b: VolumeBackup) {
           @click="confirmRemovePolicy = true"
           >Remove policy</UiButton
         >
-        <UiButton variant="secondary" type="button" @click="closePolicy">Cancel</UiButton>
+        <UiButton
+          variant="secondary"
+          type="button"
+          :disabled="action.pending.value"
+          @click="closePolicy"
+          >Cancel</UiButton
+        >
         <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
       </div>
     </form>

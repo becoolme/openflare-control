@@ -13,6 +13,7 @@ import ApiKeysPage from '~/pages/api-keys.vue'
 import BackupsPage from '~/pages/backups.vue'
 import BrowserRunPage from '~/pages/browser-run.vue'
 import WorkflowPage from '~/pages/workflows/[name].vue'
+import KvPage from '~/pages/kv/[namespace].vue'
 import IconButton from '~/components/ui/IconButton.vue'
 import Dialog from '~/components/ui/Dialog.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
@@ -129,6 +130,33 @@ describe('destructive confirmations', () => {
     expect(entries.value.map((e) => e.name)).toEqual(['C'])
   })
 
+  it('GitBuildVariables drops an armed confirmation when the parent replaces the list', async () => {
+    const entries = ref([
+      { name: 'B', value: 'x', secret: false },
+      { name: 'C', value: 'y', secret: false },
+    ])
+    const wrapper = mount(
+      defineComponent({
+        setup: () => () =>
+          h(GitBuildVariables, {
+            modelValue: entries.value,
+            'onUpdate:modelValue': (v: typeof entries.value) => (entries.value = v),
+          }),
+      }),
+      { global }
+    )
+    await button(wrapper, 'Remove').trigger('click')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Confirm remove')).toBe(true)
+    // Parent reloads a fresh (identical) list: the armed confirmation must not
+    // survive onto the new generation of rows.
+    entries.value = [
+      { name: 'B', value: 'x', secret: false },
+      { name: 'C', value: 'y', secret: false },
+    ]
+    await flushPromises()
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Confirm remove')).toBe(false)
+  })
+
   it('GitBuildVariables confirms before removing a stored secret row (value never sent back)', async () => {
     const wrapper = mount(GitBuildVariables, {
       props: { modelValue: [{ name: 'TOKEN', secret: true }] },
@@ -196,7 +224,21 @@ describe('destructive confirmations', () => {
     await rowButton('Remove').trigger('click')
     await flushPromises()
     expect(api).not.toHaveBeenCalled()
-    await rowButton('Cancel').trigger('click')
+    // Starting to edit a var disarms the armed secret confirmation.
+    const varRowEarly = () => wrapper.findAll('tr').find((r) => r.text().includes('MODE'))!
+    await varRowEarly()
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    expect(
+      secretRow()
+        .findAll('button')
+        .some((b) => b.text() === 'Confirm remove')
+    ).toBe(false)
+    await varRowEarly()
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
     expect(api).not.toHaveBeenCalled()
     await rowButton('Remove').trigger('click')
     const confirm = secretRow()
@@ -310,6 +352,13 @@ describe('destructive confirmations', () => {
     expect(wrapper.text().replace(/\s+/g, ' ')).toContain(
       'Every object in this bucket becomes publicly reachable'
     )
+    // Unchecking again just disarms: no PUT for a bucket never enabled.
+    await wrapper.get('input[type="checkbox"]').setValue(false)
+    await flushPromises()
+    expect(putCalls()).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Every object in this bucket becomes')
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await flushPromises()
     await button(wrapper, 'Enable public access').trigger('click')
     await flushPromises()
     expect(putCalls()).toHaveLength(1)
@@ -413,6 +462,47 @@ describe('destructive confirmations', () => {
     expect(api).toHaveBeenCalledWith('/api/v1/auth/sessions/s2', { method: 'DELETE' })
   })
 
+  it('SecuritySessions disarms sign-out-everywhere when no other sessions remain', async () => {
+    vi.stubGlobal('useConsoleAuth', () => ({
+      legacyBasicAuth: ref(false),
+      refresh: vi.fn(),
+    }))
+    let sessions = [
+      {
+        id: 's1',
+        current: true,
+        userAgent: 'Chrome',
+        ip: '1.2.3.4',
+        createdAt: null,
+        lastSeenAt: null,
+      },
+      {
+        id: 's2',
+        current: false,
+        userAgent: 'Firefox',
+        ip: '5.6.7.8',
+        createdAt: null,
+        lastSeenAt: null,
+      },
+    ]
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path === '/api/v1/auth/sessions' && !options.method) return sessions
+      if (options.method === 'DELETE') {
+        sessions = sessions.filter((s) => s.id !== 's2')
+        return {}
+      }
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(SecuritySessions, { global })
+    await flushPromises()
+    await wrapper.get('[data-test="revoke-others"]').trigger('click')
+    expect(wrapper.text()).toContain('Sign out all 1 other session?')
+    await wrapper.get('[data-test="revoke-session"]').trigger('click')
+    await wrapper.get('[data-test="confirm-revoke-session"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Sign out all')
+  })
+
   it('HyperdriveConnectionDialog guards a dirty close and blocks closing while saving', async () => {
     const update = vi.fn()
     let resolveUpdate!: () => void
@@ -442,6 +532,14 @@ describe('destructive confirmations', () => {
       },
       global: { ...global, stubs: { teleport: true } },
     })
+    // Typing (not pasting) into the paste-URL box alone also counts as dirty:
+    // that text may itself be a connection URL carrying a password.
+    await wrapper.findAll('input')[0]!.setValue('postgres://user:pass@db.example.com/app')
+    await button(wrapper, 'Cancel').trigger('click')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.text()).toContain('Discard entered connection details?')
+    await button(wrapper, 'Keep editing').trigger('click')
+    await wrapper.findAll('input')[0]!.setValue('')
     // Typing a credential makes the dialog dirty; Cancel now asks instead of closing.
     await wrapper.get('input[aria-label="Password"]').setValue('s3cret')
     await button(wrapper, 'Cancel').trigger('click')
@@ -537,9 +635,18 @@ describe('destructive confirmations', () => {
           }
         : { data: ref({ backups: [] }), pending: ref(false), error: ref(null), refresh: vi.fn() }
     )
-    api.mockResolvedValue({})
+    let rejectDelete!: (e: Error) => void
+    api.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectDelete = reject
+        })
+    )
     const wrapper = mount(BackupsPage, {
-      global: { components: global.components, stubs: { teleport: true } },
+      global: {
+        components: { ...global.components, UiDialog: Dialog },
+        stubs: { teleport: true },
+      },
     })
     await flushPromises()
     await button(wrapper, 'Remove').trigger('click')
@@ -551,6 +658,19 @@ describe('destructive confirmations', () => {
     await button(wrapper, 'Remove destination').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/backup-destinations/d1', { method: 'DELETE' })
+    // Mid-flight the dialog cannot be cancelled or backdrop-dismissed…
+    expect(button(wrapper, 'Cancel').attributes('disabled')).toBeDefined()
+    await wrapper.get('.dlg-backdrop').trigger('click')
+    expect(wrapper.text()).toContain("Remove 'offsite-1'?")
+    // …and a failed delete leaves it open for a retry.
+    rejectDelete(new Error('boom'))
+    await flushPromises()
+    expect(wrapper.text()).toContain("Remove 'offsite-1'?")
+    expect(refreshDests).not.toHaveBeenCalled()
+    api.mockResolvedValue({})
+    await button(wrapper, 'Remove destination').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain("Remove 'offsite-1'?")
     expect(refreshDests).toHaveBeenCalled()
   })
 
@@ -558,7 +678,13 @@ describe('destructive confirmations', () => {
     vi.stubGlobal('definePageMeta', () => undefined)
     vi.stubGlobal('useRoute', () => ({ query: {} }))
     vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
-    const setBinding = vi.fn(async () => ({}))
+    let rejectSet!: (e: Error) => void
+    const setBinding = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSet = reject
+        })
+    )
     vi.stubGlobal('apiSetBrowserBinding', setBinding)
     vi.stubGlobal('apiListBrowserRuns', async () => ({ runs: [] }))
     const support = { status: 'unavailable', note: 'n/a' }
@@ -597,7 +723,12 @@ describe('destructive confirmations', () => {
       defineComponent({
         setup: () => () => h(Suspense, null, { default: () => h(BrowserRunPage) }),
       }),
-      { global: { components: global.components, stubs: { teleport: true } } }
+      {
+        global: {
+          components: { ...global.components, UiDialog: Dialog },
+          stubs: { teleport: true },
+        },
+      }
     )
     await flushPromises()
     await button(wrapper, 'Remove').trigger('click')
@@ -606,6 +737,19 @@ describe('destructive confirmations', () => {
     await button(wrapper, 'Remove binding').trigger('click')
     await flushPromises()
     expect(setBinding).toHaveBeenCalledWith('cell-1', 'team-1', 'shop', { action: 'remove' })
+    // Mid-flight the dialog cannot be cancelled or backdrop-dismissed, and a
+    // failed removal leaves it open.
+    expect(button(wrapper, 'Cancel').attributes('disabled')).toBeDefined()
+    await wrapper.get('.dlg-backdrop').trigger('click')
+    expect(wrapper.text()).toContain('Remove browser binding from shop?')
+    rejectSet(new Error('boom'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Remove browser binding from shop?')
+    setBinding.mockResolvedValue({})
+    await button(wrapper, 'Remove binding').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Remove browser binding from shop?')
+    expect(setBinding).toHaveBeenCalledTimes(2)
   })
 
   it('workflow page confirms terminate and stays quiet on a pending-blocked inspect', async () => {
@@ -620,7 +764,14 @@ describe('destructive confirmations', () => {
     }))
     let resolveOp!: (v: unknown) => void
     let opCalls = 0
+    let deferNextOp = false
     const waitForOp = vi.fn(() => {
+      if (deferNextOp) {
+        deferNextOp = false
+        return new Promise((resolve) => {
+          resolveOp = resolve
+        })
+      }
       opCalls++
       // Ops: 1 inspect, 2 terminate, 3 re-inspect, 4 pause (deferred), 5 re-inspect.
       if (opCalls === 4)
@@ -685,5 +836,75 @@ describe('destructive confirmations', () => {
     expect(toastErr).not.toHaveBeenCalledWith(expect.stringContaining('op did not complete'))
     resolveOp({ status: 'DONE', result: { status: 'paused', instanceId: 'inst-1' } })
     await flushPromises()
+    // A duplicate create submit while one is in flight is likewise quiet:
+    // the pending guard adds no misleading "create failed" toast.
+    toastErr.mockClear()
+    deferNextOp = true
+    await button(wrapper, 'New instance').trigger('click')
+    const createForm = () =>
+      wrapper.findAll('form').find((f) => f.text().includes('Start instance'))!
+    await createForm().get('textarea').setValue('{}')
+    await button(wrapper, 'Start instance').trigger('click')
+    await flushPromises()
+    await createForm().trigger('submit')
+    await flushPromises()
+    expect(toastErr).not.toHaveBeenCalledWith(expect.stringContaining('create failed'))
+    resolveOp({ status: 'DONE', result: { instanceId: 'inst-2' } })
+    await flushPromises()
+  })
+
+  it('KV bulk delete validates key names and previews the distinct count before submitting', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ params: { namespace: 'ns1' }, query: {} }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    vi.stubGlobal('waitForOp', async (_cell: string, opId: string) =>
+      opId === 'KV_LIST'
+        ? { status: 'DONE', result: { keys: [], complete: true } }
+        : { status: 'DONE', result: { deleted: 2 } }
+    )
+    api.mockImplementation(
+      async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
+        if (path.endsWith('/kv/namespaces'))
+          return {
+            namespaces: [{ namespace_id: 'ns1', title: 'ns1', created_at: '2026-01-01T00:00:00Z' }],
+          }
+        if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
+        return {}
+      }
+    )
+    const wrapper = mount(KvPage, {
+      global: { components: global.components, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await button(wrapper, 'Bulk delete').trigger('click')
+    const form = () =>
+      wrapper.findAll('form').find((f) => f.text().includes('Keys to delete (JSON)'))!
+    const bulkDeleteOps = () =>
+      api.mock.calls.filter(
+        ([, o]) => (o as { body?: { kind?: string } } | undefined)?.body?.kind === 'KV_BULK_DELETE'
+      )
+    // Non-string and empty keys are rejected inline, before any confirmation.
+    await wrapper.get('textarea').setValue('["a", 1]')
+    await form().trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('valid KV key names')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    await wrapper.get('textarea').setValue('[""]')
+    await form().trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('valid KV key names')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    // A valid list previews the distinct count; confirming submits exactly those keys.
+    await wrapper.get('textarea').setValue('["a", "a", "b"]')
+    await form().trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Delete 2 keys?')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    await form().trigger('submit')
+    await flushPromises()
+    expect(bulkDeleteOps()).toHaveLength(1)
+    expect(
+      (bulkDeleteOps()[0]![1] as { body: { payload: { keys: string[] } } }).body.payload.keys
+    ).toEqual(['a', 'b'])
   })
 })

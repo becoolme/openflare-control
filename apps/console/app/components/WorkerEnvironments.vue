@@ -39,6 +39,8 @@ function cancelEditing() {
   confirmUnlink.value = false
 }
 function edit() {
+  // Re-clicking Edit while the form is open must not discard typed edits.
+  if (editing.value) return
   confirmUnlink.value = false
   project.value = data.value?.project ?? ''
   environment.value = data.value?.environment ?? ''
@@ -97,7 +99,7 @@ const diff = computed(() => {
     <header class="pnl-h"
       ><h3 class="pnl-t">Project environments</h3
       ><div class="pnl-acts"
-        ><UiButton size="sm" @click="edit">{{
+        ><UiButton size="sm" :disabled="editing" @click="edit">{{
           data?.project ? 'Edit' : 'Assign environment'
         }}</UiButton></div
       ></header

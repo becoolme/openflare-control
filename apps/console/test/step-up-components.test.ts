@@ -305,6 +305,24 @@ describe('SecurityStepUp', () => {
     expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
   })
 
+  it('does not resurrect an armed preset confirmation after reverting to a clean draft', async () => {
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    const mode = panel.get('select[data-test="step-up-mode-workers.delete"]')
+    await mode.setValue('always')
+    await panel.get('[data-test="step-up-preset-strict"]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(true)
+    // Reverting the only edit makes the draft clean: the bar is gone for good.
+    await mode.setValue('grace')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+    // A later unrelated edit does not resurrect it.
+    await panel.get('[data-test="step-up-grace"]').setValue('15')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+  })
+
   it('shows a cancelled confirmation as an error', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()
