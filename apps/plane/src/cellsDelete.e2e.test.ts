@@ -133,7 +133,7 @@ maybe('cell delete cleanup e2e', () => {
       r2Cell,
     ])
     expect(mounted.rows).toHaveLength(1)
-    expect(mounted.rows[0].credentials).toContain('enc:v1:')
+    expect(mounted.rows[0].credentials).toContain('enc:v2:')
 
     expect((await call('DELETE', `/api/v1/cells/${r2Cell}`)).status).toBe(200)
     const remaining = await pool.query(

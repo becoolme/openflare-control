@@ -538,11 +538,12 @@ maybe('console backend e2e (real plane + real console server)', () => {
     extraConsoles.push(legacy.proc)
     const base = `http://127.0.0.1:${legacy.port}`
     const state = await fetch(`${base}/console-auth/state`)
-    expect((await state.json()).data).toEqual({ legacyBasicAuth: true })
+    expect((await state.json()).data).toEqual({ legacyBasicAuth: true, updaterConfigured: false })
     expect(
       (await fetch(`http://127.0.0.1:${consolePort}/console-auth/state`).then((r) => r.json())).data
     ).toEqual({
       legacyBasicAuth: false,
+      updaterConfigured: false,
     })
     const anonymous = await fetch(`${base}/api/v1/cells`)
     expect(anonymous.status).toBe(401)
@@ -550,6 +551,98 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(
       (await fetch(`${base}/api/v1/cells`, { headers: { authorization: BASIC } })).status
     ).toBe(200)
+
+    // Wrong passwords never reach the plane's sign-in limiter, so the console
+    // counts them per client address, answers 429 with backoff, and reports
+    // each counted failure to the audit log.
+    const lastAuditId = async () => {
+      const { rows } = await pool.query(
+        `select coalesce(max(id), 0)::int as id from plane_audit_events`
+      )
+      return rows[0].id as number
+    }
+    const auditFrom = await lastAuditId()
+    const auditedFailures = async () => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_audit_events
+          where action='console.login.failed' and id > $1`,
+        [auditFrom]
+      )
+      return rows[0].n as number
+    }
+    const wrongBasic = (password: string) => {
+      const header = 'Basic ' + Buffer.from(`admin:${password}`).toString('base64')
+      return fetch(`${base}/api/v1/cells`, { headers: { authorization: header } })
+    }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const failed = await wrongBasic(`not-the-password-${attempt}`)
+      expect(failed.status).toBe(401)
+    }
+    const locked = await wrongBasic('not-the-password-lock')
+    expect(locked.status).toBe(429)
+    expect(locked.headers.get('retry-after')).toMatch(/^\d+$/)
+    // The backoff covers the right password too, so a guess cannot be
+    // confirmed while the address is locked.
+    const correctDuringLock = await fetch(`${base}/api/v1/cells`, {
+      headers: { authorization: BASIC },
+    })
+    expect(correctDuringLock.status).toBe(429)
+
+    const lockedReport = async () => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_audit_events
+          where action='console.login.failed' and id > $1
+            and details->>'lockedForSeconds' = '60'
+            and details->>'clientIp' = '127.0.0.1'`,
+        [auditFrom]
+      )
+      return rows[0].n as number
+    }
+    const deadline = Date.now() + 5_000
+    while ((await lockedReport()) < 1 && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 100))
+    expect(await lockedReport()).toBeGreaterThanOrEqual(1)
+    expect(await auditedFailures()).toBeGreaterThanOrEqual(4)
+    const { rows: audited } = await pool.query(
+      `select details from plane_audit_events
+        where action='console.login.failed' and id > $1
+          and details->>'lockedForSeconds' = '60'
+        order by id desc limit 1`,
+      [auditFrom]
+    )
+    expect(audited[0].details).toMatchObject({ reason: 'invalid_credentials' })
+  })
+
+  it('reports updaterConfigured from the opt-in signal, not just URL and token', async () => {
+    const stateOf = async (env: Record<string, string>) => {
+      const started = await startConsole(env)
+      extraConsoles.push(started.proc)
+      const body = await fetch(`http://127.0.0.1:${started.port}/console-auth/state`).then((r) =>
+        r.json()
+      )
+      return body.data?.updaterConfigured
+    }
+    const urlAndToken = {
+      OPENFLARE_UPDATER_URL: 'http://127.0.0.1:9',
+      OPENFLARE_UPDATER_TOKEN: 'console-e2e-updater-token',
+      OPENFLARE_ENABLE_UPDATER: '',
+      COMPOSE_PROFILES: '',
+    }
+    // Direct deployment (no opt-in signal): URL plus token is the opt-in.
+    expect(await stateOf(urlAndToken)).toBe(true)
+    // Compose loopback default: URL/token defaults exist, profile is off.
+    expect(await stateOf({ ...urlAndToken, OPENFLARE_ENABLE_UPDATER: '0' })).toBe(false)
+    // Manual opt-in through the profile list.
+    expect(await stateOf({ ...urlAndToken, COMPOSE_PROFILES: 'tls,update' })).toBe(true)
+    // Opted in but no updater address/token: still not configured.
+    expect(
+      await stateOf({
+        OPENFLARE_UPDATER_URL: '',
+        OPENFLARE_UPDATER_TOKEN: '',
+        OPENFLARE_ENABLE_UPDATER: '1',
+        COMPOSE_PROFILES: '',
+      })
+    ).toBe(false)
   })
 
   it('finishes a second-factor sign-in through the console without exposing either token', async () => {

@@ -1050,7 +1050,7 @@ end $$;
 -- Self-hosted forge connections (GitLab, Gitea). A connection is the
 -- non-GitHub analogue of a GitHub App installation: a validated https base
 -- URL plus an access token and a webhook secret, both sealed with the plane
--- secrets cipher (`enc:v1:`). Tokens are never returned by the API and are
+-- secrets cipher (`enc:v2:`). Tokens are never returned by the API and are
 -- only handed to a trusted git-runner inside a claimed job.
 create table if not exists plane_git_connections (
   connection_id text primary key check (connection_id ~ '^gc[a-z0-9]{24}$'),
@@ -1064,8 +1064,8 @@ create table if not exists plane_git_connections (
   token_username text check (
     token_username is null or token_username ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
   ),
-  access_token text not null check (access_token like 'enc:v1:%'),
-  webhook_secret text not null check (webhook_secret like 'enc:v1:%'),
+  access_token text not null,
+  webhook_secret text not null,
   status text not null default 'ACTIVE' check (status in ('ACTIVE','SUSPENDED','REMOVED')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -3906,7 +3906,7 @@ create table if not exists plane_git_preview_settings (
   ephemeral_volume_size_gb integer not null default 1 check (
     ephemeral_volume_size_gb between 1 and 5
   ),
-  environment text check (environment is null or environment like 'enc:v1:%'),
+  environment text,
   updated_at timestamptz not null default now()
 );
 alter table plane_git_preview_settings
@@ -4012,7 +4012,7 @@ create table if not exists plane_git_previews (
   last_activity_at timestamptz,
   hostname text not null,
   access_mode text not null check (access_mode in ('TOKEN','PUBLIC')),
-  access_token text check (access_token is null or access_token like 'enc:v1:%'),
+  access_token text,
   access_token_sha256 text check (
     access_token_sha256 is null or access_token_sha256 ~ '^[0-9a-f]{64}$'
   ),
@@ -4256,7 +4256,7 @@ end $$;
 -- Notifications (B1). A channel is a delivery target owned by one team or,
 -- with team_id null, by the operator (global). Webhook, Slack, Discord and Gotify URLs,
 -- plus generic webhook signing secrets, are sealed with the plane secrets cipher
--- (`enc:v1:`) like worker secrets.
+-- (`enc:v2:`) like worker secrets.
 create table if not exists plane_notification_channels (
   channel_id text primary key,
   team_id text references plane_teams(team_id) on delete cascade,
@@ -5232,6 +5232,55 @@ create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
   payload text not null
+);
+
+-- Existing installations created these prefix checks inline (with PostgreSQL's
+-- automatic constraint names) when the format was v1. Replace those constraints
+-- with named v2 constraints. NOT VALID avoids scanning still-unmigrated rows at
+-- schema time; the boot secrets migration validates them after resealing. New
+-- and updated rows are nevertheless checked immediately.
+alter table plane_git_connections drop constraint if exists plane_git_connections_access_token_check;
+alter table plane_git_connections drop constraint if exists plane_git_connections_webhook_secret_check;
+alter table plane_git_preview_settings drop constraint if exists plane_git_preview_settings_environment_check;
+alter table plane_git_previews drop constraint if exists plane_git_previews_access_token_check;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_connections_access_token_sealed_v2'
+  ) then
+    alter table plane_git_connections
+      add constraint plane_git_connections_access_token_sealed_v2
+      check (access_token like 'enc:v2:%') not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_connections_webhook_secret_sealed_v2'
+  ) then
+    alter table plane_git_connections
+      add constraint plane_git_connections_webhook_secret_sealed_v2
+      check (webhook_secret like 'enc:v2:%') not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_preview_settings_environment_sealed_v2'
+  ) then
+    alter table plane_git_preview_settings
+      add constraint plane_git_preview_settings_environment_sealed_v2
+      check (environment is null or environment like 'enc:v2:%') not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_previews_access_token_sealed_v2'
+  ) then
+    alter table plane_git_previews
+      add constraint plane_git_previews_access_token_sealed_v2
+      check (access_token is null or access_token like 'enc:v2:%') not valid;
+  end if;
+end $$;
+
+-- Completed at-rest secret format migrations. The row for version 2 is
+-- written only after every inventoried v1/plaintext value has been resealed
+-- under its row/column AAD, so normal reads never need a legacy fallback.
+create table if not exists plane_secret_cipher_migrations (
+  version integer primary key,
+  completed_at timestamptz not null default now()
 );
 
 -- Singleton platform CA for verified public PostgreSQL template endpoints.

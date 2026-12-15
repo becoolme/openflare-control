@@ -108,7 +108,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       [hyperdriveId]
     )
     expect(stored.rows[0].credential_user).toBe('hduser')
-    expect(stored.rows[0].credential_password).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].credential_password).toMatch(/^enc:v2:/)
     expect(stored.rows[0].credential_password).not.toContain('hd-pass-1')
 
     const versionRow = {
@@ -423,7 +423,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       'select credential_token, credential_version from plane_pg_tenants where pg_id=$1',
       [pgId]
     )
-    expect(stored.rows[0].credential_token).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].credential_token).toMatch(/^enc:v2:/)
     expect(stored.rows[0].credential_token).not.toContain('pg-token-1')
 
     const versionRow = {

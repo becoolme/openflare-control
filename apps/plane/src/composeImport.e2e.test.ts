@@ -18,6 +18,7 @@ import {
   composeDeployIntentId,
   reconcileInterruptedComposeDeploys,
 } from './admin/standaloneContainers.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -249,7 +250,9 @@ services:
       [api.container.containerId]
     )
     expect(secrets.rows.map((r) => r.key)).toEqual(['API_TOKEN'])
-    const decrypted = secrets.rows.map((r) => cipher.decrypt(r.value))
+    const decrypted = secrets.rows.map((r) =>
+      cipher.decrypt(r.value, secretContexts.containerSecret(api.container.containerId, r.key))
+    )
     expect(decrypted).toEqual(['super-secret-token'])
 
     const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {

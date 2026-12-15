@@ -340,6 +340,7 @@ async function changeRoleKind(
   const moved = await rekeySecondFactors(
     db,
     deps.secrets.hmacSha256Hex,
+    deps.secrets,
     { kind: fromKind, login },
     { kind: toKind, login }
   )
@@ -721,6 +722,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       const moved = await rekeySecondFactors(
         db,
         deps.secrets.hmacSha256Hex,
+        deps.secrets,
         { kind, login },
         { kind, login: to }
       )

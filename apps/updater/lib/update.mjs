@@ -1807,7 +1807,7 @@ export async function performUpdate(job, store, config) {
     )
     const targetComposeModel = await readComposeModel()
     try {
-      validateComposeImageSupplyChain(targetComposeModel, target)
+      validateComposeImageSupplyChain(targetComposeModel, target, releaseDigestEvidence.entries)
     } catch (error) {
       throw new UpdateFailed(step, error instanceof Error ? error.message : String(error), error)
     }
@@ -1853,11 +1853,29 @@ export async function performUpdate(job, store, config) {
           'git builder image pin must name the openflare-git-builder release image'
         )
       }
-      if (!builderImage.endsWith(`:${target}`)) {
+      if ((builderImage.match(/@/g) ?? []).length > 1) {
+        throw new UpdateFailed(
+          step,
+          `git builder image pin ${builderImage} carries a malformed digest suffix`
+        )
+      }
+      const builderDigestAt = builderImage.lastIndexOf('@')
+      const builderTaggedReference =
+        builderDigestAt === -1 ? builderImage : builderImage.slice(0, builderDigestAt)
+      if (!builderTaggedReference.endsWith(`:${target}`)) {
         throw new UpdateFailed(
           step,
           `git builder image pin ${builderImage} does not match target release ${target}`
         )
+      }
+      if (builderDigestAt !== -1) {
+        const builderDigest = builderImage.slice(builderDigestAt + 1)
+        if (releaseDigestEvidence.entries.get('openflare-git-builder') !== builderDigest) {
+          throw new UpdateFailed(
+            step,
+            `git builder image pin ${builderImage} does not match the release-evidence digest`
+          )
+        }
       }
       pullOnlyImages.push(builderImage)
     }

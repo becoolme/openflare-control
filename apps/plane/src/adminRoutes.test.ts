@@ -16,6 +16,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { testLogStore, TailHub } from './logstore/index.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -1026,7 +1027,7 @@ maybe('management API edges', () => {
     await pool.query('insert into plane_secrets (worker_id,key,value) values ($1,$2,$3)', [
       `${team}:${envWorker}`,
       'S2',
-      TEST_SECRETS_CIPHER.encrypt('x'),
+      TEST_SECRETS_CIPHER.encrypt('x', secretContexts.workerSecret(`${team}:${envWorker}`, 'S2')),
     ])
     const activation = await call(app, 'POST', `${envBase}/versions/${candidate}/activate`, {})
     expect(activation.status).toBe(409)

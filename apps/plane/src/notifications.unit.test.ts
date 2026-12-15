@@ -66,6 +66,7 @@ import {
 } from './notifications/telegram.js'
 import { quotaLevel } from './notifications/evaluators.js'
 import { containerBuildFailedDataSchema } from './imageBuildNotifications.js'
+import { secretContexts } from './secretContexts.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
 const privateDns = async () => [
@@ -893,7 +894,7 @@ describe('outbox and evaluators', () => {
         channel_id: 'channel',
         kind: 'slack',
         enabled: true,
-        url_sealed: secrets.encrypt(url),
+        url_sealed: secrets.encrypt(url, secretContexts.notificationChannelUrl('channel')),
         secret_sealed: null,
         recipients: [],
       },

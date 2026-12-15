@@ -495,7 +495,7 @@ keys hold no team memberships, so a key broad enough to pass its
 
 ### CLI browser login
 
-`POST /api/v1/cli-auth/approve {challenge, label}` (master token or admin console session) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+`POST /api/v1/cli-auth/approve {challenge, label}` (master token or admin console session) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Exchanges are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the code is looked up or consumed. Used by `of login --browser` and the console `/cli-auth` page.
 
 The approval is only as live as the principal that granted it. A code approved through an admin console session is scoped to that session: at exchange the plane re-checks that the session is still unrevoked, unexpired and bound to the current console credential fingerprint, and revoking admin sessions (`revoke-others`, member/admin revocation paths) deletes the pending rows outright. A code approved directly with the master bearer token is scoped to the master credential family instead: rotating the admin token or the console password voids it at exchange. `DELETE /api/v1/cli-auth/pending` (master token or admin console session) drops every still-redeemable code at once for incident response; it is step-up exempt because, like session revocation, it only removes access. Rows approved before approver tracking existed carry no identity and fail closed — the operator simply reruns `of login`.
 
@@ -937,10 +937,12 @@ across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
 Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 
 The reference plane encrypts secret values in Postgres with AES-256-GCM
-(`enc:v1:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
-Values written before encryption are re-sealed on their first read. The port
-still keeps values out of `desired` and out of secret-name reads; only
-`render-inputs` reveals them.
+(`enc:v2:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
+Each ciphertext is additionally authenticated against its owning table,
+primary-key coordinates, and column. A boot-time migration reseals legacy
+`enc:v1` and pre-encryption plaintext rows; after it completes, runtime reads
+accept only `enc:v2`. The port still keeps values out of `desired` and out of
+secret-name reads; only `render-inputs` reveals them.
 
 **Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
 Traefik `acme.json` document as the raw request body, with optional

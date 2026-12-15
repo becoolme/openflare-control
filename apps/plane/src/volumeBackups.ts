@@ -13,6 +13,7 @@ import {
   type S3TransportOptions,
 } from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 /**
  * Container volume backups (volume-backup design §2–§4). The plane owns
@@ -142,7 +143,10 @@ function toDestination(row: Row, secrets: SecretsCipher): LoadedDestination {
       endpoint: String(row.endpoint),
       bucket: String(row.bucket),
       accessKey: String(row.access_key),
-      secretKey: secrets.decrypt(String(row.secret_key)),
+      secretKey: secrets.decrypt(
+        String(row.secret_key),
+        secretContexts.backupDestinationSecretKey(String(row.id))
+      ),
       region: String(row.region || 'auto'),
       prefix: String(row.prefix ?? ''),
     },

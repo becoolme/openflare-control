@@ -14,6 +14,7 @@
  */
 import type { Pool } from 'pg'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import {
   type AcmeCertificateCandidate,
   type AcmeImportIssue,
@@ -155,7 +156,10 @@ async function persistCandidates(
           candidate.hostnames,
           candidate.matchedHostnames,
           candidate.certificatePem,
-          secrets.encrypt(candidate.privateKeyPem),
+          secrets.encrypt(
+            candidate.privateKeyPem,
+            secretContexts.certificatePrivateKey(candidate.fingerprint)
+          ),
           candidate.resolver,
           candidate.notBefore,
           candidate.notAfter,
@@ -236,7 +240,10 @@ export async function servedCertificates(
     fingerprint: row.fingerprint,
     hostnames: row.hostnames,
     certificatePem: row.certificate_pem,
-    privateKeyPem: secrets.decrypt(row.private_key_enc),
+    privateKeyPem: secrets.decrypt(
+      row.private_key_enc,
+      secretContexts.certificatePrivateKey(row.fingerprint)
+    ),
     notBefore: new Date(row.not_before),
     notAfter: new Date(row.not_after),
   }))

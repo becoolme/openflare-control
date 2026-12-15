@@ -3956,7 +3956,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cli-auth/exchange': {
     summary: 'Exchange a CLI login code for an API key',
     description:
-      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.',
+      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the code is looked up or consumed.',
     body: cliAuthExchangeInput,
     response: z.looseObject({ token: z.string(), keyId: z.string(), expiresAt: z.string() }),
     public: true,

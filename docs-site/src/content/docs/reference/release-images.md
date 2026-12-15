@@ -34,7 +34,7 @@ Third-party images (Postgres, Redis, Traefik and Silo) are not part of the train
 | `OPENFLARE_REGISTRY` | `ghcr.io/becoolme` | Registry and repository prefix |
 | `OPENFLARE_IMAGE_TAG` | the release tag named in the Compose file of the checkout (for example `v0.8.0-rc.3`); the installer and updater pin it in the env file | Tag applied to every train image |
 
-Full image name: `<OPENFLARE_REGISTRY>/<image>:<OPENFLARE_IMAGE_TAG>`, for example `ghcr.io/becoolme/openflare-plane:v0.8.0-rc.3`.
+Full image name in a git checkout or installer-managed deployment: `<OPENFLARE_REGISTRY>/<image>:<OPENFLARE_IMAGE_TAG>`, for example `ghcr.io/becoolme/openflare-plane:v0.8.0-rc.3`. In the authenticated direct-compose bundle the same reference is stamped as `<image>:<release-tag>@sha256:<digest>`; the tag remains the readable release coordinate and the digest selects the content.
 
 Rules:
 
@@ -49,7 +49,8 @@ Pushing a `v*` tag alone publishes nothing. A maintainer manually dispatches the
 1. Reads the pinned contract revision (`OPENFLARE_CONTRACT_REV`) and builds the five cell images (`host`, `provider`, `sql`, `cell-controller`, `container-agent`) from exactly that upstream revision, never from a moving branch. This keeps the images consistent with the wire contract that the control plane vendors.
 2. Builds and pushes `plane`, `console`, `updater`, `git-builder`, `git-runner`, `cell-router`, `backup-runner` and `build-runner`, keyless-signing (cosign) every platform digest and every assembled manifest list by exact digest.
 3. Records the digest of each image from its own build metadata and refuses to continue unless exactly thirteen digests were recorded.
-4. Runs a second job that publishes the release assets after all images exist — the full installer asset set for stable tags, and the digest/SBOM evidence set for rc tags.
+4. Stamps every shipped compose-file default that uses `OPENFLARE_IMAGE_TAG` with the corresponding build-time digest, packs those files as `openflare-compose.tar.gz`, and appends the archive sha256 as a signed `# compose-sha256:` binding in `image-digests.txt` before the record is keyless-signed.
+5. Runs a second job that publishes the release assets after all images exist — the full installer asset set for stable tags, and the digest/compose/SBOM evidence set for rc tags.
 
 A manual dispatch of the workflow can set a different registry, tag or pinned builder images. Dispatched builds into a custom registry never publish release assets, because the installer and updater contract is defined against the canonical train.
 
@@ -59,7 +60,7 @@ A manual dispatch of the workflow can set a different registry, tag or pinned bu
 |---|---|---|
 | Tag shape | strictly `vMAJOR.MINOR.PATCH` (no suffix, no leading zeros) | strict `vMAJOR.MINOR.PATCH-rc.N`, for example `v0.8.0-rc.3` (the updater's rc channel accepts no other prerelease shape) |
 | Images published | all thirteen | all thirteen |
-| Release assets | Full set: `install.sh`, `ofctl`, `install` bootstrap (each with `.sha256` + `.sigstore.json`), signed `image-digests.txt`, `upgrade-fixture.json`, SBOMs, provenance attestations | Evidence set only: signed `image-digests.txt`, `upgrade-fixture.json` and SBOMs — no installer assets |
+| Release assets | Full set: `install.sh`, `ofctl`, `install` bootstrap (each with `.sha256` + `.sigstore.json`), signed `image-digests.txt`, hash-pinned `openflare-compose.tar.gz`, `upgrade-fixture.json`, SBOMs, provenance attestations | Evidence set only: signed `image-digests.txt`, hash-pinned `openflare-compose.tar.gz`, `upgrade-fixture.json` and SBOMs — no installer assets |
 | Offered by the in-panel update check | Yes, in the stable channel | Only to rc-track deployments, in the opt-in rc channel |
 | Installable by the updater | Yes (deployment pinned to a stable tag) | Yes, rc-to-rc only (deployment pinned to a strict rc tag in the rc channel); stable↔rc crossing is refused |
 
@@ -67,14 +68,15 @@ Release candidates exist to prove the supply chain and the installer on real inf
 
 ## Release assets
 
-Stable releases publish the following assets on their GitHub release page; rc releases publish only the evidence subset (`image-digests.txt`, `upgrade-fixture.json` and the SBOM set, each with its sigstore bundle):
+Stable releases publish the following assets on their GitHub release page; rc releases publish only the evidence subset (`image-digests.txt`, `openflare-compose.tar.gz`, `upgrade-fixture.json` and the SBOM set, each sigstore-signed or hash-pinned as applicable):
 
 | Asset | Purpose |
 |---|---|
 | `install.sh` (+ `.sha256`, `.sigstore.json`) | Self-contained one-click installer for exactly this tag. It embeds the tag as `OPENFLARE_INSTALLER_RELEASE_TAG` |
 | `ofctl` (+ `.sha256`, `.sigstore.json`) | Self-contained operator CLI for exactly this tag (`install`, `status`, `doctor`, `upgrade`, …) |
 | `install` (+ `.sha256`, `.sigstore.json`) | Small bootstrap that resolves the release, verifies `ofctl`, installs it and runs `ofctl install` (the `curl … \| sh` form is trust-on-first-use; verify the bundle first for the pinned path) |
-| `image-digests.txt` (+ `.sigstore.json`) | Digests of the thirteen images, recorded from the build that produced them and keyless-signed |
+| `image-digests.txt` (+ `.sigstore.json`) | Digests of the thirteen images, recorded from the build that produced them and keyless-signed; the same signed record carries the release commit and compose-bundle hash bindings |
+| `openflare-compose.tar.gz` | Compose files whose first-party release-tag defaults are stamped with the matching build-time digests; its exact sha256 is pinned in signed `image-digests.txt` |
 | `upgrade-fixture.json` (+ `.sigstore.json`) | Frozen compose model/manifest/digests/env template of this release for upgrade replay |
 | `sboms/*.spdx.json` (+ `.sigstore.json` each, plus `sboms.manifest.txt`) | SPDX SBOM for every release-train image, signed; each image also carries a BuildKit SBOM attestation |
 | Build provenance attestation | GitHub attestation over the evidence/installer assets (`gh attestation verify`) |
@@ -96,7 +98,7 @@ The checksum detects corruption and a mismatch between assets. It is a transport
 
 ## The digest record
 
-`image-digests.txt` starts with comment lines naming the tag, the platform set (`# platforms: linux/amd64,linux/arm64`), the registry and the release commit (`# commit: <sha>` — installer/updater compare the tag's resolved commit against it), then lists one line per image in the form `<registry>/<image>@sha256:<digest>`. The digests come from the build's own metadata and are never re-resolved from mutable tags after the push, and the whole record is sigstore-signed.
+`image-digests.txt` begins with comment lines naming the tag, the platform set (`# platforms: linux/amd64,linux/arm64`), the registry and the release commit (`# commit: <sha>` — installer/updater compare the tag's resolved commit against it), then lists one line per image in the form `<registry>/<image>@sha256:<digest>` with comment-only per-platform evidence. It ends with the direct-compose archive hash (`# compose-sha256: <sha256>`). The digests come from the build's own metadata and are never re-resolved from mutable tags after the push, and the whole record is sigstore-signed.
 
 The installer also records the digests it actually pulled on your host, at `/var/lib/openflare/image-digests.txt` (mode 0644).
 
@@ -128,7 +130,7 @@ To keep an install on an exact release:
   git -C /opt/openflare describe --tags                  # should print the same tag
   ```
 - Keep `/opt/openflare` checked out at the same tag, because the compose file, templates and required-configuration manifest are versioned together.
-- To pin a train by digest for your own tooling, use the entries from `image-digests.txt`. The in-panel updater, however, requires stable tag references and refuses a digest-pinned deployment, because it needs a version it can roll back to.
+- For direct Compose, use the verified `openflare-compose.tar.gz` bundle rather than copying digests by hand. The updater accepts the bundle's exact `release-tag@sha256` form when it matches signed release evidence, while still requiring a readable release tag it can roll back to; arbitrary digest-only references are not an updater-managed deployment shape.
 - Never mix tags from different releases.
 
 The default registry must stay `ghcr.io/becoolme` if you want the in-panel updater to work. A custom registry or mirror is supported only for manual upgrades. See [Configuration](/docker/configuration/) for the env keys.

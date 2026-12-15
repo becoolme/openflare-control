@@ -22,6 +22,8 @@ import {
 import { startFakeCell, type FakeCell } from './fakeCell.js'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
+// @ts-expect-error -- plane has no exported types entrypoint for its src
+import { secretContexts } from '../../plane/src/secretContexts.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -830,17 +832,24 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const cipher = createSecretsCipher('console-e2e-cipher-key-00001')
     const stored = async () =>
       (
-        await q<{ value: string }>(
-          "select value from plane_secrets_store where store_id='vault' and secret_name='API_KEY'"
+        await q<{ value: string; team_id: string }>(
+          "select value, team_id from plane_secrets_store where store_id='vault' and secret_name='API_KEY'"
         )
       )[0]
+    const storedPlaintext = async () => {
+      const row = (await stored())!
+      return cipher.decrypt(
+        row.value,
+        secretContexts.secretsStoreValue(row.team_id, 'vault', 'API_KEY')
+      )
+    }
     await rawFetch(
       'PUT',
       `${teamBase}/secrets-store/vault/API_KEY`,
       { value: 'old-secret-value' },
       { 'if-none-match': '*' }
     )
-    expect(cipher.decrypt((await stored())!.value)).toBe('old-secret-value')
+    expect(await storedPlaintext()).toBe('old-secret-value')
 
     const { page, card, rows } = await bindingPage()
     await tab(page, 'Secrets Store').click()
@@ -866,9 +875,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => save.isEnabled(), T).toBe(true)
     await save.click()
     await expect.poll(() => form.count(), T).toBe(0)
-    await expect
-      .poll(async () => cipher.decrypt((await stored())!.value), T)
-      .toBe('rotated-secret-value')
+    await expect.poll(() => storedPlaintext(), T).toBe('rotated-secret-value')
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     const confirm = page.getByRole('alertdialog')

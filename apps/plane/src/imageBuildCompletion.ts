@@ -18,6 +18,7 @@ import {
   envSnapshotKeys,
   type ContainerSecretValue,
 } from './containerRollbackState.js'
+import { secretContexts } from './secretContexts.js'
 import {
   assertCredentialScope,
   createImageManifestDeleter,
@@ -494,7 +495,10 @@ async function secretValues(
   )
   return selected.rows.map((row) => ({
     name: text(row.key),
-    value: cipher.decrypt(text(row.value)),
+    value: cipher.decrypt(
+      text(row.value),
+      secretContexts.containerSecret(containerId, text(row.key))
+    ),
     asFile: row.as_file === true,
   }))
 }
@@ -653,7 +657,11 @@ async function activateImageBuild(
       await client.query(
         `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
          values ($1,$2,$3)`,
-        [snapshotId, coordinates.containerId, encryptEnvSnapshot(deps.secrets, snapshot)]
+        [
+          snapshotId,
+          coordinates.containerId,
+          encryptEnvSnapshot(deps.secrets, snapshot, snapshotId),
+        ]
       )
 
       const publicationRevision = deps.signing ? await tx.allocateRevision() : null

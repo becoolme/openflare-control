@@ -7,6 +7,7 @@ import {
   browserRunArtifactRef,
 } from '../browserRunArtifacts.js'
 import { browserRunPayloadForCell } from '../browserRunPayload.js'
+import { secretContexts } from '../secretContexts.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
@@ -432,7 +433,7 @@ export function registerCellOpsReadRoutes(
             // Control-plane-attested tenant. D1 transfer ops require it for
             // signed of-sql quota attribution; a missing value fails the op.
             tenantId: r.team_id ?? null,
-            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload),
+            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },
@@ -699,15 +700,42 @@ export function registerCellOpsAckRoutes(
                 status === 'DONE' &&
                 result?.reachable === true &&
                 (!requiresWrite || result.readWrite === true)
+              const {
+                rows: [mount],
+              } = await tx.query(
+                `select bucket_id,initialized,next_credentials from plane_r2_mounts
+                  where probe_id=$1 and state<>'detached' for update`,
+                [done.id]
+              )
+              let promotedCredentials: string | null = null
+              if (
+                mount &&
+                ok &&
+                (mount.initialized === true || result?.empty === true) &&
+                typeof mount.next_credentials === 'string'
+              ) {
+                // Column AAD deliberately prevents copying next_credentials
+                // into credentials in SQL. The rotation plaintext exists only
+                // inside this ack transaction before being sealed for its new
+                // owning column.
+                const plaintext = deps.secrets.decrypt(
+                  String(mount.next_credentials),
+                  secretContexts.r2MountNextCredentials(String(mount.bucket_id))
+                )
+                promotedCredentials = deps.secrets.encrypt(
+                  plaintext,
+                  secretContexts.r2MountCredentials(String(mount.bucket_id))
+                )
+              }
               await tx.query(
                 `update plane_r2_mounts set
                 last_probe=case when $2 and (initialized or $3) then 'connected' when $2 then 'prefix-in-use' else 'failed' end,
                 state=case when initialized or ($2 and $3) then 'ready' else 'failed' end,
-                credentials=case when $2 and (initialized or $3) then coalesce(next_credentials,credentials) else credentials end,
-                version=case when $2 and (initialized or $3) and next_credentials is not null then probe_id else version end,
+                credentials=case when $2 and (initialized or $3) then coalesce($4::text,credentials) else credentials end,
+                version=case when $2 and (initialized or $3) and $4::text is not null then probe_id else version end,
                 initialized=initialized or ($2 and $3),probe_key=null,next_credentials=null,checked_at=now()
                 where probe_id=$1 and state<>'detached'`,
-                [done.id, ok, result?.empty === true]
+                [done.id, ok, result?.empty === true, promotedCredentials]
               )
             }
             if (done?.kind === 'R2_PROXY_PROBE')

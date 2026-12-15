@@ -244,11 +244,15 @@ export async function fetchReleaseImageDigests(
 }
 
 /** Validate the image supply-chain shape of the checked-out target compose
- *  model. First-party images remain exact release-tag references whose content
- *  is verified after pull; every third-party service image must already be an
- *  immutable digest reference because the updater deliberately does not pull or
- *  version unrelated mutable infrastructure dependencies. */
-export function validateComposeImageSupplyChain(composeModel, target) {
+ *  model. First-party images are exact release-tag references, optionally
+ *  carrying the release-train digest stamped into the signed direct-compose
+ *  bundle. A stamped digest must match the authenticated release evidence when
+ *  that evidence is supplied; an unstamped tag remains valid for the git
+ *  checkout because post-pull daemon evidence is compared before rollout.
+ *  Every third-party service image must already be an immutable digest
+ *  reference because the updater deliberately does not pull or version
+ *  unrelated mutable infrastructure dependencies. */
+export function validateComposeImageSupplyChain(composeModel, target, releaseEntries = null) {
   const services = composeModel?.services ?? {}
   const problems = []
   for (const [service, definition] of Object.entries(services)) {
@@ -256,8 +260,26 @@ export function validateComposeImageSupplyChain(composeModel, target) {
     if (typeof image !== 'string' || !image) continue
     const name = imageReferenceBasename(image)
     if (name.startsWith('openflare-')) {
-      if (image.includes('@sha256:') || !image.endsWith(`:${target}`)) {
+      const digestCount = (image.match(/@/g) ?? []).length
+      if (digestCount > 1) {
+        problems.push(`${service}: ${image} carries a malformed first-party image digest`)
+        continue
+      }
+      const digestAt = image.lastIndexOf('@')
+      const taggedReference = digestAt === -1 ? image : image.slice(0, digestAt)
+      if (!taggedReference.endsWith(`:${target}`)) {
         problems.push(`${service}: ${image} is not the exact release-tag reference for ${target}`)
+        continue
+      }
+      if (digestAt !== -1) {
+        const digest = image.slice(digestAt + 1)
+        if (!DIGEST_VALUE_PATTERN.test(digest)) {
+          problems.push(`${service}: ${image} carries a malformed first-party image digest`)
+        } else if (releaseEntries && releaseEntries.get(name) !== digest) {
+          problems.push(
+            `${service}: ${image} does not carry the release-evidence digest for ${name}`
+          )
+        }
       }
     } else if (!DIGEST_PATTERN.test(image)) {
       problems.push(`${service}: third-party image is not digest-pinned: ${image}`)

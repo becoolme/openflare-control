@@ -11,13 +11,20 @@
  *
  * Reads the admin token from the same secrets file the plane service uses;
  * PLANE_API / INGRESS / OF_CELL_ID / HELLO_HOSTNAME override the defaults.
+ * Without INGRESS, the verification fetch targets the cell endpoint
+ * registered with the plane (the bridge gateway under the containers
+ * overlay, where the name `of-host` no longer resolves from this
+ * container) and falls back to `of-host:8080` when none is registered.
+ * A verification-fetch failure after the publication applied exits with
+ * HELLO_VERIFY_FAILED_EXIT_CODE so the host wrapper can tell it apart
+ * from a stack that never came up.
  */
 import { request } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { buildRuntimeBundle } from 'openflare-control'
+import { HELLO_VERIFY_FAILED_EXIT_CODE, resolveHelloIngress } from './helloIngress.js'
 
 const PLANE = process.env.PLANE_API ?? 'http://127.0.0.1:8787'
-const INGRESS = process.env.INGRESS ?? 'http://of-host:8080'
 const CELL = process.env.OF_CELL_ID ?? 'local'
 const suffix = Math.random().toString(16).slice(2, 8)
 const team = `hello-team-${suffix}`
@@ -134,22 +141,62 @@ console.log('cell applied the publication')
 
 // 5. invoke through the tenant ingress. fetch() forbids the Host header,
 // so use http.request — Host is how the ingress routes to the worker.
-const body = await new Promise<string>((resolve, reject) => {
-  const req = request(INGRESS, { headers: { host: hostname, connection: 'close' } }, (res) => {
-    let data = ''
-    res.on('data', (c) => (data += c))
-    res.on('end', () =>
-      res.statusCode === 200
-        ? resolve(data)
-        : reject(new Error(`ingress status ${res.statusCode}: ${data.slice(0, 200)}`))
+// Resolve the ingress from the registered cell endpoint unless INGRESS
+// overrides it: under the containers overlay of-host is in the host
+// network namespace, so `of-host:8080` does not resolve from here while
+// the registered gateway endpoint does.
+let endpoints: unknown
+if (!process.env.INGRESS) {
+  try {
+    const cell = await api('GET', `/api/v1/cells/${CELL}`)
+    endpoints = (cell.body as { data?: { endpoints?: unknown } })?.data?.endpoints
+  } catch (e) {
+    console.log(
+      `could not read the registered cell endpoint (${e instanceof Error ? e.message : String(e)}); falling back to the default ingress`
     )
-  })
-  req.on('error', reject)
-  req.end()
-})
+  }
+}
+const ingress = resolveHelloIngress(process.env.INGRESS, endpoints)
+console.log(`verifying through ${ingress} (Host: ${hostname})`)
 
-console.log('')
-console.log(`worker response: ${body.trim()}`)
-console.log('')
-console.log('hello world complete. Invoke it yourself:')
-console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.OF_PORT ?? '8080'}/`)
+let body: string | undefined
+try {
+  body = await new Promise<string>((resolve, reject) => {
+    const req = request(ingress, { headers: { host: hostname, connection: 'close' } }, (res) => {
+      let data = ''
+      res.on('data', (c) => (data += c))
+      res.on('end', () =>
+        res.statusCode === 200
+          ? resolve(data)
+          : reject(new Error(`ingress status ${res.statusCode}: ${data.slice(0, 200)}`))
+      )
+    })
+    req.on('error', reject)
+    req.end()
+  })
+} catch (e) {
+  // The publication applied; only the verification fetch failed. Say so
+  // (and exit with the pinned code) instead of surfacing a bare socket
+  // error that reads as a dead stack.
+  console.error(
+    `verification fetch failed after the cell applied the publication (revision ${revision}): ` +
+      `GET ${ingress} with Host ${hostname}: ${e instanceof Error ? e.message : String(e)}`
+  )
+  console.error(
+    'The deployment applied successfully; this failure is in the verification fetch ' +
+      'from inside the plane container, not a failed deploy. Check that the cell ' +
+      'ingress address above is reachable from the plane container (under the ' +
+      'containers overlay it is the registered bridge-gateway endpoint).'
+  )
+  // exitCode, not process.exit(): the lines above must flush to a piped
+  // stdout/stderr before the process ends.
+  process.exitCode = HELLO_VERIFY_FAILED_EXIT_CODE
+}
+
+if (body !== undefined) {
+  console.log('')
+  console.log(`worker response: ${body.trim()}`)
+  console.log('')
+  console.log('hello world complete. Invoke it yourself:')
+  console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.OF_PORT ?? '8080'}/`)
+}

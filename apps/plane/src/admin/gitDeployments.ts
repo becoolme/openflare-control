@@ -1064,7 +1064,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     parse(emptyBody, await readJsonOrEmpty(c, 1024))
-    const result = await redeployGitDeployment(deps.pool, workerIdValue)
+    const result = await redeployGitDeployment(deps.pool, workerIdValue, deps.secrets)
     return c.json({ data: result }, 201)
   })
 

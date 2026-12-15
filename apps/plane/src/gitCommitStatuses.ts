@@ -15,6 +15,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import type { GitDeploymentStatus } from './gitDeployments.js'
 import type { GitJobConnection } from './gitDeployments.js'
 import type { GitProviderId } from './gitProviders/types.js'
@@ -575,7 +576,10 @@ export async function claimNextGitCommitStatusDelivery(
       delivery.connection = {
         connectionId: text(value.connection_id),
         baseUrl: text(value.base_url),
-        token: options.connectionCipher.decrypt(text(value.access_token)),
+        token: options.connectionCipher.decrypt(
+          text(value.access_token),
+          secretContexts.gitConnectionAccessToken(connectionId)
+        ),
         tokenUsername: nullableText(value.token_username),
       }
     }

@@ -23,6 +23,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { cancelGitDeployment } from './gitDeployments.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -1221,7 +1222,7 @@ maybe('trusted-runner artifact deployment API', () => {
     await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
       fixture.workerId,
       'API_KEY',
-      cipher.encrypt(secretValue),
+      cipher.encrypt(secretValue, secretContexts.workerSecret(fixture.workerId, 'API_KEY')),
     ])
     const deployed = await deploy(
       fixture.jobId,

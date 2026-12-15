@@ -228,7 +228,12 @@ function fixtureImage(service, tag) {
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
 }
 
-function fixtureComposeModel(services, tag) {
+function stampedFixtureImage(image) {
+  if (!image.includes('/openflare-') || image.includes('@sha256:')) return image
+  return `${image}@sha256:${createHash('sha256').update(image).digest('hex')}`
+}
+
+function fixtureComposeModel(services, tag, { stamped = false } = {}) {
   const completionDependent = new Set(['of-host', 'of-provider', 'of-sql'])
   // Honest restart-policy shape mirroring the real compose file: long-running
   // services restart unless-stopped; one-shot init tasks never restart.
@@ -238,10 +243,18 @@ function fixtureComposeModel(services, tag) {
       services.map((service) => [
         service,
         {
-          image: fixtureImage(service, tag),
+          image: stamped
+            ? stampedFixtureImage(fixtureImage(service, tag))
+            : fixtureImage(service, tag),
           restart: noRestart.has(service) ? 'no' : 'unless-stopped',
           ...(service === 'git-runner'
-            ? { environment: { GIT_BUILDER_IMAGE: fixtureImage('git-builder', tag) } }
+            ? {
+                environment: {
+                  GIT_BUILDER_IMAGE: stamped
+                    ? stampedFixtureImage(fixtureImage('git-builder', tag))
+                    : fixtureImage('git-builder', tag),
+                },
+              }
             : {}),
           ...(completionDependent.has(service)
             ? {
@@ -427,6 +440,7 @@ function makeExecMock(
     dockerRuntimes = '{"runsc":{},"runc":{}}',
     initiallyMissingImages = [],
     schemaChanges = [],
+    stampedComposeImages = false,
   } = {}
 ) {
   const calls = []
@@ -472,7 +486,8 @@ function makeExecMock(
       if (missingImages.has(image)) {
         throw new Error(`Error response from daemon: No such image: ${image}`)
       }
-      const digest = createHash('sha256').update(image).digest('hex')
+      const digestInput = image.includes('/openflare-') ? image.split('@')[0] : image
+      const digest = createHash('sha256').update(digestInput).digest('hex')
       return {
         stdout: `${JSON.stringify([`${imageRepositoryForTest(image)}@sha256:${digest}`])}\n`,
         stderr: '',
@@ -565,7 +580,10 @@ function makeExecMock(
             ? [...baseServices, ...targetBaseExtras]
             : servicesForCheckout()
         const tag = fixtureTagFromEnvFile(options.env?.OPENFLARE_ENV_FILE)
-        return { stdout: `${JSON.stringify(fixtureComposeModel(services, tag))}\n`, stderr: '' }
+        return {
+          stdout: `${JSON.stringify(fixtureComposeModel(services, tag, { stamped: stampedComposeImages }))}\n`,
+          stderr: '',
+        }
       }
       if (rest[0] === 'ps' && rest.includes('--format')) {
         return { stdout: `${typeof psRows === 'function' ? psRows(calls) : psRows}\n`, stderr: '' }
@@ -1166,6 +1184,29 @@ test('an ofctl replacement failure is logged without failing the successful upgr
     'the failed CLI replacement is explicit in the job log and names the fallback'
   )
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('a stamped direct-compose target model rolls out with release digests', async () => {
+  const deployment = await makeDeployment()
+  const targetPlane = fixtureImage('plane', 'v0.8.0')
+  const targetBuilder = fixtureImage('git-builder', 'v0.8.0')
+  const stampedBuilder = stampedFixtureImage(targetBuilder)
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    extraExisting: ['git-runner'],
+    serviceSetExtras: ['git-runner'],
+    psRows: healthyRows({ extraRows: [containerRow('git-runner')] }),
+    stampedComposeImages: true,
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const stampedPlane = stampedFixtureImage(targetPlane)
+  assert.ok(finished.imageDigests.target.images.includes(stampedPlane))
+  assert.ok(finished.imageDigests.target.images.includes(stampedBuilder))
+  const directPulls = mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'pull')
+  assert.ok(
+    directPulls.some((call) => call.args[1] === stampedBuilder),
+    'the pull-only builder keeps its exact tag+digest reference'
+  )
 })
 
 test('preflight pulls a missing pull-only git-builder image before digest evidence capture', async () => {

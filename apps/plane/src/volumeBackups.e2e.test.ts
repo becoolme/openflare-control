@@ -25,6 +25,7 @@ import {
   setVolumeBackupProtected,
 } from './volumeBackups.js'
 import { takeHostChangeBackups } from './hostChangeBackups.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -481,7 +482,7 @@ maybe('container volume backups e2e', () => {
     await pool.query(
       `insert into plane_backup_destinations (id, name, endpoint, bucket, access_key, secret_key, region, prefix)
        values ('dest1','primary',$1,'bk','AKID',$2,'auto','ofb')`,
-      [s3Url, SECRETS.encrypt('secret')]
+      [s3Url, SECRETS.encrypt('secret', secretContexts.backupDestinationSecretKey('dest1'))]
     )
     await seedVolume({ containerId: 'ctr_pg', volumeId: 'vol_pg', template: 'postgres' })
     await seedVolume({ containerId: 'ctr_app', volumeId: 'vol_app' })

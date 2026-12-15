@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
+import { basicAuthAddress, createFailureLimiter } from './basicAuthLimiter.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
@@ -153,6 +154,63 @@ const wantsAuth = (req) => {
   return got.length !== expectedAuth.length || !timingSafeEqual(got, expectedAuth)
 }
 
+/**
+ * Legacy Basic compares the admin password in this process, so failed guesses
+ * never reach the plane's sign-in limiter. Count them per client address with
+ * backoff, answer 429 (Retry-After) while locked, and report each counted
+ * failure to the plane's audit log. The report is fire-and-forget and capped
+ * per minute: a flood must not turn failed guesses into an audit write flood.
+ */
+const basicFailures = createFailureLimiter()
+const BASIC_AUDIT_PER_MINUTE = 300
+const BASIC_AUDIT_MAX_IN_FLIGHT = 32
+let basicAuditWindowStart = 0
+let basicAuditUsed = 0
+let basicAuditInFlight = 0
+const takeBasicAuditBudget = (now = Date.now()) => {
+  if (now - basicAuditWindowStart >= 60_000) {
+    basicAuditWindowStart = now
+    basicAuditUsed = 0
+  }
+  basicAuditUsed += 1
+  return basicAuditUsed <= BASIC_AUDIT_PER_MINUTE
+}
+const reportBasicAuthFailure = (ip, lockedForSeconds) => {
+  if (!takeBasicAuditBudget() || basicAuditInFlight >= BASIC_AUDIT_MAX_IN_FLIGHT) return
+  const payload = JSON.stringify({
+    action: 'console.login.failed',
+    outcome: 'failed',
+    actorId: 'admin',
+    ...(ip ? { sourceIp: ip } : {}),
+    details: {
+      reason: 'invalid_credentials',
+      ...(lockedForSeconds ? { lockedForSeconds } : {}),
+    },
+  })
+  basicAuditInFlight += 1
+  fetch(`${planeUrl}/api/v1/audit-events`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+    body: payload,
+    signal: AbortSignal.timeout(2_000),
+  })
+    .then((response) => response.body?.cancel())
+    .catch((error) =>
+      console.error(
+        '[openflare-console] basic-auth audit report failed:',
+        error instanceof Error ? error.message : error
+      )
+    )
+    .finally(() => {
+      basicAuditInFlight -= 1
+    })
+}
+const sendBasicRateLimited = (res, retryAfter) => {
+  res
+    .writeHead(429, { 'content-type': 'text/plain', 'retry-after': String(retryAfter) })
+    .end('too many failed sign-in attempts; try again later')
+}
+
 const sendSecondFactorRequired = (res) =>
   sendJson(res, 403, {
     data: null,
@@ -237,6 +295,25 @@ const updateProxy =
           'updater service is unavailable; enable the update compose profile and recreate the deployment',
       })
     : null
+// Whether the update profile was opted into, not merely whether a URL and
+// token exist: the all-in-one compose file defaults both for every install
+// (so enabling the profile needs no second edit), which would otherwise
+// report "configured" on loopback installs where the sidecar never runs.
+// Compose passes the installer's `OPENFLARE_ENABLE_UPDATER` switch and the
+// manual `COMPOSE_PROFILES` opt-in through; either one naming the updater
+// counts. A deployment that sets neither (a direct `node server/main.mjs`
+// run) keeps the old meaning: URL plus token present is the opt-in. The
+// shell and the Settings page's first load skip `/api/update/*` when this
+// is false; explicit API calls still get the honest 503/502 below.
+const updaterEnableFlag = (process.env.OPENFLARE_ENABLE_UPDATER ?? '').trim()
+const updaterProfiles = (process.env.COMPOSE_PROFILES ?? '')
+  .split(',')
+  .map((profile) => profile.trim().toLowerCase())
+const updaterOptedIn =
+  updaterEnableFlag === '' && updaterProfiles.every((profile) => profile === '')
+    ? true
+    : /^(1|true|yes|on)$/i.test(updaterEnableFlag) || updaterProfiles.includes('update')
+const updaterConfigured = Boolean(updateProxy) && updaterOptedIn
 
 /**
  * Pre-upgrade backup orchestration. The official update path snapshots the
@@ -836,7 +913,7 @@ const server = createServer(async (req, res) => {
       return
     }
     if (url.split('?')[0] === AUTH_STATE_PATH) {
-      sendJson(res, 200, { data: { legacyBasicAuth } })
+      sendJson(res, 200, { data: { legacyBasicAuth, updaterConfigured } })
       return
     }
     // `of login --browser --url <console>` reaches the plane through this
@@ -878,6 +955,17 @@ const server = createServer(async (req, res) => {
     if (!legacyBasicAuth) {
       await handleSessionRequest(req, res, url)
       return
+    }
+    const basicAddress = basicAuthAddress(clientIp(req, trustProxy))
+    // A locked address is refused before the password comparison, so a guess
+    // cannot be confirmed during the backoff. Requests without a credential
+    // are not guesses and keep their plain 401.
+    if (req.headers.authorization) {
+      const locked = basicFailures.retryAfter(basicAddress)
+      if (locked > 0) {
+        sendBasicRateLimited(res, locked)
+        return
+      }
     }
     if (wantsAuth(req)) {
       const memberBasic =
@@ -926,11 +1014,18 @@ const server = createServer(async (req, res) => {
           return
         }
       }
+      const lockedFor = basicFailures.fail(basicAddress)
+      reportBasicAuthFailure(clientIp(req, trustProxy), lockedFor)
+      if (lockedFor > 0) {
+        sendBasicRateLimited(res, lockedFor)
+        return
+      }
       res
         .writeHead(401, { 'www-authenticate': 'Basic realm="openflare-console"' })
         .end('unauthorized')
       return
     }
+    basicFailures.succeed(basicAddress)
     const update = updateTarget(url, req.method ?? 'GET')
     const target = update ? null : proxyTarget(url)
     // Proxied API calls carry the legacy marker and the plane refuses them

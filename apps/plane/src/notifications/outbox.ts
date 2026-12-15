@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { SecretsCipher } from '../secretsCipher.js'
+import { secretContexts } from '../secretContexts.js'
 import { redactJson } from '../redaction.js'
 import { logPlaneEvent, runWithJobContext } from '../observability.js'
 import {
@@ -222,9 +223,17 @@ export async function deliver(
   if (!channel.enabled) return { ok: false, permanent: true, error: 'channel is disabled' }
   try {
     if (channel.kind !== 'email') {
-      const url = deps.secrets.decrypt(channel.url_sealed ?? '')
+      const url = deps.secrets.decrypt(
+        channel.url_sealed ?? '',
+        secretContexts.notificationChannelUrl(String(channel.channel_id))
+      )
       const secret =
-        channel.kind === 'webhook' ? deps.secrets.decrypt(channel.secret_sealed ?? '') : undefined
+        channel.kind === 'webhook'
+          ? deps.secrets.decrypt(
+              channel.secret_sealed ?? '',
+              secretContexts.notificationChannelSecret(String(channel.channel_id))
+            )
+          : undefined
       // Delivery-time pass with secrets only the plane knows (the channel's
       // own signing secret, SMTP password) on top of the enqueue-time pass.
       const payload = redactJson(row.payload, [

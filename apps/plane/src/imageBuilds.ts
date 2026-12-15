@@ -34,6 +34,7 @@ import {
   secretBuildVariableNames,
   type BuildVariable,
 } from './gitBuildEnvironment.js'
+import { secretContexts } from './secretContexts.js'
 import { jsonbTextByteLength } from './jsonbText.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import {
@@ -613,7 +614,11 @@ export async function loadImageBuildRedactionValues(
     row.container_build_environment == null ? null : text(row.container_build_environment)
   if (sealed && options.secrets) {
     try {
-      for (const entry of readBuildEnvironment(options.secrets, sealed)) {
+      for (const entry of readBuildEnvironment(
+        options.secrets,
+        sealed,
+        secretContexts.containerBuildEnvironment(text(row.container_id))
+      )) {
         if (entry.secret) values.push(entry.value)
       }
     } catch {
@@ -1298,7 +1303,11 @@ export async function claimNextImageBuild(
       let buildEnvironment: BuildVariable[] = []
       if (sealedEnvironment) {
         try {
-          buildEnvironment = readBuildEnvironment(options.secrets!, sealedEnvironment)
+          buildEnvironment = readBuildEnvironment(
+            options.secrets!,
+            sealedEnvironment,
+            secretContexts.containerBuildEnvironment(text(row.container_id))
+          )
         } catch {
           // ignore: the build is failed below with a generic code; decryption
           // detail is deliberately not surfaced.
