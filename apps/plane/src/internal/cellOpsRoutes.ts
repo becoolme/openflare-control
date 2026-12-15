@@ -344,7 +344,7 @@ export function registerCellOpsReadRoutes(
         deps.pool.query(
           `select ${candidateColumns} from plane_cell_ops
             where ${eligible} and delivered_at is not null
-            order by last_delivered_at asc nulls first, seq limit $2`,
+            order by last_delivered_at, seq limit $2`,
           [cellId, scanLimit]
         ),
         deps.pool.query(

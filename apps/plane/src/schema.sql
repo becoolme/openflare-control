@@ -1134,8 +1134,15 @@ alter table plane_cell_ops add column if not exists delivered_at timestamptz;
 alter table plane_cell_ops add column if not exists last_delivered_at timestamptz;
 create index if not exists plane_cell_ops_pending_seq
   on plane_cell_ops (cell_id, seq) where status='PENDING';
+-- Re-check scans: oldest-offered first (rotation), and by seq so a group's
+-- earliest waiting ops reach the candidate set even behind a large backlog
+-- of never-offered ops. `last_delivered_at` is stamped together with
+-- `delivered_at`, so it is never NULL inside these partial indexes.
 create index if not exists plane_cell_ops_pending_redelivery
   on plane_cell_ops (cell_id, last_delivered_at, seq)
+  where status='PENDING' and delivered_at is not null;
+create index if not exists plane_cell_ops_pending_redelivery_seq
+  on plane_cell_ops (cell_id, seq)
   where status='PENDING' and delivered_at is not null;
 
 -- Management-operation observability attribution and completion timing. These

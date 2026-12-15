@@ -71,6 +71,7 @@ describe('cell-ops pull limit', () => {
       try {
         parseCellOpsPullLimit(raw)
       } catch (error) {
+        // ignore: the test intentionally captures the typed rejection for assertions
         thrown = error
       }
       expect(thrown).toBeInstanceOf(OfControlError)
