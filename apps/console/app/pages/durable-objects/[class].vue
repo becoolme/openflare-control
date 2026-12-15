@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
 import {
@@ -134,17 +135,13 @@ async function refreshAll() {
 }
 const auto = ref(false)
 const now = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | undefined
 let clock: ReturnType<typeof setInterval> | undefined
-watch(auto, (on) => {
-  clearInterval(timer)
-  timer = on ? setInterval(() => void refreshAll(), 30_000) : undefined
-})
+// Auto-refresh pauses while the tab is hidden and refreshes once on return.
+useVisiblePolling(() => refreshAll(), 30_000, auto)
 onMounted(() => {
   clock = setInterval(() => (now.value = Date.now()), 15_000)
 })
 onBeforeUnmount(() => {
-  clearInterval(timer)
   clearInterval(clock)
 })
 
@@ -200,6 +197,9 @@ async function copy(text: string) {
     setTimeout(() => copied.value === text && (copied.value = ''), 1500)
   } catch {
     copied.value = ''
+    useToasts().err(
+      'Copy failed — clipboard unavailable. Select the text and copy it manually.'
+    )
   }
 }
 </script>

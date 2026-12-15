@@ -422,7 +422,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect((await bucketRow(pubName))?.public_access).toBe(true)
 
     const custom = `files-${sfx}.example.org`
-    await dlg.getByPlaceholder('Automatic hostname').fill(custom)
+    await dlg.getByLabel('Domain hostname (leave blank for automatic)').fill(custom)
     await dlg.getByRole('button', { name: 'Add', exact: true }).click()
     await expect.poll(() => toast(page, 'Domain attached').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).toContain(custom)
@@ -709,8 +709,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(await page.locator('tbody').textContent()).toContain(q1)
     await expect.poll(() => page.getByText(/^1 of \d+$/).isVisible()).toBe(true)
     await filter.fill('no-such-queue')
-    await expect.poll(() => page.locator('tbody').textContent()).toContain('No queues')
-    await filter.fill('')
+    // A filter with no hits is not the empty state: it offers to clear itself.
+    await expect.poll(() => page.locator('tbody').textContent()).toContain('No matches')
+    await page.locator('tbody').getByRole('button', { name: 'Clear filters' }).click()
+    expect(await filter.inputValue()).toBe('')
+    await expect.poll(() => page.locator('tbody tr', { hasText: q1 }).count()).toBe(1)
 
     // open (row link)
     const q1Row = queues.find((q) => q.name === q1)!

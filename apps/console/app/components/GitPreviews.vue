@@ -158,7 +158,12 @@ const label = (status: string) => {
       ><span class="pnl-sub">{{ t('gitPreviews.subtitle') }}</span></summary
     >
     <form class="pnl-form" @submit.prevent="save"
-      ><fieldset :disabled="pending || !settings" class="pv-fields">
+      ><fieldset
+        :disabled="pending || !settings"
+        class="pv-fields"
+        @input="saved = false"
+        @change="saved = false"
+      >
         <label class="pv-check"
           ><input v-model="form.enabled" type="checkbox" name="enabled" />
           {{ t('gitPreviews.enable') }}</label

@@ -149,7 +149,20 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       if (keyTeams) alerts = alerts.filter((a) => a.teamId !== null && keyTeams.includes(a.teamId))
     }
     alerts.sort((a, b) => b.startedAt - a.startedAt)
-    return c.json({ data: { alerts } })
+    // `notified` is internal delivery state (pending-notification retry), not
+    // part of the public alert shape; keep the response fields unchanged.
+    return c.json({
+      data: {
+        alerts: alerts.map(({ rule, subject, teamId, state, startedAt, detail }) => ({
+          rule,
+          subject,
+          teamId,
+          state,
+          startedAt,
+          detail,
+        })),
+      },
+    })
   })
 
   /* ------------------------------------------------------ user-defined rules

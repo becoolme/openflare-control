@@ -924,7 +924,7 @@ export type ContainerMigration = {
   envSnapshotId: string | null
   sourceCommit: string | null
   callerKey: string
-  publicTcpPlan: Record<string, unknown>
+  publicTcpPlan: ContainerMigrationPublicTcpPlan
   endpointDiffDigest: string
   confirmationDigest: string | null
   cutoverMode: 'manual' | 'automatic'
@@ -952,6 +952,17 @@ export type ContainerMigration = {
   createdAt: string | null
   updatedAt: string | null
   terminalAt: string | null
+}
+
+export type ContainerMigrationPublicTcpPlan = {
+  ports?: Array<{
+    portName: string
+    sourceHostPort: number
+    targetHostPort?: number
+    allowCidrs: Array<string>
+  }>
+  sourceAddress?: string | null
+  targetAddress?: string | null
 }
 
 export type ContainerMigrationStep = {
@@ -1003,6 +1014,11 @@ export type ContainerPatch = {
   restartPolicy?: 'always' | 'onFailure'
   stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
+}
+
+export type ContainerPostgresTlsCa = {
+  fileName: string
+  pem: string
 }
 
 export type ContainerPublicPort = {
@@ -1307,6 +1323,33 @@ export type GitDetectionPreview = {
   commitSha: string
 }
 
+export type GitHubApp = {
+  appId: string
+  slug: string | null
+  ownerLogin: string | null
+  ownerType: string | null
+  credentialSource: string
+  status: string
+  hasPrivateKey: boolean
+  hasWebhookSecret: boolean
+  hasClientSecret: boolean
+  clientId: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export type GitHubInstallation = {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: string
+  status: string
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
 export type GitSourceBranch = {
   name: string
   sha: string
@@ -1346,6 +1389,14 @@ export type Identity = {
     expiresAt: string | null
     lastUsedAt: string | null
   }
+}
+
+export type K2Stream = {
+  stream_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  created_at: string
 }
 
 export type KvNamespace = {
@@ -1925,6 +1976,81 @@ export type WorkerBinding =
       permissionWrite?: boolean
     }
 
+export type WorkerGitDeployment = {
+  deploymentId: string
+  bindingId: string | null
+  provider: 'github' | 'gitlab' | 'gitea'
+  deliveryId: string
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'worker' | 'app'
+  target: {
+    type: 'worker' | 'app'
+    id: string
+    name: string
+  }
+  workerId: string | null
+  workerName: string | null
+  containerId: string | null
+  containerName: string | null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
+  rootDirectory: string
+  installCommand: string | null
+  buildCommand: string | null
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
+  status:
+    | 'QUEUED'
+    | 'CLONING'
+    | 'BUILDING'
+    | 'PACKING'
+    | 'UPLOADING'
+    | 'DEPLOYING'
+    | 'VERIFYING'
+    | 'HANDED_OFF'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'SUPERSEDED'
+    | 'CANCELED'
+    | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  artifactDigest: string | null
+  versionId: string | null
+  planeRevision: number | null
+  logRef: string | null
+  metadata: Record<string, unknown>
+  runnerId: string | null
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
+  leaseExpiresAt: string | null
+  heartbeatAt: string | null
+  cancelRequestedAt: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export type WorkerVersion = {
   id: string
   workerId: string
@@ -1938,4 +2064,22 @@ export type WorkerVersion = {
   statusReason: string | null
   createdAt: string
   bindings: Array<Record<string, unknown>>
+}
+
+export type Workflow = {
+  workflow_id: string
+  worker_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  class_name: string
+  binding: string | null
+  unique_key: string | null
+  limits_steps: number | null
+  service_worker_id: string | null
+  success_retention_ms: string | number | null
+  error_retention_ms: string | number | null
+  concurrency_limit: number | null
+  created_at: string
+  config_etag: string
 }

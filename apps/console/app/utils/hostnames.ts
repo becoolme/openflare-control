@@ -1,4 +1,12 @@
 /** Worker hostname presentation rules shared by the worker pages. */
+import { translate } from '~/composables/useI18n'
+
+/** Localizes the sentences this module builds. Callers pass their reactive
+ *  `t()`; the English catalog is the default so existing callers and tests
+ *  keep their exact wording. */
+export type HostnameTranslate = (key: string, params?: Record<string, string | number>) => string
+
+const english: HostnameTranslate = (key, params) => translate('en', key, params)
 
 export interface WorkerHostname {
   hostname: string
@@ -104,12 +112,14 @@ export function domainConnectApplyUrl(state: DomainConnectState): string | null 
 }
 
 /**
- * Reason for a definitive "not available" answer. Transient failures and
- * disabled configurations stay silent so the universal manual instructions
- * are not framed as an error the operator caused. The console translates the
- * returned reason in its locale catalog.
+ * Muted fallback text for a definitive "not available" answer. Transient
+ * failures and disabled configurations stay silent so the universal manual
+ * instructions are not framed as an error the operator caused.
  */
-export function domainConnectFallbackReason(state: DomainConnectState): string | null {
+export function domainConnectFallback(
+  state: DomainConnectState,
+  t: HostnameTranslate = english
+): string | null {
   if (!state || state === 'loading' || state.supported || !state.reason) return null
   switch (state.reason) {
     case 'no_domain_connect':
@@ -117,24 +127,7 @@ export function domainConnectFallbackReason(state: DomainConnectState): string |
     case 'no_synchronous_flow':
     case 'apex_not_supported':
     case 'unavailable':
-      return state.reason
-    default:
-      return null
-  }
-}
-
-export function domainConnectFallback(state: DomainConnectState): string | null {
-  switch (domainConnectFallbackReason(state)) {
-    case 'no_domain_connect':
-      return 'This domain’s DNS provider does not offer one-click setup. Add the records below manually.'
-    case 'template_not_supported':
-      return 'Your DNS provider has not enabled automatic setup for this service yet. Add the records below manually.'
-    case 'no_synchronous_flow':
-      return 'Your DNS provider does not support the synchronous Domain Connect flow. Add the records below manually.'
-    case 'apex_not_supported':
-      return 'One-click setup needs a subdomain such as www; apex domains need the manual records below.'
-    case 'unavailable':
-      return 'The DNS provider could not be reached just now. Retry later or add the records below manually.'
+      return t(`worker.hostnames.dcFallback.${state.reason}`)
     default:
       return null
   }
@@ -153,8 +146,6 @@ export interface TlsStateView {
   label: string
   /** Factual one-line detail: certificate expiry or the probe's own error. */
   detail?: string
-  /** Structured certificate expiry detail, when `detail` describes expiry. */
-  certExpiry?: { date: string; renewalOverdue: boolean }
   /** Remediation guidance keyed to the failure kind — never claims the
    * platform knows more than the probe observed. */
   hint?: string
@@ -175,44 +166,26 @@ export interface TlsStateView {
  * renewal pipeline is behind or broken. */
 export const TLS_EXPIRING_SOON_MS = 14 * 86_400_000
 
-export type RelativeAgePart =
-  { kind: 'justNow' } | { kind: 'ago'; count: number; unit: 'm' | 'h' | 'd' }
-
-export function relativeAgeParts(iso: string, nowMs: number = Date.now()): RelativeAgePart {
-  const ms = nowMs - new Date(iso).getTime()
-  if (!Number.isFinite(ms) || ms < 0 || ms < 45_000) return { kind: 'justNow' }
-  if (ms < 90_000) return { kind: 'ago', count: 1, unit: 'm' }
-  if (ms < 3_600_000) return { kind: 'ago', count: Math.round(ms / 60_000), unit: 'm' }
-  if (ms < 90_000 * 60 * 24) return { kind: 'ago', count: Math.round(ms / 3_600_000), unit: 'h' }
-  return { kind: 'ago', count: Math.round(ms / 86_400_000), unit: 'd' }
-}
-
 /** Compact relative age for probe freshness display. */
 export function relativeAge(iso: string, nowMs: number = Date.now()): string {
-  const part = relativeAgeParts(iso, nowMs)
-  return part.kind === 'justNow' ? 'just now' : `${part.count}${part.unit} ago`
-}
-
-export type RelativeDeadlinePart =
-  { kind: 'dueNow' } | { kind: 'in'; count: number; unit: 'm' | 'h' | 'd' }
-
-export function relativeDeadlineParts(
-  iso: string,
-  nowMs: number = Date.now()
-): RelativeDeadlinePart {
-  const ms = new Date(iso).getTime() - nowMs
-  if (!Number.isFinite(ms) || ms <= 0) return { kind: 'dueNow' }
-  if (ms < 90_000) return { kind: 'in', count: 1, unit: 'm' }
-  if (ms < 3_600_000) return { kind: 'in', count: Math.round(ms / 60_000), unit: 'm' }
-  if (ms < 90_000 * 60 * 24) return { kind: 'in', count: Math.round(ms / 3_600_000), unit: 'h' }
-  return { kind: 'in', count: Math.round(ms / 86_400_000), unit: 'd' }
+  const ms = nowMs - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return 'just now'
+  if (ms < 45_000) return 'just now'
+  if (ms < 90_000) return '1m ago'
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`
+  if (ms < 90_000 * 60 * 24) return `${Math.round(ms / 3_600_000)}h ago`
+  return `${Math.round(ms / 86_400_000)}d ago`
 }
 
 /** Compact future deadline for the automatic retry. Past timestamps mean the
  * sweep is already due — do not render a negative duration as reassurance. */
 export function relativeDeadline(iso: string, nowMs: number = Date.now()): string {
-  const part = relativeDeadlineParts(iso, nowMs)
-  return part.kind === 'dueNow' ? 'retry due now' : `retry in ${part.count}${part.unit}`
+  const ms = new Date(iso).getTime() - nowMs
+  if (!Number.isFinite(ms) || ms <= 0) return 'retry due now'
+  if (ms < 90_000) return 'retry in 1m'
+  if (ms < 3_600_000) return `retry in ${Math.round(ms / 60_000)}m`
+  if (ms < 90_000 * 60 * 24) return `retry in ${Math.round(ms / 3_600_000)}h`
+  return `retry in ${Math.round(ms / 86_400_000)}d`
 }
 
 /** UTC-pinned: certificate instants render as their UTC date — a
@@ -237,37 +210,66 @@ function formatExpiry(iso: string): string {
 function tlsHint(
   kind: string | null | undefined,
   state: TlsState,
-  edgeTarget?: string | null
+  edgeTarget: string | null | undefined,
+  t: HostnameTranslate
 ): string | undefined {
-  const target = edgeTarget ? `\`${edgeTarget}\`` : 'this platform’s edge'
+  const target = edgeTarget ? `\`${edgeTarget}\`` : t('worker.hostnames.tls.edgeTargetGeneric')
   const pending = state === 'pending'
   switch (kind) {
     case 'dns':
       return pending
-        ? `Waiting for DNS — create the CNAME record pointing this hostname at ${target} if you have not yet.`
-        : `The hostname does not resolve — create or fix the CNAME record pointing it at ${target}.`
+        ? t('worker.hostnames.tls.hint.dnsPending', { target })
+        : t('worker.hostnames.tls.hint.dnsFailed', { target })
     case 'connect':
     case 'timeout':
-      return pending
-        ? 'The edge is not answering yet at the resolved address — DNS may still be propagating.'
-        : 'Nothing answers on port 443 at the resolved address — check the CNAME target and that the edge is publicly reachable.'
+      return t(
+        pending
+          ? 'worker.hostnames.tls.hint.connectPending'
+          : 'worker.hostnames.tls.hint.connectFailed'
+      )
     case 'no-cert':
-      return pending
-        ? 'Certificate issuance is in progress — this typically completes within a few minutes of DNS propagating.'
-        : 'No certificate has been issued — ACME issuance is failing. Check the CNAME target and that port 80 is publicly reachable for the HTTP-01 challenge.'
+      return t(
+        pending
+          ? 'worker.hostnames.tls.hint.noCertPending'
+          : 'worker.hostnames.tls.hint.noCertFailed'
+      )
     case 'cert-expired':
-      return 'The served certificate has expired — automatic renewal is failing. Check the edge’s ACME state and logs.'
+      return t('worker.hostnames.tls.hint.certExpired')
     case 'cert-mismatch':
-      return 'The served certificate covers different names — the hostname probably does not point at this edge.'
+      return t('worker.hostnames.tls.hint.certMismatch')
     case 'cert-untrusted':
-      return 'The served certificate is not publicly trusted — the hostname may not point at this edge.'
+      return t('worker.hostnames.tls.hint.certUntrusted')
     case 'tls':
-      return 'The resolved address does not complete a TLS handshake — the hostname may not point at this edge.'
+      return t('worker.hostnames.tls.hint.tlsHandshake')
     case 'blocked':
-      return 'The hostname resolves only to non-public addresses — point its DNS at a public address so the edge can be reached and checked.'
+      return t('worker.hostnames.tls.hint.blocked')
     default:
       return undefined
   }
+}
+
+/** Localized twin of `relativeAge` with the same thresholds. */
+function ageLabel(iso: string, nowMs: number, t: HostnameTranslate): string {
+  const ms = nowMs - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 45_000) return t('worker.hostnames.tls.ageJustNow')
+  if (ms < 90_000) return t('worker.hostnames.tls.ageMinutes', { count: 1 })
+  if (ms < 3_600_000)
+    return t('worker.hostnames.tls.ageMinutes', { count: Math.round(ms / 60_000) })
+  if (ms < 90_000 * 60 * 24)
+    return t('worker.hostnames.tls.ageHours', { count: Math.round(ms / 3_600_000) })
+  return t('worker.hostnames.tls.ageDays', { count: Math.round(ms / 86_400_000) })
+}
+
+/** Localized twin of `relativeDeadline` with the same thresholds. */
+function deadlineLabel(iso: string, nowMs: number, t: HostnameTranslate): string {
+  const ms = new Date(iso).getTime() - nowMs
+  if (!Number.isFinite(ms) || ms <= 0) return t('worker.hostnames.tls.retryDueNow')
+  if (ms < 90_000) return t('worker.hostnames.tls.retryInMinutes', { count: 1 })
+  if (ms < 3_600_000)
+    return t('worker.hostnames.tls.retryInMinutes', { count: Math.round(ms / 60_000) })
+  if (ms < 90_000 * 60 * 24)
+    return t('worker.hostnames.tls.retryInHours', { count: Math.round(ms / 3_600_000) })
+  return t('worker.hostnames.tls.retryInDays', { count: Math.round(ms / 86_400_000) })
 }
 
 /**
@@ -277,22 +279,23 @@ function tlsHint(
  */
 export function tlsStateView(
   host: WorkerHostname,
-  opts: { nowMs?: number; edgeTarget?: string | null } = {}
+  opts: { nowMs?: number; edgeTarget?: string | null; t?: HostnameTranslate } = {}
 ): TlsStateView {
+  const t = opts.t ?? english
   const nowMs = opts.nowMs ?? Date.now()
-  const checkedAgo = host.tlsCheckedAt ? relativeAge(host.tlsCheckedAt, nowMs) : undefined
+  const checkedAgo = host.tlsCheckedAt ? ageLabel(host.tlsCheckedAt, nowMs, t) : undefined
   const stale = host.tlsStale === true
   const marker = {
     ...(host.tlsActionRequired === true ? { actionRequired: true } : {}),
     ...(host.tlsNextRetryAt
-      ? { nextRetryLabel: relativeDeadline(host.tlsNextRetryAt, nowMs) }
+      ? { nextRetryLabel: deadlineLabel(host.tlsNextRetryAt, nowMs, t) }
       : {}),
   }
   if (!host.tlsStatus) {
     return {
       state: 'untested',
       tone: 'neu',
-      label: 'TLS not yet checked',
+      label: t('worker.hostnames.tls.untested'),
       ...(checkedAgo ? { checkedAgo } : {}),
       ...marker,
     }
@@ -303,18 +306,12 @@ export function tlsStateView(
     return {
       state: 'active',
       tone: expiringSoon ? 'warn' : 'ok',
-      label: 'TLS active',
+      label: t('worker.hostnames.tls.active'),
       detail: host.certExpiresAt
-        ? `cert expires ${formatExpiry(host.certExpiresAt)}${
-            expiringSoon ? ' — renewal appears overdue' : ''
-          }`
+        ? t('worker.hostnames.tls.certExpires', { date: formatExpiry(host.certExpiresAt) }) +
+          (expiringSoon ? t('worker.hostnames.tls.renewalOverdueSuffix') : '')
         : undefined,
-      ...(host.certExpiresAt
-        ? { certExpiry: { date: formatExpiry(host.certExpiresAt), renewalOverdue: expiringSoon } }
-        : {}),
-      hint: expiringSoon
-        ? 'Automatic renewal should have completed by now — check the edge’s ACME state and logs.'
-        : undefined,
+      hint: expiringSoon ? t('worker.hostnames.tls.hint.renewalOverdue') : undefined,
       ...(expiringSoon ? { expiringSoon: true } : {}),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
@@ -325,9 +322,9 @@ export function tlsStateView(
     return {
       state: 'pending',
       tone: 'warn',
-      label: 'TLS pending',
+      label: t('worker.hostnames.tls.pending'),
       detail: host.tlsError ?? undefined,
-      hint: tlsHint(host.tlsErrorKind, 'pending', opts.edgeTarget),
+      hint: tlsHint(host.tlsErrorKind, 'pending', opts.edgeTarget, t),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
       ...marker,
@@ -336,9 +333,9 @@ export function tlsStateView(
   return {
     state: 'failed',
     tone: 'err',
-    label: 'TLS failed',
+    label: t('worker.hostnames.tls.failed'),
     detail: host.tlsError ?? undefined,
-    hint: tlsHint(host.tlsErrorKind, 'failed', opts.edgeTarget),
+    hint: tlsHint(host.tlsErrorKind, 'failed', opts.edgeTarget, t),
     ...(stale ? { stale: true } : {}),
     ...(checkedAgo ? { checkedAgo } : {}),
     ...marker,

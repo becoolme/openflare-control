@@ -39,11 +39,17 @@ function resetReview() {
   confirmed.value = false
   revisionChanged.value = false
 }
+// Editing any reviewed input invalidates the preview: the old revision and
+// confirmation must not stay deployable for text that was never reviewed.
+watch([text, project, environment], () => {
+  if (preview.value || deployed.value || confirmed.value) resetReview()
+})
 
 async function review() {
   if (!canReview.value) return
   error.value = null
   resetReview()
+  const reviewed = { text: text.value, project: project.value, environment: environment.value }
   let result: ComposePreview | undefined
   try {
     result = await action.run(
@@ -64,6 +70,16 @@ async function review() {
   }
   if (result === undefined) {
     error.value = action.error.value ?? 'Review failed'
+    return
+  }
+  // The operator may have edited the input while the review was in flight;
+  // never attach the returned revision to text it did not review.
+  if (
+    text.value !== reviewed.text ||
+    project.value !== reviewed.project ||
+    environment.value !== reviewed.environment
+  ) {
+    error.value = 'Input changed during review — review it again before deploying.'
     return
   }
   preview.value = result

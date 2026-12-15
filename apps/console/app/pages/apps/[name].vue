@@ -28,6 +28,7 @@ const tabs = computed(() =>
     { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
     { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
     { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
+    { label: 'Migration', name: 'apps-name-migration', path: '/migration' },
     { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
   ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
 )

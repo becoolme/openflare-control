@@ -6,6 +6,7 @@ import {
   createFromTemplateInput,
   expandTemplate,
   generateTemplatePassword,
+  mysqlFamilyCredentialMigration,
   resolveTemplateVersion,
   tagInMajor,
   templateCatalogEntry,
@@ -30,7 +31,12 @@ describe('container templates', () => {
         const body = createContainerInput.parse(out.body)
         expect(body.image).toBe(v.image)
         const spec = specFromCreate(body, `docker.io/library/${t.repository}${DIGEST}`)
-        expect(() => assertContainerSpec(spec, [t.passwordSecret])).not.toThrow()
+        expect(() =>
+          assertContainerSpec(
+            spec,
+            (body.secrets ?? []).map((secret) => secret.name)
+          )
+        ).not.toThrow()
         expect(spec.ports).toEqual([{ ...t.port, protocol: 'tcp' }])
         expect(spec.replicas).toBe(1)
         expect(out.password).toEqual({ name: t.passwordSecret, value: 'p'.repeat(32) })
@@ -86,6 +92,16 @@ describe('container templates', () => {
     expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
     expect(body.ports).toEqual([{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }])
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
+    // The start command remediates a pre-existing volume on first start:
+    // networking skipped, non-localhost root accounts dropped, local root
+    // rotated, and anything it cannot authenticate to refused.
+    expect(body.command?.slice(0, 2)).toEqual(['sh', '-c'])
+    expect(body.command?.[2]).toContain('.openflare-app-user')
+    expect(body.command?.[2]).toContain('docker-entrypoint.sh mysqld --skip-networking')
+    expect(body.command?.[2]).toContain("DROP USER IF EXISTS 'root'@'")
+    expect(body.command?.[2]).toContain("ALTER USER 'root'@'localhost' IDENTIFIED BY")
+    expect(body.command?.[2]).toContain('refusing to start')
+    expect(body.command?.[2]).toContain('exec docker-entrypoint.sh mysqld')
   })
 
   it('pins MariaDB defaults: scoped app user, local-only root, 11.8 LTS default', () => {
@@ -99,6 +115,13 @@ describe('container templates', () => {
     ])
     expect(body.secrets).toEqual([{ name: 'MARIADB_PASSWORD', value: 'p'.repeat(32) }])
     expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
+    expect(body.command?.slice(0, 2)).toEqual(['sh', '-c'])
+    expect(body.command?.[2]).toContain('.openflare-app-user')
+    expect(body.command?.[2]).toContain('docker-entrypoint.sh mariadbd --skip-networking')
+    expect(body.command?.[2]).toContain("DROP USER IF EXISTS 'root'@'")
+    expect(body.command?.[2]).toContain("ALTER USER 'root'@'localhost' IDENTIFIED BY")
+    expect(body.command?.[2]).toContain('refusing to start')
+    expect(body.command?.[2]).toContain('exec docker-entrypoint.sh mariadbd')
   })
 
   it('pins MongoDB defaults: v8, root user, /data/db', () => {
@@ -285,16 +308,36 @@ describe('container templates', () => {
       cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     const endpoint = { address: '2001:db8::1', hostPort: 20003 }
-    expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
-      templateConnection('postgres', 'db', spec, null)
-    )
+    const secretNames = (body.secrets ?? []).map((secret) => secret.name)
+    const verifiedPublic =
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem'
+    expect(
+      templateConnection('postgres', 'db', spec, endpoint, undefined, false, secretNames)
+    ).toEqual({
+      internal: 'postgres://app:***@db.internal:5432/shop',
+      public: verifiedPublic,
+      cli: `psql "${verifiedPublic}"`,
+    })
     expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
       public: 'mysql://app:pw@[2001:db8::1]:20003/app',
       cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
-    expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require'
-    )
+    // A self-signed container from before the platform CA keeps encryption,
+    // but it only renders the explicitly opt-in unverified form.
+    const selfSignedSpec = {
+      ...spec,
+      command: [
+        'sh',
+        '-c',
+        'touch .openflare-application-role; openssl req -x509 -batch -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=openflare-postgres -keyout key -out crt; exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=crt -c ssl_key_file=key',
+      ],
+    }
+    expect(
+      templateConnection('postgres', 'db', selfSignedSpec, endpoint, undefined, false, [])
+    ).toEqual(templateConnection('postgres', 'db', selfSignedSpec, null, undefined, false, []))
+    expect(
+      templateConnection('postgres', 'db', selfSignedSpec, endpoint, undefined, true, [])?.public
+    ).toBe('postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require')
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(
@@ -376,6 +419,8 @@ describe('container templates', () => {
     expect(templatePasswordEnv('mariadb', legacySpec, ['MARIADB_ROOT_PASSWORD'])).toBe(
       'MARIADB_ROOT_PASSWORD'
     )
+    // Without secret names, only the legacy any-host root marker counts.
+    expect(templatePasswordEnv('mariadb', legacySpec, [])).toBe('MARIADB_ROOT_PASSWORD')
 
     const current = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } }).body
     const currentSpec = {
@@ -389,6 +434,123 @@ describe('container templates', () => {
       templateConnection('mariadb', 'db', currentSpec, null, '***', false, ['MARIADB_PASSWORD'])
         ?.internal
     ).toBe('mysql://app:***@db.internal:3306/app')
+  })
+
+  it('keeps legacy MySQL containers on the root credential in connection strings', () => {
+    const legacySpec = {
+      env: [
+        { name: 'MYSQL_DATABASE', value: 'shop' },
+        { name: 'MYSQL_ROOT_HOST', value: '%' },
+      ],
+      ports: [{ name: 'mysql', containerPort: 3306, protocol: 'tcp' as const }],
+    }
+    expect(
+      templateConnection('mysql', 'db', legacySpec, null, '***', false, ['MYSQL_ROOT_PASSWORD'])
+    ).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: null,
+      cli: "mysql -h db.internal -P 3306 -u root -p'***' shop",
+    })
+    expect(templatePasswordEnv('mysql', legacySpec, ['MYSQL_ROOT_PASSWORD'])).toBe(
+      'MYSQL_ROOT_PASSWORD'
+    )
+    expect(templatePasswordEnv('mysql', legacySpec, [])).toBe('MYSQL_ROOT_PASSWORD')
+    // Secret names stay authoritative once the credential has been renamed
+    // by the redeploy migration, even if an older deployment is rolled back.
+    expect(templatePasswordEnv('mysql', legacySpec, ['MYSQL_PASSWORD'])).toBe('MYSQL_PASSWORD')
+    expect(
+      templateConnection('mysql', 'db', legacySpec, null, '***', false, ['MYSQL_PASSWORD'])
+        ?.internal
+    ).toBe('mysql://app:***@db.internal:3306/shop')
+
+    const current = expand({ name: 'db', template: { id: 'mysql', major: '8.4' } }).body
+    const currentSpec = {
+      env: current.env!,
+      ports: current.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templatePasswordEnv('mysql', currentSpec, ['MYSQL_PASSWORD'])).toBe('MYSQL_PASSWORD')
+    expect(
+      templateConnection('mysql', 'db', currentSpec, null, '***', false, ['MYSQL_PASSWORD'])
+        ?.internal
+    ).toBe('mysql://app:***@db.internal:3306/app')
+  })
+
+  it('rewrites only legacy-root MySQL-family specs for credential migration', () => {
+    const families = [
+      [
+        'mysql',
+        '8.4',
+        'MYSQL_ROOT_PASSWORD',
+        'MYSQL_PASSWORD',
+        'MYSQL_USER',
+        'MYSQL_RANDOM_ROOT_PASSWORD',
+        'MYSQL_ROOT_HOST',
+        'MYSQL_DATABASE',
+      ],
+      [
+        'mariadb',
+        '11.8',
+        'MARIADB_ROOT_PASSWORD',
+        'MARIADB_PASSWORD',
+        'MARIADB_USER',
+        'MARIADB_RANDOM_ROOT_PASSWORD',
+        'MARIADB_ROOT_HOST',
+        'MARIADB_DATABASE',
+      ],
+    ] as const
+    for (const [
+      id,
+      major,
+      legacySecret,
+      applicationSecret,
+      userEnv,
+      randomEnv,
+      rootHostEnv,
+      databaseEnv,
+    ] of families) {
+      const legacySpec = {
+        env: [
+          { name: databaseEnv, value: 'shop' },
+          { name: rootHostEnv, value: '%' },
+          { name: 'UNRELATED', value: 'keep' },
+        ],
+        ports: [{ name: 'mysql', containerPort: 3306, protocol: 'tcp' as const }],
+      }
+      const migration = mysqlFamilyCredentialMigration(id, legacySpec, [legacySecret])
+      expect(migration?.templateId).toBe(id)
+      expect(migration?.legacySecret).toBe(legacySecret)
+      expect(migration?.applicationSecret).toBe(applicationSecret)
+      expect(migration?.env).toEqual([
+        { name: databaseEnv, value: 'shop' },
+        { name: 'UNRELATED', value: 'keep' },
+        { name: userEnv, value: 'app' },
+        { name: randomEnv, value: 'yes' },
+        { name: rootHostEnv, value: 'localhost' },
+      ])
+      expect(migration?.command[2]).toContain('.openflare-app-user')
+      expect(migration?.command).toEqual(
+        expand({ name: 'db', template: { id, major } }).body.command
+      )
+
+      // Current specs carry the application secret and need no rewrite.
+      const current = expand({ name: 'db', template: { id, major } }).body
+      expect(
+        mysqlFamilyCredentialMigration(
+          id,
+          { env: current.env ?? [], command: current.command ?? undefined },
+          [applicationSecret]
+        )
+      ).toBeNull()
+      // Both secrets present means operator-managed credentials; leave alone
+      // so the remediating start can still authenticate with the root one.
+      expect(
+        mysqlFamilyCredentialMigration(id, legacySpec, [legacySecret, applicationSecret])
+      ).toBeNull()
+      // Without the legacy secret there is nothing to rename.
+      expect(mysqlFamilyCredentialMigration(id, legacySpec, [])).toBeNull()
+    }
+    expect(mysqlFamilyCredentialMigration('postgres', { env: [], command: [] }, [])).toBeNull()
+    expect(mysqlFamilyCredentialMigration('redis', { env: [] }, ['x'])).toBeNull()
   })
 
   it('never publishes credentials on the cleartext public TCP path', () => {

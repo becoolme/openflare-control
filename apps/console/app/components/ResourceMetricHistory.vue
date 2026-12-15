@@ -179,9 +179,27 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
       :lines="3"
       :label="t('resourceHistory.loading')"
     />
-    <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!latest" class="pnl-empty">{{ t('chart.noSamples') }}</p>
+    <p v-else-if="error && !latest" role="alert"
+      >{{ error.message }}
+      <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
+        t('common.retry')
+      }}</UiButton></p
+    >
+    <div v-else-if="!latest" class="pnl-empty rh-empty">
+      <span>{{ t('resourceHistory.noSamples') }}</span>
+      <template v-if="period !== '7d'">
+        <span>{{ t('resourceHistory.tryLongerPeriod') }}</span>
+        <UiButton size="sm" variant="secondary" @click="period = '7d'">{{
+          t('resourceHistory.show7Days')
+        }}</UiButton>
+      </template>
+    </div>
     <template v-else>
+      <p v-if="error" role="alert"
+        >Couldn't refresh history — showing the last loaded chart.
+        {{ error.message }}
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
+      >
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
         ><span class="rh-sub">{{
@@ -287,6 +305,13 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
 <style scoped>
 .history {
   min-width: 0;
+}
+.rh-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .rh-samples > summary {
   margin-bottom: 10px;

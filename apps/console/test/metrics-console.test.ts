@@ -155,6 +155,46 @@ describe('MetricAlertBanner', () => {
     expect(w.get('[data-alert-banner]').text()).toContain('mem_high')
   })
 
+  it('keeps firing alerts with a stale note when a poll fails, and clears only on success', async () => {
+    metricAlerts.mockResolvedValue({ alerts: [alert('mem_high', 'node-b')] })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(w.get('[data-alert-banner]').text()).toContain('mem_high')
+    expect(w.find('[data-alert-stale]').exists()).toBe(false)
+
+    metricAlerts.mockRejectedValueOnce(new Error('transient 5xx'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushPromises()
+    const banner = w.get('[data-alert-banner]')
+    expect(banner.text()).toContain('mem_high')
+    expect(w.get('[data-alert-stale]').text()).toContain('updates unavailable')
+
+    metricAlerts.mockResolvedValueOnce({ alerts: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushPromises()
+    expect(w.find('[data-alert-banner]').exists()).toBe(false)
+  })
+
+  it('pauses polling while hidden and refreshes on return', async () => {
+    const mockHidden = (hidden: boolean) =>
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+    metricAlerts.mockResolvedValue({ alerts: [] })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(metricAlerts).toHaveBeenCalledTimes(2)
+    w.unmount()
+    mockHidden(false)
+  })
+
   it('stops polling when unmounted', async () => {
     metricAlerts.mockResolvedValue({ alerts: [] })
     const w = mount(MetricAlertBanner)

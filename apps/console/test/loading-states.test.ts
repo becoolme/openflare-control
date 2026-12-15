@@ -345,7 +345,7 @@ describe('SecretReferences loading', () => {
     const w = mountRefs(ref(undefined), 'pending')
     await nextTick()
     expect(w.findComponent(UiSkeleton).exists()).toBe(true)
-    expect(w.text()).not.toContain('No version references')
+    expect(w.text()).not.toContain('No saved or selected worker versions reference this secret.')
   })
 })
 

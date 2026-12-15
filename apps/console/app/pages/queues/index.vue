@@ -105,7 +105,8 @@ async function submitDelete() {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
+          <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
+          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>

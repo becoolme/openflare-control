@@ -39,7 +39,7 @@ import {
 } from './workers.js'
 
 const RUNNER_COMPATIBILITY_DATE = '2025-01-01'
-const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
+export const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
 const RUNNER_BUNDLE = buildRuntimeBundle({
   mainModule: 'main.js',
   modules: [{ name: 'main.js', type: 'esModule', text: browserRunRunnerSource }],
@@ -241,6 +241,44 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
     )
   })
 }
+
+/**
+ * Quick-action request shape. The `expiresAt` distance bound depends on the
+ * request time, so the handler checks it after parsing (see the quick-action
+ * route) instead of baking a captured `now` into a schema refinement.
+ */
+export const browserRunQuickActionInput = z
+  .object({
+    input: z
+      .object({
+        url: z.string().url().max(2048).optional(),
+        html: z
+          .string()
+          .min(1)
+          .max(128 * 1024)
+          .optional(),
+        timeout: z.number().int().min(1000).max(25000).optional(),
+        waitForTimeout: z.number().int().min(0).max(5000).optional(),
+        viewport: z.record(z.string(), z.unknown()).optional(),
+        screenshotOptions: z.record(z.string(), z.unknown()).optional(),
+        pdfOptions: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .refine((input) => Boolean(input.url) !== Boolean(input.html), {
+        message: 'exactly one of url or html is required',
+      })
+      .refine((input) => {
+        if (!input.url) return true
+        try {
+          const protocol = new URL(input.url).protocol
+          return protocol === 'http:' || protocol === 'https:'
+        } catch {
+          return false
+        }
+      }, 'url must be http or https'),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
 
 /**
  * Browser Run is not a resource table in Cloudflare's model: an account
@@ -608,44 +646,16 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'Unsupported Browser Run action')
     }
     const nowSeconds = Math.floor(Date.now() / 1000)
-    const body = parse(
-      z
-        .object({
-          input: z
-            .object({
-              url: z.string().url().max(2048).optional(),
-              html: z
-                .string()
-                .min(1)
-                .max(128 * 1024)
-                .optional(),
-              timeout: z.number().int().min(1000).max(25000).optional(),
-              waitForTimeout: z.number().int().min(0).max(5000).optional(),
-              viewport: z.record(z.string(), z.unknown()).optional(),
-              screenshotOptions: z.record(z.string(), z.unknown()).optional(),
-              pdfOptions: z.record(z.string(), z.unknown()).optional(),
-            })
-            .strict()
-            .refine((input) => Boolean(input.url) !== Boolean(input.html), {
-              message: 'exactly one of url or html is required',
-            })
-            .refine((input) => {
-              if (!input.url) return true
-              try {
-                const protocol = new URL(input.url).protocol
-                return protocol === 'http:' || protocol === 'https:'
-              } catch {
-                return false
-              }
-            }, 'url must be http or https'),
-          expiresAt: opExpiresAt.refine(
-            (value) => value === undefined || value <= nowSeconds + MAX_BROWSER_RUN_EXPIRY_SECONDS,
-            { message: `expiresAt must be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} seconds away` }
-          ),
-        })
-        .strict(),
-      await readJson(c, 256 * 1024)
-    )
+    const body = parse(browserRunQuickActionInput, await readJson(c, 256 * 1024))
+    if (
+      body.expiresAt !== undefined &&
+      body.expiresAt > nowSeconds + MAX_BROWSER_RUN_EXPIRY_SECONDS
+    ) {
+      throw new OfControlError(
+        400,
+        `expiresAt must be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} seconds away`
+      )
+    }
     requireApiKeyOp(c, { channel: 'cell', kind: 'BROWSER_RUN' })
     if (body.input.url) {
       await assertBrowserRunQuickActionUrl(body.input.url, deps.browserRunDnsLookup)

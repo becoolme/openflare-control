@@ -1336,6 +1336,15 @@ maybe('management API edges', () => {
        values ($1,$2,'b1',1,1,'dead-tenant-log'), ($1,$3,'b1',1,1,'surviving-log')`,
       [cell, `${orphanTeam}:ghost`, controlWorker]
     )
+    // Per-minute meter rollups key on team_id/worker_id with no FK to the
+    // team: left behind, a recreated team id would read the dead tenant's
+    // usage counters back through a same-named worker.
+    await pool.query(
+      `insert into plane_meter_usage_rollups
+         (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
+       values (now(), $1, $2, $3, 7, now(), now())`,
+      [cell, `${orphanTeam}:ghost`, orphanTeam]
+    )
     // Alert state rows key on (rule, subject) with team_id carried for every
     // team-scoped rule; the rules cascade but the state rows do not.
     const controlTeam = `other-team-${suffix}`
@@ -1345,6 +1354,12 @@ maybe('management API edges', () => {
          ($3, 'container:c1:i1', $1, 'firing', now()),
          ($4, 'container:c2:i2', $2, 'firing', now())`,
       [orphanTeam, controlTeam, `user:ar_doomed_${suffix}`, `user:ar_control_${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_meter_usage_rollups
+         (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
+       values (now(), $1, $2, $3, 9, now(), now())`,
+      [cell, controlWorker, controlTeam]
     )
     // An R2 mount row carries the encrypted remote credentials and the
     // namespace reservation; it outlives its bucket by design, so it must
@@ -1374,6 +1389,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_cell_ops where resource_key=$3) +
          (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') +
          (select count(*)::int from plane_logs where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_meter_usage_rollups where team_id=$1) +
          (select count(*)::int from plane_metric_alerts where team_id=$1) as n`,
       [orphanTeam, doomedDbId, doomedPhysical]
     )
@@ -1389,7 +1405,13 @@ maybe('management API edges', () => {
       [controlTeam]
     )
     expect(survivingAlerts.rows[0]!.n).toBe(1)
+    const survivingRollups = await pool.query(
+      `select count(*)::int as n from plane_meter_usage_rollups where team_id=$1`,
+      [controlTeam]
+    )
+    expect(survivingRollups.rows[0]!.n).toBe(1)
     await pool.query(`delete from plane_logs where worker_id=$1`, [controlWorker])
+    await pool.query(`delete from plane_meter_usage_rollups where team_id=$1`, [controlTeam])
     await pool.query(`delete from plane_metric_alerts where team_id=$1`, [controlTeam])
   })
 

@@ -79,13 +79,14 @@ describe('UiSelect', () => {
     key(select, 'ArrowDown') // opens
     await nextTick()
     expect(list()).not.toBeNull()
+    const activeDescendant = () => select.getAttribute('aria-activedescendant')
+    expect(activeDescendant()).toBe(options()[0]!.id)
     key(select, 'ArrowDown') // Locked is disabled → Deployer
     await nextTick()
-    expect(
-      options()
-        .find((o) => o.classList.contains('is-active'))
-        ?.textContent?.trim()
-    ).toBe('Deployer')
+    const activeOption = options().find((o) => o.classList.contains('is-active'))!
+    expect(activeOption.textContent.trim()).toBe('Deployer')
+    expect(activeDescendant()).toBe(activeOption.id)
+    expect(document.getElementById(activeDescendant()!)).toBe(activeOption)
     key(select, 'End')
     key(select, 'Enter')
     await nextTick()
@@ -109,5 +110,32 @@ describe('UiSelect', () => {
     await nextTick()
     expect(w.get('.ui-select__value').text()).toBe('Deployer')
     w.unmount()
+  })
+
+  it('explains an empty popup instead of opening a blank list', async () => {
+    const empty = mount(UiSelect, {
+      attachTo: document.body,
+      attrs: { 'aria-label': 'Empty' },
+      slots: { default: '' },
+    })
+    await empty.get('select').trigger('mousedown', { button: 0 })
+    await nextTick()
+    expect(empty.element.querySelector('select')).not.toBeNull()
+    expect(document.body.querySelector('[data-empty-options]')?.textContent).toBe(
+      'No options available'
+    )
+    empty.unmount()
+
+    const disabledOnly = mount(UiSelect, {
+      attachTo: document.body,
+      attrs: { 'aria-label': 'Placeholder only' },
+      slots: { default: '<option value="" disabled>Select repository</option>' },
+    })
+    await disabledOnly.get('select').trigger('mousedown', { button: 0 })
+    await nextTick()
+    expect(document.body.querySelector('[data-empty-options]')?.textContent).toBe(
+      'No options available'
+    )
+    disabledOnly.unmount()
   })
 })

@@ -265,17 +265,22 @@ beforeEach(() => {
     // through consoleApi; refresh re-runs the fetcher.
     useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
       const data = shallowRef<unknown>(null)
+      const pending = ref(false)
       const error = ref<Error | null>(null)
       const refresh = async () => {
+        pending.value = true
+        error.value = null
         try {
           data.value = await fn()
         } catch (e) {
           error.value = e as Error
+        } finally {
+          pending.value = false
         }
       }
       void refresh()
       asyncData.set(key, data)
-      return { data, pending: ref(false), error, refresh }
+      return { data, pending, error, refresh }
     },
     consoleApi: api,
   }))
@@ -778,6 +783,172 @@ describe('backups page tabs', () => {
     expect(w.find('[data-system-tab]').exists()).toBe(false)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Back up now')
+  })
+
+  it('keeps the empty destination message hidden while the first request loads', async () => {
+    route.query = { tab: 'destinations' }
+    const response = deferred<{ destinations: unknown[] }>()
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      return response.promise
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('No offsite destinations')
+    response.resolve({ destinations: [] })
+    await flushPromises()
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('distinguishes a destination load failure from an empty list and retries it', async () => {
+    route.query = { tab: 'destinations' }
+    let destinationFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      destinationFetches += 1
+      if (destinationFetches === 1) throw new Error('destination service unavailable')
+      return { destinations: [] }
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.text()).toContain('Offsite destinations could not be loaded')
+    expect(w.text()).toContain('destination service unavailable')
+    expect(w.text()).not.toContain('No offsite destinations')
+
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(destinationFetches).toBe(2)
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('edits a destination in place, sending only changed fields and omitting a blank secret key', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest1',
+      name: 'offsite',
+      endpoint: 'https://acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    let current = { ...dest }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path === '/api/v1/backup-destinations' && opts?.method === 'PATCH') return {}
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        current = { ...current, ...JSON.parse(opts.body!) }
+        return { destination: current }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [current] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    const row = () => w.get('[data-destination-row]')
+    expect(row().text()).toContain('offsite')
+
+    const field = (label: string) =>
+      w
+        .findAll('label.control-field')
+        .find((l) => l.text().startsWith(label))!
+        .get('input')
+    const openEdit = async () => {
+      await row()
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')!
+        .trigger('click')
+      await flushPromises()
+    }
+    const patches = () =>
+      api.mock.calls.filter((c) => c[1]?.method === 'PATCH') as Array<[string, { body: string }]>
+    const submitDestForm = async (ww: ReturnType<typeof page>) => {
+      await ww.get('form').trigger('submit')
+    }
+
+    // Endpoint-only edit: the blank secret key and every unchanged field are
+    // omitted, so the stored secret and endpoint survive the round-trip.
+    await openEdit()
+    expect((field('Endpoint').element as HTMLInputElement).value).toBe(dest.endpoint)
+    expect((field('Name').element as HTMLInputElement).value).toBe('offsite')
+    expect((field('Access key').element as HTMLInputElement).value).toBe('AKIAFAKE')
+    expect((field('Secret key').element as HTMLInputElement).value).toBe('')
+    expect(w.get('input[aria-label="Secret key"]').attributes('required')).toBeUndefined()
+    expect(w.text()).toContain('Leave blank to keep the current secret key.')
+    await field('Endpoint').setValue('https://other.r2.cloudflarestorage.com')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(1)
+    expect(patches()[0]![0]).toBe('/api/v1/backup-destinations/dest1')
+    expect(JSON.parse(patches()[0]![1].body)).toEqual({
+      endpoint: 'https://other.r2.cloudflarestorage.com',
+    })
+    expect(current.endpoint).toBe('https://other.r2.cloudflarestorage.com')
+    expect(w.find('form').exists()).toBe(false)
+    expect(row().text()).toContain('https://other.r2.cloudflarestorage.com')
+
+    // Secret-only edit: a typed secret is sent, everything else omitted.
+    await openEdit()
+    await field('Secret key').setValue('rotated-secret')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(2)
+    expect(JSON.parse(patches()[1]![1].body)).toEqual({ secretKey: 'rotated-secret' })
+
+    // Saving with no changes makes no PATCH call.
+    await openEdit()
+    await submitDestForm(w)
+    await flushPromises()
+    expect(w.text()).toContain('No changes to save.')
+    expect(patches()).toHaveLength(2)
+  })
+
+  it('does not re-submit a masked legacy endpoint when editing other fields', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest-legacy',
+      name: 'legacy',
+      // The API masks userinfo in legacy endpoints; sending this value back
+      // as-is would be rejected for embedding credentials.
+      endpoint: 'https://***@acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        return { destination: { ...dest, ...JSON.parse(opts.body!) } }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [dest] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    await w
+      .get('[data-destination-row]')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await flushPromises()
+    const bucket = w
+      .findAll('label.control-field')
+      .find((l) => l.text().startsWith('Bucket'))!
+      .get('input')
+    await bucket.setValue('bk-renamed')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH') as
+      [string, { body: string }] | undefined
+    expect(patch).toBeDefined()
+    expect(JSON.parse(patch![1].body)).toEqual({ bucket: 'bk-renamed' })
   })
 
   it('switches to the apps tab from ?tab=apps', async () => {

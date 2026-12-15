@@ -5,6 +5,14 @@ import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/membe
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import {
+  acceptInviteAsUserInput,
+  acceptInviteInput,
+  createInviteInput,
+  inspectInviteInput,
+} from '../admin/invites.js'
+import { completePasswordResetInput, requestPasswordResetInput } from '../admin/passwordResets.js'
+import { completeSetupInput, verifySetupInput } from '../admin/setup.js'
+import {
   PLATFORM_ROLES,
   changePasswordInput,
   createUserInput,
@@ -36,6 +44,7 @@ import {
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
+import { GIT_PROVIDER_IDS } from '../gitProviders/types.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -91,15 +100,35 @@ import {
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
+  updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { createKvNamespaceInput } from '../admin/services/kv.js'
+import { updateK2StreamInput } from '../admin/services/k2.js'
+import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
   patchQueueInput,
+  queueAckInput,
+  queueConsumerHttpInput,
+  queuePullInput,
   sendQueueMessagesInput,
 } from '../admin/services/queues.js'
-import { createR2BucketInput } from '../admin/services/r2.js'
+import { createR2BucketInput, r2OpsInput } from '../admin/services/r2.js'
+import { d1OpsInput } from '../admin/ops.js'
+import { assetDigest } from '../admin/assets.js'
+import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
+import { cronRunInput } from '../admin/cronRun.js'
+import { cachePurgeInput } from '../admin/services/cache.js'
+import { browserRunQuickActionInput, QUICK_ACTIONS } from '../admin/browserRun.js'
+import { MAX_BROWSER_RUN_EXPIRY_SECONDS } from '../browserRunPayload.js'
+import {
+  connectBody,
+  installStartBody,
+  manifestStartBody,
+  rotateKeyBody,
+} from '../admin/githubApps.js'
+import { installationBody } from '../admin/gitDeployments.js'
+import { deploySourceInput } from '../admin/workerVersionSchemas.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
 import {
   backupSettingsInput,
@@ -110,7 +139,7 @@ import {
   volumeRestoreApplyInput,
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
-import { deployBody, versionBody } from '../admin/workers.js'
+import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
@@ -275,6 +304,20 @@ const SessionPrincipal = z.looseObject({
   login: z.string(),
 })
 
+const Invite = z.looseObject({
+  id: z.string(),
+  email: z.string(),
+  platformRole: z.enum(['admin', 'member']),
+  teamId: z.string().nullable(),
+  teamRole: z.enum(['deployer', 'viewer']).nullable(),
+  status: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+  createdBy: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  acceptedBy: z.string().nullable(),
+  acceptedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+})
 const User = z.looseObject({
   login: z.string(),
   email: z.string().nullable(),
@@ -695,6 +738,17 @@ export const D1Database = named(
   })
 )
 
+export const K2Stream = named(
+  'K2Stream',
+  z.looseObject({
+    stream_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    created_at: z.string(),
+  })
+)
+
 export const D1Insight = named(
   'D1Insight',
   z.looseObject({
@@ -958,6 +1012,15 @@ export const ContainerSecretReveal = named(
   }),
   'On-demand reveal of a platform-generated template database password. ' +
     'This response carries secret material and is never cached.'
+)
+
+export const ContainerPostgresTlsCa = named(
+  'ContainerPostgresTlsCa',
+  z.looseObject({
+    fileName: z.string().describe('Suggested PEM file name.'),
+    pem: z.string().describe('PEM-encoded platform PostgreSQL CA certificate.'),
+  }),
+  'Downloadable CA bundle for verified public PostgreSQL template connections.'
 )
 
 export const Container = named(
@@ -1424,6 +1487,33 @@ export const ContainerExec = named(
   'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
 )
 
+export const ContainerMigrationPublicTcpPlan = named(
+  'ContainerMigrationPublicTcpPlan',
+  z.looseObject({
+    ports: z
+      .array(
+        z.looseObject({
+          portName: z.string(),
+          sourceHostPort: z.number().int().min(1024).max(65535),
+          targetHostPort: z
+            .number()
+            .int()
+            .min(1024)
+            .max(65535)
+            .optional()
+            .describe(
+              'Target host port in the reviewed plan. Missing only on legacy plans written before target ports were bound into confirmation.'
+            ),
+          allowCidrs: z.array(z.string()),
+        })
+      )
+      .optional(),
+    sourceAddress: z.string().nullable().optional(),
+    targetAddress: z.string().nullable().optional(),
+  }),
+  'Planned public TCP endpoint mapping for a container migration. Current plans include the exact target host port for every exposure; the cutover transaction recomputes this mapping under the target allocation lock and requires reconfirmation if it changed.'
+)
+
 export const ContainerMigration = named(
   'ContainerMigration',
   z.looseObject({
@@ -1441,11 +1531,11 @@ export const ContainerMigration = named(
     envSnapshotId: z.string().nullable(),
     sourceCommit: z.string().nullable(),
     callerKey: z.string(),
-    publicTcpPlan: z.looseObject({}),
+    publicTcpPlan: ContainerMigrationPublicTcpPlan,
     endpointDiffDigest: z
       .string()
       .describe(
-        'Digest of the planned public TCP endpoint diff; a cutover confirmation must send this exact value.'
+        'Digest of the planned public TCP endpoint diff, including the target host-port mapping; a cutover confirmation must send this exact value.'
       ),
     confirmationDigest: z.string().nullable(),
     cutoverMode: z
@@ -1543,6 +1633,127 @@ export const GitConnection = named(
     bindings: z.number().int().optional(),
   }),
   'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
+)
+
+export const GitHubApp = named(
+  'GitHubApp',
+  z.looseObject({
+    appId: z.string(),
+    slug: z.string().nullable(),
+    ownerLogin: z.string().nullable(),
+    ownerType: z.string().nullable(),
+    credentialSource: z.string(),
+    status: z.string(),
+    hasPrivateKey: z.boolean(),
+    hasWebhookSecret: z.boolean(),
+    hasClientSecret: z.boolean(),
+    clientId: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'A plane-managed GitHub App. Credential material is write-only: only presence flags are returned.'
+)
+
+export const GitHubInstallation = named(
+  'GitHubInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+    privateKeySecretRef: z.string().nullable(),
+    webhookSecretRef: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'A registered GitHub App installation. Secret references are external credential pointers, never secret material.'
+)
+
+export const WorkerGitDeployment = named(
+  'WorkerGitDeployment',
+  z.looseObject({
+    deploymentId: z.string(),
+    bindingId: z.string().nullable(),
+    provider: z.enum(GIT_PROVIDER_IDS),
+    deliveryId: z.string(),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    target: z.looseObject({
+      type: z.enum(['worker', 'app']),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.string().nullable(),
+    workerName: z.string().nullable(),
+    containerId: z.string().nullable(),
+    containerName: z.string().nullable(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    ref: z.string(),
+    commitSha: z.string(),
+    beforeCommitSha: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    commitMessage: z.string().nullable(),
+    commitAuthorLogin: z.string().nullable(),
+    rootDirectory: z.string(),
+    installCommand: z.string().nullable(),
+    buildCommand: z.string().nullable(),
+    strategy: z.string().nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
+    imageBuildId: z.string().nullable(),
+    containerDeploymentId: z.string().nullable(),
+    status: z.enum(GIT_DEPLOYMENT_STATUSES),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    artifactDigest: z.string().nullable(),
+    versionId: z.string().nullable(),
+    planeRevision: z.number().int().nullable(),
+    logRef: z.string().nullable(),
+    metadata: z.looseObject({}),
+    runnerId: z.string().nullable(),
+    attemptCount: z.number().int().nonnegative(),
+    supersededByDeploymentId: z.string().nullable(),
+    supersedeRequestedAt: timestamp,
+    leaseExpiresAt: timestamp,
+    heartbeatAt: timestamp,
+    cancelRequestedAt: timestamp,
+    createdAt: timestamp,
+    claimedAt: timestamp,
+    finishedAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One Worker git deployment job as mapped by `mapGitDeployment`.'
+)
+
+export const Workflow = named(
+  'Workflow',
+  z.looseObject({
+    workflow_id: z.string(),
+    worker_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    class_name: z.string(),
+    binding: z.string().nullable(),
+    unique_key: z.string().nullable(),
+    limits_steps: z.number().int().nullable(),
+    service_worker_id: z.string().nullable(),
+    success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    concurrency_limit: z.number().int().nullable(),
+    created_at: z.string(),
+    config_etag: z.string(),
+  }),
+  'One declared Workflow of a Worker (the `plane_workflows` row).'
 )
 
 export const GitDetectionPreview = named(
@@ -2314,6 +2525,84 @@ export const contracts: Record<string, OperationContract> = {
       revision,
     }),
   },
+  [`POST ${W}/deploy-source`]: {
+    summary: 'Deploy raw module sources',
+    description:
+      'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
+      'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
+      'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
+      'and cannot be combined with `vars`. Member and worker-token ' +
+      'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
+      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+    body: deploySourceInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      version: z.union([WorkerVersion, z.looseObject({ versionId: z.string() })]),
+      created: z.boolean(),
+      activated: z.boolean(),
+      revision,
+      bundleDigest: z.string(),
+    }),
+  },
+  [`POST ${W}/template-deployment`]: {
+    summary: 'Deploy a Worker created from a template',
+    description:
+      'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+    body: templateDeploymentBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ versionId: z.string(), revision }),
+  },
+  [`POST ${W}/assets/objects`]: {
+    summary: 'Upload one static-asset object for a Worker',
+    description:
+      'Raw object bytes; the plane hashes them, stores them under the team quota and answers with the ' +
+      'digest and byte count. Objects are team-scoped; the Worker only attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB), addressed by their SHA-256 digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`POST ${W}/assets/manifests`]: {
+    summary: 'Upload a static-asset manifest for a Worker',
+    description:
+      'Raw manifest JSON bytes validated against the asset manifest schema (schemaVersion 1, file list ' +
+      'with path/sha256/size/mime). Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB)',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/objects/:digest`]: {
+    summary: 'Upload one static-asset object by digest',
+    description:
+      'Raw object bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'The team must have a Worker on the cell, which attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/manifests/:digest`]: {
+    summary: 'Upload a static-asset manifest by digest',
+    description:
+      'Raw manifest JSON bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
+  },
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
     response: z.looseObject({
@@ -2430,6 +2719,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a KV namespace',
     response: deleted,
   },
+  'POST /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
+    summary: 'Run a KV data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and namespace scope and encodes text values for the ' +
+      'cell. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: kvOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
   'GET /api/v1/cells/:cellId/r2/buckets': {
     summary: 'List R2 buckets',
     query: teamQuery,
@@ -2440,6 +2738,15 @@ export const contracts: Record<string, OperationContract> = {
     body: createR2BucketInput,
     status: 201,
     response: z.looseObject({ bucket: R2Bucket }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
+    summary: 'Run an R2 data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and bucket scope and encodes the payload for the cell. ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: r2OpsInput,
+    status: 202,
+    response: asyncOp,
   },
   'GET /api/v1/cells/:cellId/d1/databases': {
     summary: 'List D1 databases',
@@ -2458,12 +2765,32 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a D1 database',
     response: z.looseObject({ database: D1Database }),
   },
+  'PATCH /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Rename a D1 database',
+    description:
+      'Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateD1DatabaseInput,
+    response: z.looseObject({ database: D1Database }),
+  },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
     description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1-ops': {
+    summary: 'Submit a low-level D1 operation',
+    description:
+      'Asynchronous `EXECUTE`, `MIGRATIONS_APPLY` or `PROMOTE` operation against the database named in ' +
+      'the body. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: d1OpsInput,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('d1'),
+    }),
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
     summary: 'Convert streamed CSV into a D1 SQL import asset',
@@ -2521,11 +2848,118 @@ export const contracts: Record<string, OperationContract> = {
     body: patchQueueInput,
     response: z.looseObject({ queue: Queue }),
   },
+  'PATCH /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Rename a K2 stream',
+    description:
+      'Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateK2StreamInput,
+    response: z.looseObject({ stream: K2Stream }),
+  },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
     body: sendQueueMessagesInput,
     status: 202,
     response: asyncOp.extend({ messages: z.number().int() }),
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/consumer/http': {
+    summary: 'Configure the HTTP pull consumer of a queue',
+    description:
+      'Enables or disables HTTP pull consumption and its dead-letter settings. Asynchronous: poll ' +
+      '`GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_HTTP_CONFIG`) for the result.',
+    body: queueConsumerHttpInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/pull': {
+    summary: 'Pull messages from a queue over HTTP',
+    description:
+      'Asynchronous lease request: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_PULL`) for the ' +
+      'leased messages and their receipts.',
+    body: queuePullInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack': {
+    summary: 'Acknowledge or retry pulled queue messages',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_ACK`) for the result. Receipts ' +
+      'come from a pull; `retries` entries may carry a `delay_seconds` back-off.',
+    body: queueAckInput,
+    status: 202,
+    response: asyncOp,
+  },
+  [`POST ${W}/workflows`]: {
+    summary: 'Declare a Workflow for a Worker',
+    description:
+      'Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker ' +
+      'definition) cannot be combined with `defaultRetention`. The response carries the stored row and ' +
+      'an `ETag` header with its `config_etag`.',
+    body: createWorkflowInput,
+    status: 201,
+    response: z.looseObject({ workflow: Workflow, revision }),
+  },
+  [`POST ${W}/workflows/:workflowName/ops`]: {
+    summary: 'Run a Workflow operation',
+    description:
+      'Asynchronous instance operation (`WF_CREATE`, `WF_GET`, `WF_ACTION`, `WF_EVENT` or `WF_DELETE`). ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: workflowOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
+  // ---------------------------------------------------------- manual actions
+  [`POST ${W}/cron/run`]: {
+    summary: 'Run a cron trigger now',
+    description:
+      'Exactly one of `scheduleId` (a trigger on the active version) or `expression` (an ad-hoc test ' +
+      'schedule) is required. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. ' +
+      'Without `expiresAt` the manual run expires after ten minutes.',
+    body: cronRunInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/cache/purge': {
+    summary: 'Purge Workers Cache entries',
+    description:
+      'Exactly one of `workerName`, `tags`, `pathPrefix` or `all: true` selects the purge scope. ' +
+      'Asynchronous: poll the cell ops for the `CACHE_PURGE` result.',
+    body: cachePurgeInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+      status: z.literal('PURGE_PENDING'),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner': {
+    summary: 'Provision the Browser Run runner for a team',
+    description:
+      'Creates or redeploys the platform-managed runner Worker inside the team tenant with its own ' +
+      'singleton BROWSER binding and sealed runner token. The token is never returned.',
+    response: z.looseObject({
+      workerId: z.string(),
+      name: z.string(),
+      host: z.string(),
+      versionId: z.string(),
+      revision,
+      actions: z.array(z.enum(QUICK_ACTIONS)),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/quick-actions/:action': {
+    summary: 'Run a Browser Run quick action',
+    description:
+      'Enqueues one `content`, `screenshot` or `pdf` capture through the team runner bridge. Exactly ' +
+      `one of \`input.url\` (http/https) or \`input.html\` is required. \`expiresAt\` may be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} ` +
+      'seconds in the future. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: browserRunQuickActionInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      channel: z.literal('cell'),
+      action: z.enum(QUICK_ACTIONS),
+      runner: z.string(),
+    }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive': {
     summary: 'List Hyperdrive configurations',
@@ -2919,7 +3353,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/password': {
     summary: 'Set or change your own password',
     description:
-      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
+      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included) and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
     body: changePasswordInput,
     response: z.looseObject({ changed: z.literal(true), sessionsRevoked: z.number().int() }),
   },
@@ -2929,9 +3363,123 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/auth/profile': {
     summary: 'Change your own email or display name',
-    description: 'Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN).',
+    description:
+      "Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN). Changing `email` (setting, replacing or clearing it) needs `currentPassword`: the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member). While the user has no password, a second-factor confirmation within the step-up policy's grace minutes also suffices. Without either, 403 OF_REAUTH_REQUIRED; a wrong `currentPassword` is 401 OF_REAUTH_FAILED and counts against the same buckets as `POST /api/v1/auth/password` (429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After; failures audited as `auth.reauth.failed`). Changing only `displayName`, or sending the current email again, needs no proof and ignores `currentPassword`. An email change spends the user's open self-service password reset links (links an owner or admin generated stay) and, with SMTP and CONSOLE_PUBLIC_ORIGIN configured, emails a notice to the old address. Audited as `user.profile.update`.",
     body: updateProfileInput,
     response: User,
+  },
+  // ------------------------------------------------- invitations and resets
+  'POST /api/v1/invites': {
+    summary: 'Invite someone to become a console user',
+    description:
+      'Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.',
+    body: createInviteInput,
+    status: 201,
+    response: z.looseObject({
+      invite: Invite,
+      token: z.string(),
+      url: z.string().nullable().describe('Absolute link when CONSOLE_PUBLIC_ORIGIN is set.'),
+      path: z.string().describe('Console page path of the link.'),
+      emailSent: z.boolean(),
+    }),
+  },
+  'GET /api/v1/invites': {
+    summary: 'List invitations',
+    description: 'Owner or admin only. The newest 200, any status.',
+    response: z.looseObject({ invites: z.array(Invite) }),
+  },
+  'DELETE /api/v1/invites/:id': {
+    summary: 'Revoke an invitation',
+    description:
+      'Owner or admin only; an admin invitation needs an owner. Only a pending invitation can be revoked (409 OF_INVITE_NOT_PENDING). Audited as `invite.revoke`.',
+    response: z.looseObject({ invite: Invite }),
+  },
+  'POST /api/v1/invites/inspect': {
+    summary: 'Describe an invitation by its token',
+    description:
+      'Unauthenticated. 404 OF_INVITE_INVALID for an unknown, used, revoked or expired token; failures are limited per client address (429 OF_RATE_LIMITED with Retry-After). `existingUser` means the email already has a user, which signs in and accepts with `POST /api/v1/auth/invites/accept`.',
+    body: inspectInviteInput,
+    public: true,
+    response: z.looseObject({
+      email: z.string(),
+      platformRole: z.enum(['admin', 'member']),
+      teamId: z.string().nullable(),
+      teamName: z.string().nullable(),
+      teamRole: z.enum(['deployer', 'viewer']).nullable(),
+      invitedBy: z.string(),
+      expiresAt: z.string(),
+      existingUser: z.boolean(),
+    }),
+  },
+  'POST /api/v1/invites/accept': {
+    summary: 'Accept an invitation as a new console user',
+    description:
+      "Unauthenticated. Creates the user with the invitation's email and role, the chosen login and password, and for a member the invitation's team grant; then sign in with `POST /api/v1/auth/sign-in`. The token works once (404 OF_INVITE_INVALID otherwise, limited per client address like inspect). Taken, retired or reserved logins are refused (409 OF_USER_EXISTS), as is an email that meanwhile has a user (409 OF_USER_EMAIL_TAKEN); weak passwords 400 OF_PASSWORD_WEAK. Audited as `invite.accept`.",
+    body: acceptInviteInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User }),
+  },
+  'POST /api/v1/auth/invites/accept': {
+    summary: 'Accept an invitation as your existing member user',
+    description:
+      "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+    body: acceptInviteAsUserInput,
+    response: z.looseObject({ teamId: z.string(), teamRole: z.enum(['deployer', 'viewer']) }),
+  },
+  'POST /api/v1/auth/password-reset': {
+    summary: 'Ask for a password reset link by email',
+    description:
+      'Unauthenticated. Always 202, whether or not the address has a user. With SMTP and CONSOLE_PUBLIC_ORIGIN configured (`emailDelivery`), the enabled user that owns the address gets a single-use `ofr_` link valid for one hour. Requests are limited per client address (429 OF_RATE_LIMITED with Retry-After) and per email address (silently: no further email).',
+    body: requestPasswordResetInput,
+    status: 202,
+    public: true,
+    response: z.looseObject({ accepted: z.literal(true), emailDelivery: z.boolean() }),
+  },
+  'POST /api/v1/auth/password-reset/complete': {
+    summary: 'Set a new password with a reset link',
+    description:
+      "Unauthenticated. Sets the password of the link's user and ends every session it has (for an owner or admin also the `ofk_` API keys its sessions minted; for a member its credential-derived MCP grants). Second factors stay. The link and the user's other open links stop working. 404 OF_PASSWORD_RESET_INVALID for an unknown, used or expired link or a disabled user, limited per client address (429 OF_RATE_LIMITED); weak passwords 400 OF_PASSWORD_WEAK. Audited as `auth.password_reset.completed`.",
+    body: completePasswordResetInput,
+    public: true,
+    response: z.looseObject({ login: z.string(), sessionsRevoked: z.number().int() }),
+  },
+  'POST /api/v1/users/:login/password-reset-link': {
+    summary: 'Generate a password reset link for a console user',
+    description:
+      'Owner or admin only; an owner or admin target needs an owner (403 OF_USERS_OWNER_REQUIRED). For installations without SMTP: hand the single-use link over yourself. It is valid for 24 hours and returned once. Disabled users are refused (409 OF_USER_DISABLED). Audited as `user.password_reset_link`.',
+    status: 201,
+    response: z.looseObject({
+      login: z.string(),
+      token: z.string(),
+      url: z.string().nullable(),
+      path: z.string(),
+      expiresAt: z.string(),
+    }),
+  },
+  'GET /api/v1/setup': {
+    summary: 'Whether first-run setup is open',
+    description:
+      'Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is.',
+    public: true,
+    response: z.looseObject({ required: z.boolean() }),
+  },
+  'POST /api/v1/setup/verify': {
+    summary: 'Check a first-run setup token',
+    description:
+      'Unauthenticated. Changes nothing but the failure budget: wrong tokens answer 401 OF_SETUP_TOKEN_INVALID and count against one installation-wide budget of 5, after which setup locks for 15 minutes (429 OF_RATE_LIMITED with Retry-After). 404 OF_SETUP_CLOSED once setup is not open. Wrong tokens are audited as `setup.token_rejected`.',
+    body: verifySetupInput,
+    public: true,
+    response: z.looseObject({ valid: z.literal(true) }),
+  },
+  'POST /api/v1/setup/complete': {
+    summary: 'Finish first-run setup',
+    description:
+      'Unauthenticated; the setup token is checked as in `POST /api/v1/setup/verify`. Gives the owner (login `admin`) its email, password and optional display name, and optionally creates the first team (409 OF_TEAM_EXISTS if the id is taken). When the step-up policy did not ask anyone to enroll a second factor, owners and admins now must. Setup then closes for good; sign in with `POST /api/v1/auth/sign-in`. Weak passwords 400 OF_PASSWORD_WEAK. Audited as `setup.complete`.',
+    body: completeSetupInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User, team: Team.nullable() }),
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
@@ -2998,6 +3546,56 @@ export const contracts: Record<string, OperationContract> = {
     description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  // ---------------------------------------------------------- GitHub Apps
+  'POST /api/v1/git-deploy/github-app/manifest': {
+    summary: 'Start creating a GitHub App from a manifest',
+    description:
+      'Master token only. Returns the GitHub App creation form action URL and fields, including the ' +
+      'single-use `state` bound to this session. `organization` is required for an organization-owned App.',
+    body: manifestStartBody,
+    response: z.looseObject({
+      actionUrl: z.string(),
+      fields: z.looseObject({ manifest: z.string(), state: z.string() }),
+    }),
+  },
+  'POST /api/v1/git-deploy/github-app/connect': {
+    summary: 'Connect an existing GitHub App',
+    description:
+      'Master token only. Verifies the uploaded private key with GitHub (`GET /app`) and seals all ' +
+      'credentials; the response carries only presence flags. `privateKeyPem`, `webhookSecret` and ' +
+      '`clientSecret` are write-only inputs and are never returned.',
+    body: connectBody,
+    status: 201,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'PUT /api/v1/git-deploy/github-app/:appId/key': {
+    summary: 'Replace the private key of a GitHub App',
+    description:
+      'Master token only. The new key must belong to the stored App (same slug and owner). ' +
+      '`privateKeyPem` is a write-only input and is never returned.',
+    body: rotateKeyBody,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'POST /api/v1/git-deploy/github-app/installations/start': {
+    summary: 'Start installing a GitHub App',
+    description:
+      'Master token only. Re-verifies the stored App identity, then returns the GitHub installation ' +
+      'URL carrying a single-use `state` bound to this session and App.',
+    body: installStartBody,
+    response: z.looseObject({ url: z.string() }),
+  },
+  'PUT /api/v1/git-deploy/installations/:installationId': {
+    summary: 'Create or update a GitHub App installation',
+    description:
+      'Upserts the installation record. For a legacy installation the caller must supply ' +
+      '`privateKeySecretRef` and `webhookSecretRef` (external credential pointers, never secret ' +
+      'material); a managed-App installation keeps its credentials in the App record. Returns 201 on ' +
+      'create and 200 on update.',
+    body: installationBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ installation: GitHubInstallation }),
   },
   'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
     summary: 'Preview app build detection for a GitHub repository',
@@ -3149,6 +3747,30 @@ export const contracts: Record<string, OperationContract> = {
       preview: Preview.nullable(),
     }),
   },
+  [`POST ${W}/git-deploy/redeploy`]: {
+    summary: 'Redeploy the newest known commit of a Worker',
+    description:
+      'Queues one git deployment of the newest commit already recorded for the current repository and ' +
+      'branch binding, using the current binding settings. Every older queued job is superseded. A branch ' +
+      'head is not fetched again, so a moved branch cannot change what is redeployed.',
+    status: 201,
+    response: z.looseObject({
+      job: WorkerGitDeployment,
+      supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
+  [`POST ${W}/git-deploy/jobs/:jobId/cancel`]: {
+    summary: 'Cancel a Worker git deployment job',
+    description:
+      'A queued job becomes `CANCELED` (200); a running job only gets a cancellation request ' +
+      '(`CANCEL_REQUESTED`, 202) and stays non-terminal until the runner reports its outcome.',
+    status: 200,
+    alsoStatus: [202],
+    response: z.looseObject({
+      outcome: z.enum(['CANCELED', 'CANCEL_REQUESTED']),
+      job: WorkerGitDeployment,
+    }),
+  },
   // ------------------------------------------------ standalone app previews
   [`GET ${C}/:name/git-deploy/preview-settings`]: {
     summary: 'Get standalone app preview settings',
@@ -3225,14 +3847,14 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
-    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    summary: 'Preview app build detection for a team-bound GitHub App installation',
     description:
       'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
       'the installation, with no clone, checkout or build job, and returns the same result as the ' +
       'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
-      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
-      'one this team already binds, is accepted; one another team has claimed is ' +
-      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+      'discovery authorization and requires the team to bind the installation already; an ' +
+      'installation the team does not bind, whether unclaimed or claimed only by another team, is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED` before GitHub is called.',
     query: appGitDetectionPreviewQuery,
     response: GitDetectionPreview,
   },
@@ -3443,6 +4065,12 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ container: Container }),
   },
 
+  [`GET ${C}/:name/postgres-tls-ca`]: {
+    summary: 'Download the PostgreSQL template CA bundle',
+    description:
+      'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
+    response: ContainerPostgresTlsCa,
+  },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',
     description:
@@ -3683,7 +4311,9 @@ export const contracts: Record<string, OperationContract> = {
       'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
       '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
       '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
-      'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
+      'hostnames exist, and have no same-name container or source service-binding consumer. Public TCP ' +
+      'exposures must also fit the target pool after active and cooling-down allocations; otherwise the ' +
+      'request answers 409 `OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the ' +
       'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
       '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
       'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
@@ -3696,7 +4326,7 @@ export const contracts: Record<string, OperationContract> = {
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
       '`manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP ' +
-      'address changes, and the acknowledgement field is accepted only for automatic cutover. ' +
+      'address or host-port mapping changes, and the acknowledgement field is accepted only for automatic cutover. ' +
       '`sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same ' +
       'target and cutover configuration resumes an already-existing migration with 200 and ' +
       '`resumed: true`; reusing the key for different inputs answers 409 ' +
@@ -3737,10 +4367,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${C}/:name/migrations/:migrationId/confirm-cutover`]: {
     summary: 'Confirm cutover of a container migration awaiting confirmation',
     description:
-      'Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when ' +
-      '`endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. ' +
-      'When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The ' +
-      'placement transaction itself is executed by the migration driver.',
+      'Enters `cutover` only from `awaiting-cutover` and only when `endpointDiffDigest` equals the ' +
+      'digest of the planned endpoint diff returned by the get operation. When the public TCP address ' +
+      'or host-port mapping changes, `acknowledgeEndpointChange: true` is also required. The placement ' +
+      'transaction itself is executed by the migration driver; before changing ownership it recomputes ' +
+      'the target allocation, and a stale mapping refreshes the plan, returns the migration to ' +
+      '`awaiting-cutover`, and requires confirmation of the new digest.',
     body: confirmContainerMigrationCutoverInput,
     response: z.looseObject({ migration: ContainerMigration }),
   },

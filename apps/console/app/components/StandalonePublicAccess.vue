@@ -22,6 +22,7 @@ const { caps } = useCellCapabilities()
 const { copy } = useCopy()
 const action = useAction()
 const revealAction = useAction()
+const caDownloadAction = useAction()
 const auth = useConsoleAuth()
 
 const ports = computed<ContainerPort[]>(
@@ -58,6 +59,9 @@ const canReveal = computed(
 const shownConnection = computed(() =>
   revealed.value ? revealed.value.connection : connection.value
 )
+const usesVerifiedPublicTls = computed(
+  () => shownConnection.value?.public?.includes('sslmode=verify-full') === true
+)
 // The template's public URI points at one exposed port. That row copies the
 // whole URI (credentials, database, sslmode), since IP:port alone is not
 // enough to connect; the Connection card then drops its own Public line.
@@ -92,6 +96,22 @@ async function toggleReveal() {
     { silent: true }
   )
   if (result !== undefined && generation === revealGeneration) revealed.value = result
+}
+
+async function downloadPostgresCa() {
+  const result = await caDownloadAction.run(
+    () => consoleApi<{ fileName: string; pem: string }>(`${props.apiPath}/postgres-tls-ca`),
+    { silent: true }
+  )
+  if (result === undefined) return
+  const url = URL.createObjectURL(new Blob([result.pem], { type: 'application/x-pem-file' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = result.fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 /* ---------- expose / edit dialog ---------- */
@@ -247,6 +267,20 @@ function listenerLabel(p: ContainerPublicPort): string {
           ></span
         >
       </div>
+      <div v-if="usesVerifiedPublicTls" data-connection="postgres-ca">
+        <span class="muted">CA certificate</span>
+        <span class="spa-val"
+          ><span class="mono">openflare-postgres-ca.pem</span
+          ><UiButton
+            variant="secondary"
+            size="sm"
+            data-test="download-postgres-ca"
+            :loading="caDownloadAction.pending.value"
+            @click="downloadPostgresCa"
+            >Download</UiButton
+          ></span
+        >
+      </div>
       <div data-connection="cli">
         <span class="muted">CLI</span>
         <span class="spa-val"
@@ -260,6 +294,9 @@ function listenerLabel(p: ContainerPublicPort): string {
     <UiBanner v-if="revealAction.error.value" tone="err" icon="warn" style="margin-top: 10px">{{
       revealAction.error.value
     }}</UiBanner>
+    <UiBanner v-if="caDownloadAction.error.value" tone="err" icon="warn" style="margin-top: 10px">{{
+      caDownloadAction.error.value
+    }}</UiBanner>
     <p class="muted" style="font-size: 12px; margin: 8px 0 0">
       <template v-if="!revealed">
         Replace <span class="mono">***</span> with the generated password. Use Show when you need it
@@ -268,6 +305,11 @@ function listenerLabel(p: ContainerPublicPort): string {
       <template v-else
         >Copy what you need, then hide the password. It is not stored in the browser.</template
       >
+      <template v-if="usesVerifiedPublicTls">
+        For verified public TLS, save the CA certificate as
+        <span class="mono">openflare-postgres-ca.pem</span> in the directory where you run
+        <span class="mono">psql</span>, or point <span class="mono">sslrootcert</span> at its path.
+      </template>
     </p>
   </section>
 

@@ -2872,9 +2872,9 @@
           "assertions": [
             {
               "path": "points[].subrequests.kv",
-              "op": "gte",
-              "value": 1,
-              "proof": "observation",
+              "op": "sumEqual",
+              "value": 3,
+              "proof": "event",
               "inventoryPath": "points[].subrequests"
             }
           ]
@@ -2976,9 +2976,9 @@
         {
           "endpoint": "usageSeries",
           "path": "points[].subrequests.kv",
-          "op": "gte",
-          "value": 1,
-          "proof": "observation",
+          "op": "sumEqual",
+          "value": 3,
+          "proof": "event",
           "inventoryPath": "points[].subrequests"
         }
       ]
@@ -3010,6 +3010,7 @@
           "body": {
             "name": "{{name}}",
             "image": "{{containerImage}}",
+            "instance": "lite",
             "ports": [
               {
                 "name": "http",
@@ -3031,7 +3032,7 @@
             "value": "memory_bytes"
           },
           "wait": true,
-          "timeoutMs": 240000,
+          "timeoutMs": 600000,
           "assertions": [
             {
               "path": "instances",

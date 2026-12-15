@@ -15,7 +15,6 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
-import { isValidGitHubOwner } from '../gitDeploymentModel.js'
 import { upsertGitInstallation } from '../gitDeployments.js'
 import { loadGitHubApp, mapGitHubApp, resolveAppPrivateKey } from '../githubAppCredentials.js'
 import {
@@ -32,7 +31,14 @@ import {
 } from '../gitProviders/githubAppApi.js'
 
 const appId = z.string().regex(/^[0-9]{1,39}$/)
-const organization = z.string().min(1).max(100).refine(isValidGitHubOwner, 'invalid GitHub owner')
+// Equivalent to `isValidGitHubOwner` (1-39 chars, alphanumeric start, hyphens
+// only inside, never a trailing hyphen) as a pattern so the OpenAPI surface
+// carries the rule instead of an opaque refinement.
+const organization = z
+  .string()
+  .min(1)
+  .max(39)
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/)
 const privateKeyPem = z
   .string()
   .min(64)
@@ -41,14 +47,14 @@ const privateKeyPem = z
 const webhookSecret = z.string().min(16).max(512)
 const optionalClientValue = z.string().min(1).max(255).optional()
 
-const manifestStartBody = z
+export const manifestStartBody = z
   .object({
     ownerType: z.enum(['User', 'Organization']).default('User'),
     organization: organization.nullable().optional(),
   })
   .strict()
 
-const connectBody = z
+export const connectBody = z
   .object({
     appId,
     privateKeyPem,
@@ -58,8 +64,8 @@ const connectBody = z
   })
   .strict()
 
-const rotateKeyBody = z.object({ privateKeyPem }).strict()
-const installStartBody = z.object({ appId }).strict()
+export const rotateKeyBody = z.object({ privateKeyPem }).strict()
+export const installStartBody = z.object({ appId }).strict()
 const manifestCallbackQuery = z
   .object({ code: z.string().min(1).max(4096), state: z.string().min(1).max(256) })
   .strict()

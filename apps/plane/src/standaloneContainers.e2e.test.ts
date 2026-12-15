@@ -33,6 +33,13 @@ import {
 import type { TlsProbeResult } from './tlsProbe.js'
 import { auditContainerTls } from './containerTlsAudit.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import {
+  certificateCoversNames,
+  inspectPostgresServerCertificate,
+  issuePostgresServerCertificate,
+  postgresCertificateMatchesPrivateKey,
+} from './postgresTls.js'
+import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 
 const url = process.env.DATABASE_URL
@@ -2293,7 +2300,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
-      unverifiedConnectionPort: 'pg',
+      unverifiedConnectionPort: null,
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://app:***@tpl-db.internal:5432/shop',
@@ -2301,7 +2308,11 @@ maybe('standalone containers e2e', () => {
         cli: 'psql "postgres://app:***@tpl-db.internal:5432/shop"',
       },
     })
-    expect(ctr.secrets).toEqual(['POSTGRES_PASSWORD'])
+    expect(ctr.secrets).toEqual([
+      'OPENFLARE_POSTGRES_SERVER_CERT',
+      'OPENFLARE_POSTGRES_SERVER_KEY',
+      'POSTGRES_PASSWORD',
+    ])
     expect(ctr.spec.image).toBe('postgres:18')
     expect(ctr.spec.volumes).toMatchObject([
       { name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 20 },
@@ -2317,9 +2328,13 @@ maybe('standalone containers e2e', () => {
     expect(JSON.stringify(audit.details)).not.toContain(pw.value)
     // Desired carries a digest, never the tag.
     const tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
-    expect(tenant.standaloneContainers.find((x: any) => x.name === 'tpl-db').image).toMatch(
-      /@sha256:/
-    )
+    const desiredDb = tenant.standaloneContainers.find((x: any) => x.name === 'tpl-db')
+    expect(desiredDb.image).toMatch(/@sha256:/)
+    for (const name of ['OPENFLARE_POSTGRES_SERVER_CERT', 'OPENFLARE_POSTGRES_SERVER_KEY']) {
+      const entry = desiredDb.env.find((env: any) => env.name === name)
+      expect(entry.secretRef).toBe(`ctrsec:${ctr.containerId}:${name}`)
+      expect(entry.asFile).toBe(true)
+    }
 
     // Later reads never return the password.
     const read = await call('GET', `${base}/tpl-db`)
@@ -2341,18 +2356,125 @@ maybe('standalone containers e2e', () => {
     expect(exposed.status).toBe(201)
     const connection = async () =>
       (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
-    expect((await connection()).public).toBeNull()
-    const editPort = (showUnverifiedConnection?: boolean) =>
-      call('PATCH', `${base}/tpl-db/public-ports/pg`, {
-        allowCidrs: ['198.51.100.0/24'],
-        showUnverifiedConnection,
-      })
-    expect((await editPort(true)).status).toBe(200)
-    expect((await editPort()).status).toBe(200)
-    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=require'
+    const publicUrl =
+      'postgres://app:***@203.0.113.10:20100/shop?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem'
     expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
-    expect((await editPort(false)).status).toBe(200)
-    expect((await connection()).public).toBeNull()
+    const rejectedHint = await call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+      allowCidrs: ['198.51.100.0/24'],
+      showUnverifiedConnection: true,
+    })
+    expect(rejectedHint.status).toBe(400)
+    expect(rejectedHint.body.error?.code ?? rejectedHint.body.code).toBe(
+      'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+    expect(
+      (
+        await call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+          allowCidrs: ['198.51.100.0/24'],
+        })
+      ).status
+    ).toBe(200)
+    expect((await connection()).public).toBe(publicUrl)
+
+    const caDownload = await call('GET', `${base}/tpl-db/postgres-tls-ca`)
+    expect(caDownload.status).toBe(200)
+    expect(caDownload.body.data.fileName).toBe('openflare-postgres-ca.pem')
+    expect(caDownload.body.data.pem).toMatch(/^-----BEGIN CERTIFICATE-----/)
+    const [caRow] = (
+      await pool.query(
+        `select certificate_pem, private_key from plane_postgres_tls_ca where id='default'`
+      )
+    ).rows
+    expect(caDownload.body.data.pem).toBe(caRow.certificate_pem)
+    const tlsRows = (
+      await pool.query(
+        `select key, value, as_file from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+        [ctr.containerId]
+      )
+    ).rows
+    expect(tlsRows).toHaveLength(2)
+    expect(tlsRows.every((row: any) => row.as_file)).toBe(true)
+    const tlsSecret = new Map(
+      tlsRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+    )
+    const chain = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_CERT')!
+    const key = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_KEY')!
+    const certificate = await inspectPostgresServerCertificate(chain, caRow.certificate_pem)
+    expect(certificate?.issuedByCa).toBe(true)
+    expect(certificateCoversNames(certificate!, ['tpl-db.internal', '203.0.113.10'])).toBe(true)
+    expect(postgresCertificateMatchesPrivateKey(chain, key)).toBe(true)
+
+    // The periodic rotation pass leaves a fresh valid pair alone, and repairs
+    // a mismatched/corrupted pair through an audited immutable deployment.
+    const rotationDeps = { pool, signing, secrets: cipher }
+    const cleanScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
+    expect(cleanScan.errors).toEqual([])
+    expect(cleanScan.rotated).toBe(0)
+    const caMaterial = {
+      certificatePem: caRow.certificate_pem,
+      privateKeyPem: cipher.decrypt(caRow.private_key),
+    }
+    const mismatched = await issuePostgresServerCertificate(caMaterial, [
+      'tpl-db.internal',
+      '203.0.113.10',
+    ])
+    await pool.query(
+      `update plane_container_secrets set value=$3, updated_at=now()
+        where container_id=$1 and key=$2`,
+      [ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY', cipher.encrypt(mismatched.privateKeyPem)]
+    )
+    const corruptedScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
+    expect(corruptedScan.errors).toEqual([])
+    expect(corruptedScan.rotated).toBe(1)
+    const rotatedRows = (
+      await pool.query(
+        `select key, value from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+        [ctr.containerId]
+      )
+    ).rows
+    const rotatedSecrets = new Map(
+      rotatedRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+    )
+    const rotatedChain = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_CERT')!
+    const rotatedKey = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_KEY')!
+    expect(rotatedChain).not.toBe(chain)
+    const rotatedCertificate = await inspectPostgresServerCertificate(
+      rotatedChain,
+      caRow.certificate_pem
+    )
+    expect(rotatedCertificate?.issuedByCa).toBe(true)
+    expect(certificateCoversNames(rotatedCertificate!, ['tpl-db.internal', '203.0.113.10'])).toBe(
+      true
+    )
+    expect(postgresCertificateMatchesPrivateKey(rotatedChain, rotatedKey)).toBe(true)
+    const rotationAudit = await pool.query(
+      `select details from plane_audit_events
+        where action='container.postgresTls.rotate' and resource_id=$1`,
+      [ctr.containerId]
+    )
+    expect(rotationAudit.rowCount).toBe(1)
+    expect(rotationAudit.rows[0].details.reason).toBe('key-mismatch')
+    const redeployed = await call('GET', `${base}/tpl-db`)
+    expect(redeployed.body.data.container.activeDeploymentId).toBe(
+      rotationAudit.rows[0].details.deploymentId
+    )
+
+    // The platform-managed TLS pair rejects user writes and deletes; rotation
+    // would otherwise fight the operator or lose the files on the next start.
+    for (const managedKey of ['OPENFLARE_POSTGRES_SERVER_CERT', 'OPENFLARE_POSTGRES_SERVER_KEY']) {
+      const overwrite = await call('PUT', `${base}/tpl-db/secrets/${managedKey}`, {
+        value: 'user-supplied',
+      })
+      expect(overwrite.status).toBe(400)
+      expect(overwrite.body.error?.code ?? overwrite.body.code).toBe(
+        'OF_CONTAINER_SECRET_PLATFORM_MANAGED'
+      )
+      const removed = await call('DELETE', `${base}/tpl-db/secrets/${managedKey}`)
+      expect(removed.status).toBe(400)
+      expect(removed.body.error?.code ?? removed.body.code).toBe(
+        'OF_CONTAINER_SECRET_PLATFORM_MANAGED'
+      )
+    }
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',
@@ -2363,6 +2485,8 @@ maybe('standalone containers e2e', () => {
       { name: 'data', mountPath: '/data', sizeGb: 5 },
     ])
     expect(redis.body.data.generatedSecrets[0].name).toBe('REDIS_PASSWORD')
+    // The CA download is PostgreSQL-template-only.
+    expect((await call('GET', `${base}/tpl-cache/postgres-tls-ca`)).status).toBe(404)
 
     const mysql = await call('POST', base, {
       name: 'tpl-mysql',
@@ -2495,6 +2619,43 @@ maybe('standalone containers e2e', () => {
       value: mariadbPw,
       connection: {
         internal: `mysql://root:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
+
+    // Redeploying the legacy container moves its credential to the
+    // application-user secret name and installs the current template
+    // env/start command, which remediates the existing volume in place.
+    const migrated = await call('PATCH', `${base}/tpl-mariadb`, {})
+    expect(migrated.status).toBe(200)
+    const migratedContainer = migrated.body.data.container
+    expect(migratedContainer.secrets).toEqual(['MARIADB_PASSWORD'])
+    expect(migratedContainer.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MARIADB_DATABASE', value: 'app' },
+        { name: 'MARIADB_USER', value: 'app' },
+        { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
+      ])
+    )
+    expect(migratedContainer.spec.command?.[2]).toContain('.openflare-app-user')
+    expect(migratedContainer.template).toMatchObject({
+      passwordEnv: 'MARIADB_PASSWORD',
+      connection: {
+        internal: 'mysql://app:***@tpl-mariadb.internal:3306/app',
+        public: null,
+        cli: "mariadb -h tpl-mariadb.internal -P 3306 -u app -p'***' app",
+      },
+    })
+    expect(
+      (await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`)).status
+    ).toBe(404)
+    const migratedReveal = await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)
+    expect(migratedReveal.status).toBe(200)
+    expect(migratedReveal.body.data).toMatchObject({
+      name: 'MARIADB_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://app:${mariadbPw}@tpl-mariadb.internal:3306/app`,
       },
     })
 

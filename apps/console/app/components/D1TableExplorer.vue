@@ -242,15 +242,17 @@ function showInsertedRows() {
             >
             <tbody>
               <tr v-for="(row, i) in rows" :key="i">
-                <td
-                  v-for="c in cols"
-                  :key="c"
-                  class="mono sm d1x-cell"
-                  :class="{ dim: row[c] === null }"
-                  title="click to inspect"
-                  @click="emit('inspect', `${c} — row ${page * PAGE + i + 1}`, row[c])"
-                  >{{ cellText(row[c]) }}</td
-                >
+                <td v-for="c in cols" :key="c" class="mono sm d1x-cell">
+                  <button
+                    type="button"
+                    class="d1x-cell-btn"
+                    :class="{ dim: row[c] === null }"
+                    :aria-label="`Inspect ${c} in row ${page * PAGE + i + 1}`"
+                    title="Inspect full value"
+                    @click="emit('inspect', `${c} — row ${page * PAGE + i + 1}`, row[c])"
+                    >{{ cellText(row[c]) }}</button
+                  >
+                </td>
               </tr>
             </tbody>
           </table>
@@ -399,9 +401,20 @@ function showInsertedRows() {
 }
 .d1x-cell {
   max-width: 320px;
+}
+.d1x-cell-btn {
+  display: block;
+  width: 100%;
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 .d1x-foot {

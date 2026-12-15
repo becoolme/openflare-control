@@ -1,34 +1,44 @@
 <script setup lang="ts">
 import type { MetricAlert } from '../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
 
 /**
- * Firing metric alerts, polled every 60s. Any error (a 403 for a non-admin
- * API key included) leaves the banner hidden: it is advisory, never a blocker.
+ * Firing metric alerts, polled every 60s while the tab is visible. The
+ * banner is advisory, never a blocker: a failed poll with no last-known
+ * alerts (a 403 for a non-admin
+ * API key included) leaves it hidden, but a failed poll after alerts were
+ * showing keeps those alerts and flags the list as stale instead of making
+ * it look as if the alerts had resolved.
  */
 const { t } = useI18n()
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
+const updatesUnavailable = ref(false)
+const alwaysActive = ref(true)
 let stopped = false
 
 async function poll() {
   try {
     const res = await metricAlerts('firing')
-    if (!stopped) alerts.value = res.alerts.filter((a) => a.state === 'firing')
+    if (!stopped) {
+      alerts.value = res.alerts.filter((a) => a.state === 'firing')
+      updatesUnavailable.value = false
+    }
   } catch {
-    if (!stopped) alerts.value = []
+    if (!stopped && alerts.value.length) updatesUnavailable.value = true
   }
 }
+// Poll every 60s while the tab is visible (refreshing once on return);
+// useVisiblePolling owns the timer/listener cleanup on unmount.
+useVisiblePolling(poll, POLL_MS, alwaysActive)
 onMounted(() => {
   void poll()
-  timer = setInterval(() => void poll(), POLL_MS)
 })
 onBeforeUnmount(() => {
   stopped = true
-  if (timer) clearInterval(timer)
 })
 
 const route = useRoute()
@@ -58,6 +68,9 @@ const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
+      <span v-if="updatesUnavailable" class="mab-stale" data-alert-stale>{{
+        t('metricAlerts.updatesUnavailable')
+      }}</span>
       <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">{{
         t('metricAlerts.viewAlerts')
       }}</NuxtLink>
@@ -124,6 +137,12 @@ const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
 }
 .mab-chev.up {
   transform: rotate(180deg);
+}
+.mab-stale {
+  flex: none;
+  color: var(--t3);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .mab-link {
   flex: none;

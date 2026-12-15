@@ -62,6 +62,37 @@ export const sendQueueMessagesInput = z
   })
   .strict()
 
+const queueReceipt = z.object({ lease_id: z.string().min(1).max(512) }).strict()
+
+export const queueConsumerHttpInput = z
+  .object({
+    enabled: z.boolean(),
+    dead_letter_queue: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .nullable()
+      .optional(),
+    max_retries: z.number().int().min(0).max(100).optional(),
+  })
+  .strict()
+
+export const queuePullInput = z
+  .object({
+    batch_size: z.number().int().min(1).max(100).default(5),
+    visibility_timeout_ms: z.number().int().min(1).max(43_200_000).default(30_000),
+  })
+  .strict()
+
+export const queueAckInput = z
+  .object({
+    acks: z.array(queueReceipt).max(100).default([]),
+    retries: z
+      .array(queueReceipt.extend({ delay_seconds: z.number().int().min(0).max(86400).default(0) }))
+      .max(100)
+      .default([]),
+  })
+  .strict()
+
 /** UUID-shaped id derived from a hex digest — the same shape as
  *  containerMigrationOperationIds, kept local to this module. */
 function uuidFromHashHex(hex: string): string {
@@ -239,36 +270,10 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         )
       }
       const id = parse(resourceId, c.req.param('queueId'))
-      const receipt = z.object({ lease_id: z.string().min(1).max(512) }).strict()
       const schemas = {
-        'consumer/http': z
-          .object({
-            enabled: z.boolean(),
-            dead_letter_queue: z
-              .string()
-              .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
-              .nullable()
-              .optional(),
-            max_retries: z.number().int().min(0).max(100).optional(),
-          })
-          .strict(),
-        'messages/pull': z
-          .object({
-            batch_size: z.number().int().min(1).max(100).default(5),
-            visibility_timeout_ms: z.number().int().min(1).max(43_200_000).default(30_000),
-          })
-          .strict(),
-        'messages/ack': z
-          .object({
-            acks: z.array(receipt).max(100).default([]),
-            retries: z
-              .array(
-                receipt.extend({ delay_seconds: z.number().int().min(0).max(86400).default(0) })
-              )
-              .max(100)
-              .default([]),
-          })
-          .strict(),
+        'consumer/http': queueConsumerHttpInput,
+        'messages/pull': queuePullInput,
+        'messages/ack': queueAckInput,
       }
       const body = parse(schemas[operation], await readJson(c))
       if (

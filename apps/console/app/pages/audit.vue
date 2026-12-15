@@ -66,12 +66,20 @@ const exportHref = (format: 'csv' | 'json') =>
 
 // Reading the audit log is a step-up action: a plain download link cannot
 // carry the confirmation, so the export goes through stepUpDownload.
+const exportError = ref<string | null>(null)
+const exportPending = ref(false)
 async function exportAudit(format: 'csv' | 'json') {
-  error.value = null
+  if (exportPending.value) return
+  exportPending.value = true
+  exportError.value = null
   try {
     await stepUpDownload(exportHref(format), `audit-events.${format}`)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    // Kept separate from the list error so a failed export never hides the
+    // events already on screen.
+    exportError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    exportPending.value = false
   }
 }
 
@@ -91,11 +99,12 @@ onMounted(() => load())
           {{ t('audit.subtitle') }}
         </p>
       </div>
-      <div style="display: flex; gap: 8px">
-        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
-        <UiButton size="sm" data-export="json" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
+      <div style="display: flex; gap: 8px; align-items: center">
+        <UiButton size="sm" data-export="csv" :disabled="exportPending" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
+        <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
+    <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">Export failed: {{ exportError }}</p>
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
@@ -131,9 +140,18 @@ onMounted(() => load())
           </tr>
         </tbody>
         <template v-else>
-          <tbody v-for="event in events" :key="event.id" class="tbl-grp">
+          <tbody v-for="(event, index) in events" :key="event.id" class="tbl-grp">
             <tr class="audit-row" style="cursor: pointer" @click="toggle(event.id)">
-              <td class="sm" style="white-space: nowrap">{{ fmtTime(event.occurredAt) }}</td>
+              <td class="sm" style="white-space: nowrap">
+                <button
+                  type="button"
+                  class="audit-row-toggle mono"
+                  :aria-expanded="expanded === event.id"
+                  :aria-controls="expanded === event.id ? `audit-detail-${index}` : undefined"
+                  :aria-label="`${expanded === event.id ? 'Collapse' : 'Expand'} audit event ${event.id}`"
+                  @click.stop="toggle(event.id)"
+                >{{ fmtTime(event.occurredAt) }}</button>
+              </td>
               <td class="sm mono">{{ auditActorLabel(event.actor) }}</td>
               <td class="sm mono">{{ event.action }}</td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">{{ auditResourceLabel(event) }}</td>
@@ -141,7 +159,7 @@ onMounted(() => load())
               <td><UiBadge :tone="auditOutcomeTone(event.outcome)" dot>{{ event.outcome }}</UiBadge></td>
               <td class="sm mono">{{ event.sourceIp ?? '—' }}</td>
             </tr>
-            <tr v-if="expanded === event.id" class="audit-detail tbl-sub">
+            <tr v-if="expanded === event.id" :id="`audit-detail-${index}`" class="audit-detail tbl-sub">
               <td colspan="7">
                 <div class="sm muted">{{ t('audit.requestEvent', { request: event.requestId ?? '—', id: event.id }) }}</div>
                 <pre class="mono sm" style="margin: 6px 0 0; white-space: pre-wrap; word-break: break-all">{{ JSON.stringify(event.details, null, 2) }}</pre>
@@ -157,3 +175,15 @@ onMounted(() => load())
     </div>
   </div>
 </template>
+
+<style scoped>
+.audit-row-toggle {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+</style>

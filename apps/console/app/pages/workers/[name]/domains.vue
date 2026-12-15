@@ -3,11 +3,13 @@
 import { paramText } from '~/utils/routeParam'
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
 import type { DomainConnectOffer } from '~/utils/hostnames'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
@@ -34,12 +36,12 @@ async function addHostname() {
   hostError.value = null
   const host = newHostname.value.trim().toLowerCase()
   if (hasObviousHostnameInputError(newHostname.value)) {
-    hostError.value = 'Enter a valid hostname like api.example.com'
+    hostError.value = t('worker.domains.invalidHostname')
     return
   }
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: `hostname ${host} attached` }
+    { success: t('worker.domains.attached', { hostname: host }) }
   )
   if (done !== undefined) {
     newHostname.value = ''
@@ -132,7 +134,7 @@ async function removeHostname(host: string) {
   setHostError(host, null)
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
-    { success: `hostname ${host} detached` }
+    { success: t('worker.domains.detached', { hostname: host }) }
   )
   if (done !== undefined) await refresh()
   else if (!action.pending.value) setHostError(host, action.error.value)

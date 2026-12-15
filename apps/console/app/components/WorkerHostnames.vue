@@ -3,26 +3,19 @@
  * Hostname manager for the worker settings page: canonical URL per row
  * (copy + open), kind and lifecycle status, attach/remove. Purely
  * presentational — the page owns validation, mutations and the inline
- * error text, so this stays mountable without Nuxt composables.
+ * error text.
  */
-import { ref } from 'vue'
-import { useI18n } from '~/composables/useI18n'
-import type {
-  DomainConnectState,
-  RelativeAgePart,
-  RelativeDeadlinePart,
-  WorkerHostname,
-} from '~/utils/hostnames'
+import { ref, useId } from 'vue'
+import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
-  domainConnectFallbackReason,
+  domainConnectFallback,
   hostnameTone,
   isRoutedHostname,
-  relativeAgeParts,
-  relativeDeadlineParts,
   tlsStateView,
   workerUrl,
 } from '~/utils/hostnames'
+import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
   defaultHostname?: string | null
@@ -35,9 +28,11 @@ const props = defineProps<{
   errors?: Record<string, string | null>
   pending: boolean
 }>()
-const draft = defineModel<string>('draft', { required: true })
 const { t } = useI18n()
+const draft = defineModel<string>('draft', { required: true })
 const copied = ref<string | null>(null)
+const hostnameInputId = `worker-hostname-input-${useId()}`
+const hostnameErrorId = `worker-hostname-error-${useId()}`
 async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value)
@@ -63,59 +58,7 @@ const emit = defineEmits<{
 }>()
 
 function tlsView(h: WorkerHostname) {
-  return tlsStateView(h)
-}
-function tlsLabel(view: ReturnType<typeof tlsView>) {
-  if (view.state === 'untested') return t('workerHostnames.tls.untested')
-  if (view.state === 'pending') return t('workerHostnames.tls.pending')
-  if (view.state === 'active') return t('workerHostnames.tls.active')
-  return t('workerHostnames.tls.failed')
-}
-function tlsDetail(view: ReturnType<typeof tlsView>) {
-  if (view.certExpiry) {
-    return view.certExpiry.renewalOverdue
-      ? t('workerHostnames.tls.certExpiresOverdue', { date: view.certExpiry.date })
-      : t('workerHostnames.tls.certExpires', { date: view.certExpiry.date })
-  }
-  return view.detail ?? ''
-}
-function tlsHint(h: WorkerHostname, view: ReturnType<typeof tlsView>) {
-  if (view.state === 'active' && view.expiringSoon)
-    return t('workerHostnames.tls.hintRenewalOverdue')
-  const pending = h.tlsStatus === 'PENDING'
-  switch (h.tlsErrorKind) {
-    case 'dns':
-      return pending ? t('workerHostnames.tls.hintDnsPending') : t('workerHostnames.tls.hintDns')
-    case 'connect':
-    case 'timeout':
-      return pending
-        ? t('workerHostnames.tls.hintConnectPending')
-        : t('workerHostnames.tls.hintConnect')
-    case 'no-cert':
-      return pending
-        ? t('workerHostnames.tls.hintNoCertPending')
-        : t('workerHostnames.tls.hintNoCert')
-    case 'cert-expired':
-      return t('workerHostnames.tls.hintCertExpired')
-    case 'cert-mismatch':
-      return t('workerHostnames.tls.hintCertMismatch')
-    case 'cert-untrusted':
-      return t('workerHostnames.tls.hintCertUntrusted')
-    case 'tls':
-      return t('workerHostnames.tls.hintTls')
-    case 'blocked':
-      return t('workerHostnames.tls.hintBlocked')
-    default:
-      return ''
-  }
-}
-function compactAge(value: RelativeAgePart) {
-  if (value.kind === 'justNow') return t('workerHostnames.time.justNow')
-  return t('workerHostnames.time.ago.' + value.unit, { count: value.count })
-}
-function compactDeadline(value: RelativeDeadlinePart) {
-  if (value.kind === 'dueNow') return t('workerHostnames.time.retryDueNow')
-  return t('workerHostnames.time.retryIn.' + value.unit, { count: value.count })
+  return tlsStateView(h, { t })
 }
 function domainConnectState(h: WorkerHostname) {
   return props.domainConnect?.[h.hostname]
@@ -124,23 +67,7 @@ function domainConnectHref(h: WorkerHostname) {
   return domainConnectApplyUrl(domainConnectState(h))
 }
 function domainConnectNote(h: WorkerHostname) {
-  const state = domainConnectState(h)
-  const reason = domainConnectFallbackReason(state)
-  if (!reason) return null
-  switch (reason) {
-    case 'no_domain_connect':
-      return t('workerHostnames.domainConnect.noProvider')
-    case 'template_not_supported':
-      return t('workerHostnames.domainConnect.noTemplate')
-    case 'no_synchronous_flow':
-      return t('workerHostnames.domainConnect.noSyncFlow')
-    case 'apex_not_supported':
-      return t('workerHostnames.domainConnect.apexUnsupported')
-    case 'unavailable':
-      return t('workerHostnames.domainConnect.unavailable')
-    default:
-      return null
-  }
+  return domainConnectFallback(domainConnectState(h), t)
 }
 function domainConnectProvider(h: WorkerHostname) {
   const state = domainConnectState(h)
@@ -151,13 +78,13 @@ function domainConnectProvider(h: WorkerHostname) {
 <template>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
-      <span class="sec-t" style="font-size: 14px">{{ t('workerHostnames.title') }}</span>
+      <span class="sec-t" style="font-size: 14px">{{ t('worker.hostnames.title') }}</span>
       <span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ hostnames.length }}</span>
     </div>
     <table class="tbl">
       <tbody>
         <tr v-if="hostnames.length === 0">
-          <td class="muted" style="padding: 14px 16px">{{ t('workerHostnames.empty') }}</td>
+          <td class="muted" style="padding: 14px 16px">{{ t('overview.noHostnames') }}</td>
         </tr>
       </tbody>
       <tbody v-for="h in hostnames" :key="h.hostname" class="tbl-grp">
@@ -177,7 +104,7 @@ function domainConnectProvider(h: WorkerHostname) {
                 v-if="isRoutedHostname(h)"
                 icon="copy"
                 :size="12"
-                :label="t('workerHostnames.copyUrl', { hostname: h.hostname })"
+                :label="t('worker.hostnames.copyUrlAria', { hostname: h.hostname })"
                 style="width: 22px; height: 22px"
                 @click="emit('copy', h.hostname)"
               />
@@ -185,48 +112,44 @@ function domainConnectProvider(h: WorkerHostname) {
             <div v-if="h.kind === 'CUSTOM' && !h.verificationToken" class="sm tls-cell">
               <template v-if="h.verifiedAt">
                 <div class="tls-line">
-                  <span>{{ t('workerHostnames.dnsVerified') }}</span>
+                  <span>{{ t('worker.hostnames.dnsVerified') }}</span>
                   <span class="dim">·</span>
                   <span class="tls-state" :class="`tls-${tlsView(h).tone}`">{{
-                    tlsLabel(tlsView(h))
+                    tlsView(h).label
                   }}</span>
-                  <span v-if="tlsView(h).expiringSoon" class="dim"
-                    >({{ t('workerHostnames.renewalOverdue') }})</span
-                  >
+                  <span v-if="tlsView(h).expiringSoon" class="dim">{{
+                    t('worker.hostnames.renewalOverdue')
+                  }}</span>
                   <span v-if="tlsView(h).actionRequired" class="tls-action">{{
-                    t('workerHostnames.actionRequired')
+                    t('worker.hostnames.actionRequired')
                   }}</span>
-                  <span v-if="h.tlsNextRetryAt" class="dim"
-                    >· {{ compactDeadline(relativeDeadlineParts(h.tlsNextRetryAt)) }}</span
+                  <span v-if="tlsView(h).nextRetryLabel" class="dim"
+                    >· {{ tlsView(h).nextRetryLabel }}</span
                   >
-                  <span v-if="h.tlsCheckedAt" class="dim"
-                    >·
-                    {{
-                      t('workerHostnames.checked', {
-                        age: compactAge(relativeAgeParts(h.tlsCheckedAt)),
-                      })
+                  <span v-if="tlsView(h).checkedAgo" class="dim"
+                    >· {{ t('worker.hostnames.checked', { ago: tlsView(h).checkedAgo! })
                     }}<template v-if="tlsView(h).stale">
-                      — {{ t('workerHostnames.stale') }}</template
+                      — {{ t('worker.hostnames.stale') }}</template
                     ></span
                   >
                   <button
                     type="button"
                     class="dns-copy tls-recheck"
                     :disabled="pending"
-                    :title="t('workerHostnames.probeTitle', { hostname: h.hostname })"
+                    :title="t('worker.hostnames.tlsCheckTitle', { hostname: h.hostname })"
                     @click="emit('tlsCheck', h.hostname)"
                     >{{
                       tlsView(h).actionRequired
-                        ? t('workerHostnames.retryNow')
-                        : t('workerHostnames.checkTls')
+                        ? t('worker.hostnames.retryNow')
+                        : t('worker.hostnames.checkTls')
                     }}</button
                   >
                 </div>
-                <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsDetail(tlsView(h)) }}</div>
-                <div v-if="tlsView(h).hint" class="tls-hint">{{ tlsHint(h, tlsView(h)) }}</div>
+                <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsView(h).detail }}</div>
+                <div v-if="tlsView(h).hint" class="tls-hint">{{ tlsView(h).hint }}</div>
               </template>
               <UiButton v-else size="sm" :disabled="pending" @click="emit('renew', h.hostname)">{{
-                t('workerHostnames.verifyOwnership')
+                t('worker.hostnames.verifyOwnership')
               }}</UiButton>
             </div>
           </td>
@@ -235,7 +158,7 @@ function domainConnectProvider(h: WorkerHostname) {
           >
           <td style="width: 110px"
             ><UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{
-              h.routeEnabled === false ? t('workerHostnames.disabled') : h.status
+              h.routeEnabled === false ? 'DISABLED' : h.status
             }}</UiBadge></td
           >
           <td style="text-align: right; width: 80px">
@@ -246,11 +169,7 @@ function domainConnectProvider(h: WorkerHostname) {
               :disabled="pending"
               @click="emit('routing', h.hostname, h.routeEnabled === false)"
             >
-              {{
-                h.routeEnabled === false
-                  ? t('workerHostnames.enable')
-                  : t('workerHostnames.disable')
-              }}
+              {{ h.routeEnabled === false ? t('common.enable') : t('common.disable') }}
             </UiButton>
             <UiButton
               v-else
@@ -258,7 +177,7 @@ function domainConnectProvider(h: WorkerHostname) {
               size="sm"
               :disabled="pending"
               @click="emit('remove', h.hostname)"
-              >{{ t('jsonEditor.remove') }}</UiButton
+              >{{ t('worker.hostnames.remove') }}</UiButton
             >
           </td>
         </tr>
@@ -278,24 +197,24 @@ function domainConnectProvider(h: WorkerHostname) {
           <td colspan="4">
             <div class="dns-box">
               <div class="dns-head">
-                <strong>{{ t('workerHostnames.connect', { hostname: h.hostname }) }}</strong>
+                <strong>{{ t('worker.hostnames.connectTitle', { hostname: h.hostname }) }}</strong>
                 <UiBadge :tone="isExpired(h) ? 'err' : 'warn'" dot>{{
                   isExpired(h)
-                    ? t('workerHostnames.challengeExpired')
-                    : t('workerHostnames.awaitingDns')
+                    ? t('worker.hostnames.challengeExpired')
+                    : t('worker.hostnames.awaitingDns')
                 }}</UiBadge>
               </div>
               <p class="dns-lead"
-                >{{ t('workerHostnames.dnsLeadBefore') }}
-                <b>{{ t('workerHostnames.verifyDns') }}</b>{{
-                  t('workerHostnames.dnsLeadAfter')
+                >{{ t('worker.hostnames.dnsLeadBefore') }}
+                <b>{{ t('worker.hostnames.verifyDns') }}</b>{{
+                  t('worker.hostnames.dnsLeadAfter')
                 }}</p
               >
               <p v-if="h.preemption" class="dns-lead" data-preemption>{{
-                t('workerHostnames.preemption')
+                t('worker.hostnames.preemption')
               }}</p>
               <div v-if="domainConnectState(h) === 'loading'" class="dc-state dim">{{
-                t('workerHostnames.checkingDomainConnect')
+                t('worker.hostnames.dcChecking')
               }}</div>
               <div v-else-if="domainConnectHref(h)" class="dc-offer">
                 <a
@@ -303,14 +222,14 @@ function domainConnectProvider(h: WorkerHostname) {
                   :href="domainConnectHref(h)!"
                   target="_blank"
                   rel="noopener noreferrer"
-                  >{{ t('workerHostnames.setupAutomatically')
+                  >{{ t('worker.hostnames.dcOffer')
                   }}<template v-if="domainConnectProvider(h)">
                     {{
-                      t('workerHostnames.atProvider', { provider: domainConnectProvider(h)! })
+                      t('worker.hostnames.dcAtProvider', { provider: domainConnectProvider(h)! })
                     }}</template
                   ></a
                 >
-                <span class="dim">{{ t('workerHostnames.automaticSetupHint') }}</span>
+                <span class="dim">{{ t('worker.hostnames.dcOfferNote') }}</span>
               </div>
               <p v-else-if="domainConnectNote(h)" class="dc-fallback dim">{{
                 domainConnectNote(h)
@@ -318,11 +237,11 @@ function domainConnectProvider(h: WorkerHostname) {
               <table class="tbl dns-tbl">
                 <thead>
                   <tr>
-                    <th style="width: 40px">{{ t('workerHostnames.step') }}</th>
-                    <th style="width: 70px">{{ t('workerDependencies.type') }}</th>
-                    <th>{{ t('workerContainerClass.name') }}</th>
-                    <th>{{ t('workerHostnames.value') }}</th>
-                    <th>{{ t('workerHostnames.purpose') }}</th>
+                    <th style="width: 40px">{{ t('worker.hostnames.step') }}</th>
+                    <th style="width: 70px">{{ t('worker.hostnames.type') }}</th>
+                    <th>{{ t('common.name') }}</th>
+                    <th>{{ t('worker.hostnames.value') }}</th>
+                    <th>{{ t('worker.hostnames.purpose') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -335,11 +254,14 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyTxtNameAria', { hostname: h.hostname })
+                          "
                           @click="copyText(`_openflare.${h.hostname}`)"
                           >{{
                             copied === `_openflare.${h.hostname}`
-                              ? t('workerHostnames.copied')
-                              : t('workerHostnames.copy')
+                              ? t('common.copied')
+                              : t('common.copy')
                           }}</button
                         ></span
                       >
@@ -350,19 +272,20 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyTxtValueAria', { hostname: h.hostname })
+                          "
                           @click="copyText(h.verificationToken!)"
                           >{{
-                            copied === h.verificationToken
-                              ? t('workerHostnames.copied')
-                              : t('workerHostnames.copy')
+                            copied === h.verificationToken ? t('common.copied') : t('common.copy')
                           }}</button
                         ></span
                       >
                     </td>
                     <td class="dim"
-                      >{{ t('workerHostnames.proofPurpose') }}
+                      >{{ t('worker.hostnames.provesOwnership') }}
                       <template v-if="h.verificationExpiresAt">{{
-                        t('workerHostnames.validUntil', {
+                        t('worker.hostnames.validUntil', {
                           date: new Date(h.verificationExpiresAt).toLocaleString(),
                         })
                       }}</template></td
@@ -374,44 +297,56 @@ function domainConnectProvider(h: WorkerHostname) {
                     <td>
                       <span class="dns-cell"
                         ><code>{{ h.hostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{
-                          copied === h.hostname
-                            ? t('workerHostnames.copied')
-                            : t('workerHostnames.copy')
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyCnameNameAria', { hostname: h.hostname })
+                          "
+                          @click="copyText(h.hostname)"
+                          >{{
+                            copied === h.hostname ? t('common.copied') : t('common.copy')
+                          }}</button
+                        ></span
                       >
                     </td>
                     <td>
                       <span v-if="defaultHostname" class="dns-cell"
                         ><code>{{ defaultHostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{
-                          copied === defaultHostname
-                            ? t('workerHostnames.copied')
-                            : t('workerHostnames.copy')
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyCnameTargetAria', { hostname: h.hostname })
+                          "
+                          @click="copyText(defaultHostname)"
+                          >{{
+                            copied === defaultHostname ? t('common.copied') : t('common.copy')
+                          }}</button
+                        ></span
                       >
-                      <span v-else class="dim">{{ t('workerHostnames.enableManagedFirst') }}</span>
+                      <span v-else class="dim">{{ t('worker.hostnames.enableManagedFirst') }}</span>
                     </td>
-                    <td class="dim">{{ t('workerHostnames.routePurpose') }}</td>
+                    <td class="dim">{{ t('worker.hostnames.routesTraffic') }}</td>
                   </tr>
                 </tbody>
               </table>
               <ul class="dns-notes">
                 <li
-                  >{{ t('workerHostnames.noteRelativeBefore') }} <code>_openflare.api</code>
-                  {{ t('workerHostnames.noteRelativeFor') }} <code>api.example.com</code
-                  >{{ t('workerHostnames.noteRelativeAfter') }}</li
+                  >{{ t('worker.hostnames.note1Before') }} <code>_openflare.api</code>
+                  {{ t('worker.hostnames.note1For') }} <code>api.example.com</code
+                  >{{ t('worker.hostnames.note1End') }}</li
                 >
-                <li>{{ t('workerHostnames.noteApex') }}</li>
+                <li>{{ t('worker.hostnames.note2') }}</li>
                 <li
-                  >{{ t('workerHostnames.noteCloudflareBefore') }}
-                  <b>{{ t('workerHostnames.dnsOnly') }}</b>
-                  {{ t('workerHostnames.noteCloudflareAfter') }}</li
+                  >{{ t('worker.hostnames.note3Before') }}
+                  <b>{{ t('worker.hostnames.dnsOnly') }}</b>
+                  {{ t('worker.hostnames.note3After') }}</li
                 >
                 <li
-                  >{{ t('workerHostnames.noteExpiredBefore') }}
-                  <b>{{ t('workerHostnames.refreshChallenge') }}</b>
-                  {{ t('workerHostnames.noteExpiredAfter') }}</li
+                  >{{ t('worker.hostnames.note4Before') }}
+                  <b>{{ t('worker.hostnames.refreshChallenge') }}</b>
+                  {{ t('worker.hostnames.note4After') }}</li
                 >
               </ul>
               <div class="dns-actions">
@@ -420,10 +355,10 @@ function domainConnectProvider(h: WorkerHostname) {
                   variant="primary"
                   :disabled="pending"
                   @click="emit('verify', h.hostname)"
-                  >{{ t('workerHostnames.verifyDns') }}</UiButton
+                  >{{ t('worker.hostnames.verifyDns') }}</UiButton
                 >
                 <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)">{{
-                  t('workerHostnames.refreshChallenge')
+                  t('worker.hostnames.refreshChallenge')
                 }}</UiButton>
               </div>
             </div>
@@ -434,14 +369,14 @@ function domainConnectProvider(h: WorkerHostname) {
         <tr v-if="defaultHostname && !hostnames.some((h) => h.hostname === defaultHostname)">
           <td class="mono">{{ defaultHostname }}</td><td><UiBadge tone="neu">MANAGED</UiBadge></td
           ><td
-            ><UiBadge tone="neu" dot>{{ t('workerHostnames.notAttached') }}</UiBadge></td
+            ><UiBadge tone="neu" dot>{{ t('worker.hostnames.notAttached') }}</UiBadge></td
           >
           <td style="text-align: right"
             ><UiButton
               size="sm"
               :disabled="pending"
               @click="emit('routing', defaultHostname, true)"
-              >{{ t('workerHostnames.enable') }}</UiButton
+              >{{ t('common.enable') }}</UiButton
             ></td
           >
         </tr>
@@ -468,6 +403,10 @@ function domainConnectProvider(h: WorkerHostname) {
           <td colspan="3">
             <input
               v-model="draft"
+              :id="hostnameInputId"
+              :aria-label="t('worker.hostnames.attachInputAria')"
+              :aria-invalid="error ? 'true' : undefined"
+              :aria-describedby="error ? hostnameErrorId : undefined"
               placeholder="api.example.com"
               style="width: 100%"
               class="mono"
@@ -476,7 +415,7 @@ function domainConnectProvider(h: WorkerHostname) {
           </td>
           <td style="text-align: right">
             <UiButton variant="primary" size="sm" :disabled="pending" @click="emit('add')">{{
-              t('workerHostnames.attach')
+              t('worker.hostnames.attach')
             }}</UiButton>
           </td>
         </tr>
@@ -484,6 +423,7 @@ function domainConnectProvider(h: WorkerHostname) {
     </table>
     <div
       v-if="error"
+      :id="hostnameErrorId"
       role="alert"
       style="
         padding: 10px 16px;

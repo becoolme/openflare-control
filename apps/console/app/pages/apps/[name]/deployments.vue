@@ -275,8 +275,9 @@ async function pollBuilds() {
   await Promise.allSettled([load()])
   if (!hasRunningBuild.value) await Promise.allSettled([refresh()])
 }
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 function scheduleBuildPoll() {
-  if (buildPollDisposed || buildPollTimer !== null) return
+  if (buildPollDisposed || buildPollTimer !== null || isHidden()) return
   buildPollTimer = setTimeout(() => {
     buildPollTimer = null
     void pollBuilds()
@@ -286,6 +287,22 @@ function scheduleBuildPoll() {
       })
   }, 2500)
 }
+// Pause build polling while the tab is hidden; on becoming visible again
+// poll once immediately if a build is still running.
+function onBuildVisibilityChange() {
+  if (isHidden()) {
+    stopBuildPolling()
+    return
+  }
+  if (!buildPollDisposed && hasRunningBuild.value && buildPollTimer === null)
+    void pollBuilds()
+      .catch(() => undefined)
+      .then(() => {
+        if (!buildPollDisposed && hasRunningBuild.value) scheduleBuildPoll()
+      })
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onBuildVisibilityChange)
 watch(hasRunningBuild, (running) => {
   stopBuildPolling()
   if (running) scheduleBuildPoll()
@@ -293,6 +310,8 @@ watch(hasRunningBuild, (running) => {
 onBeforeUnmount(() => {
   buildPollDisposed = true
   stopBuildPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onBuildVisibilityChange)
 })
 </script>
 

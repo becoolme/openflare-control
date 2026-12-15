@@ -96,11 +96,26 @@ export function useLogTail<Row extends LogRow = LogRow>(options: LogTailOptions)
   let newestId: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
 
+  const isHidden = () => typeof document !== 'undefined' && document.hidden
+
   function schedule(delay: number) {
     clearTimeout(timer)
-    if (live.value && !hasEndTime.value && !historical.value && url.value)
+    if (live.value && !hasEndTime.value && !historical.value && url.value && !isHidden())
       timer = setTimeout(() => void load(newestId === null ? 'latest' : 'tail'), delay)
   }
+
+  // Pause tailing while the tab is hidden; on becoming visible again refresh
+  // once immediately instead of waiting for the next interval.
+  function onVisibilityChange() {
+    if (isHidden()) {
+      clearTimeout(timer)
+      return
+    }
+    if (live.value && !hasEndTime.value && !historical.value && url.value)
+      void load(newestId === null ? 'latest' : 'tail')
+  }
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
   async function load(mode: LogLoadMode) {
     if (!url.value || (mode === 'older' && !nextCursor.value)) return
@@ -178,6 +193,8 @@ export function useLogTail<Row extends LogRow = LogRow>(options: LogTailOptions)
   onBeforeUnmount(() => {
     ++seq
     clearTimeout(timer)
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', onVisibilityChange)
   })
 
   return {

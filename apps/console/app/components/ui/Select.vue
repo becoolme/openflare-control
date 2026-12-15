@@ -26,6 +26,7 @@ import {
   watch,
 } from 'vue'
 import UiIcon from './Icon.vue'
+import { useI18n } from '~/composables/useI18n'
 
 defineOptions({ inheritAttrs: false })
 
@@ -35,6 +36,7 @@ const props = withDefaults(defineProps<{ modelValue?: unknown; variant?: 'defaul
 })
 const emit = defineEmits<{ 'update:modelValue': [value: unknown] }>()
 const attrs = useAttrs()
+const { t } = useI18n()
 
 const wrapperAttrs = computed(() => ({ class: attrs.class, style: attrs.style }))
 const selectAttrs = computed(() => {
@@ -55,6 +57,7 @@ const list = ref<HTMLElement | null>(null)
 type Entry = { index: number; label: string; disabled: boolean }
 const label = ref('')
 const entries = ref<Entry[]>([])
+const hasSelectableEntries = computed(() => entries.value.some((entry) => !entry.disabled))
 const selectedIndex = ref(-1)
 const open = ref(false)
 // Focus that came from a click: the keyboard focus ring stays off until a key is pressed.
@@ -290,6 +293,7 @@ defineExpose({ el: native, open: show, close })
       class="ui-select__native"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
+      :aria-activedescendant="open && active >= 0 ? `${listId}-opt-${active}` : undefined"
       @mousedown="onMousedown"
       @keydown="onKeydown"
       @change="sync"
@@ -310,6 +314,7 @@ defineExpose({ el: native, open: show, close })
         <div
           v-for="entry in entries"
           :key="entry.index"
+          :id="`${listId}-opt-${entry.index}`"
           class="ui-select__opt"
           role="option"
           :data-index="entry.index"
@@ -330,6 +335,15 @@ defineExpose({ el: native, open: show, close })
             name="check"
             :size="12"
           />
+        </div>
+        <div
+          v-if="!hasSelectableEntries"
+          class="ui-select__opt is-disabled"
+          role="option"
+          aria-disabled="true"
+          data-empty-options
+        >
+          <span class="ui-select__opt-label">{{ t('common.noOptions') }}</span>
         </div>
       </div>
     </Teleport>

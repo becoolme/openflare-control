@@ -107,7 +107,7 @@ async function removeDomain(hostname: string) {
           <UiIconButton
             icon="trash"
             :size="14"
-            :label="t('jsonEditor.remove')"
+            :label="t('r2PublicAccess.removeDomain', { domain: d })"
             :disabled="busy || action.pending.value"
             @click="removeDomain(d)"
           />
@@ -117,6 +117,7 @@ async function removeDomain(hostname: string) {
             v-model="newDomain"
             class="inp"
             :placeholder="t('r2PublicAccess.automaticHostname')"
+            :aria-label="t('r2PublicAccess.hostnameAria')"
             :disabled="busy || action.pending.value"
           />
           <UiButton type="submit" variant="secondary" :disabled="busy || action.pending.value">{{

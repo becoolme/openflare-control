@@ -89,16 +89,26 @@ interface D1Row {
 }
 const db = ref<D1Row | null>(null)
 const notFound = ref(false)
+const loadError = ref<string | null>(null)
 let lookup = 0
 async function resolveDb() {
   const request = ++lookup
   db.value = null
+  loadError.value = null
+  notFound.value = false
   if (!activeCell.value) return
-  const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
-  if (request !== lookup) return
-  const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
-  db.value = matches.length === 1 ? matches[0]! : null
-  notFound.value = !db.value
+  try {
+    const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
+    if (request !== lookup) return
+    const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
+    db.value = matches.length === 1 ? matches[0]! : null
+    notFound.value = !db.value
+  } catch (e) {
+    if (request !== lookup) return
+    db.value = null
+    notFound.value = false
+    loadError.value = e instanceof Error ? e.message : String(e)
+  }
 }
 watch(activeCell, () => void resolveDb(), { immediate: true })
 const dbPath = computed(() => (db.value ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value.database_id)}` : ''))
@@ -169,16 +179,31 @@ async function loadWorkers() {
 /* ---------- table list ---------- */
 const tables = ref<string[]>([])
 const tablesLoaded = ref(false)
+const schemaError = ref<string | null>(null)
 async function loadSchema() {
   if (!db.value) return
-  // Views are browsable too; the table explorer disables inserts for them.
-  const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
-  if (op.status === 'DONE') {
-    const [first] = unwrapD1Statements(op.result)
-    // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
-    tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
+  const databaseId = db.value.database_id
+  schemaError.value = null
+  try {
+    // Views are browsable too; the table explorer disables inserts for them.
+    const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
+    if (db.value?.database_id !== databaseId) return
+    if (op.status === 'DONE') {
+      const [first] = unwrapD1Statements(op.result)
+      // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
+      tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
+      tablesLoaded.value = true
+    } else {
+      // Keep any previously loaded list under the error banner instead of
+      // discarding it for a blank "no tables" claim.
+      tablesLoaded.value = false
+      schemaError.value = opFailure(op)
+    }
+  } catch (e) {
+    if (db.value?.database_id !== databaseId) return
+    tablesLoaded.value = false
+    schemaError.value = e instanceof Error ? e.message : String(e)
   }
-  tablesLoaded.value = true
 }
 
 watch(db, () => {
@@ -340,7 +365,13 @@ async function submitCreate() {
 </script>
 
 <template><div class="wrap pg-d1">
-    <div v-if="notFound" style="padding: 30px 0">
+    <div v-if="loadError" style="padding: 30px 0">
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.loadFailedTitle') }}</h1>
+      <p class="muted" role="alert" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
+      <UiButton variant="primary" size="sm" @click="resolveDb">{{ t('common.retry') }}</UiButton>
+      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px; margin-left: 10px">{{ t('d1db.backToD1') }}</NuxtLink>
+    </div>
+    <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('d1db.notFoundBefore') }} <span class="mono">{{ dbName }}</span> {{ t('d1db.notFoundAfter') }}</p>
       <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">{{ t('d1db.backToD1') }}</NuxtLink>
@@ -409,7 +440,8 @@ async function submitCreate() {
       <div class="d1-2col">
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.tab.tables') }}</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">{{ t('d1db.exploreTables') }}</NuxtLink></div>
-          <div v-if="tablesLoaded && tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
+          <div v-if="schemaError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
+          <div v-else-if="tablesLoaded && tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
           <div v-else class="d1-chips">
             <NuxtLink v-for="t in tables.slice(0, 24)" :key="t" :to="tabTo('tables', { table: t })" class="mono d1-chip">{{ t }}</NuxtLink>
             <span v-if="tables.length > 24" class="dim" style="font-size: 12px">{{ t('d1db.moreCount', { count: tables.length - 24 }) }}</span>
@@ -430,7 +462,8 @@ async function submitCreate() {
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
         <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">{{ t('d1db.tab.tables') }}</span><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></div>
-        <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? t('d1db.noUserTables') : t('d1db.loadingSchema') }}</div>
+        <div v-if="schemaError" role="alert" style="font-size: 12.5px; color: var(--err)">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
+        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? t('d1db.noUserTables') : t('d1db.loadingSchema') }}</div>
         <NuxtLink
           v-for="t in tables"
           :key="t"
@@ -501,14 +534,16 @@ async function submitCreate() {
             <thead><tr><th v-for="c in s.cols" :key="c" class="mono">{{ c }}</th></tr></thead>
             <tbody>
               <tr v-for="(row, i) in s.rows.slice(0, MAX_ROWS)" :key="i">
-                <td
-                  v-for="c in s.cols"
-                  :key="c"
-                  class="mono sm d1-cell"
-                  :class="{ dim: row[c] === null }"
-                  :title="t('d1db.clickToInspect')"
-                  @click="openViewer(t('d1db.columnRowTitle', { column: c, row: i + 1 }), row[c])"
-                >{{ cellText(row[c]) }}</td>
+                <td v-for="c in s.cols" :key="c" class="mono sm d1-cell">
+                  <button
+                    type="button"
+                    class="d1-cell-btn"
+                    :class="{ dim: row[c] === null }"
+                    :aria-label="t('d1db.inspectCellAria', { column: c, row: i + 1 })"
+                    :title="t('d1db.inspectFullValue')"
+                    @click="openViewer(t('d1db.columnRowTitle', { column: c, row: i + 1 }), row[c])"
+                  >{{ cellText(row[c]) }}</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -723,9 +758,20 @@ async function submitCreate() {
 }
 .d1-cell {
   max-width: 320px;
+}
+.d1-cell-btn {
+  display: block;
+  width: 100%;
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 </style>

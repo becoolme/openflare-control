@@ -32,11 +32,37 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   const windowFrom = (raw: string | null | undefined): number =>
     Math.min(Math.max(Math.trunc(Number(raw ?? '86400000')) || 86_400_000, 1000), 30 * 86_400_000)
 
+  /**
+   * Creation time of a team, the lower bound for every per-worker read
+   * keyed by the deterministic worker id: series from a previous team
+   * incarnation must not reattach to a recycled team id (the same guard
+   * the team usage route applies). A team row that is somehow absent
+   * bounds the read to empty instead of leaking an unbounded window.
+   */
+  const teamCreatedMs = async (team: string): Promise<number> => {
+    const [row] = await rows(deps, 'select created_at from plane_teams where team_id=$1', [team])
+    const createdMs = row?.created_at ? new Date(String(row.created_at)).getTime() : NaN
+    return Number.isFinite(createdMs) ? createdMs : Date.now()
+  }
+
+  const clampedFrom = (untilMs: number, windowMs: number, notBeforeMs?: number): number =>
+    Math.max(
+      untilMs - windowMs,
+      notBeforeMs !== undefined && Number.isFinite(notBeforeMs)
+        ? notBeforeMs
+        : Number.NEGATIVE_INFINITY
+    )
+
   /** Null when the cell sent no report inside the window. */
-  const reportMetrics = (cell: string, windowMs: number, worker?: string | null) => {
+  const reportMetrics = (
+    cell: string,
+    windowMs: number,
+    worker?: string | null,
+    notBeforeMs?: number
+  ) => {
     const untilMs = Date.now()
     // The window includes both ends; the store reads [from, to).
-    const range = { cell, from: untilMs - windowMs, to: untilMs + 1 }
+    const range = { cell, from: clampedFrom(untilMs, windowMs, notBeforeMs), to: untilMs + 1 }
     if (latestReportTs(deps.metrics, range.cell, range.from, range.to) === null) return null
     const aggregate = metricsAggregateFromStore(deps.metrics, {
       ...range,
@@ -60,13 +86,18 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     }
   }
 
-  const metrics = async (cell: string, worker?: string | null, window?: string | null) => {
+  const metrics = async (
+    cell: string,
+    worker?: string | null,
+    window?: string | null,
+    notBeforeMs?: number
+  ) => {
     const windowMs = windowFrom(window)
-    const recorded = reportMetrics(cell, windowMs, worker)
+    const recorded = reportMetrics(cell, windowMs, worker, notBeforeMs)
     if (recorded) return recorded
     // Older cells before the report channel existed: logs are the only
     // source of request/error counts.
-    const since = Date.now() - windowMs
+    const since = clampedFrom(Date.now(), windowMs, notBeforeMs)
     const [row] = await rows(
       deps,
       `select
@@ -159,23 +190,37 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const windowMs = windowFrom(c.req.query('windowMs'))
     const stepMs = windowMs <= 3_600_000 ? 60_000 : windowMs <= 86_400_000 ? 3_600_000 : 86_400_000
     const metric = c.req.query('metric') ?? 'traffic'
-    if (metric === 'latency')
+    if (metric === 'latency') {
       return c.json({
-        data: workerLatencySeries(deps.metrics, cellId, workerId(teamId, name), windowMs, stepMs),
+        data: workerLatencySeries(
+          deps.metrics,
+          cellId,
+          workerId(teamId, name),
+          windowMs,
+          stepMs,
+          await teamCreatedMs(teamId)
+        ),
       })
+    }
     if (metric !== 'traffic') throw new OfControlError(400, 'metric must be traffic or latency')
     // Subrequest counts ride the same meter entries as a binding_type->count
     // map (scraped from of-provider's own exposition via the cell's
     // meter_sources). Fold them per bucket with the same delta-sum semantics
     // as the sibling counters; a point with no binding traffic carries {}.
+    // The team row bounds the window from below (as in teamUsage and the
+    // quota evaluator): rollups key on the deterministic worker id with no
+    // FK to plane_teams, so buckets from a previous owner of a recycled team
+    // id must not become readable by a same-named worker under the new team.
+    // A missing team row yields no points rather than unguarded history.
     const samples = await rows(
       deps,
       `with entries as materialized (
         select floor(extract(epoch from r.bucket_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
           r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
         from plane_meter_usage_rollups r
+        join plane_teams t on t.team_id=$5
         where r.cell_id=$1 and r.worker_id=$3
-          and r.bucket_start>=date_trunc('minute',(now() - $2::bigint * interval '1 millisecond') at time zone 'UTC') at time zone 'UTC'
+          and r.bucket_start>=date_trunc('minute',(greatest(now() - $2::bigint * interval '1 millisecond', t.created_at)) at time zone 'UTC') at time zone 'UTC'
           and r.bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
       ), totals as (
         select start_ms,
@@ -192,7 +237,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       select totals.start_ms,requests,errors,response_bytes,crons,
         coalesce(kinds.subrequests,'{}') as subrequests
       from totals left join kinds using(start_ms) order by 1`,
-      [cellId, windowMs, workerId(teamId, name), stepMs]
+      [cellId, windowMs, workerId(teamId, name), stepMs, teamId]
     )
     return c.json({
       data: {
@@ -223,10 +268,12 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/metrics', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
     const data = await metrics(
-      c.req.param('cellId'),
-      workerId(c.req.param('teamId'), c.req.param('name')),
-      c.req.query('windowMs')
+      cellId,
+      workerId(teamId, name),
+      c.req.query('windowMs'),
+      await teamCreatedMs(teamId)
     )
     return c.json({ data })
   })

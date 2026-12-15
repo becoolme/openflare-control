@@ -387,6 +387,7 @@ const report = {
   pinAncestorOfRuntimeHead: pinAncestor,
   cases: matrix.cases.length,
   planDigest: matrix.planDigest,
+  definitionsDigest: matrix.definitionsDigest,
   surface: surfaceSummary,
   resources: resourceSummary,
   metrics: metricsSummary,

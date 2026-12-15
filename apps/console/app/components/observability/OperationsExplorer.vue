@@ -166,6 +166,10 @@ async function applyFilters() {
   }
   await router.push({ path: route.path, query })
 }
+async function clearFilters() {
+  for (const key of keys) form[key] = ''
+  await applyFilters()
+}
 
 watch(params, () => void load(), { immediate: true })
 
@@ -406,7 +410,20 @@ const resourceText = (row: OperationRow) =>
             </tr>
             <tr v-else-if="!pending && !operations.length">
               <td colspan="8" class="muted" style="padding: 18px">
-                {{ t('ops.empty') }}
+                <div
+                  style="
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 10px;
+                    flex-wrap: wrap;
+                  "
+                >
+                  <span>{{ t('ops.empty') }}</span>
+                  <UiButton variant="secondary" size="sm" @click="clearFilters">{{
+                    t('common.clearFilters')
+                  }}</UiButton>
+                </div>
               </td>
             </tr>
           </tbody>

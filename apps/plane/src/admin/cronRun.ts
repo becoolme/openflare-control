@@ -35,7 +35,7 @@ import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './
 export const CRON_RUN_KIND = 'CRON_RUN'
 export const CRON_RUN_DEFAULT_TTL_S = 600
 
-const runBody = z
+export const cronRunInput = z
   .object({
     scheduleId: z
       .string()
@@ -52,7 +52,7 @@ export function registerCronRun(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/cron/run', async (c) => {
     const cell = c.req.param('cellId')
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
-    const body = parse(runBody, await readJson(c))
+    const body = parse(cronRunInput, await readJson(c))
     if ((body.scheduleId === undefined) === (body.expression === undefined)) {
       throw new OfControlError(400, 'Exactly one of scheduleId/expression is required')
     }

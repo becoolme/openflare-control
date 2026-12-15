@@ -144,10 +144,18 @@ describe('live tail stale error', () => {
     static instances: FakeEventSource[] = []
     onopen: (() => void) | null = null
     onerror: (() => void) | null = null
+    handlers = new Map<string, ((event: { data: string }) => void)[]>()
     constructor(public url: string) {
       FakeEventSource.instances.push(this)
     }
-    addEventListener() {}
+    addEventListener(type: string, handler: (event: { data: string }) => void) {
+      const list = this.handlers.get(type) ?? []
+      list.push(handler)
+      this.handlers.set(type, list)
+    }
+    emit(type: string, data: unknown) {
+      for (const handler of this.handlers.get(type) ?? []) handler({ data: JSON.stringify(data) })
+    }
     close() {}
   }
 
@@ -177,6 +185,42 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).not.toContain('Connection interrupted')
     expect(wrapper.text()).not.toContain('disconnected')
     expect(wrapper.text()).toContain('connected')
+  })
+
+  it('counts records skipped while paused and keeps the note after resuming', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const es = FakeEventSource.instances.at(-1)!
+    const row = (id: string, message: string) => ({
+      id,
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message,
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    es.emit('log', row('1', 'first visible'))
+    await nextTick()
+    expect(wrapper.text()).toContain('first visible')
+
+    await buttonWith(wrapper, 'Pause display')!.trigger('click')
+    es.emit('log', row('2', 'skipped one'))
+    es.emit('log', row('3', 'skipped two'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('skipped one')
+    expect(wrapper.text()).toContain('2 records skipped while paused')
+
+    await buttonWith(wrapper, 'Resume display')!.trigger('click')
+    es.emit('log', row('4', 'after resume'))
+    await nextTick()
+    expect(wrapper.text()).toContain('after resume')
+    expect(wrapper.text()).toContain('2 records skipped while paused')
+
+    await buttonWith(wrapper, 'Clear')!.trigger('click')
+    expect(wrapper.text()).not.toContain('records skipped while paused')
   })
 })
 
@@ -976,8 +1020,8 @@ describe('feedback wiring in larger pages (source assertions)', () => {
     const src = read('workers/[name]/bindings.vue')
     expect(src).toContain('listStateFor')
     expect(src).toContain('retryLookups')
-    expect(src).toContain('loading…')
-    expect(src).toContain('unavailable')
+    expect(src).toContain("t('worker.bindings.sizeLoading')")
+    expect(src).toContain("t('common.unavailable')")
     expect(src).toContain('error: sizesError')
     expect(src).toContain('error: d1Error')
     expect(src).toContain('error: queueError')

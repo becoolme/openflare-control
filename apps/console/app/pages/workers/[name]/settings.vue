@@ -6,12 +6,12 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import type { ActionErrorInfo } from '~/composables/useAction'
-import { useI18n } from '~/composables/useI18n'
 import {
   gitBindingValidationKey,
   normalizeGitBindingDraft,
   validateGitBindingDraft,
 } from '~/utils/gitDeploy'
+import { useI18n } from '~/composables/useI18n'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
@@ -141,12 +141,9 @@ async function saveGitBinding() {
   const done = await action.run(
     () => apiPutGitBinding(activeCell.value, current.teamId, current.name, input),
     {
-      success: t(
-        hadBinding ? 'workerGitDeploy.bindingUpdated' : 'workerGitDeploy.repositoryConnected',
-        {
-          provider: GIT_PROVIDER_NAMES[gitForm.provider],
-        }
-      ),
+      success: hadBinding
+        ? t('workerSettings.bindingUpdated', { provider: GIT_PROVIDER_NAMES[gitForm.provider] })
+        : t('workerSettings.repositoryConnected', { provider: GIT_PROVIDER_NAMES[gitForm.provider] }),
     }
   )
   if (done !== undefined) {
@@ -172,12 +169,10 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
         bindingInputFrom(binding, status)
       ),
     {
-      success: t(
-        status === 'ACTIVE'
-          ? 'workerGitDeploy.repositoryConnected'
-          : 'workerGitDeploy.repositoryDisconnected',
-        { provider: GIT_PROVIDER_NAMES[binding.provider ?? 'github'] }
-      ),
+      success: t('workerSettings.repositoryStatus', {
+        provider: GIT_PROVIDER_NAMES[binding.provider ?? 'github'],
+        status: status === 'ACTIVE' ? t('workerSettings.connected') : t('workerSettings.disconnected'),
+      }),
     }
   )
   if (done !== undefined) {
@@ -198,7 +193,7 @@ async function redeployGit() {
   gitActionError.value = null
   const done = await action.run(
     () => apiGitRedeploy(activeCell.value, current.teamId, current.name),
-    { success: t('workerGitDeploy.redeploymentQueued') }
+    { success: t('workerSettings.redeploymentQueued') }
   )
   await git.refresh()
   if (done === undefined) gitActionError.value = action.errorDetail.value
@@ -215,9 +210,7 @@ async function cancelGitJob() {
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
     {
       success: (result) =>
-        result.outcome === 'CANCELED'
-          ? t('workerGitDeploy.deploymentCanceled')
-          : t('workerGitDeploy.cancellationRequested'),
+        result.outcome === 'CANCELED' ? t('workerSettings.deploymentCanceled') : t('workerSettings.cancellationRequested'),
     }
   )
   await git.refresh()
@@ -261,40 +254,14 @@ const gitInlineError = computed(
       @redeploy="redeployGit"
       @cancel-job="cancelGitJob"
     />
-    <GitBuildSettings
-      @saved="git.refresh"
-      v-if="worker && activeCell && git.binding.value"
-      :key="'build:' + activeCell + worker.workerId"
-      :cell="activeCell"
-      :team="worker.teamId"
-      :worker="worker.name"
-    />
-    <GitPreviews
-      v-if="worker && activeCell && git.binding.value"
-      :key="'previews:' + activeCell + worker.workerId"
-      :cell="activeCell"
-      :team="worker.teamId"
-      :worker="worker.name"
-    />
-    <section v-if="detail?.activeCompatibility" class="card pnl" aria-label="Active compatibility">
-      <div class="pnl-h"><h2 class="pnl-t">Active compatibility</h2></div>
+    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <section v-if="detail?.activeCompatibility" class="card pnl" :aria-label="t('workerSettings.compatibility')">
+      <div class="pnl-h"><h2 class="pnl-t">{{ t('workerSettings.compatibility') }}</h2></div>
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
-        <div style="display: flex; justify-content: space-between; gap: 12px"
-          ><span class="muted">Compatibility date</span
-          ><span class="mono">{{ detail.activeCompatibility.date }}</span></div
-        >
-        <div style="display: flex; justify-content: space-between; gap: 12px"
-          ><span class="muted">Flags</span
-          ><span class="mono">{{
-            detail.activeCompatibility.flags.join(', ') || 'None'
-          }}</span></div
-        >
-        <div
-          v-if="detail.versionMetadata"
-          style="display: flex; justify-content: space-between; gap: 12px"
-          ><span class="muted">Version metadata binding</span
-          ><span class="mono">{{ detail.versionMetadata }}</span></div
-        >
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('workerSettings.flags') }}</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || t('workerSettings.none') }}</span></div>
+        <div v-if="detail.versionMetadata" style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">{{ t('workerSettings.versionMetadataBinding') }}</span><span class="mono">{{ detail.versionMetadata }}</span></div>
       </div>
     </section>
     <WorkerExecutionLimits

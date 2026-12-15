@@ -2,7 +2,12 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { generateMatrix, renderPlan, stableStringify } from '../contract/lib/matrix.mjs'
+import {
+  generateMatrix,
+  renderPlan,
+  stableStringify,
+  stripMatrixDigests,
+} from '../contract/lib/matrix.mjs'
 
 import { compileResources, loadResourceInputs } from '../contract/lib/resources.mjs'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
@@ -38,7 +43,6 @@ const securityScope = `${JSON.stringify(
   {
     schemaVersion: 1,
     source: 'contract/generated/surface.json',
-    scopedTeamRouteCount: scopedRoutes.length,
     scopedRoutes,
     pilots: {
       workerEnvDualTenant: {
@@ -62,7 +66,7 @@ const files = {
   'resource-matrix.json': `${JSON.stringify(resources.cases, null, 2)}\n`,
   'security-scope.json': securityScope,
   'surface.json': surface,
-  'plan.json': `${JSON.stringify(matrix, null, 2)}\n`,
+  'plan.json': `${JSON.stringify(stripMatrixDigests(matrix), null, 2)}\n`,
   'coverage.json': `${JSON.stringify(matrix.pairwise, null, 2)}\n`,
   'matrix.stable.json': renderPlan(matrix),
   'coverage.md': renderCoverage(matrix),
@@ -71,9 +75,6 @@ const files = {
 function renderCoverage(matrix) {
   const lines = [
     '# Contract matrix coverage',
-    '',
-    `Plan digest: \`${matrix.planDigest}\``,
-    `Definitions digest: \`${matrix.definitionsDigest}\``,
     '',
     '| model | cases | required pairs | covered pairs | required triples missing |',
     '| --- | ---: | ---: | ---: | ---: |',

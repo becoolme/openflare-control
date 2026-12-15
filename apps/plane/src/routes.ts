@@ -62,6 +62,8 @@ export interface AppDeps {
   adminToken?: string
   /** Console admin password for session sign-in (CONSOLE_AUTH_PASSWORD[_FILE]). */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]). */
+  setupToken?: string
   /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -365,7 +367,10 @@ export function createApp(deps: AppDeps): Hono {
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
-      teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      teardownPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        ids
+      ),
     wake: (ids: string[]) =>
       wakeAppPreviews(
         { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },

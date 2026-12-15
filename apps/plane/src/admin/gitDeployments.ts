@@ -101,7 +101,7 @@ const metadata = z
   .optional()
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 
-const installationBody = z
+export const installationBody = z
   .object({
     appId: z.string().regex(/^[0-9]{1,39}$/),
     accountLogin: z.string().min(1).max(100),

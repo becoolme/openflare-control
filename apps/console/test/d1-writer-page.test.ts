@@ -60,6 +60,9 @@ describe('d1 writer page', () => {
     expect(src).toContain('/d1/databases`')
     expect(src).toContain('/promotions`')
     expect(src).toContain('<D1WriterView')
+    expect(src).toContain(':databases-pending="databasesPending"')
+    expect(src).toContain(':databases-error="databasesError ? String(databasesError) : null"')
+    expect(src).toContain('@refresh-databases="refreshDatabases()"')
   })
 
   it('renders writer metrics, promotion results and status badges', () => {
@@ -127,6 +130,44 @@ describe('d1 writer page', () => {
     })
     expect(failed.get('[role="alert"]').text()).toContain('promotions unavailable')
     expect(failed.text()).not.toContain('Writer epoch')
+  })
+
+  it('distinguishes database loading and failure from an empty cell', async () => {
+    const loading = mount(D1WriterView, {
+      props: {
+        activeCell: 'cell-1',
+        databases: undefined,
+        databasesPending: true,
+        selected: '',
+        detail: null,
+        pending: false,
+        error: null,
+      },
+      global,
+    })
+    expect(loading.text()).toContain('Loading D1 databases')
+    expect(loading.text()).not.toContain('No D1 databases on this cell.')
+
+    const failed = mount(D1WriterView, {
+      props: {
+        activeCell: 'cell-1',
+        databases: undefined,
+        databasesError: 'catalog unavailable',
+        selected: '',
+        detail: null,
+        pending: false,
+        error: null,
+      },
+      global,
+    })
+    expect(failed.get('[role="alert"]').text()).toContain('D1 databases could not be loaded')
+    expect(failed.text()).toContain('catalog unavailable')
+    expect(failed.text()).not.toContain('No D1 databases on this cell.')
+    await failed
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    expect(failed.emitted('refreshDatabases')).toHaveLength(1)
   })
 
   it('emits selection and refresh interactions', async () => {

@@ -67,12 +67,18 @@ interface Destination {
   name: string
   endpoint: string
   bucket: string
+  accessKey: string
   region: string
   prefix: string
   enabled: boolean
 }
 
-const { data: destData, refresh: refreshDests } = useLazyAsyncData('backup-destinations', () =>
+const {
+  data: destData,
+  pending: destPending,
+  error: destFetchError,
+  refresh: refreshDests,
+} = useLazyAsyncData('backup-destinations', () =>
   consoleApi<{ destinations: Destination[] }>('/api/v1/backup-destinations')
 )
 const destinations = computed(() => destData.value?.destinations ?? [])
@@ -88,28 +94,94 @@ const destForm = reactive({
 })
 const destError = ref<string | null>(null)
 const showDestForm = ref(false)
+const editingDest = ref<Destination | null>(null)
 
-async function addDestination() {
+const emptyDestForm = () => ({
+  name: '',
+  endpoint: '',
+  bucket: '',
+  accessKey: '',
+  secretKey: '',
+  region: 'auto',
+  prefix: 'openflare-backups',
+})
+
+function openAddDestination() {
+  editingDest.value = null
+  Object.assign(destForm, emptyDestForm())
   destError.value = null
+  showDestForm.value = true
+}
+
+/** Populate the create form from an existing destination. The secret key is
+ *  write-only and never returned by the API, so it stays blank in edit mode:
+ *  blank means unchanged (see submitDestForm). */
+function openEditDestination(dest: Destination) {
+  editingDest.value = dest
+  Object.assign(destForm, {
+    name: dest.name,
+    endpoint: dest.endpoint,
+    bucket: dest.bucket,
+    accessKey: dest.accessKey ?? '',
+    secretKey: '',
+    region: dest.region,
+    prefix: dest.prefix,
+  })
+  destError.value = null
+  showDestForm.value = true
+}
+
+function closeDestForm() {
+  showDestForm.value = false
+  editingDest.value = null
+  destForm.secretKey = ''
+}
+
+async function submitDestForm() {
+  destError.value = null
+  const editing = editingDest.value
+  if (!editing) {
+    const done = await action.run(
+      () =>
+        consoleApi('/api/v1/backup-destinations', {
+          method: 'POST',
+          body: JSON.stringify({ ...destForm }),
+        }),
+      { success: t('backups.destinationAdded') }
+    )
+    if (done !== undefined) {
+      Object.assign(destForm, emptyDestForm())
+      closeDestForm()
+      await refreshDests()
+    } else destError.value = action.error.value
+    return
+  }
+  // Send only the fields that changed. In particular an unchanged endpoint is
+  // not re-submitted: the API masks any legacy userinfo in it, and sending the
+  // masked value back would be rejected (or worse, stored).
+  const body: Record<string, string> = {}
+  if (destForm.name !== editing.name) body.name = destForm.name
+  if (destForm.endpoint !== editing.endpoint) body.endpoint = destForm.endpoint
+  if (destForm.bucket !== editing.bucket) body.bucket = destForm.bucket
+  if (destForm.accessKey !== (editing.accessKey ?? '')) body.accessKey = destForm.accessKey
+  if (destForm.region !== editing.region) body.region = destForm.region
+  if (destForm.prefix !== editing.prefix) body.prefix = destForm.prefix
+  if (destForm.secretKey) body.secretKey = destForm.secretKey
+  if (Object.keys(body).length === 0) {
+    destError.value = t('backups.noChanges')
+    return
+  }
   const done = await action.run(
     () =>
-      consoleApi('/api/v1/backup-destinations', {
-        method: 'POST',
-        body: JSON.stringify({ ...destForm }),
+      consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(editing.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
       }),
-    { success: t('backups.destinationAdded') }
+    { success: t('backups.destinationUpdated', { name: destForm.name }) }
   )
   if (done !== undefined) {
-    Object.assign(destForm, {
-      name: '',
-      endpoint: '',
-      bucket: '',
-      accessKey: '',
-      secretKey: '',
-      region: 'auto',
-      prefix: 'openflare-backups',
-    })
-    showDestForm.value = false
+    Object.assign(destForm, emptyDestForm())
+    closeDestForm()
     await refreshDests()
   } else destError.value = action.error.value
 }
@@ -134,6 +206,7 @@ async function removeDestination(dest: Destination) {
       }),
     { success: t('backups.destinationRemoved', { name: dest.name }) }
   )
+  if (editingDest.value?.id === dest.id) closeDestForm()
   await refreshDests()
 }
 
@@ -244,13 +317,13 @@ async function download(job: BackupJob) {
             </p>
           </div>
           <div v-if="!showDestForm" class="pnl-acts">
-            <UiButton variant="secondary" size="sm" @click="showDestForm = true">
+            <UiButton variant="secondary" size="sm" @click="openAddDestination">
               <UiIcon name="plus" :size="12" />{{ t('backups.addDestination') }}
             </UiButton>
           </div>
         </header>
 
-        <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
+        <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="submitDestForm">
           <label class="control-field span-all"
             >{{ t('backups.endpoint') }}
             <input
@@ -277,10 +350,12 @@ async function download(job: BackupJob) {
             <input
               v-model="destForm.secretKey"
               class="inp"
-              required
+              :required="editingDest === null"
               type="password"
               autocomplete="new-password"
+              :aria-label="t('backups.secretKey')"
             />
+            <span v-if="editingDest" class="csf-hint">{{ t('backups.keepSecretKeyHint') }}</span>
           </label>
           <label class="control-field"
             >{{ t('backups.region') }}
@@ -292,13 +367,28 @@ async function download(job: BackupJob) {
           </label>
           <div class="pnl-form-acts span-all">
             <span v-if="destError" role="alert">{{ destError }}</span>
-            <UiButton size="sm" @click="showDestForm = false">{{ t('common.cancel') }}</UiButton>
+            <UiButton size="sm" @click="closeDestForm">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{
-              t('backups.addDestination')
+              editingDest ? t('backups.saveChanges') : t('backups.addDestination')
             }}</UiButton>
           </div>
         </form>
 
+        <div
+          v-if="destFetchError"
+          role="alert"
+          style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--err)"
+        >
+          <span>{{ t('backups.destinationsLoadFailed', { error: destFetchError.message }) }}</span>
+          <UiButton size="sm" variant="secondary" :disabled="destPending" @click="refreshDests()">{{
+            t('common.retry')
+          }}</UiButton>
+        </div>
+        <UiSkeleton
+          v-else-if="destPending && !destData"
+          :lines="3"
+          :label="t('backups.loadingDestinations')"
+        />
         <table v-if="destinations.length > 0" class="tbl">
           <thead>
             <tr
@@ -310,7 +400,7 @@ async function download(job: BackupJob) {
             ></tr>
           </thead>
           <tbody>
-            <tr v-for="dest in destinations" :key="dest.id">
+            <tr v-for="dest in destinations" :key="dest.id" data-destination-row>
               <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
               <td class="sm mono">{{ dest.endpoint }}</td>
               <td class="sm mono"
@@ -331,6 +421,12 @@ async function download(job: BackupJob) {
                 </button>
               </td>
               <td style="text-align: right">
+                <UiButton
+                  size="sm"
+                  :aria-label="t('backups.editDestinationAria', { name: dest.name })"
+                  @click="openEditDestination(dest)"
+                  >{{ t('jsonEditor.edit') }}</UiButton
+                >
                 <UiButton size="sm" class="danger" @click="removeDestination(dest)">{{
                   t('jsonEditor.remove')
                 }}</UiButton>
@@ -338,7 +434,10 @@ async function download(job: BackupJob) {
             </tr>
           </tbody>
         </table>
-        <p v-else-if="!showDestForm" class="pnl-empty">
+        <p
+          v-else-if="!showDestForm && !destPending && !destFetchError && destData"
+          class="pnl-empty"
+        >
           {{ t('backups.noDestinations') }}
         </p>
       </section>

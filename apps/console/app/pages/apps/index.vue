@@ -29,7 +29,7 @@ const { activeCell } = useCellSelection()
 const { has } = useCellCapabilities()
 const available = computed(() => has('standaloneContainers'))
 
-const { data, pending, error } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `apps:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return { apps: [] as StandaloneContainerRow[], supported: true }
@@ -232,7 +232,10 @@ const splitImage = splitContainerImage
           <tbody>
             <UiSkeletonRows v-if="pending && !data" :cols="6" :label="t('apps.loading')" />
             <tr v-else-if="error"
-              ><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
+              ><td colspan="6" role="alert" style="padding: 18px; color: var(--err)"
+                >{{ error.message }}
+                <UiButton size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td
+              ></tr
             >
             <tr
               v-for="c in filtered"

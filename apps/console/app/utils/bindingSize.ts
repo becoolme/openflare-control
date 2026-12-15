@@ -1,4 +1,5 @@
 import { exactBytes, formatBytes } from './format'
+import { translate } from '~/composables/useI18n'
 
 /** A storage observation for one binding, as returned by the Plane. */
 export interface BindingSizeInfo {
@@ -11,12 +12,17 @@ export function bindingSizeLabel(size: BindingSizeInfo | null | undefined): stri
   return formatBytes(size?.bytes)
 }
 
-/** Tooltip with the exact byte count and, when known, the observation time. */
-export function bindingSizeTitle(size: BindingSizeInfo | null | undefined): string | undefined {
+/** Tooltip with the exact byte count and, when known, the observation time.
+ *  `t` localizes the "sampled" wording; English is the default. */
+export function bindingSizeTitle(
+  size: BindingSizeInfo | null | undefined,
+  t: (key: string, params?: Record<string, string | number>) => string = (key, params) =>
+    translate('en', key, params)
+): string | undefined {
   if (!size) return undefined
   const exact = exactBytes(size.bytes)
   if (!size.sampledAt) return exact
   const sampled = new Date(size.sampledAt)
   if (!Number.isFinite(sampled.getTime())) return exact
-  return `${exact} · sampled ${sampled.toISOString()}`
+  return t('worker.bindings.sampledTitle', { exact, iso: sampled.toISOString() })
 }

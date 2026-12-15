@@ -35,6 +35,8 @@ import { hashPassword, passwordProblem, PASSWORD_MAX_LENGTH } from '../auth/pass
 import { secondFactorExistsSql } from '../mfa/store.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import { rekeySecondFactors } from '../mfa/rekey.js'
+import { emailDeliveryAvailable, sendAccountEmail } from './accountLinks.js'
+import { loadStepUpPolicy } from '../stepUp/enforce.js'
 
 /**
  * Console users (multi-user sign-in, phase 1): `plane_users` rows, their
@@ -49,7 +51,11 @@ import { rekeySecondFactors } from '../mfa/rekey.js'
  *    or `ofm_` credential while it has none). Every other session of the
  *    user ends; the current one is carried over to the new credential.
  *  - `GET/PATCH /api/v1/auth/profile`: the caller's own display name and
- *    email.
+ *    email. Email is the channel self-service password reset sends links
+ *    to, so changing it proves the current password (or, while the user has
+ *    none, its legacy credential or a fresh second-factor confirmation),
+ *    spends the user's open self-service reset links and, when email can go
+ *    out, tells the old address.
  *
  *  - `POST /api/v1/users/:login/rename`: a user renames itself, or an owner
  *    or admin renames another user. The old login is retired for good.
@@ -66,9 +72,9 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number]
 
 export const userLoginSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/)
 const roleSchema = z.enum(PLATFORM_ROLES)
-const emailSchema = z.string().trim().toLowerCase().email().max(254)
-const displayNameSchema = z.string().trim().min(1).max(100)
-const passwordSchema = z.string().min(1).max(PASSWORD_MAX_LENGTH)
+export const emailSchema = z.string().trim().toLowerCase().email().max(254)
+export const displayNameSchema = z.string().trim().min(1).max(100)
+export const passwordSchema = z.string().min(1).max(PASSWORD_MAX_LENGTH)
 
 export const createUserInput = z
   .object({
@@ -83,7 +89,7 @@ export const createUserInput = z
 /** Logins nobody may take: `admin` is the installation's first owner (the
  * master token and legacy console password act as it) and `master` is how
  * the audit log names that identity. */
-const RESERVED_LOGINS = new Set(['admin', 'master'])
+export const RESERVED_LOGINS = new Set(['admin', 'master'])
 
 export const renameUserInput = z.object({ login: userLoginSchema }).strict()
 
@@ -108,9 +114,12 @@ export const updateProfileInput = z
   .object({
     email: emailSchema.nullable().optional(),
     displayName: displayNameSchema.nullable().optional(),
+    /** Needed to change `email`: the current password, or while the user has
+     *  none the legacy credential it signed in with. */
+    currentPassword: passwordSchema.optional(),
   })
   .strict()
-  .refine((body) => Object.keys(body).length > 0, 'Nothing to change')
+  .refine((body) => body.email !== undefined || body.displayName !== undefined, 'Nothing to change')
 
 const iso = (value: unknown): string | null =>
   value == null ? null : new Date(value as string | Date).toISOString()
@@ -137,7 +146,7 @@ export function mapUser(row: Record<string, unknown>) {
   }
 }
 
-async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false) {
+export async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false) {
   const [row] = await rows(
     db,
     `select ${USER_COLUMNS} from plane_users u where u.login=$1${lock ? ' for update' : ''}`,
@@ -147,7 +156,7 @@ async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false)
 }
 
 /** Role of the caller managing users: the master token acts as an owner. */
-async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
+export async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
   if (!isMaster(c))
     throw new OfControlError(
       403,
@@ -172,7 +181,7 @@ async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
 
 const privileged = (role: string) => role === 'owner' || role === 'admin'
 
-function requireOwnerFor(manager: PlatformRole, ...roles: Array<string | undefined>): void {
+export function requireOwnerFor(manager: PlatformRole, ...roles: Array<string | undefined>): void {
   if (manager !== 'owner' && roles.some((role) => role !== undefined && privileged(role)))
     throw new OfControlError(
       403,
@@ -185,6 +194,48 @@ function emailConflict(error: unknown): never {
   if ((error as { code?: string }).code === '23505')
     throw new OfControlError(409, 'That email belongs to another user', 'OF_USER_EMAIL_TAKEN')
   throw error
+}
+
+/** Insert a console user with a password, inside a transaction. A login is
+ * never reused, not even one a member principal held or a renamed user gave
+ * up (409 OF_USER_EXISTS); emails are unique (409 OF_USER_EMAIL_TAKEN). A
+ * member user also gets its member principal, whose credential is random and
+ * never revealed: the user signs in with the password. */
+export async function insertUser(
+  db: PoolClient,
+  user: {
+    login: string
+    email: string | null
+    displayName: string | null
+    role: PlatformRole
+    passwordHash: string
+    createdBy: string
+  }
+): Promise<void> {
+  if (RESERVED_LOGINS.has(user.login))
+    throw new OfControlError(409, `The login \`${user.login}\` is reserved`, 'OF_USER_EXISTS')
+  const [inserted] = await rows(
+    db,
+    `insert into plane_users
+       (login, email, display_name, platform_role, password_hash, password_updated_at, created_by)
+     values ($1, $2, $3, $4, $5, now(), $6)
+     on conflict (login) do nothing returning login`,
+    [user.login, user.email, user.displayName, user.role, user.passwordHash, user.createdBy]
+  ).catch(emailConflict)
+  const [taken] = inserted
+    ? await rows(
+        db,
+        `select 1 from plane_members where login=$1
+         union all select 1 from plane_retired_logins where login=$1 limit 1`,
+        [user.login]
+      )
+    : [true]
+  if (taken) throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
+  if (user.role === 'member')
+    await db.query('insert into plane_members (login, credential_hash) values ($1, $2)', [
+      user.login,
+      sha256('ofm_' + randomBytes(32).toString('hex')),
+    ])
 }
 
 /** True when `login` is or was held by a user or member principal, or is
@@ -349,6 +400,89 @@ function reauthRateLimited(c: Context, retryAfter: number): Response {
   )
 }
 
+/**
+ * Prove the caller's current credential for a sensitive change of its own
+ * account (`purpose` names it in the audit row). Wrong answers count against
+ * the shared re-auth buckets; past them the result is a 429 response to
+ * return as is. A wrong answer throws 401 OF_REAUTH_FAILED.
+ */
+async function proveCurrentPassword(
+  c: Context,
+  deps: AdminDeps,
+  session: ConsoleSession,
+  password: string,
+  purpose: 'password_change' | 'email_change'
+): Promise<{ legacy: boolean } | Response> {
+  const principal: SessionPrincipal = { kind: session.kind, login: session.login }
+  const attempt = reauthAttemptKey(session)
+  const wait = await reserveAttempt(deps.pool, attempt)
+  if (wait > 0) return reauthRateLimited(c, wait)
+  const proved = await verifyCredentials(deps, principal.login, password).catch(
+    async (error: unknown) => {
+      // Busy, not a wrong password: give the attempt back.
+      await releaseAttempt(deps.pool, attempt)
+      throw error
+    }
+  )
+  if (
+    !proved ||
+    proved.principal.kind !== principal.kind ||
+    proved.principal.login !== principal.login
+  ) {
+    const { lockedForSeconds: locked } = await recordAttemptFailure(deps.pool, attempt)
+    await insertAuditEvent(deps.pool, {
+      actorKind: principal.kind,
+      actorId: principalActor(principal).id,
+      action: 'auth.reauth.failed',
+      resourceKind: 'user',
+      resourceId: principal.login,
+      outcome: 'failed',
+      requestId: requestIdOf(c),
+      sourceIp: requestIp(c),
+      details: {
+        method: 'password',
+        purpose,
+        ...(locked ? { lockedForSeconds: locked } : {}),
+      },
+    }).catch(() => {})
+    if (locked) return reauthRateLimited(c, locked)
+    throw new OfControlError(401, 'The current password is incorrect', 'OF_REAUTH_FAILED')
+  }
+  await releaseAttempt(deps.pool, attempt)
+  return { legacy: proved.legacy }
+}
+
+/** Tell the old address that the account's email changed. Runs after the
+ * response; a failure is logged only, the change is committed. */
+function notifyEmailChanged(deps: AdminDeps, login: string, oldEmail: string): void {
+  if (!emailDeliveryAvailable(deps)) return
+  void sendAccountEmail(
+    deps,
+    oldEmail,
+    'Your OpenFlare console email address was changed',
+    [
+      `The email address of the OpenFlare console user "${login}" at ${deps.consolePublicOrigin} was changed on ${new Date().toUTCString()}.`,
+      '',
+      'This address no longer receives password reset links for that user.',
+      'If you did not make this change, contact an owner or admin of the installation: they can disable the user, set its email back and issue a password reset link.',
+    ].join('\n')
+  ).catch((error: unknown) => {
+    // ignore: the change is committed and the response already sent; the operator sees the log.
+    console.error(
+      '[openflare-plane] email change notice failed:',
+      error instanceof Error ? error.message : error
+    )
+  })
+}
+
+/** The console session proved a second factor within the step-up policy's
+ * grace minutes. */
+async function freshStepUp(c: Context, deps: AdminDeps, session: ConsoleSession) {
+  if (!session.hasFactor || session.stepUpAgeSeconds === null) return false
+  const policy = c.get('stepUpPolicy') ?? (await loadStepUpPolicy(deps.pool))
+  return session.stepUpAgeSeconds < policy.graceMinutes * 60
+}
+
 export function registerUsers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/users', async (c) => {
     await managerRole(c, deps)
@@ -383,33 +517,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: { role: body.role, email: body.email ?? null },
     })
     const created = await withTransaction(deps, async (db) => {
-      const [inserted] = await rows(
-        db,
-        `insert into plane_users
-           (login, email, display_name, platform_role, password_hash, password_updated_at, created_by)
-         values ($1, $2, $3, $4, $5, now(), $6)
-         on conflict (login) do nothing returning login`,
-        [body.login, body.email ?? null, body.displayName ?? null, body.role, passwordHash, actor]
-      ).catch(emailConflict)
-      // A login is never reused, not even one a member principal held or a
-      // renamed user gave up.
-      const [taken] = inserted
-        ? await rows(
-            db,
-            `select 1 from plane_members where login=$1
-             union all select 1 from plane_retired_logins where login=$1 limit 1`,
-            [body.login]
-          )
-        : [true]
-      if (taken) throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
-      if (body.role === 'member') {
-        // The member principal behind the user. Its credential is random
-        // and never revealed: the user signs in with the password.
-        await db.query('insert into plane_members (login, credential_hash) values ($1, $2)', [
-          body.login,
-          sha256('ofm_' + randomBytes(32).toString('hex')),
-        ])
-      }
+      await insertUser(db, {
+        login: body.login,
+        email: body.email ?? null,
+        displayName: body.displayName ?? null,
+        role: body.role,
+        passwordHash,
+        createdBy: actor,
+      })
       return loadUser(db, body.login)
     })
     return c.json({ data: mapUser(created!) }, 201)
@@ -556,6 +671,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       // `ofk_` keys an owner or admin minted stay theirs, so disabling the
       // renamed user still revokes them.
       await db.query('update plane_api_keys set created_by=$2 where created_by=$1', [login, to])
+      await db.query('update plane_invites set created_by=$2 where created_by=$1', [login, to])
       const moved = await rekeySecondFactors(
         db,
         deps.secrets.hmacSha256Hex,
@@ -620,41 +736,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const body = parse(changePasswordInput, await readJson(c, 8 * 1024))
     const problem = passwordProblem(body.newPassword, principal.login)
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
-    const attempt = reauthAttemptKey(session)
-    const wait = await reserveAttempt(deps.pool, attempt)
-    if (wait > 0) return reauthRateLimited(c, wait)
-    const proved = await verifyCredentials(deps, principal.login, body.currentPassword).catch(
-      async (error: unknown) => {
-        // Busy, not a wrong password: give the attempt back.
-        await releaseAttempt(deps.pool, attempt)
-        throw error
-      }
+    const proved = await proveCurrentPassword(
+      c,
+      deps,
+      session,
+      body.currentPassword,
+      'password_change'
     )
-    if (
-      !proved ||
-      proved.principal.kind !== principal.kind ||
-      proved.principal.login !== principal.login
-    ) {
-      const { lockedForSeconds: locked } = await recordAttemptFailure(deps.pool, attempt)
-      await insertAuditEvent(deps.pool, {
-        actorKind: principal.kind,
-        actorId: principalActor(principal).id,
-        action: 'auth.reauth.failed',
-        resourceKind: 'user',
-        resourceId: principal.login,
-        outcome: 'failed',
-        requestId: requestIdOf(c),
-        sourceIp: requestIp(c),
-        details: {
-          method: 'password',
-          purpose: 'password_change',
-          ...(locked ? { lockedForSeconds: locked } : {}),
-        },
-      }).catch(() => {})
-      if (locked) return reauthRateLimited(c, locked)
-      throw new OfControlError(401, 'The current password is incorrect', 'OF_REAUTH_FAILED')
-    }
-    await releaseAttempt(deps.pool, attempt)
+    if (proved instanceof Response) return proved
     const passwordHash = await hashPassword(body.newPassword)
     const result = await withTransaction(deps, async (db) => {
       const [user] = await rows(
@@ -668,6 +757,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       )
       if (!user) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       let fingerprint: string
+      let apiKeysRevoked = 0
       if (principal.kind === 'member') {
         // The new random credential is the member's session epoch; the old
         // `ofm_` (legacy sign-in, Basic, credential-derived MCP grants) ends.
@@ -680,6 +770,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         await revokeMemberCredentialGrants(db, principal.login)
       } else {
         fingerprint = userSessionFingerprint(deps, principal.login, String(user.session_epoch))
+        // `ofk_` keys its console sessions minted (`of login` included) end
+        // with the old password, like every other session: rotating a
+        // leaked password must not leave the leaker a `*` key.
+        const { rowCount } = await db.query(
+          'update plane_api_keys set revoked_at=now() where created_by=$1 and revoked_at is null',
+          [principal.login]
+        )
+        apiKeysRevoked = rowCount ?? 0
       }
       // Keep the current session on the new credential; end every other.
       await db.query(
@@ -692,7 +790,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         principal.login,
         session.idHash
       )
-      return { sessionsRevoked }
+      return { sessionsRevoked, apiKeysRevoked }
     })
     auditHint(c, {
       resourceKind: 'user',
@@ -700,6 +798,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: {
         first: proved.legacy,
         ...(result.sessionsRevoked ? { sessionsRevoked: result.sessionsRevoked } : {}),
+        ...(result.apiKeysRevoked ? { revokedApiKeyCount: result.apiKeysRevoked } : {}),
       },
     })
     return c.json({ data: { changed: true, sessionsRevoked: result.sessionsRevoked } })
@@ -720,30 +819,77 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         'Changing the profile needs a console session',
         'OF_CONSOLE_SESSION_REQUIRED'
       )
-    const body = parse(updateProfileInput, await readJson(c))
-    const [updated] = await rows(
+    const body = parse(updateProfileInput, await readJson(c, 8 * 1024))
+    const [current] = await rows(
       deps,
-      `update plane_users
-          set email = case when $2 then $3 else email end,
-              display_name = case when $4 then $5 else display_name end
-        where login=$1 and disabled_at is null returning login`,
-      [
-        session.login,
-        body.email !== undefined,
-        body.email ?? null,
-        body.displayName !== undefined,
-        body.displayName ?? null,
-      ]
-    ).catch(emailConflict)
-    if (!updated) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      `select email, (password_hash is not null) as has_password
+         from plane_users where login=$1 and disabled_at is null`,
+      [session.login]
+    )
+    if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+    const oldEmail = current.email == null ? null : String(current.email)
+    const emailChanges = body.email !== undefined && body.email !== oldEmail
+    // How the change of the recovery address was confirmed (audit detail).
+    let emailProof: 'password' | 'legacy_credential' | 'step_up' | undefined
+    if (emailChanges) {
+      if (body.currentPassword !== undefined) {
+        const proved = await proveCurrentPassword(
+          c,
+          deps,
+          session,
+          body.currentPassword,
+          'email_change'
+        )
+        if (proved instanceof Response) return proved
+        emailProof = proved.legacy ? 'legacy_credential' : 'password'
+      } else if (current.has_password !== true && (await freshStepUp(c, deps, session))) {
+        emailProof = 'step_up'
+      } else {
+        throw new OfControlError(
+          403,
+          current.has_password === true
+            ? 'Changing your email needs your current password (`currentPassword`)'
+            : 'Changing your email needs the credential you signed in with (`currentPassword`) or a fresh second-factor confirmation',
+          'OF_REAUTH_REQUIRED'
+        )
+      }
+    }
+    const resetLinksSpent = await withTransaction(deps, async (db) => {
+      const [updated] = await rows(
+        db,
+        `update plane_users
+            set email = case when $2 then $3 else email end,
+                display_name = case when $4 then $5 else display_name end
+          where login=$1 and disabled_at is null returning login`,
+        [
+          session.login,
+          emailChanges,
+          body.email ?? null,
+          body.displayName !== undefined,
+          body.displayName ?? null,
+        ]
+      ).catch(emailConflict)
+      if (!updated) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      if (!emailChanges) return 0
+      // Self-service links went to the old address; links an owner or admin
+      // generated were handed over directly and stay.
+      const { rowCount } = await db.query(
+        `update plane_password_resets set used_at=now()
+          where login=$1 and used_at is null and created_by is null`,
+        [session.login]
+      )
+      return rowCount ?? 0
+    })
     auditHint(c, {
       resourceKind: 'user',
       resourceId: session.login,
       details: {
-        ...(body.email !== undefined ? { email: body.email } : {}),
+        ...(emailChanges ? { email: body.email, previousEmail: oldEmail, emailProof } : {}),
+        ...(resetLinksSpent ? { resetLinksSpent: resetLinksSpent } : {}),
         ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
       },
     })
+    if (emailChanges && oldEmail) notifyEmailChanged(deps, session.login, oldEmail)
     return c.json({ data: mapUser((await loadUser(deps, session.login))!) })
   })
 }

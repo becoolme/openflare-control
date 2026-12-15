@@ -118,17 +118,49 @@ function openRowMenu(event: MouseEvent, db: D1DatabaseInfo) {
 }
 const rowActions = computed(() => [
   { key: 'open', label: t('d1.open'), icon: 'chev' },
+  { key: 'rename', label: t('d1.renameButton'), icon: 'edit' },
   { key: 'delete', label: t('d1.deleteButton'), icon: 'trash', danger: true },
 ])
 const router = useRouter()
 const confirmDelete = ref(false)
+const renameOpen = ref(false)
+const renameName = ref('')
+const renameError = ref<string | null>(null)
 async function pickRowAction(key: string) {
   const db = rowMenu.db
   rowMenu.open = false
   if (!db) return
   if (key === 'open')
     void router.push(`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`)
+  if (key === 'rename') {
+    renameName.value = db.name
+    renameError.value = null
+    renameOpen.value = true
+  }
   if (key === 'delete') confirmDelete.value = true
+}
+async function submitRename() {
+  const db = rowMenu.db
+  if (!db) return
+  renameError.value = null
+  const name = renameName.value.trim()
+  if (!nameRe.test(name)) {
+    renameError.value = t('d1.nameHint')
+    return
+  }
+  if (name === db.name) {
+    renameOpen.value = false
+    return
+  }
+  const done = await action.run(() => apiRenameD1(activeCell.value, db.database_id, name), {
+    success: t('d1.renamed', { name }),
+  })
+  if (done !== undefined) {
+    renameOpen.value = false
+    await refresh()
+  } else {
+    renameError.value = t('d1.renameFailed')
+  }
 }
 async function submitDelete() {
   const db = rowMenu.db
@@ -240,6 +272,7 @@ async function submitDelete() {
           <tr v-else-if="databases.length === 0"
             ><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr
           >
+          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow
             v-for="db in filtered"
             :key="db.database_id"
@@ -336,13 +369,23 @@ async function submitDelete() {
       </form>
     </UiDialog>
 
-    <UiDialog
-      :open="confirmDelete"
-      :label="t('d1.deleteButton')"
-      width="400px"
-      alert
-      @close="confirmDelete = false"
-    >
+    <UiDialog :open="renameOpen" :label="t('d1.renameTitle')" width="420px" @close="renameOpen = false">
+      <template #title>{{ t('d1.renameTitle') }}</template>
+      <form class="dlg-body" @submit.prevent="submitRename">
+        <label>
+          <span class="muted">{{ t('d1.databaseName') }}</span>
+          <input v-model="renameName" placeholder="my-database" autofocus />
+        </label>
+        <p class="dlg-hint">{{ t('d1.renameHint') }}</p>
+        <p v-if="renameError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ renameError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="renameOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? t('common.saving') : t('d1.renameButton') }}</UiButton>
+        </div>
+      </form>
+    </UiDialog>
+
+    <UiDialog :open="confirmDelete" :label="t('d1.deleteButton')" width="400px" alert @close="confirmDelete = false">
       <template #title>{{ t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' }) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1.deleteBody') }}</p>

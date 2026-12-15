@@ -237,6 +237,52 @@ create table if not exists plane_retired_logins (
   renamed_to text not null,
   retired_at timestamptz not null default now()
 );
+-- Invitations to become a console user (admin/invites.ts). Only the SHA-256
+-- of the `ofi_` token is stored; the link is shown once. Accepting creates
+-- the user with the invite's email and role (and, for a member, the team
+-- grant), or adds the team grant to the existing member user that owns the
+-- email. Single use; expires after seven days; an owner or admin can revoke
+-- it.
+create table if not exists plane_invites (
+  id text primary key,
+  token_hash text not null unique,
+  email text not null,
+  platform_role text not null check (platform_role in ('admin','member')),
+  team_id text references plane_teams(team_id) on delete cascade,
+  team_role text check (team_role in ('deployer','viewer')),
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  accepted_by text,
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  check ((team_id is null) = (team_role is null)),
+  check (team_id is null or platform_role = 'member')
+);
+create index if not exists plane_invites_created on plane_invites(created_at desc);
+-- Password reset links (admin/passwordResets.ts): the SHA-256 of an `ofr_`
+-- token. Self-service links (`created_by` null) last an hour, links an owner
+-- or admin generates 24 hours. Using one sets the password and ends every
+-- session of the user; it also spends the user's other open links.
+create table if not exists plane_password_resets (
+  token_hash text primary key,
+  login text not null references plane_users(login) on update cascade on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index if not exists plane_password_resets_login on plane_password_resets(login);
+-- First-run setup (admin/setup.ts). One row: the installation-wide budget of
+-- wrong setup tokens (5, then a 15-minute lock) and when setup completed.
+-- Once `completed_at` is set, setup never opens again.
+create table if not exists plane_setup_state (
+  id smallint primary key default 1 check (id = 1),
+  failures integer not null default 0,
+  locked_until timestamptz,
+  completed_at timestamptz,
+  completed_by text
+);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display
@@ -3150,6 +3196,14 @@ begin
      or (old.state = 'deploying' and new.state = 'verifying')
      or (old.state = 'verifying' and new.state = 'awaiting-cutover')
      or (old.state = 'awaiting-cutover' and new.state = 'cutover')
+     -- Endpoint-plan invalidation happens before the point-of-no-return
+     -- placement commit. It may return cutover to awaiting confirmation only
+     -- before source retention is armed and only when the same update clears
+     -- the stale confirmation digest.
+     or (old.state = 'cutover' and new.state = 'awaiting-cutover'
+         and old.confirmation_digest is not null and new.confirmation_digest is null
+         and old.source_cleanup_state = 'pending' and new.source_cleanup_state = 'pending'
+         and old.source_retain_until is null and new.source_retain_until is null)
      or (old.state = 'cutover' and new.state = 'done')
      or (old.state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
          and new.state = 'rolling-back')
@@ -5093,4 +5147,17 @@ create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
   payload text not null
+);
+
+-- Singleton platform CA for verified public PostgreSQL template endpoints.
+-- private_key is encrypted with the plane secrets cipher; certificate_pem is
+-- public and is served as the downloadable client CA bundle.
+create table if not exists plane_postgres_tls_ca (
+  id text primary key,
+  certificate_pem text not null,
+  private_key text not null,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );

@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { useI18n } from '~/composables/useI18n'
-import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
-
 /** Edit a Hyperdrive config's connection. Host, port, database and sslmode
  *  start from the current origin; the credentials are write-only in the plane,
  *  so username and password are always entered fresh (the password in a
  *  masked field). A pinned CA certificate is kept unless the user drops it.
  *  A full connection URL can be pasted to fill every field at once. */
+import { useI18n } from '~/composables/useI18n'
+import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
+
+const { t } = useI18n()
 const props = defineProps<{
   cell: string
   hyperdrive: { hyperdrive_id: string; name: string; origin?: string }
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-const { t } = useI18n()
 const action = useAction()
 
 const current = summarizeHyperdriveOrigin(props.hyperdrive.origin ?? '')
@@ -57,11 +57,11 @@ function fillFromUrl() {
   const parsed = parseHyperdriveOrigin(raw)
   const parts = parsed && summarizeHyperdriveOrigin(parsed.origin)
   if (!parsed || !parts) {
-    pasteProblem.value = t('hyperdriveConnection.error.notPostgresUrl')
+    pasteProblem.value = t('hyperdrive.connection.error.notPostgresUrl')
     return
   }
   if (parsed.paramIssues.length > 0) {
-    pasteProblem.value = t('hyperdriveConnection.error.connectionParameters', {
+    pasteProblem.value = t('hyperdrive.error.connectionParameters', {
       issues: parsed.paramIssueDetails.map(paramIssueText).join('; '),
     })
     return
@@ -89,7 +89,7 @@ function onPaste(e: ClipboardEvent) {
 async function submit() {
   error.value = null
   if (!host.value.trim() || !database.value.trim()) {
-    error.value = t('hyperdriveConnection.error.hostDatabaseRequired')
+    error.value = t('hyperdrive.connection.error.hostDatabaseRequired')
     return
   }
   const portNum = Number(port.value.trim())
@@ -97,11 +97,11 @@ async function submit() {
     port.value.trim() &&
     (!/^\d{1,5}$/.test(port.value.trim()) || portNum < 1 || portNum > 65535)
   ) {
-    error.value = t('hyperdriveConnection.error.portRange')
+    error.value = t('hyperdrive.connection.error.portRange')
     return
   }
   if (!user.value.trim() || !password.value) {
-    error.value = t('hyperdriveConnection.error.credentialsRequired')
+    error.value = t('hyperdrive.connection.error.credentialsRequired')
     return
   }
   const origin = buildHyperdriveOrigin({
@@ -122,20 +122,20 @@ async function submit() {
       })
       saved = true
     },
-    { success: t('hyperdriveConnection.updated') }
+    { success: t('hyperdrive.connection.updated') }
   )
   if (saved) emit('saved')
-  else error.value = action.error.value ?? t('hyperdriveConnection.updateFailed')
+  else error.value = action.error.value ?? t('hyperdrive.detail.updateFailed')
 }
 </script>
 
 <template>
   <Teleport to="body">
     <UiDialog :open="true" width="480px" @close="emit('close')">
-      <template #title>{{ t('hyperdriveConnection.title') }} · {{ hyperdrive.name }}</template>
+      <template #title>{{ t('hyperdrive.connection.title', { name: hyperdrive.name }) }}</template>
       <form class="dlg-body" @submit.prevent="submit">
         <label
-          >{{ t('hyperdriveConnection.pasteUrl') }}
+          >{{ t('hyperdrive.connection.pasteLabel') }}
           <input
             v-model="pasteUrl"
             class="inp mono"
@@ -152,7 +152,7 @@ async function submit() {
         </p>
         <div class="dlg-row">
           <label class="dlg-field" style="flex: 2"
-            >{{ t('hyperdriveConnection.host') }}
+            >{{ t('hyperdrive.detail.host') }}
             <input
               v-model="host"
               class="inp mono"
@@ -163,7 +163,7 @@ async function submit() {
               autofocus
           /></label>
           <label class="dlg-field" style="flex: 1"
-            >{{ t('hyperdriveConnection.port') }}
+            >{{ t('hyperdrive.detail.port') }}
             <input
               v-model="port"
               class="inp mono"
@@ -175,7 +175,7 @@ async function submit() {
         </div>
         <div class="dlg-row">
           <label class="dlg-field"
-            >{{ t('hyperdriveConnection.database') }}
+            >{{ t('hyperdrive.detail.database') }}
             <input
               v-model="database"
               class="inp mono"
@@ -185,16 +185,16 @@ async function submit() {
               required
           /></label>
           <label class="dlg-field"
-            >{{ t('hyperdriveConnection.sslMode') }}
+            >{{ t('hyperdrive.detail.sslMode') }}
             <select v-model="sslmode" class="inp">
-              <option value="">{{ t('hyperdriveConnection.notSet') }}</option>
+              <option value="">{{ t('hyperdrive.connection.notSet') }}</option>
               <option v-for="m in sslmodeOptions" :key="m" :value="m">{{ m }}</option>
             </select></label
           >
         </div>
         <div class="dlg-row">
           <label class="dlg-field"
-            >{{ t('hyperdriveConnection.username') }}
+            >{{ t('hyperdrive.username') }}
             <input
               v-model="user"
               class="inp"
@@ -204,13 +204,13 @@ async function submit() {
               required
           /></label>
           <label class="dlg-field"
-            >{{ t('hyperdriveConnection.password') }}
+            >{{ t('hyperdrive.password') }}
             <span style="display: flex; gap: 6px; align-items: center">
               <input
                 v-model="password"
                 class="inp"
                 :type="showPassword ? 'text' : 'password'"
-                :aria-label="t('hyperdriveConnection.password')"
+                :aria-label="t('hyperdrive.password')"
                 maxlength="1024"
                 autocomplete="new-password"
                 required
@@ -221,32 +221,28 @@ async function submit() {
                 variant="secondary"
                 type="button"
                 :aria-label="
-                  showPassword
-                    ? t('hyperdriveConnection.hidePassword')
-                    : t('hyperdriveConnection.showPassword')
+                  showPassword ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')
                 "
                 @click="showPassword = !showPassword"
-                >{{
-                  showPassword ? t('hyperdriveConnection.hide') : t('hyperdriveConnection.show')
-                }}</UiButton
+                >{{ showPassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton
               >
             </span></label
           >
         </div>
         <p v-if="sslrootcertRaw" class="dlg-hint" style="margin: 0">
-          {{ t('hyperdriveConnection.caConfigured') }}
+          {{ t('hyperdrive.connection.caHint') }}
           <a class="lnk" href="#" @click.prevent="sslrootcertRaw = null">{{
-            t('jsonEditor.remove')
+            t('hyperdrive.connection.remove')
           }}</a>
         </p>
-        <p class="dlg-hint">{{ t('hyperdriveConnection.securityHint') }}</p>
+        <p class="dlg-hint">{{ t('hyperdrive.connection.hint') }}</p>
         <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="emit('close')">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
-            t('hyperdriveConnection.save')
+            t('hyperdrive.connection.save')
           }}</UiButton>
         </div>
       </form>

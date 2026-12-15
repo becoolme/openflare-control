@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { paramText } from '~/utils/routeParam'
 import { declaredContainerClasses, workerContainersPath } from '~/utils/containers'
+import { useI18n } from '~/composables/useI18n'
 
 /** Containers tab: the container classes this worker's active version
  *  declares with `[[containers]]`. `?class=` picks one when there are several. */
@@ -8,6 +9,7 @@ definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'containers' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending } = useWorkerDetail(name)
@@ -24,17 +26,17 @@ const selected = computed(() => {
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 16px" data-worker-containers>
-    <UiSkeletonPage v-if="pending && !detail" label="Loading containers…" />
+    <UiSkeletonPage v-if="pending && !detail" :label="t('worker.containers.loading')" />
     <section v-else-if="!has('containers')" class="card" style="padding: 16px 18px" role="status">
-      <div style="font-weight: 600">Containers are not enabled on this cell</div>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px">Cell <span class="mono">{{ activeCell || '—' }}</span> does not report the containers capability, so container classes declared by this worker do not run here.</p>
+      <div style="font-weight: 600">{{ t('worker.containers.notEnabledTitle') }}</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('worker.containers.notEnabledBefore') }} <span class="mono">{{ activeCell || '—' }}</span> {{ t('worker.containers.notEnabledAfter') }}</p>
     </section>
     <section v-else-if="!classes.length" class="card" style="padding: 16px 18px" role="status" data-no-containers>
-      <div style="font-weight: 600">No containers declared</div>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px">The active version of this worker declares no container classes. Add a <code>[[containers]]</code> block to its wrangler config and deploy it.</p>
+      <div style="font-weight: 600">{{ t('worker.containers.noContainersTitle') }}</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('worker.containers.noContainersBefore') }} <code>[[containers]]</code> {{ t('worker.containers.noContainersAfter') }}</p>
     </section>
     <template v-else-if="worker">
-      <div v-if="classes.length > 1" style="display: flex; gap: 6px; flex-wrap: wrap" role="group" aria-label="Container class">
+      <div v-if="classes.length > 1" style="display: flex; gap: 6px; flex-wrap: wrap" role="group" :aria-label="t('worker.containers.classAria')">
         <UiButton
           v-for="cls in classes"
           :key="cls"
