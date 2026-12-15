@@ -169,10 +169,20 @@ describe('users administration page', () => {
     expect(stored).not.toContain('ofi_')
   })
 
-  it('revokes an open invite through the admin API', async () => {
+  it('revokes an open invite through the admin API after a confirmation', async () => {
     const wrapper = await mountPage()
     const inviteSection = wrapper.get('[data-test="open-invites"]')
-    await inviteSection.get('button').trigger('click')
+    const isDelete = () =>
+      apiMock.mock.calls.some(
+        ([path, options]) =>
+          path === `/api/v1/invites/${invite.id}` &&
+          ((options ?? {}) as { method?: string }).method === 'DELETE'
+      )
+    await inviteSection.get('[data-test="revoke-invite"]').trigger('click')
+    await flushPromises()
+    // The first press only arms the confirmation.
+    expect(isDelete()).toBe(false)
+    await inviteSection.get('[data-test="confirm-revoke-invite"]').trigger('click')
     await flushPromises()
     expect(
       apiMock.mock.calls.some(

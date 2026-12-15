@@ -179,9 +179,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'account.error.passwordContainsEmail': '密码不能包含邮箱地址。',
   'account.passwordHint': '至少 {min} 个字符。常见密码、键盘连续字符和重复字符都不能用。',
   'account.error.passwordWeak': '请选择更强的密码。',
-  'account.error.passwordTooLong': '请使用不超过 1024 个字符。',
-  'account.error.passwordContainsLogin': '密码不得包含登录名。',
-  'account.error.passwordMemberCredential': '请设置密码，不要使用成员凭据。',
   'account.error.insecureOrigin':
     '账户链接需要 HTTPS。请通过 https:// 打开控制台，开发时也可使用 localhost。',
   'account.error.setupTokenInvalid': '设置令牌无效。',
@@ -258,6 +255,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'users.invites.create': '邀请用户',
   'users.invites.creating': '创建中…',
   'users.invites.revoke': '撤销',
+  'users.invites.confirmRevoke': '确认撤销',
+  'users.invites.confirmRevokeLabel': '确认撤销发给 {email} 的邀请',
   'users.invites.revoked': '邀请已撤销',
   'users.invites.openTitle': '待处理邀请',
   'users.invites.count': '{count} 个待处理',

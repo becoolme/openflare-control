@@ -185,9 +185,6 @@ export const en = {
   'account.passwordHint':
     'At least {min} characters. Common passwords, keyboard runs and repeated characters are refused.',
   'account.error.passwordWeak': 'Choose a stronger password.',
-  'account.error.passwordTooLong': 'Use at most 1024 characters.',
-  'account.error.passwordContainsLogin': 'The password must not contain the login.',
-  'account.error.passwordMemberCredential': 'Choose a password, not a member credential.',
   'account.error.insecureOrigin':
     'Account links need HTTPS. Open the console over https://, or on localhost for development.',
   'account.error.setupTokenInvalid': 'That setup token is not valid.',
@@ -272,6 +269,8 @@ export const en = {
   'users.invites.create': 'Invite user',
   'users.invites.creating': 'Creating…',
   'users.invites.revoke': 'Revoke',
+  'users.invites.confirmRevoke': 'Confirm revoke',
+  'users.invites.confirmRevokeLabel': 'Confirm revoking the invitation for {email}',
   'users.invites.revoked': 'Invitation revoked',
   'users.invites.openTitle': 'Open invitations',
   'users.invites.count': '{count} open',

@@ -19,13 +19,19 @@ describe('account link helpers for the users page', () => {
       'translated:account.error.passwordShort{"min":12}'
     )
     expect(passwordProblemText('Password is too long', t)).toBe(
-      'translated:account.error.passwordTooLong'
+      'translated:account.error.passwordLong'
+    )
+    expect(
+      passwordProblemText(
+        'This password is too common or predictable; use a longer phrase that is hard to guess',
+        t
+      )
+    ).toBe('translated:account.error.passwordCommon')
+    expect(passwordProblemText('The password must not contain the email address', t)).toBe(
+      'translated:account.error.passwordContainsEmail'
     )
     expect(passwordProblemText('The password must not contain the login', t)).toBe(
       'translated:account.error.passwordContainsLogin'
-    )
-    expect(passwordProblemText('Choose a password, not a member credential', t)).toBe(
-      'translated:account.error.passwordMemberCredential'
     )
     expect(passwordProblemText('server-specific detail', t)).toBe(
       'translated:account.error.passwordWeak'

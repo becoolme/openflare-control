@@ -159,7 +159,11 @@ async function createInvite() {
   await loadInvites()
 }
 
+/** The invitation whose Revoke was pressed once; the second press confirms. */
+const confirmRevoke = ref('')
+
 async function revokeInvite(invite: InviteInfo) {
+  confirmRevoke.value = ''
   const result = await revokeAction.run(
     () =>
       consoleApi<{ invite: InviteInfo }>(`/api/v1/invites/${encodeURIComponent(invite.id)}`, {
@@ -312,10 +316,29 @@ function inviteRoleLabel(invite: InviteInfo) {
                 <td>{{ fmtDate(invite.expiresAt) }}</td>
                 <td>
                   <div class="tbl-acts">
+                    <template v-if="confirmRevoke === invite.id">
+                      <UiButton
+                        size="sm"
+                        class="danger"
+                        data-test="confirm-revoke-invite"
+                        :disabled="revokeAction.pending.value"
+                        :aria-label="t('users.invites.confirmRevokeLabel', { email: invite.email })"
+                        @click="revokeInvite(invite)"
+                        >{{ t('users.invites.confirmRevoke') }}</UiButton
+                      >
+                      <UiButton
+                        size="sm"
+                        :disabled="revokeAction.pending.value"
+                        @click="confirmRevoke = ''"
+                        >{{ t('common.cancel') }}</UiButton
+                      >
+                    </template>
                     <UiButton
+                      v-else
                       size="sm"
+                      data-test="revoke-invite"
                       :disabled="revokeAction.pending.value"
-                      @click="revokeInvite(invite)"
+                      @click="confirmRevoke = invite.id"
                       >{{ t('users.invites.revoke') }}</UiButton
                     >
                   </div>

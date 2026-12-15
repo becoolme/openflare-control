@@ -80,21 +80,25 @@ export function passwordIssue(
   return null
 }
 
-/** Localize the plane's small, stable set of password-policy rejections
- *  (apps/plane/src/auth/password.ts passwordProblem). The API only has the
- *  shared OF_PASSWORD_WEAK code, so an unfamiliar detail falls back to one
- *  generic localized message instead of echoing plane copy into the page. */
+/** The plane's password-policy details (apps/plane/src/auth/passwordStrength.ts
+ *  MESSAGES), lowercased. The API only has the shared OF_PASSWORD_WEAK code. */
+const PLANE_PASSWORD_DETAILS: Record<string, PasswordWeakness> = {
+  [`use at least ${PASSWORD_MIN_LENGTH} characters`]: 'short',
+  'password is too long': 'long',
+  'use more different characters': 'fewCharacters',
+  'this password is too common or predictable; use a longer phrase that is hard to guess': 'common',
+  'the password must not contain the login': 'containsLogin',
+  'the password must not contain the email address': 'containsEmail',
+}
+
+/** Localize a plane password-policy rejection. An unfamiliar detail falls
+ *  back to one generic localized message instead of echoing plane copy into
+ *  the page. Case-insensitive, so a capitalization-only upstream edit keeps
+ *  the specific reason. */
 export function passwordProblemText(message: string, t: Translate): string {
-  // Case-insensitive, so a capitalization-only upstream edit keeps the
-  // specific reason; any real wording change falls back to the generic one.
-  const detail = message.trim().toLowerCase()
-  if (detail === `use at least ${PASSWORD_MIN_LENGTH} characters`)
-    return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
-  if (detail === 'password is too long') return t('account.error.passwordTooLong')
-  if (detail === 'the password must not contain the login')
-    return t('account.error.passwordContainsLogin')
-  if (detail === 'choose a password, not a member credential')
-    return t('account.error.passwordMemberCredential')
+  const weakness = PLANE_PASSWORD_DETAILS[message.trim().toLowerCase()]
+  if (weakness === 'short') return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (weakness) return t(WEAKNESS_MESSAGES[weakness])
   return t('account.error.passwordWeak')
 }
 
