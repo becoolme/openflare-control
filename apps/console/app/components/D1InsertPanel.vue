@@ -419,13 +419,17 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
   <div v-else class="d1i">
     <div class="d1i-bar">
       <UiSegmented aria-label="Insert mode">
-        <UiSegment :pressed="mode === 'single'" @click="mode = 'single'">Single row</UiSegment>
-        <UiSegment :pressed="mode === 'multiple'" @click="mode = 'multiple'"
+        <UiSegment :pressed="mode === 'single'" :disabled="busy" @click="mode = 'single'"
+          >Single row</UiSegment
+        >
+        <UiSegment :pressed="mode === 'multiple'" :disabled="busy" @click="mode = 'multiple'"
           >Multiple rows</UiSegment
         >
       </UiSegmented>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="openPaste">Paste CSV / JSON</UiButton>
+      <UiButton variant="secondary" size="sm" :disabled="busy" @click="openPaste"
+        >Paste CSV / JSON</UiButton
+      >
       <UiButton variant="secondary" size="sm" @click="copySql">Copy as SQL</UiButton>
     </div>
 
@@ -480,6 +484,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               v-model="fieldFor(column.name).value"
               class="inp mono d1i-input"
               rows="3"
+              :disabled="busy"
               :placeholder="inputPlaceholder(column)"
             ></textarea>
             <input
@@ -490,6 +495,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :type="inputType(column)"
               :step="inputStep(column)"
               :inputmode="isNumeric(column) ? 'numeric' : undefined"
+              :disabled="busy"
               :placeholder="inputPlaceholder(column)"
             />
             <UiIconButton
@@ -498,6 +504,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :size="12"
               :label="`${column.name} ${expanded[column.name] ? 'collapse' : 'expand'} to textarea`"
               class="d1i-expand"
+              :disabled="busy"
               @click="toggleExpanded(column)"
             />
           </template>
@@ -511,6 +518,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :class="{ on: fieldFor(column.name).mode === 'value' }"
               :aria-pressed="fieldFor(column.name).mode === 'value'"
               :aria-label="`${column.name} value`"
+              :disabled="busy"
               @click="setMode(fieldFor(column.name), 'value')"
               >Value</button
             >
@@ -519,7 +527,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               class="d1i-mode"
               :class="{ on: fieldFor(column.name).mode === 'null' }"
               :aria-pressed="fieldFor(column.name).mode === 'null'"
-              :disabled="!canNull(column)"
+              :disabled="busy || !canNull(column)"
               :title="canNull(column) ? 'Insert NULL' : 'This column is NOT NULL'"
               :aria-label="`${column.name} NULL`"
               @click="setMode(fieldFor(column.name), 'null')"
@@ -531,6 +539,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :class="{ on: fieldFor(column.name).mode === 'default' }"
               :aria-pressed="fieldFor(column.name).mode === 'default'"
               :aria-label="`${column.name} default`"
+              :disabled="busy"
               @click="setMode(fieldFor(column.name), 'default')"
               >Default</button
             >
@@ -574,6 +583,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                     v-model="gridField(ri, column.name).mode"
                     class="d1i-gmode"
                     :aria-label="`row ${ri + 1} ${column.name} state`"
+                    :disabled="busy"
                     @change="touchGridRow(ri)"
                   >
                     <option value="value">value</option>
@@ -589,6 +599,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                     :inputmode="isNumeric(column) ? 'numeric' : undefined"
                     :placeholder="inputPlaceholder(column)"
                     :aria-label="`row ${ri + 1} ${column.name} value`"
+                    :disabled="busy"
                     @input="touchGridRow(ri)"
                   />
                   <span v-else class="muted d1i-gstate">{{
@@ -604,7 +615,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                   icon="trash"
                   :size="12"
                   :label="`Remove row ${ri + 1}`"
-                  :disabled="grid.length <= 1"
+                  :disabled="busy || grid.length <= 1"
                   @click="removeGridRow(ri)"
                 />
               </td>
@@ -613,7 +624,9 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         </table>
       </div>
       <div class="d1i-acts">
-        <UiButton variant="secondary" size="sm" @click="addGridRow">Add row</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="busy" @click="addGridRow"
+          >Add row</UiButton
+        >
         <UiButton
           variant="primary"
           size="sm"

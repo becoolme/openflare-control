@@ -38,6 +38,9 @@ const props = defineProps<{
   teamId: string
   disabled?: boolean
 }>()
+const emit = defineEmits<{
+  'busy-change': [busy: boolean]
+}>()
 
 const router = useRouter()
 const DETECTION_DEBOUNCE_MS = 300
@@ -240,6 +243,7 @@ watch([selectedSource, normalizedRoot, installationId], scheduleDetection)
 onBeforeUnmount(() => {
   ++detectionSeq
   clearDetectionTimer()
+  if (submitting.value) emit('busy-change', false)
 })
 
 /* Detection chooses the listening port until the operator edits either the
@@ -270,6 +274,7 @@ function onPortInput() {
 
 /* ---------- create ---------- */
 const submitting = ref(false)
+watch(submitting, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
 const submitError = ref<string | null>(null)
 
 function validateForm(): boolean {
@@ -356,6 +361,7 @@ async function submit() {
         source: { github },
       },
     })
+    submitting.value = false
     await router.push(
       standalonePath(
         {
@@ -632,7 +638,9 @@ async function submit() {
 
     <p v-if="submitError" role="alert" class="agi-error" data-git-submit-error>{{ submitError }}</p>
     <div class="agi-actions">
-      <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
+      <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="submitting"
+        >Cancel</UiButton
+      >
       <UiButton variant="primary" type="submit" :disabled="submitDisabled" data-git-submit>
         {{ submitting ? 'Creating…' : 'Create app' }}
       </UiButton>

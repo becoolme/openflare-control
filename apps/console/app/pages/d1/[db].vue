@@ -260,8 +260,12 @@ watch(db, () => {
 
 async function copyId() {
   if (!db.value) return
-  await navigator.clipboard.writeText(db.value.database_id)
-  useToasts().ok(t('d1db.databaseIdCopied'))
+  try {
+    await navigator.clipboard.writeText(db.value.database_id)
+    useToasts().ok(t('d1db.databaseIdCopied'))
+  } catch {
+    useToasts().err(t('common.copyFailed'))
+  }
 }
 
 /* ---------- SQL console ---------- */
@@ -420,8 +424,12 @@ function openViewer(title: string, value: unknown) {
   viewerOpen.value = true
 }
 async function copyViewer() {
-  await navigator.clipboard.writeText(viewerText.value)
-  useToasts().ok(t('common.copiedToast'))
+  try {
+    await navigator.clipboard.writeText(viewerText.value)
+    useToasts().ok(t('common.copiedToast'))
+  } catch {
+    useToasts().err(t('common.copyFailed'))
+  }
 }
 function openRawResult() {
   if (lastRawResult.value == null) return

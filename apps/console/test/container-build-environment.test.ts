@@ -139,6 +139,48 @@ describe('ContainerBuildSettings', () => {
     expect((channel.element as HTMLTextAreaElement).value).toBe('stable')
   })
 
+  it('confirms before reloading unsaved build-variable edits', async () => {
+    servePlane(stored)
+    const wrapper = mountSettings()
+    await flushPromises()
+    const confirmDialog = vi.fn().mockReturnValue(false)
+    Object.defineProperty(window, 'confirm', {
+      configurable: true,
+      writable: true,
+      value: confirmDialog,
+    })
+    const value = wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
+    await value.setValue('beta')
+    const readsBefore = api.mock.calls.filter(
+      ([path, call]) => path === envPath && !(call as PutCall | undefined)?.method
+    ).length
+
+    await button(wrapper, 'Reload').trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.filter(
+        ([path, call]) => path === envPath && !(call as PutCall | undefined)?.method
+      )
+    ).toHaveLength(readsBefore)
+    expect(
+      (
+        wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
+          .element as HTMLTextAreaElement
+      ).value
+    ).toBe('beta')
+
+    confirmDialog.mockReturnValue(true)
+    await button(wrapper, 'Reload').trigger('click')
+    await flushPromises()
+    expect(
+      (
+        wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
+          .element as HTMLTextAreaElement
+      ).value
+    ).toBe('stable')
+    confirmDialog.mockReset()
+  })
+
   it('adds an entry, marks it secret and saves it behind If-Match', async () => {
     const plane = servePlane([])
     const wrapper = mountSettings()

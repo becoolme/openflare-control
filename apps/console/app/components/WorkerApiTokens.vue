@@ -27,6 +27,7 @@ const label = ref('')
 const selected = ref<string[]>(['logs:read'])
 const days = ref(30)
 const secret = ref('')
+const secretId = ref('')
 const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
@@ -70,8 +71,13 @@ async function issue() {
     tokens.value = [record, ...tokens.value]
     loaded.value = true
     secret.value = token
+    secretId.value = record.id
     label.value = ''
   })
+}
+function dismissSecret() {
+  secret.value = ''
+  secretId.value = ''
 }
 async function revoke(id: string) {
   await run(async () => {
@@ -80,7 +86,7 @@ async function revoke(id: string) {
     })
     tokens.value = tokens.value.map((r) => (r.id === id ? record : r))
     confirm.value = ''
-    secret.value = ''
+    if (secretId.value === id) dismissSecret()
   })
 }
 </script>
@@ -118,7 +124,7 @@ async function revoke(id: string) {
       <div class="pnl-acts tok-secret-acts"
         ><UiButton size="sm" @click="copy(secret)"
           ><UiIcon name="copy" :size="12" />Copy token</UiButton
-        ><UiButton size="sm" variant="primary" @click="secret = ''">Done</UiButton></div
+        ><UiButton size="sm" variant="primary" @click="dismissSecret">Done</UiButton></div
       ></div
     >
     <p v-if="error" role="alert">{{ error }}</p>

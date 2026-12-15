@@ -1174,6 +1174,7 @@ export const en = {
   'gitBuild.conflictRefreshFailed':
     'The latest revision could not be loaded. Reload to load it before saving again.',
   'gitBuild.saveSettings': 'Save build settings',
+  'gitBuild.confirmReloadDiscard': 'Reload build variables and discard the unsaved changes?',
   'gitBuild.variableNameAria': 'Build variable name',
   'gitBuild.variableValueAria': 'Build variable value',
   'gitBuild.storedSecret': 'Stored secret',
@@ -1329,6 +1330,8 @@ export const en = {
   'gitPreviews.noPreviewDomain': 'No preview domain configured (PLANE_PREVIEW_DOMAIN)',
   'gitPreviews.saved': 'Saved',
   'gitPreviews.saveSettings': 'Save preview settings',
+  'gitPreviews.confirmReloadDiscard': 'Reload preview settings and discard the unsaved changes?',
+  'gitPreviews.confirmCloseDiscard': 'Close and discard the unsaved preview setting changes?',
   'gitPreviews.showClosed': 'Show closed and expired previews',
   'gitPreviews.listCount': '{shown} shown · {fetched} fetched',
   'gitPreviews.listTruncated':
@@ -1382,6 +1385,7 @@ export const en = {
   'envVars.pasteInto': 'Paste .env into {target}',
   'envVars.pasteContentsFor': 'Paste .env contents for {target}',
   'envVars.pastePlaceholder': 'KEY=value\nOTHER=some value\n# comments and blank lines are ignored',
+  'envVars.confirmDiscardPaste': 'Discard the pasted entries?',
   'envVars.targetVars': 'vars',
   'envVars.targetSecrets': 'secrets',
   'envVars.validEntriesDetected': '{count} valid entries detected',

@@ -124,6 +124,22 @@ describe('audit page', () => {
     expect(page.find('[data-more]').exists()).toBe(false)
   })
 
+  it('keeps loaded events visible when loading more fails', async () => {
+    api
+      .mockResolvedValueOnce({ events: [event('9'), event('8')], nextCursor: '8' })
+      .mockRejectedValueOnce(new Error('append failed'))
+    const page = mountPage()
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
+
+    await page.find('[data-more]').trigger('click')
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
+    expect(page.text()).toContain('worker.secret.set')
+    expect(page.find('[role="alert"]').text()).toContain('append failed')
+    expect(page.find('[data-more]').exists()).toBe(true)
+  })
+
   it('applies filters to the query and the export links', async () => {
     api.mockResolvedValue({ events: [], nextCursor: null })
     const page = mountPage()

@@ -855,9 +855,14 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
       .toContain('No saved or selected worker versions')
     const save = form.getByRole('button', { name: 'Save' })
-    // Save stays disabled until a non-empty secret value is entered.
-    expect(await save.isDisabled()).toBe(true)
-    await form.getByLabel('Value').fill('rotated-secret-value')
+    const value = form.getByLabel('Value')
+    // Saving without a secret value is refused on submit: the field is
+    // flagged and the form stays open instead of Save being disabled.
+    expect(await value.getAttribute('aria-invalid')).not.toBe('true')
+    await save.click()
+    await expect.poll(() => value.getAttribute('aria-invalid'), T).toBe('true')
+    expect(await form.count()).toBe(1)
+    await value.fill('rotated-secret-value')
     await expect.poll(() => save.isEnabled(), T).toBe(true)
     await save.click()
     await expect.poll(() => form.count(), T).toBe(0)

@@ -5,6 +5,7 @@ import {
   type GitBuildVariable,
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
+import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
  * `GET <apiPath>/build-environment`; secret values are never returned by the
@@ -23,6 +24,7 @@ const props = withDefaults(
 )
 const auth = useConsoleAuth()
 const variables = ref<GitBuildVariable[]>([])
+const savedVariables = ref<GitBuildVariable[]>([])
 const revision = ref('')
 const pending = ref(false)
 const error = ref('')
@@ -32,6 +34,9 @@ const forbidden = ref(false)
 const memberRole = ref<string | null>(null)
 const effectiveReadonly = computed(
   () => props.readonly || forbidden.value || memberRole.value === 'viewer'
+)
+const dirty = computed(
+  () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
 const path = computed(() => (props.apiPath ? `${props.apiPath}/build-environment` : ''))
 
@@ -53,12 +58,20 @@ async function load() {
     variables.value = Array.isArray(result?.variables)
       ? result.variables.map((v) => ({ ...v }))
       : []
+    savedVariables.value = variables.value.map((v) => ({ ...v }))
     revision.value = typeof result?.revision === 'string' ? result.revision : ''
   } catch (e) {
     if (seq === generation) error.value = messageOf(e)
   } finally {
     if (seq === generation) pending.value = false
   }
+}
+
+function reload() {
+  if (dirty.value && !window.confirm('Reload build variables and discard the unsaved changes?')) {
+    return
+  }
+  void load()
 }
 
 watch(
@@ -117,6 +130,7 @@ async function save() {
     variables.value = Array.isArray(result?.variables)
       ? result.variables.map((v) => ({ ...v }))
       : []
+    savedVariables.value = variables.value.map((v) => ({ ...v }))
     revision.value = typeof result?.revision === 'string' ? result.revision : ''
     saved.value = true
   } catch (e) {
@@ -183,7 +197,7 @@ function edited() {
         <span v-else-if="error" role="alert">{{ error }}</span>
         <span v-else-if="saved" class="pnl-note" role="status">Saved for new builds</span>
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending || !path" @click="load">Reload</UiButton>
+          <UiButton size="sm" :disabled="pending || !path" @click="reload">Reload</UiButton>
           <UiButton
             variant="primary"
             type="submit"

@@ -191,4 +191,18 @@ const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
     padding-left: 12px;
   }
 }
+@media (max-width: 560px) {
+  .mab-row {
+    flex-wrap: wrap;
+    padding-right: 0;
+  }
+  .mab-bar {
+    flex-basis: 100%;
+  }
+  .mab-stale,
+  .mab-link {
+    white-space: normal;
+    padding: 0 12px 8px;
+  }
+}
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
 import {
   composeDiffValue,
   composeImportApiPath,
@@ -14,7 +15,14 @@ import {
  * applied silently.
  */
 const props = defineProps<{ cell: string; team: string }>()
+const emit = defineEmits<{
+  'busy-change': [busy: boolean]
+}>()
 const action = useAction()
+watch(action.pending, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => {
+  if (action.pending.value) emit('busy-change', false)
+})
 
 const text = ref('')
 const project = ref('')

@@ -306,12 +306,14 @@ describe('live tail stale error', () => {
 describe('storage hub unavailable counts', () => {
   const api = vi.fn()
   let failKv = true
+  let activeCell: ReturnType<typeof ref<string>>
 
   beforeEach(() => {
     failKv = true
+    activeCell = ref('cell-1')
     api.mockReset()
     stubVueGlobals()
-    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+    vi.stubGlobal('useCellSelection', () => ({ activeCell }))
     vi.stubGlobal('useLazyAsyncData', asyncDataStub)
     vi.stubGlobal('consoleApi', api)
     api.mockImplementation(async (url: string) => {
@@ -344,6 +346,17 @@ describe('storage hub unavailable counts', () => {
     expect(kvCalls()).toBeGreaterThan(1)
     expect(wrapper.text()).not.toContain('— unavailable')
     expect(wrapper.text()).not.toContain('Some counts could not be loaded')
+  })
+
+  it('explains that no selected cell is why counts are unavailable', async () => {
+    activeCell.value = ''
+    const wrapper = mount(StoragePage, {
+      global: { stubs: { UiButton: ButtonStub, UiSkeleton: true, ResourceBindingChip: ChipStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Select a cell to load storage counts')
+    expect(wrapper.text()).toContain('do not mean the resources are missing')
+    expect(api).not.toHaveBeenCalled()
   })
 })
 
@@ -402,13 +415,15 @@ describe('kv namespace list error retry', () => {
 describe('kit api coverage probe error', () => {
   const api = vi.fn()
   let failInitial = true
+  let activeCell: ReturnType<typeof ref<string>>
 
   beforeEach(() => {
     failInitial = true
+    activeCell = ref('cell-1')
     api.mockReset()
     stubVueGlobals()
     vi.stubGlobal('useCellSelection', () => ({
-      activeCell: ref('cell-1'),
+      activeCell,
       refresh: vi.fn(async () => {}),
     }))
     vi.stubGlobal('consoleApi', api)
@@ -436,6 +451,31 @@ describe('kit api coverage probe error', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('catalog down')
     expect(wrapper.text()).toContain('Cells')
+    expect(wrapper.text()).toContain('Last probed')
+    expect(wrapper.text()).toContain('cell-1')
+
+    const callsBeforeRefresh = api.mock.calls.length
+    await buttonWith(wrapper, 'Refresh')!.trigger('click')
+    await flushPromises()
+    expect(api.mock.calls.length).toBeGreaterThan(callsBeforeRefresh)
+
+    activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.text()).toContain('/api/v1/cells/cell-2/d1/databases')
+    expect(wrapper.text()).not.toContain('/api/v1/cells/cell-1/d1/databases')
+    expect(wrapper.text()).toContain('cell-2')
+  })
+
+  it('explains the no-cell state instead of rendering a blank table', async () => {
+    failInitial = false
+    activeCell.value = ''
+    const wrapper = mount(KitApiPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Select a cell to probe its API coverage')
+    expect(wrapper.text()).toContain('no endpoints were checked')
+    expect(api).not.toHaveBeenCalled()
   })
 })
 
