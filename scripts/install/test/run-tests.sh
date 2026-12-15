@@ -117,6 +117,8 @@ reset_tracked_input_marks() {
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT \
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS \
+    OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS \
+    OPENFLARE_BACKUP_JOB_TIMEOUT_MS \
     OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
@@ -191,6 +193,9 @@ set_valid_inputs() {
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -437,6 +442,35 @@ test_validation_and_normalization() {
   validate_input_configuration
   assert_eq 3600000 "$OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS" 'pg_dump timeout normalized' || return 1
   assert_eq 21600000 "$OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS" 'archive timeout normalized' || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=999
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be between 1000 and 600000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=600001
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be between 1000 and 600000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=abc
+  expect_failure_with 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS must be an integer number of milliseconds' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=59999
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be between 60000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=604800001
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be between 60000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=045000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=0600000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=028800000
+  validate_input_configuration
+  assert_eq 45000 "$OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS" 'backup connect timeout normalized' || return 1
+  assert_eq 600000 "$OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS" 'backup lock timeout normalized' || return 1
+  assert_eq 28800000 "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" 'backup job timeout normalized' || return 1
 
   set_valid_inputs
   OF_PORT=18080
@@ -1910,6 +1944,9 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -1978,6 +2015,21 @@ test_env_rendering() {
   expect_failure_with 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS must be 1000..86400000' render_env_content || return 1
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
+
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000' || return 1
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=601000
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be 1000..600000' render_env_content || return 1
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=59999
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be 60000..604800000' render_env_content || return 1
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000
 }
 
 test_backup_age_recipients() {
@@ -2410,6 +2462,9 @@ OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2k
 OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=7200000
 OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=43200000
+OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000
+OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000
+OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2433,6 +2488,9 @@ EOF
   assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 7200000 "$OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS" 'stored pg_dump timeout' || return 1
   assert_eq 43200000 "$OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS" 'stored archive timeout' || return 1
+  assert_eq 45000 "$OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS" 'stored backup connect timeout' || return 1
+  assert_eq 600000 "$OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS" 'stored backup lock timeout' || return 1
+  assert_eq 7200000 "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" 'stored backup job timeout' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
@@ -8813,6 +8871,17 @@ test_ofctl_config_get_and_set() {
   )
   assert_eq '--reconfigure|43200000' "$(cat "$captured")" \
     'config set accepts the backup archive timeout key' || return 1
+
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s' "$*" "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BACKUP_JOB_TIMEOUT_MS 7200000 \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|7200000' "$(cat "$captured")" \
+    'config set accepts the backup job timeout key' || return 1
 
   if grep -q 'new.example.com' "$root/config/.env"; then
     test_fail 'config set bypassed the reconfigure path and wrote the env file itself'
