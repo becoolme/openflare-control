@@ -1,15 +1,19 @@
-// Regression fence for #949. The npm publish job executes third-party
-// actions before the build, in the same job that holds NPM_TOKEN. A mutable
-// action tag such as pnpm/action-setup@v6 can be repointed by its upstream
-// owner, so every external action in that job must be pinned to a reviewed
-// full commit SHA. The token itself must stay scoped to the publish step.
+// Regression fence for #949 and #1823. The npm publish job executes
+// third-party actions before the build, in the same job that holds NPM_TOKEN.
+// A mutable action tag such as pnpm/action-setup@v6 can be repointed by its
+// upstream owner, so every external action and reusable workflow must be
+// pinned to a reviewed full commit SHA. The token itself must stay scoped to
+// the publish step.
 //
 //   node --test scripts/test/release-npm-pinning.test.mjs
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { parse } from 'yaml'
+
+const npmPublishWorkflowPin =
+  'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178'
 
 const source = readFileSync(
   new URL('../../.github/workflows/release-publish-npm.yml', import.meta.url),
@@ -19,14 +23,14 @@ const workflow = parse(source)
 const publishJob = workflow.jobs?.publish
 const steps = publishJob?.steps ?? []
 
-test('npm dispatcher calls the publish workflow pinned to main', () => {
+test('npm dispatcher calls the publish workflow pinned to a full commit SHA', () => {
   const dispatcher = parse(
     readFileSync(new URL('../../.github/workflows/release-npm.yml', import.meta.url), 'utf8')
   )
   assert.equal(
     dispatcher.jobs?.publish?.uses,
-    'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main',
-    'the publish workflow must be referenced at the default-branch ref'
+    npmPublishWorkflowPin,
+    'the publish workflow must be referenced at the reviewed immutable commit'
   )
   assert.equal(
     dispatcher.jobs?.publish?.steps,
@@ -43,6 +47,34 @@ test('npm dispatcher calls the publish workflow pinned to main', () => {
     false,
     'the reusable workflow must declare NPM_TOKEN as optional: the release-publish environment secret supplies it, and the caller value is empty once the repository copy is deleted'
   )
+})
+
+function workflowUses(workflow) {
+  const uses = []
+  for (const job of Object.values(workflow?.jobs ?? {})) {
+    if (typeof job.uses === 'string') uses.push(job.uses)
+    for (const step of job.steps ?? []) {
+      if (typeof step.uses === 'string') uses.push(step.uses)
+    }
+  }
+  return uses
+}
+
+test('every external workflow reference is pinned to a full commit SHA', () => {
+  const workflowDir = new URL('../../.github/workflows/', import.meta.url)
+  const files = readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name))
+  assert.ok(files.length > 0, 'workflow discovery must find the workflow files')
+  for (const file of files) {
+    const parsed = parse(readFileSync(new URL(file, workflowDir), 'utf8'))
+    for (const uses of workflowUses(parsed)) {
+      if (uses.startsWith('./')) continue
+      assert.match(
+        uses,
+        /^[^@\s]+@[0-9a-f]{40}$/,
+        `.github/workflows/${file}: ${uses} must be pinned to a reviewed full commit SHA, not a mutable ref`
+      )
+    }
+  }
 })
 
 const externalUses = steps

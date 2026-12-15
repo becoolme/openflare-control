@@ -187,19 +187,27 @@ docker buildx imagetools inspect postgres:16 --format '{{.Manifest.Digest}}'
 
 ### Build-time images
 
-The `openflare-build-runner` release image embeds two third-party build
-images. They are build inputs rather than compose services, but they are on the
-same supply-chain boundary because they provide the Docker client and the
-BuildKit client/daemon used for application builds:
+Every shipped control-plane Dockerfile is interpreted by the external
+BuildKit Dockerfile frontend. The frontend is not part of the final image,
+but it executes with builder privileges during release builds, so its exact
+version and registry digest are pinned in the first `# syntax=` parser
+directive of every shipped Dockerfile.
 
-| image                            | pinned digest                                                             |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `docker:27.5.1-cli`              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
-| `moby/buildkit:v0.35.1-rootless` | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+The `openflare-build-runner` release image additionally embeds two
+third-party build images. They are build inputs rather than compose services,
+but they are on the same supply-chain boundary because they provide the Docker
+client and the BuildKit client/daemon used for application builds:
 
-Both references must stay identical in `apps/build-runner/Dockerfile` and the
-`Release images` workflow inputs, and must remain digest-pinned.
-`scripts/test/image-pinning.test.mjs` enforces that alignment and
+| image                                            | pinned digest                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| `docker/dockerfile:1.29.0` (Dockerfile frontend) | `sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183` |
+| `docker:27.5.1-cli`                              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
+| `moby/buildkit:v0.35.1-rootless`                 | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+
+The client and daemon references must stay identical in
+`apps/build-runner/Dockerfile` and the `Release images` workflow inputs, and
+must remain digest-pinned. `scripts/test/image-pinning.test.mjs` enforces
+that alignment and the frontend syntax directive in every shipped Dockerfile;
 `scripts/test/build-runner-container.test.mjs` enforces the resulting image
 contents (a non-root runtime user, both client binaries and no baked
 credential or socket).
@@ -212,16 +220,19 @@ unit is **upstream reference + digest + tests/docs**:
 1. Choose the exact upstream tag to move to.
 2. Resolve the digest with `docker buildx imagetools inspect` as above. For a
    multi-architecture image this is the manifest-list/index digest.
-3. Update every compose/e2e/drill occurrence in the same commit.
+3. Update every compose/e2e/drill occurrence in the same commit. For the
+   Dockerfile frontend, update every shipped Dockerfile syntax directive in
+   the same commit instead.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
    test suite. The regression test discovers every compose YAML file in the
    repository — including dev, e2e and CI overlays — and fails if a mutable
    third-party default or an inventory drift is reintroduced. The same test
-   also covers Dockerfile base images (every `FROM` must resolve, through
-   its in-file `ARG` default, to a digest-pinned reference), GitHub workflow
-   service images, and the container egress interceptor default; every pin
-   in the test inventory must also appear in the table above.
+   also covers the digest-pinned Dockerfile syntax frontend, Dockerfile base
+   images (every `FROM` must resolve, through its in-file `ARG` default, to a
+   digest-pinned reference), GitHub workflow service images, and the container
+   egress interceptor default; every pin in the test inventory must also
+   appear in the table above.
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
 Dockerfiles, compose files and GitHub Actions. A dependabot bump is only
