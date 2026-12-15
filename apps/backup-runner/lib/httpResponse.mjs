@@ -34,16 +34,13 @@ async function readChunk(reader, timeout) {
   }
 }
 
-async function readFallbackText(response, maxBytes, timeout, { strict, what }) {
+async function readFallbackText(response, maxBytes, timeout) {
   try {
     if (typeof response?.text !== 'function') return ''
     // Test doubles sometimes expose only the high-level Body mixin. Real
     // undici Responses carry a stream and take the bounded path below.
     const text = String(await readWithDeadline(() => response.text(), timeout))
-    if (strict && Buffer.byteLength(text, 'utf8') > maxBytes) {
-      throw new HttpResponseTooLargeError(what, maxBytes)
-    }
-    return strict ? text : text.slice(0, maxBytes)
+    return text.slice(0, maxBytes)
   } finally {
     clearResponseTimeout(response)
   }
@@ -77,7 +74,7 @@ async function readResponseText(response, maxBytes, { strict, what }) {
         clearResponseTimeout(response)
       }
     }
-    return await readFallbackText(response, maxBytes, timeout, { strict, what })
+    return await readFallbackText(response, maxBytes, timeout)
   }
 
   let reader

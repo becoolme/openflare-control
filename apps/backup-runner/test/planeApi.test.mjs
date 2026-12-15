@@ -168,6 +168,48 @@ test('plane api rejects otherwise valid JSON when padding crosses the response c
   assert.equal(canceled, true)
 })
 
+test('plane api preserves the status when an error response is oversized', async () => {
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () =>
+      new Response('x', {
+        status: 404,
+        headers: { 'content-length': String(PLANE_API_RESPONSE_MAX_BYTES + 1) },
+      }),
+  })
+
+  const error = await api('POST', '/api/internal/backup/jobs/job/heartbeat').then(
+    () => assert.fail('request must fail'),
+    (caught) => caught
+  )
+  assert.equal(error.status, 404)
+  assert.equal(error.code, 'HTTP_RESPONSE_TOO_LARGE')
+})
+
+test('plane api does not buffer a streamless response before enforcing the cap', async () => {
+  let textReads = 0
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      body: null,
+      headers: { get: () => null },
+      text: async () => {
+        textReads += 1
+        return 'x'.repeat(PLANE_API_RESPONSE_MAX_BYTES + 1)
+      },
+    }),
+  })
+
+  await assert.rejects(api('GET', '/api/internal/backup/settings'), /empty JSON response/)
+  assert.equal(textReads, 0)
+})
+
 test('plane api accepts a response exactly at the cap only after the body ends', async () => {
   const json = JSON.stringify({ data: { ok: true } })
   const padding = PLANE_API_RESPONSE_MAX_BYTES - Buffer.byteLength(json)
