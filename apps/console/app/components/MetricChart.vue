@@ -146,10 +146,14 @@ function when(t: number): string {
   return new Date(t).toLocaleString(undefined, opts)
 }
 
-// ---- hover ----
+// ---- hover / keyboard inspection ----
 const plot = ref<HTMLElement | null>(null)
 const hoverT = ref<number | null>(null)
+const valuesId = `mc-values-${Math.random().toString(36).slice(2, 9)}`
+const instructionsId = `${valuesId}-instructions`
+const keyboardInspect = ref(false)
 function onMove(e: PointerEvent) {
+  keyboardInspect.value = false
   const box = plot.value?.getBoundingClientRect()
   if (!box || box.width <= 0) return
   const frac = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))
@@ -162,7 +166,45 @@ function onMove(e: PointerEvent) {
   hoverT.value = best
 }
 function onLeave() {
+  keyboardInspect.value = false
   hoverT.value = null
+}
+function visibleBuckets() {
+  return times.value.filter((t) => t >= domain.value.t0 && t <= domain.value.t1)
+}
+function onKeydown(event: KeyboardEvent) {
+  const buckets = visibleBuckets()
+  if (!buckets.length) return
+  if (event.key === 'Escape') {
+    if (hoverT.value !== null) {
+      event.preventDefault()
+      event.stopPropagation()
+      keyboardInspect.value = false
+      hoverT.value = null
+    }
+    return
+  }
+  const current =
+    hoverT.value === null
+      ? buckets.length - 1
+      : buckets.reduce(
+          (best, t, index) =>
+            Math.abs(t - (hoverT.value as number)) <
+            Math.abs(buckets[best]! - (hoverT.value as number))
+              ? index
+              : best,
+          0
+        )
+  let next: number | null = null
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = Math.max(0, current - 1)
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowDown')
+    next = Math.min(buckets.length - 1, current + 1)
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = buckets.length - 1
+  if (next === null) return
+  event.preventDefault()
+  keyboardInspect.value = true
+  hoverT.value = buckets[next]!
 }
 const hover = computed(() => {
   const t = hoverT.value
@@ -175,6 +217,14 @@ const hover = computed(() => {
   }))
   const pct = (x(t) / W) * 100
   return { t, rows, pct, flip: pct > 60 }
+})
+const bucketText = computed(() => {
+  const current = hover.value
+  if (!keyboardInspect.value || !current) return ''
+  const values = current.rows
+    .map((row) => `${row.label}: ${row.v === null ? 'no sample' : fmt(row.v)}`)
+    .join('; ')
+  return `${when(current.t)} — ${values}`
 })
 </script>
 
@@ -195,10 +245,18 @@ const hover = computed(() => {
       ref="plot"
       class="mc-plot"
       data-plot
+      tabindex="0"
+      :aria-label="`${title}. Interactive chart values.`"
+      :aria-describedby="`${instructionsId} ${valuesId}`"
       @pointermove="onMove"
       @pointerdown="onMove"
       @pointerleave="onLeave"
+      @keydown="onKeydown"
     >
+      <span :id="instructionsId" class="sr-only"
+        >Use the arrow keys to inspect values; Home and End move to the ends.</span
+      >
+      <span :id="valuesId" class="sr-only" aria-live="polite">{{ bucketText }}</span>
       <!-- A fixed ceiling (100% for ratios) is implied by the unit; only an
            auto-scaled axis needs its top labelled. -->
       <span v-if="max === undefined" class="mc-top mono">{{ fmt(domain.top) }}</span>

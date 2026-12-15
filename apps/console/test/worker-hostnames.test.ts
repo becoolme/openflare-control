@@ -158,11 +158,19 @@ describe('WorkerHostnames', () => {
     for (const b of buttons) expect(b.attributes('disabled')).toBeDefined()
   })
 
-  it('shows the inline error inside the section and hides it when clear', () => {
+  it('labels the hostname input and connects the inline error to it', () => {
     const conflicted = setup({ error: 'Hostname already claimed' })
+    const input = conflicted.get('input[aria-label="Hostname to attach"]')
     const alert = conflicted.get('[role="alert"]')
     expect(alert.text()).toBe('Hostname already claimed')
-    expect(setup().find('[role="alert"]').exists()).toBe(false)
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(alert.attributes('id'))
+
+    const clear = setup()
+    expect(clear.find('[role="alert"]').exists()).toBe(false)
+    expect(
+      clear.get('input[aria-label="Hostname to attach"]').attributes('aria-describedby')
+    ).toBeUndefined()
   })
 
   it('renders a per-hostname error inside that hostname row only', () => {
@@ -212,6 +220,12 @@ describe('custom hostname DNS table', () => {
     expect(cells[0]).toContain('tok-123')
     expect(cells[1]).toContain('CNAME')
     expect(cells[1]).toContain('demo.example.com')
+    expect(wrapper.findAll('.dns-copy').map((button) => button.attributes('aria-label'))).toEqual([
+      'Copy TXT record name for api.example.com',
+      'Copy TXT record value for api.example.com',
+      'Copy CNAME record name for api.example.com',
+      'Copy CNAME record target for api.example.com',
+    ])
     expect(wrapper.text()).toContain('Awaiting DNS')
     const buttons = wrapper.findAll('.dns-actions button').map((b) => b.text())
     expect(buttons).toEqual(['Verify DNS', 'Refresh challenge'])

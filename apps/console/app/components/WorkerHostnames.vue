@@ -5,7 +5,7 @@
  * presentational — the page owns validation, mutations and the inline
  * error text.
  */
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
@@ -31,6 +31,8 @@ const props = defineProps<{
 const { t } = useI18n()
 const draft = defineModel<string>('draft', { required: true })
 const copied = ref<string | null>(null)
+const hostnameInputId = `worker-hostname-input-${useId()}`
+const hostnameErrorId = `worker-hostname-error-${useId()}`
 async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value)
@@ -252,6 +254,9 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyTxtNameAria', { hostname: h.hostname })
+                          "
                           @click="copyText(`_openflare.${h.hostname}`)"
                           >{{
                             copied === `_openflare.${h.hostname}`
@@ -267,6 +272,9 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyTxtValueAria', { hostname: h.hostname })
+                          "
                           @click="copyText(h.verificationToken!)"
                           >{{
                             copied === h.verificationToken ? t('common.copied') : t('common.copy')
@@ -289,17 +297,33 @@ function domainConnectProvider(h: WorkerHostname) {
                     <td>
                       <span class="dns-cell"
                         ><code>{{ h.hostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{
-                          copied === h.hostname ? t('common.copied') : t('common.copy')
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyCnameNameAria', { hostname: h.hostname })
+                          "
+                          @click="copyText(h.hostname)"
+                          >{{
+                            copied === h.hostname ? t('common.copied') : t('common.copy')
+                          }}</button
+                        ></span
                       >
                     </td>
                     <td>
                       <span v-if="defaultHostname" class="dns-cell"
                         ><code>{{ defaultHostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{
-                          copied === defaultHostname ? t('common.copied') : t('common.copy')
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="
+                            t('worker.hostnames.copyCnameTargetAria', { hostname: h.hostname })
+                          "
+                          @click="copyText(defaultHostname)"
+                          >{{
+                            copied === defaultHostname ? t('common.copied') : t('common.copy')
+                          }}</button
+                        ></span
                       >
                       <span v-else class="dim">{{ t('worker.hostnames.enableManagedFirst') }}</span>
                     </td>
@@ -379,6 +403,10 @@ function domainConnectProvider(h: WorkerHostname) {
           <td colspan="3">
             <input
               v-model="draft"
+              :id="hostnameInputId"
+              :aria-label="t('worker.hostnames.attachInputAria')"
+              :aria-invalid="error ? 'true' : undefined"
+              :aria-describedby="error ? hostnameErrorId : undefined"
               placeholder="api.example.com"
               style="width: 100%"
               class="mono"
@@ -395,6 +423,7 @@ function domainConnectProvider(h: WorkerHostname) {
     </table>
     <div
       v-if="error"
+      :id="hostnameErrorId"
       role="alert"
       style="
         padding: 10px 16px;

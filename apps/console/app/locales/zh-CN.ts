@@ -743,6 +743,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
 
   'worker.hostnames.title': '主机名',
   'worker.hostnames.copyUrlAria': '复制 {hostname} URL',
+  'worker.hostnames.copyTxtNameAria': '复制 {hostname} 的 TXT 记录名',
+  'worker.hostnames.copyTxtValueAria': '复制 {hostname} 的 TXT 记录值',
+  'worker.hostnames.copyCnameNameAria': '复制 {hostname} 的 CNAME 记录名',
+  'worker.hostnames.copyCnameTargetAria': '复制 {hostname} 的 CNAME 记录目标',
+  'worker.hostnames.attachInputAria': '要附加的主机名',
   'worker.hostnames.dnsVerified': 'DNS 已验证',
   'worker.hostnames.renewalOverdue': '（续期逾期）',
   'worker.hostnames.actionRequired': '需要操作',

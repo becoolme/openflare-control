@@ -772,6 +772,11 @@ export const en = {
 
   'worker.hostnames.title': 'Hostnames',
   'worker.hostnames.copyUrlAria': 'Copy {hostname} URL',
+  'worker.hostnames.copyTxtNameAria': 'Copy TXT record name for {hostname}',
+  'worker.hostnames.copyTxtValueAria': 'Copy TXT record value for {hostname}',
+  'worker.hostnames.copyCnameNameAria': 'Copy CNAME record name for {hostname}',
+  'worker.hostnames.copyCnameTargetAria': 'Copy CNAME record target for {hostname}',
+  'worker.hostnames.attachInputAria': 'Hostname to attach',
   'worker.hostnames.dnsVerified': 'DNS verified',
   'worker.hostnames.renewalOverdue': '(renewal overdue)',
   'worker.hostnames.actionRequired': 'action required',
