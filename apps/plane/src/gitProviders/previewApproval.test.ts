@@ -1,5 +1,7 @@
+import { createServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import type { Pool } from 'pg'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createSecretsCipher } from '../secretsCipher.js'
 import { TEST_GITHUB_PRIVATE_KEY } from './githubBindingTesting.js'
 import {
@@ -108,12 +110,35 @@ function githubDeps(
   }
 }
 
-function forgePool(provider: GitProviderId, token: string): Pick<Pool, 'query'> {
+function forgePool(
+  provider: GitProviderId,
+  token: string,
+  baseUrl = 'https://forge.test'
+): Pick<Pool, 'query'> {
   return poolFor((sql, params) =>
     sql.includes('plane_git_connections') && params[1] === provider
-      ? [{ base_url: 'https://forge.test', access_token: secrets.encrypt(token), status: 'ACTIVE' }]
+      ? [{ base_url: baseUrl, access_token: secrets.encrypt(token), status: 'ACTIVE' }]
       : []
   )
+}
+
+async function withTcpListener(
+  run: (port: number, connections: () => number) => Promise<void>
+): Promise<void> {
+  let count = 0
+  const server = createServer((socket) => {
+    count += 1
+    socket.destroy()
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    await run((server.address() as AddressInfo).port, () => count)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 }
 
 describe('label-based preview approval authorization', () => {
@@ -274,6 +299,49 @@ describe('label-based preview approval authorization', () => {
         }
       )
     ).resolves.toBe(false)
+  })
+
+  it('refuses a rebound loopback forge before dialing or sending the stored token', async () => {
+    const fallbackCalls: FetchCall[] = []
+    const fallbackFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      fallbackCalls.push({
+        url,
+        headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      })
+      return url.includes('/members/all')
+        ? json([{ username: 'triage-user', access_level: 50 }])
+        : json({ permission: 'write' })
+    }) as typeof fetch
+    vi.stubGlobal('fetch', fallbackFetch)
+    try {
+      for (const provider of ['gitlab', 'gitea'] as const) {
+        await withTcpListener(async (port, connections) => {
+          const resolve = vi.fn(async (_hostname: string, _options: { all: true }) => [
+            { address: '127.0.0.1', family: 4 },
+          ])
+          await expect(
+            authorizePreviewLabelActor(
+              event({
+                provider,
+                installationId: null,
+                connectionId: 'gc0123456789abcdef01234567',
+              }),
+              {
+                pool: forgePool(provider, `${provider}-token`, `https://forge.test:${port}`),
+                secrets,
+                forgeDnsLookup: resolve,
+              }
+            )
+          ).resolves.toBe(false)
+          expect(resolve).toHaveBeenCalledWith('forge.test', { all: true, verbatim: true })
+          expect(connections()).toBe(0)
+        })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(fallbackCalls).toEqual([])
   })
 
   it('fails closed when the connection or credential is unavailable', async () => {

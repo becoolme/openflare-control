@@ -16,10 +16,12 @@ import { loadActiveGitHubInstallation } from '../gitInstallationOwnership.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import type { SecretsCipher } from '../secretsCipher.js'
 import {
+  createPinnedForgeFetch,
   fetchGitHubInstallationToken,
   requestJsonWithStatus,
   type CompareHttpOptions,
 } from './compare.js'
+import type { OutboundDnsLookup } from '../outboundUrl.js'
 import { objectOrNull } from './shared.js'
 import type { GitProviderId, GitWebhookEvent } from './types.js'
 
@@ -41,6 +43,8 @@ export interface PreviewLabelApprovalDeps extends CompareHttpOptions {
   readSecretReference?: (reference: string) => string
   /** Clock override for the GitHub App JWT. */
   now?: () => number
+  /** Test-only DNS resolver for self-hosted forge API requests. */
+  forgeDnsLookup?: OutboundDnsLookup
 }
 
 /** True when the event is a fork label that could approve a preview. */
@@ -173,10 +177,16 @@ async function authorizeForgeLabelActor(
   }
   if (!token) return false
   const base = row.base_url.replace(/\/+$/, '')
-  if (provider === 'gitlab') {
-    return authorizeGitLabLabelActor(base, token, actor, owner, name, deps)
+  // Self-hosted forge hosts are tenant-supplied: pin their DNS answer at
+  // connect time unless a test injects its own fetch.
+  const forgeDeps = {
+    ...deps,
+    fetchImpl: deps.fetchImpl ?? createPinnedForgeFetch(deps.forgeDnsLookup, deps.maxBytes),
   }
-  return authorizeGiteaLabelActor(base, token, actor, owner, name, deps)
+  if (provider === 'gitlab') {
+    return authorizeGitLabLabelActor(base, token, actor, owner, name, forgeDeps)
+  }
+  return authorizeGiteaLabelActor(base, token, actor, owner, name, forgeDeps)
 }
 
 async function authorizeGitLabLabelActor(
