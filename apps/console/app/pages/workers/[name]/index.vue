@@ -82,21 +82,21 @@ const errRate = computed(() => {
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">{{ t('overview.configuration') }}</span></div>
         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.team') }}</span><span class="mono">{{ worker.teamId }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.team') }}</span><span class="mono">{{ worker.teamId }}</span></div>
         </div>
       </section>
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">{{ t('overview.hostnames') }}</span><NuxtLink :to="workerPath(worker, '/domains')" class="muted" style="font-size: 12.5px">{{ t('overview.manage') }}</NuxtLink></div>
         <div v-if="(detail?.hostnames.length ?? 0) === 0" class="muted" style="font-size: 13px">{{ t('overview.noHostnames') }}</div>
-        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 4px 0">
+        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0">
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
-            <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
-            <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
+            <span v-if="!isRoutedHostname(h)" style="min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</span>
+            <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit; min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</a>
             <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="`Copy ${h.hostname} URL`" @click="copy(workerUrl(h.hostname))" />
           </span>
           <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>

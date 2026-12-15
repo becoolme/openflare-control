@@ -830,8 +830,8 @@ const activeErrors = computed(() =>
                 @click="pickCatalogTemplate(t)"
               >
                 <span style="display: flex; justify-content: space-between; gap: 8px; align-items: center">
-                  <span style="font-weight: 600">{{ t.name }}</span>
-                  <UiBadge :tone="catalogStatusMeta(t).tone">{{ catalogStatusMeta(t).label }}</UiBadge>
+                  <span style="font-weight: 600; min-width: 0">{{ t.name }}</span>
+                  <UiBadge :tone="catalogStatusMeta(t).tone" style="flex: none">{{ catalogStatusMeta(t).label }}</UiBadge>
                 </span>
                 <span class="muted" style="font-size: 12.5px">{{ t.description || t.id }}</span>
                 <span class="dim mono" style="font-size: 11.5px">
@@ -953,8 +953,8 @@ const activeErrors = computed(() =>
                 <p v-if="!catalogVisibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
                 <div v-for="setting in catalogVisibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
                   <label class="csf-f">
-                    <span class="csf-l" style="display: flex; gap: 6px; align-items: center">
-                      <span class="mono">{{ setting.key }}</span>
+                    <span class="csf-l" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+                      <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ setting.key }}</span>
                       <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
                       <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
                       <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
@@ -1065,6 +1065,16 @@ const activeErrors = computed(() =>
   align-items: center;
   gap: 16px;
 }
+/* Values (image refs, template ids) can be long single tokens: let the value
+   shrink and wrap instead of pushing past the card edge. */
+.nc-kv > div > :first-child {
+  flex: none;
+}
+.nc-kv > div > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
 .nc-src-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -1116,6 +1126,10 @@ const activeErrors = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* Grid item: without min-width the card grows to its longest token, and
+     catalog descriptions carry unbreakable URLs / connection strings. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 12px 14px;
   text-align: left;
   cursor: pointer;

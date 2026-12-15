@@ -230,14 +230,14 @@ async function submitDelete() {
       <div style="display: flex; gap: 14px; align-items: center; min-width: 0">
         <span class="pico" style="width: 44px; height: 44px; border-radius: 11px; color: var(--accent)"><UiIcon name="zap" :size="20" /></span>
         <div style="min-width: 0">
-          <div style="display: flex; align-items: center; gap: 10px">
-            <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ worker.name }}</h1>
+          <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px">
+            <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em; min-width: 0; overflow-wrap: anywhere">{{ worker.name }}</h1>
             <UiBadge :tone="statusTone" dot>{{ worker.status }}</UiBadge>
             <span class="kind mono" style="font-size: 12px">{{ worker.workerId }}</span>
           </div>
-          <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap">
+          <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
             <template v-if="primaryHostname">
-              <span style="color: var(--t2)">{{ primaryHostname }}</span>
+              <span style="color: var(--t2); min-width: 0; overflow: hidden; text-overflow: ellipsis" :title="primaryHostname">{{ primaryHostname }}</span>
               <UiIconButton icon="copy" :label="t('workers.copyUrl')" @click="copyUrl" />
             </template>
             <span v-else class="dim">{{ t('worker.noIngress') }}</span>
