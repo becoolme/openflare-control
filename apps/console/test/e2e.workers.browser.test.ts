@@ -273,9 +273,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await bare.getByRole('button', { name: /^Hello World/ }).waitFor()
     expect(await bare.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     const bareCron = bare.getByRole('button', { name: /^Cron job/ })
-    expect(await bareCron.isDisabled()).toBe(true)
-    expect(await bareCron.innerText()).toContain('lacks cron')
-    expect(await bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(true)
+    await expect
+      .poll(
+        async () =>
+          (await bareCron.isDisabled()) && (await bareCron.innerText()).includes('lacks cron')
+      )
+      .toBe(true)
+    await expect.poll(() => bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(true)
     await bare.context().close()
 
     // Once the cell reports containers the card shows and preselects the

@@ -308,11 +308,12 @@ browser prompt cannot carry the code: the console answers `401` until the
 factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
 
 When the plane is upgraded before the console, the plane also refuses
-console-marked mutations from a console that predates the legacy Basic marker
-(`x-openflare-legacy-basic`), so factor enrollment closes that path without
-waiting for the console update. Those older consoles do not mark GET requests,
-however. If legacy Basic is enabled and the admin has a factor, upgrade the
-console before or together with the plane so unmarked reads are covered too.
+console-marked mutations (`x-openflare-console-request`) from a console that
+predates the legacy Basic marker (`x-openflare-legacy-basic`), so factor
+enrollment closes that path without waiting for the console update. Those
+older consoles do not mark GET requests, however. If legacy Basic is enabled
+and the admin has a factor, upgrade the console before or together with the
+plane so unmarked reads are covered too.
 
 ## Worker API tokens
 
