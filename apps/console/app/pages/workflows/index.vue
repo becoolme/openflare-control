@@ -100,6 +100,7 @@ const deleteNotice=ref('')
 watch(activeCell,()=>{publication.value=null;dialogOpen.value=false;rowMenu.open=false;confirmDelete.value=false;deleteConflict.value='';deleteNotice.value=''})
 async function saved(revision:number|null){
   publication.value={cell:activeCell.value,revision}
+  deleteNotice.value=''
   dialogOpen.value=false
   await refresh()
 }
@@ -158,7 +159,9 @@ async function submitDelete() {
     let refreshed = false
     try {
       await refresh()
-      refreshed = true
+      // useLazyAsyncData captures fetch failures in its error ref instead
+      // of rejecting, so a resolved refresh with an error is not a reload.
+      refreshed = !error.value
     } catch {
       refreshed = false
     }

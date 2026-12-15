@@ -3,7 +3,15 @@ import { ConsoleApiError, type ServiceCatalog, type WorkerInfo } from '~/composa
 const props = defineProps<{ cell: string; workflow: ServiceCatalog['workflows'][number] | null }>()
 const emit = defineEmits<{ close: []; saved: [number | null] }>()
 const existing = props.workflow
-const title = existing ? 'Edit workflow' : 'Create workflow'
+/** Mutable copy of the workflow's config etag: refreshed in place after a
+ *  412 so the typed edits survive for a reviewed re-save. `editingExisting`
+ *  starts as "editing a workflow from props" and flips if a create collides
+ *  with a workflow that appeared in the meantime; the identity fields lock
+ *  as soon as it flips, because the plane keys the etag check by name. */
+const configEtag = ref(existing?.configEtag ?? '')
+const editingExisting = ref(!!existing)
+const workflowGone = ref(false)
+const title = computed(() => (editingExisting.value ? 'Edit workflow' : 'Create workflow'))
 const name = ref(existing?.name ?? '')
 const className = ref(existing?.className ?? '')
 const owner = ref(existing?.workerId ?? '')
@@ -29,13 +37,6 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const conflict = ref('')
-/** Mutable copy of the workflow's config etag: refreshed in place after a
- *  412 so the typed edits survive for a reviewed re-save. `editingExisting`
- *  starts as "editing a workflow from props" and flips if a create collides
- *  with a workflow that appeared in the meantime. */
-const configEtag = ref(existing?.configEtag ?? '')
-const editingExisting = ref(!!existing)
-const workflowGone = ref(false)
 const workersError = ref('')
 const workers = ref<WorkerInfo[]>([])
 const selected = computed(() => workers.value.find((w) => w.workerId === owner.value))
@@ -172,7 +173,7 @@ async function save() {
       <fieldset class="wf-fields" :disabled="loading || busy">
         <label class="control-field wf-wide"
           >Worker
-          <input v-if="existing" aria-label="Worker" :value="owner" readonly />
+          <input v-if="editingExisting" aria-label="Worker" :value="owner" readonly />
           <UiSelect v-else aria-label="Worker" v-model="owner" required
             ><option disabled value="">Select a worker</option
             ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
@@ -186,7 +187,7 @@ async function save() {
             v-model.trim="name"
             class="mono"
             required
-            :disabled="!!existing"
+            :disabled="editingExisting"
             maxlength="64"
             pattern="[A-Za-z0-9_\-]{1,64}"
             placeholder="order-pipeline"

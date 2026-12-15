@@ -31,7 +31,8 @@ const ButtonStub = defineComponent({
 const SelectStub = {
   props: ['modelValue'],
   emits: ['update:modelValue'],
-  template: '<select><slot /></select>',
+  template:
+    '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
 }
 
 type Workflow = ServiceCatalog['workflows'][number]
@@ -129,6 +130,52 @@ describe('WorkflowSettings 412 recovery', () => {
     await flushPromises()
     expect(posts).toBe(2)
     expect(wrapper.emitted('saved')).toEqual([[7]])
+  })
+
+  it('create collision: flips to editing the existing workflow and locks its identity', async () => {
+    serveWorkers()
+    const inner = api.getMockImplementation()!
+    let posts = 0
+    api.mockImplementation(async (path: string, call: Call = {}) => {
+      if (path === '/api/v1/cells/cell-1/services')
+        return {
+          workflows: [
+            { ...baseWorkflow, workflowId: 'wf-new', configEtag: 'etag-9', className: 'Other' },
+          ],
+        }
+      if (call.method === 'POST') {
+        posts++
+        if (posts === 1) {
+          expect(call.headers).toEqual({ 'if-none-match': '*' })
+          throw new ConsoleApiError(412, 'Workflow already exists')
+        }
+        expect(call.headers).toEqual({ 'if-match': '"etag-9"' })
+        return { revision: 11 }
+      }
+      return inner(path, call)
+    })
+    const wrapper = mountSettings(null)
+    await flushPromises()
+    await wrapper.get('select[aria-label="Worker"]').setValue('team-1:api')
+    await wrapper.get('input[placeholder="order-pipeline"]').setValue('order-pipeline')
+    await wrapper.get('input[placeholder="OrderPipeline"]').setValue('OrderPipeline')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const conflict = wrapper.get('[data-test="workflow-conflict"]')
+    expect(conflict.text()).toContain('already exists for this worker')
+    expect(wrapper.text()).toContain('Edit workflow')
+    // Identity is locked now: the plane keys the etag check by worker+name,
+    // so renaming here would dead-loop on the refreshed token.
+    expect(
+      (wrapper.get('input[placeholder="order-pipeline"]').element as HTMLInputElement).disabled
+    ).toBe(true)
+    expect(wrapper.find('input[aria-label="Worker"]').exists()).toBe(true)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(posts).toBe(2)
+    expect(wrapper.emitted('saved')).toEqual([[11]])
   })
 
   it('disables Save when the workflow no longer exists after a 412', async () => {

@@ -212,4 +212,46 @@ describe('workflows list delete 412 recovery', () => {
     expect(wrapper.find('[data-test="workflow-delete-conflict"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Delete wf-one?')
   })
+
+  it('reports a silently failed list reload instead of claiming the latest version loaded', async () => {
+    let servicesCalls = 0
+    api.mockImplementation(
+      async (path: string, call: { method?: string; headers?: Record<string, string> } = {}) => {
+        if (path.includes('/services')) {
+          servicesCalls++
+          if (servicesCalls === 2) throw new Error('services unavailable')
+          return { workflows: [row('etag-1')] }
+        }
+        if (path.includes('/workflows/wf-one/stats'))
+          return { instances: 0, storageBytes: 0, ops: 0, pendingOps: 0, sampledAt: null }
+        if (call.method === 'DELETE')
+          throw new ConsoleApiError(412, 'Workflow changed. Reload before deleting.')
+        return {}
+      }
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await wrapper.get('button[aria-label="More"]').trigger('click')
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Delete workflow')!
+      .trigger('click')
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .filter((b) => b.text() === 'Delete')
+      .pop()!
+      .trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    const conflict = wrapper.get('[data-test="workflow-delete-conflict"]')
+    expect(conflict.text()).toContain('Workflow changed. Reload before deleting.')
+    expect(conflict.text()).toContain('could not be loaded')
+    expect(conflict.text()).not.toContain('latest version has been loaded')
+  })
 })

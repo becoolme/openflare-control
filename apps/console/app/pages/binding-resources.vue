@@ -154,9 +154,10 @@ async function save() {
     }
   }, { success: 'Saved' })
   if (result !== undefined) { close(true); await refresh(); return }
-  if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412) {
+  if (product.value === 'Secrets Store' && editing.value && action.errorDetail.value?.status === 412) {
     const secretPath = targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value)
     const outcome = await refreshSecretEtag(secretPath)
+    if (!editing.value) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
       // A create that collided with a secret saved in the meantime becomes
@@ -174,6 +175,7 @@ async function save() {
 }
 async function remove() {
   if (!removing.value) return
+  const row = removing.value
   const path = base.value + '/' + removing.value.path
   const cell = activeCell.value
   const result = await action.run(async () => {
@@ -185,8 +187,9 @@ async function remove() {
     return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
   })
   if (result !== undefined) { notice.value = result; close(true); await refresh(); return }
-  if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value) {
+  if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value === row) {
     const outcome = await refreshSecretEtag(path)
+    if (removing.value !== row) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
       secretConflict.value = message + ' The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.'
