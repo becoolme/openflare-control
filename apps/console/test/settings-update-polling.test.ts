@@ -170,4 +170,40 @@ describe('settings update polling', () => {
     expect(mocks.job).toHaveBeenCalledTimes(3)
     page.unmount()
   })
+
+  it('defers terminal handling that completes while hidden until the tab returns', async () => {
+    const succeededJob = {
+      ...queuedJob,
+      status: 'SUCCEEDED',
+      finishedAt: '2026-12-07T00:01:00Z',
+    }
+    let finishJob!: (value: { job: typeof succeededJob }) => void
+    mocks.job.mockImplementationOnce(
+      () =>
+        new Promise<{ job: typeof succeededJob }>((resolve) => {
+          finishJob = resolve
+        })
+    )
+    mocks.job.mockResolvedValue({ job: succeededJob })
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    finishJob({ job: succeededJob })
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+    expect(mocks.status).toHaveBeenCalledTimes(2)
+    page.unmount()
+  })
 })

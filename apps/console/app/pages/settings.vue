@@ -682,8 +682,10 @@ async function pollJob(jobId: string) {
     try {
       const found = await apiUpdateJob(jobId)
       // A request in flight at unmount must not touch page state or schedule
-      // the next tick: that is how polling used to outlive the page.
-      if (disposed || pollingJobId !== jobId) return
+      // the next tick: that is how polling used to outlive the page. If the tab
+      // has since hidden, discard this result and fetch fresh state on return.
+      if (disposed || pollingJobId !== jobId || isHidden()) return
+      if (inFlightJobId === jobId) inFlightJobId = null
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
@@ -722,7 +724,7 @@ async function pollJob(jobId: string) {
         return
       }
     } catch (error) {
-      if (disposed) return
+      if (disposed || pollingJobId !== jobId) return
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
