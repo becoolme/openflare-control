@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # openflare-backup-runner — pull-model backup execution. Holds the scoped
 # backup token, the postgres password for pg_dump, and optionally the S3
 # upload credential; deliberately no docker socket (unlike the updater) —

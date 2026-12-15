@@ -18,6 +18,8 @@ const load = () =>
       parse(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8')),
     ])
   )
+const NPM_PUBLISH_WORKFLOW_PIN =
+  'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178'
 const commands = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n')
 const needs = (job) => [job.needs ?? []].flat()
 function mandatory(job, label, allowedIf) {
@@ -261,13 +263,13 @@ function checkPolicy(workflows) {
     assert.ok(needs(publisher.jobs[target]).includes('security'), `${name} must wait for full gate`)
   }
   // The npm dispatcher is a thin caller: it must reference the publish
-  // workflow at the default-branch ref so a dispatch from another ref
-  // still runs the main copy of the gate and publish guards.
+  // workflow at an immutable commit so a later default-branch change cannot
+  // silently replace the gate and publish guards.
   const dispatcher = workflows['release-npm'].jobs.publish
   assert.equal(
     dispatcher.uses,
-    'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main',
-    'npm dispatcher must call the publish workflow pinned to main'
+    NPM_PUBLISH_WORKFLOW_PIN,
+    'npm dispatcher must call the publish workflow pinned to a full commit SHA'
   )
   assert.equal(dispatcher.if, "github.ref == 'refs/heads/main'", 'npm dispatcher must be main-only')
 }
