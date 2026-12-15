@@ -55,6 +55,35 @@ const workerEnvValue = z.string().superRefine((value, ctx) => {
 })
 
 export const workerEnvValueInput = z.object({ value: workerEnvValue }).strict()
+
+/**
+ * Batch form of the single-key var/secret writes: every entry is validated
+ * and applied in the same transaction as one publication, so bulk import is
+ * all-or-nothing instead of one revision (and cell apply) per key. The entry
+ * cap matches the worker environment budget: a batch can never legitimately
+ * carry more distinct names than the budget allows in total.
+ */
+export const workerEnvBatchInput = z
+  .object({
+    entries: z
+      .array(z.object({ key, value: workerEnvValue }).strict())
+      .min(1)
+      .max(OF_MAX_WORKER_ENV_ENTRIES),
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    const seen = new Set<string>()
+    body.entries.forEach((entry, index) => {
+      if (seen.has(entry.key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['entries', index, 'key'],
+          message: `duplicate key ${entry.key}`,
+        })
+      }
+      seen.add(entry.key)
+    })
+  })
 export const addHostnameInput = z.object({ hostname }).strict()
 export const defaultHostnameInput = z.object({ hostname, enabled: z.boolean() }).strict()
 
@@ -160,6 +189,48 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     if (!row) throw new OfControlError(404, 'Worker not found')
   }
 
+  // One transaction and one publication for the whole batch (see
+  // `workerEnvBatchInput`): name-availability and the environment budget are
+  // enforced inside the same transaction, so a rejected entry rolls back
+  // every entry instead of leaving a partial import behind.
+  const writeEnvBatch = async (
+    c: {
+      req: { param: (k: string) => string }
+    },
+    source: 'var' | 'secret',
+    entries: { key: string; value: string }[]
+  ) => {
+    const id = worker(c)
+    return mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        for (const entry of entries) {
+          await assertEnvNameAvailable(client, id, entry.key, source)
+          if (source === 'var') {
+            await client.query(
+              `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
+               on conflict (worker_id, key) do update set value=excluded.value`,
+              [id, entry.key, entry.value]
+            )
+          } else {
+            await client.query(
+              `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
+               on conflict (worker_id, key) do update set value=excluded.value`,
+              [id, entry.key, deps.secrets.encrypt(entry.value)]
+            )
+          }
+        }
+        await assertWorkerEnvBudget(client, id)
+      }
+    )
+  }
+
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars', async (c) => {
     await assertWorkerOnCell(c)
     const list = await rows(
@@ -168,6 +239,16 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       [worker(c)]
     )
     return c.json({ data: { vars: list } })
+  })
+
+  app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
+    await assertWorkerOnCell(c)
+    const body = parse(workerEnvBatchInput, await readJson(c))
+    const mutation = await writeEnvBatch(c, 'var', body.entries)
+    return c.json({
+      data: { keys: body.entries.map((entry) => entry.key), revision: mutation.revision },
+    })
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
@@ -231,6 +312,16 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       worker(c),
     ])
     return c.json({ data: { keys: list.map((r) => r.key) } })
+  })
+
+  app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
+    await assertWorkerOnCell(c)
+    const body = parse(workerEnvBatchInput, await readJson(c))
+    const mutation = await writeEnvBatch(c, 'secret', body.entries)
+    return c.json({
+      data: { keys: body.entries.map((entry) => entry.key), revision: mutation.revision },
+    })
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {

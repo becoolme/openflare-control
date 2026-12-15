@@ -9,8 +9,9 @@ import { hostQuery, numericHostQuery } from './admin/metrics.js'
 import { metricsQuery, numericMetricsQuery } from './admin/standaloneContainers.js'
 import { listJobsQuery } from './admin/gitDeployments.js'
 import { browserRunQuickActionInput } from './admin/browserRun.js'
-import { workerEnvValueInput } from './admin/config.js'
-import { deploySourceInput } from './admin/workerVersionSchemas.js'
+import { workerEnvBatchInput, workerEnvValueInput } from './admin/config.js'
+import { containerEnvBatchInput, containerSecretBatchInput } from './admin/standaloneContainers.js'
+import { deploySourceInput, jsonVariableMap } from './admin/workerVersionSchemas.js'
 import { envValue as containerEnvValue } from './containerSpec.js'
 import { isValidGitHubOwner } from './gitDeploymentModel.js'
 
@@ -94,6 +95,77 @@ describe('env value NUL rejection', () => {
     const modules = [{ name: 'main.js', text: 'export default {}' }]
     expect(deploySourceInput.safeParse({ modules, vars: { X: withNul } }).success).toBe(false)
     expect(deploySourceInput.safeParse({ modules, vars: { X: 'plain' } }).success).toBe(true)
+  })
+})
+
+describe('jsonVars string values point at the text-variable endpoint', () => {
+  it('names PUT .../vars/{key} for a string under a valid name', () => {
+    const parsed = jsonVariableMap.safeParse({ NAME: 'text' })
+    expect(parsed.success).toBe(false)
+    if (parsed.success) return
+    expect(parsed.error.issues[0]?.path).toEqual(['NAME'])
+    expect(parsed.error.issues[0]?.message).toContain('PUT .../vars/{key}')
+  })
+
+  it('keeps the binding-name guidance for an invalid name', () => {
+    const parsed = jsonVariableMap.safeParse({ 'not a name': 1 })
+    expect(parsed.success).toBe(false)
+    if (parsed.success) return
+    expect(parsed.error.issues[0]?.message).toContain('valid binding name')
+    expect(parsed.error.issues[0]?.message).not.toContain('PUT .../vars/{key}')
+  })
+
+  it('accepts non-string JSON values', () => {
+    expect(jsonVariableMap.safeParse({ X: 1, Y: [true, null] }).success).toBe(true)
+  })
+})
+
+describe('batch var/secret inputs', () => {
+  it('accepts distinct worker entries and rejects duplicates, empty and oversized batches', () => {
+    const entries = [
+      { key: 'A', value: '1' },
+      { key: 'B', value: '2' },
+    ]
+    expect(workerEnvBatchInput.safeParse({ entries }).success).toBe(true)
+    expect(workerEnvBatchInput.safeParse({ entries: [entries[0], entries[0]] }).success).toBe(false)
+    expect(workerEnvBatchInput.safeParse({ entries: [] }).success).toBe(false)
+    expect(
+      workerEnvBatchInput.safeParse({
+        entries: Array.from({ length: 129 }, (_, i) => ({ key: `K${i}`, value: 'v' })),
+      }).success
+    ).toBe(false)
+    expect(
+      workerEnvBatchInput.safeParse({ entries: [{ key: 'A', value: 'a\u0000b' }] }).success
+    ).toBe(false)
+    expect(workerEnvBatchInput.safeParse({ entries, extra: true }).success).toBe(false)
+  })
+
+  it('accepts distinct container entries, secret file mounts, and rejects duplicates', () => {
+    const entries = [
+      { key: 'A', value: '1' },
+      { key: 'B', value: '2' },
+    ]
+    expect(containerEnvBatchInput.safeParse({ entries }).success).toBe(true)
+    expect(containerEnvBatchInput.safeParse({ entries: [entries[0], entries[0]] }).success).toBe(
+      false
+    )
+    // Environment entries have no file-mount flag; secret entries do.
+    expect(
+      containerEnvBatchInput.safeParse({ entries: [{ key: 'A', value: '1', asFile: true }] })
+        .success
+    ).toBe(false)
+    expect(
+      containerSecretBatchInput.safeParse({ entries: [{ key: 'A', value: '1', asFile: true }] })
+        .success
+    ).toBe(true)
+    expect(
+      containerSecretBatchInput.safeParse({
+        entries: [
+          { key: 'A', value: '1' },
+          { key: 'A', value: '2' },
+        ],
+      }).success
+    ).toBe(false)
   })
 })
 

@@ -1389,6 +1389,7 @@ export const en = {
   'envVars.targetVars': 'vars',
   'envVars.targetSecrets': 'secrets',
   'envVars.validEntriesDetected': '{count} valid entries detected',
+  'envVars.pasteSinglePublication': 'Entries are saved together in a single publication.',
   'envVars.saveEntries': 'Save entries',
   'envVars.noVarsToCopy': 'No vars to copy.',
   'envVars.error.varKey':

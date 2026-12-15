@@ -11,7 +11,8 @@ import {
 /**
  * Vars + secrets editor shared by Workers and standalone containers. Both
  * expose `PUT/DELETE <path>/vars/:key` and `<path>/secrets/:key` with a
- * `{value}` body answering `{revision}`; containers additionally accept
+ * `{value}` body answering `{revision}`, plus `PUT <path>/vars|secrets` with
+ * `{entries}` for one-transaction bulk writes; containers additionally accept
  * `asFile` on secrets (mounted at /run/secrets/<NAME>).
  */
 const props = withDefaults(
@@ -84,7 +85,7 @@ const publication = ref<{ cell: string; revision: number | null } | null>(null)
 async function writeEnv(
   path: string,
   method: 'PUT' | 'DELETE',
-  body?: { value: string; asFile?: boolean }
+  body?: { value: string; asFile?: boolean } | { entries: { key: string; value: string }[] }
 ) {
   const cell = activeCell.value
   const result = await consoleApi<{ revision: number | null }>(path, { method, body })
@@ -266,28 +267,22 @@ async function applyPaste() {
   pasteError.value = null
   const { entries, errors } = parsedFile.value
   if (!entries.length || errors.length) return
-  const base = props.path
   const kind = pasteTarget.value
-  const failed: string[] = []
   pasteBusy.value = true
+  let done: { revision: number | null } | undefined
   try {
-    for (const entry of entries) {
-      const done = await action.run(() =>
-        writeEnv(
-          `${base}/${kind === 'vars' ? 'vars' : 'secrets'}/${encodeURIComponent(entry.key)}`,
-          'PUT',
-          { value: entry.value }
-        )
-      )
-      if (done === undefined) failed.push(entry.key)
-    }
+    // One batch request: the plane applies every entry in a single
+    // transaction with one publication instead of publishing once per key.
+    done = await action.run(() => writeEnv(`${props.path}/${kind}`, 'PUT', { entries }))
   } finally {
     pasteBusy.value = false
   }
-  if (failed.length) {
-    pasteError.value = t('envVars.error.saveFailed', { keys: failed.join(', ') })
-    pasteText.value = formatEnvFile(entries.filter((entry) => failed.includes(entry.key)))
-    emit('changed')
+  if (done === undefined) {
+    // The batch is all-or-nothing, so nothing was saved: keep the pasted
+    // text intact for correction and retry.
+    pasteError.value = t('envVars.error.saveFailed', {
+      keys: entries.map((entry) => entry.key).join(', '),
+    })
     return
   }
   pasteOpen.value = false
@@ -633,6 +628,7 @@ async function copyEnv() {
       <p class="dlg-hint">{{
         t('envVars.validEntriesDetected', { count: parsedFile.entries.length })
       }}</p>
+      <p class="dlg-hint">{{ t('envVars.pasteSinglePublication') }}</p>
       <p
         v-if="parsedFile.errors.length"
         role="alert"

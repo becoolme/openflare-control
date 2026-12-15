@@ -31,6 +31,7 @@ import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   OfControlError,
+  OF_MAX_CONTAINER_ENV,
   cidrIsAnyAddress,
   parseCidr,
   publicTcpCapabilityOf,
@@ -443,6 +444,46 @@ function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown)
   const path = issue?.path.join('.') || 'body'
   throw new OfControlError(400, `Invalid request: ${path}`)
 }
+
+/**
+ * Batch form of the single-key var/secret writes: every entry is applied in
+ * one redeploy (one new deployment and publication) instead of one per key.
+ * The entry cap matches the container env budget. Duplicate names are
+ * rejected up front so the batch has one unambiguous value per key.
+ */
+function rejectDuplicateBatchKeys(entries: readonly { key: string }[], ctx: z.RefinementCtx): void {
+  const seen = new Set<string>()
+  entries.forEach((entry, index) => {
+    if (seen.has(entry.key)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, 'key'],
+        message: `duplicate key ${entry.key}`,
+      })
+    }
+    seen.add(entry.key)
+  })
+}
+
+export const containerEnvBatchInput = z
+  .object({
+    entries: z
+      .array(z.object({ key: envName, value: envValue }).strict())
+      .min(1)
+      .max(OF_MAX_CONTAINER_ENV)
+      .superRefine((entries, ctx) => rejectDuplicateBatchKeys(entries, ctx)),
+  })
+  .strict()
+
+export const containerSecretBatchInput = z
+  .object({
+    entries: z
+      .array(z.object({ key: envName, value: envValue, asFile: z.boolean().optional() }).strict())
+      .min(1)
+      .max(OF_MAX_CONTAINER_ENV)
+      .superRefine((entries, ctx) => rejectDuplicateBatchKeys(entries, ctx)),
+  })
+  .strict()
 
 function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boolean | undefined) {
   if (allowCidrs.some(cidrIsAnyAddress) && confirmed !== true)
@@ -4565,6 +4606,24 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  app.put(`${base}/:name/vars`, async (c) => {
+    const body = parse(containerEnvBatchInput, await readJson(c))
+    const keys = new Set(body.entries.map((entry) => entry.key))
+    const mutation = await redeploy(
+      c,
+      'CONFIG',
+      (spec) => ({
+        ...spec,
+        env: [
+          ...spec.env.filter((e) => !keys.has(e.name)),
+          ...body.entries.map((entry) => ({ name: entry.key, value: entry.value })),
+        ],
+      }),
+      { action: 'container.vars.set', detail: () => ({ keys: [...keys] }) }
+    )
+    return c.json({ data: { keys: [...keys], revision: mutation.revision } })
+  })
+
   app.put(`${base}/:name/vars/:key`, async (c) => {
     const k = parse(envName, c.req.param('key'))
     const body = parse(z.object({ value: envValue }).strict(), await readJson(c))
@@ -4672,6 +4731,33 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           ? templateConnectionOf(template.id, name, spec, mappedPorts, value, secretNames)
           : null,
       },
+    })
+  })
+
+  app.put(`${base}/:name/secrets`, async (c) => {
+    const body = parse(containerSecretBatchInput, await readJson(c))
+    const mutation = await redeploy(
+      c,
+      'SECRETS',
+      async (spec, client, row) => {
+        for (const entry of body.entries) {
+          assertSecretNotPlatformManaged(spec, row, entry.key)
+          await client.query(
+            `insert into plane_container_secrets (container_id, key, value, as_file) values ($1,$2,$3,$4)
+             on conflict (container_id, key) do update
+               set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
+            [row.container_id, entry.key, deps.secrets.encrypt(entry.value), entry.asFile === true]
+          )
+        }
+        return spec
+      },
+      {
+        action: 'container.secrets.set',
+        detail: () => ({ keys: body.entries.map((entry) => entry.key) }),
+      }
+    )
+    return c.json({
+      data: { keys: body.entries.map((entry) => entry.key), revision: mutation.revision },
     })
   })
 

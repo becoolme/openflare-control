@@ -963,15 +963,31 @@ maybe('version-scoped fields', () => {
       [jsonVars, 'jsonVars.'],
       [patch, ''],
     ] as const) {
-      for (const [value, field] of [
-        [{ DEEP: nest(65) }, 'DEEP'],
-        [{ LONE: 'x\ud800'.split('') }, 'LONE'],
-        [{ KEY: { '\ud800': true } }, 'KEY'],
+      for (const [value, field, detail] of [
+        [{ DEEP: nest(65) }, 'DEEP', 'JSON value nests deeper than 64 levels'],
+        [
+          { LONE: 'x\ud800'.split('') },
+          'LONE',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
+        [
+          { KEY: { '\ud800': true } },
+          'KEY',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
       ] as const) {
         const refused = await send(value)
         expect(refused.status).toBe(400)
-        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}`)
+        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}: ${detail}`)
       }
+      // A string value is a text variable, not a JSON variable: the error
+      // must name the text-var endpoint instead of only the field path.
+      const stringRefused = await send({ NAME: 'text' })
+      expect(stringRefused.status).toBe(400)
+      expect(stringRefused.body.error.message).toBe(
+        `Invalid request: ${prefix}NAME: String values are text variables, not JSON variables: ` +
+          'use PUT .../vars/{key} for string values'
+      )
       // Both senders stage the same config, so the second may dedupe (200).
       const accepted = await send({ DEEP: nest(64) })
       expect([200, 201], JSON.stringify(accepted.body)).toContain(accepted.status)

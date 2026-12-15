@@ -1740,7 +1740,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars"
     },
     {
       "method": "PUT",
@@ -1776,7 +1784,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars"
     },
     {
       "method": "PUT",
@@ -65187,6 +65203,109 @@
       ]
     },
     {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].asFile",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
       "typed": true,
       "bodyFields": [
@@ -65519,6 +65638,54 @@
       ]
     },
     {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
       "typed": true,
       "bodyFields": [
@@ -65537,6 +65704,54 @@
       "responseFields": [
         {
           "path": "key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
           "type": "string",
           "optional": false,
           "nullable": false,

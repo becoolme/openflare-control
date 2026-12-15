@@ -57,6 +57,31 @@ import { assertNotSystemWorker } from './workerGuards.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
+/** `parse()` reduces a schema failure to its field path, which would hide the
+ * guidance for a string submitted to `jsonVars` (the schema message names the
+ * text-variable endpoint). Re-run the map schema on failure so that custom
+ * issue message reaches the caller; failures in other fields keep the generic
+ * path-only error. */
+function jsonVariableMapFailure(value: unknown, prefix: string): OfControlError | null {
+  const result = jsonVariableMap.safeParse(value)
+  if (result.success) return null
+  const issue = result.error.issues[0]
+  const path = [prefix, ...(issue?.path ?? [])].filter(Boolean).join('.')
+  return new OfControlError(
+    400,
+    `Invalid request: ${path}: ${issue?.message ?? 'invalid JSON variables'}`
+  )
+}
+
+function parseJsonVariableMap(
+  value: unknown,
+  prefix: string
+): ReturnType<typeof jsonVariableMap.parse> {
+  const failure = jsonVariableMapFailure(value, prefix)
+  if (failure) throw failure
+  return jsonVariableMap.parse(value)
+}
+
 export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 
 export {
@@ -200,16 +225,30 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     assertNotSystemWorker(name)
     const id = workerId(team, name)
-    const request = parse(
-      z
-        .object({
-          baseVersionId: z.string().min(1).max(128),
-          jsonVars: jsonVariableMap,
-          activate: z.boolean().default(true),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const raw = await readJson(c)
+    let request: {
+      baseVersionId: string
+      jsonVars: ReturnType<typeof jsonVariableMap.parse>
+      activate: boolean
+    }
+    try {
+      request = parse(
+        z
+          .object({
+            baseVersionId: z.string().min(1).max(128),
+            jsonVars: jsonVariableMap,
+            activate: z.boolean().default(true),
+          })
+          .strict(),
+        raw
+      )
+    } catch (error) {
+      if (raw !== null && typeof raw === 'object' && 'jsonVars' in raw) {
+        const failure = jsonVariableMapFailure((raw as { jsonVars: unknown }).jsonVars, 'jsonVars')
+        if (failure) throw failure
+      }
+      throw error
+    }
     const [base] = await rows(
       deps,
       `select w.active_version_id,v.row from plane_workers w left join plane_versions v
@@ -472,7 +511,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       jsonVars = (previous.jsonVars ?? {}) as Record<string, unknown>
     }
     if (jsonPatch !== undefined) {
-      jsonVars = parse(jsonVariableMap, jsonPatch)
+      jsonVars = parseJsonVariableMap(jsonPatch, '')
     }
     const body = parse(deploySourceBody, { ...defaults, ...request })
     assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
