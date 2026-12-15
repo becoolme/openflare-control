@@ -924,7 +924,7 @@ export type ContainerMigration = {
   envSnapshotId: string | null
   sourceCommit: string | null
   callerKey: string
-  publicTcpPlan: Record<string, unknown>
+  publicTcpPlan: ContainerMigrationPublicTcpPlan
   endpointDiffDigest: string
   confirmationDigest: string | null
   cutoverMode: 'manual' | 'automatic'
@@ -952,6 +952,17 @@ export type ContainerMigration = {
   createdAt: string | null
   updatedAt: string | null
   terminalAt: string | null
+}
+
+export type ContainerMigrationPublicTcpPlan = {
+  ports?: Array<{
+    portName: string
+    sourceHostPort: number
+    targetHostPort?: number
+    allowCidrs: Array<string>
+  }>
+  sourceAddress?: string | null
+  targetAddress?: string | null
 }
 
 export type ContainerMigrationStep = {
@@ -1346,6 +1357,14 @@ export type Identity = {
     expiresAt: string | null
     lastUsedAt: string | null
   }
+}
+
+export type K2Stream = {
+  stream_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  created_at: string
 }
 
 export type KvNamespace = {

@@ -454,7 +454,11 @@ async function submitCatalog() {
   serverError.value = null
   unsupported.value = false
   const detail = selectedCatalogTemplate.value
-  if (catalogErrs.value.length || !activeCell.value || !team.value || !detail) {
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (catalogErrs.value.length || !detail) {
     void focusFirstInvalid()
     return
   }
@@ -486,7 +490,11 @@ async function submitCatalog() {
 async function submitTemplate() {
   submitted.value = true
   serverError.value = null
-  if (templateErrs.value.length || !activeCell.value || !team.value) {
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (templateErrs.value.length) {
     void focusFirstInvalid()
     return
   }
@@ -510,7 +518,11 @@ async function submit() {
   if (mode.value === 'catalog') return submitCatalog()
   submitted.value = true
   serverError.value = null
-  if (errors.value.length || !activeCell.value || !team.value) {
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (errors.value.length) {
     void focusFirstInvalid()
     return
   }
@@ -658,7 +670,7 @@ async function focusFirstInvalid() {
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
         <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
-        <template v-else-if="source === 'github'">Import a repository, review the build detection and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source === 'github'">Import a repository, preview detection when available, and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
@@ -1333,9 +1345,10 @@ async function focusFirstInvalid() {
         <li v-for="e in activeErrors" :key="e">{{ e }}</li>
       </ul>
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
+      <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
+        <span v-if="!activeCell || !team" class="muted" role="status">Select a cell and team first</span>
         <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeCell || !team">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>
   </div>

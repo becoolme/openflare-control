@@ -46,8 +46,11 @@ import {
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
+import { purgeWorkerMetrics } from './metrics/purge.js'
+import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
+import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -1194,6 +1197,13 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
 export interface PreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
+  /** When present, a torn-down preview worker's metrics series are dropped
+   * with it so a later preview reusing the deterministic worker id does not
+   * inherit them. Callers that hold no store simply skip the purge. */
+  metrics?: MetricsStore
+  /** Only resume needs the cipher, to re-prove a retained deployment's
+   * registry credential scope before it runs again. */
+  secrets?: SecretsCipher
 }
 
 /**
@@ -1411,6 +1421,18 @@ export async function teardownPreview(
           cellId,
         ])
       }
+      // Same post-commit metrics purge as the worker delete route: the
+      // preview worker id is deterministic (pr-<n>--<worker>), so its
+      // series would reattach to the next preview of the same number.
+      try {
+        if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)
+      } catch (error) {
+        console.warn('preview worker metrics cleanup failed', {
+          cell: cellId,
+          worker: workerId,
+          error,
+        })
+      }
     }
   }
   await deps.pool.query(
@@ -1452,7 +1474,9 @@ export type AppPreviewResumeOutcome = 'RESUMED' | 'UNCHANGED' | 'SKIPPED'
  * same deployment, hostname, image and volumes are kept; only the container
  * status and preview status move back to ACTIVE. The mutation and the signed
  * publication commit together, so the cell never sees the preview marked
- * awake without the matching desired state.
+ * awake without the matching desired state. A retained deployment that names
+ * a registry credential is re-proved against the live credential before it
+ * resumes; a narrowed or deleted credential leaves the preview stopped.
  *
  * Wake is idempotent: a preview that is already running stays running (and
  * its activity time is refreshed), a terminal or tearing-down preview is
@@ -1502,16 +1526,32 @@ export async function resumeAppPreview(
       }
       const container = (
         await client.query(
-          `select status, active_deployment_id
-             from plane_containers
-            where container_id=$1 and cluster_id=$2 and deleted_at is null
-            for update`,
+          `select c.status, c.active_deployment_id, d.spec
+             from plane_containers c
+             left join plane_container_deployments d
+               on d.deployment_id=c.active_deployment_id
+            where c.container_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+            for update of c`,
           [containerId, cellId]
         )
       ).rows[0] as SqlRow | undefined
       if (!container || container.active_deployment_id == null) return 'UNCHANGED'
       const wasStopped = text(container.status) === 'STOPPED'
       const wasIdle = text(preview.status) === 'IDLE_STOPPED'
+      if (wasStopped || wasIdle) {
+        // Resuming re-runs the retained deployment — re-prove its
+        // registry credential scope against the live credential first.
+        const spec = container.spec as ContainerSpec | null
+        if (typeof spec?.imageCredentialRef === 'string' && spec.imageCredentialRef) {
+          if (!deps.secrets)
+            throw new OfControlError(
+              500,
+              'Registry credential scope cannot be rechecked without the secrets cipher',
+              'OF_REGISTRY_CREDENTIAL_NOT_CONFIGURED'
+            )
+          await assertSpecCredentialScope({ secrets: deps.secrets }, client, teamId, spec)
+        }
+      }
       if (wasStopped) {
         await client.query(
           `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,

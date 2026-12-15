@@ -233,7 +233,7 @@ const resourceText = (row: OperationRow) =>
 <template>
   <div style="display: flex; flex-direction: column; gap: 14px">
     <div style="display: flex; justify-content: flex-end">
-      <UiButton variant="secondary" size="sm" @click="load"
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
         ><UiIcon name="redo" :size="12" />Refresh</UiButton
       >
     </div>
@@ -286,7 +286,7 @@ const resourceText = (row: OperationRow) =>
         :aria-invalid="!!rangeError"
         :aria-describedby="rangeError ? 'operations-range-error' : undefined"
       />
-      <UiButton type="submit" size="sm" :disabled="!!rangeError">Apply</UiButton>
+      <UiButton type="submit" size="sm" :disabled="pending || !!rangeError">Apply</UiButton>
       <p v-if="rangeError" id="operations-range-error" class="op-range-error" role="alert">
         {{ rangeError }}
       </p>
@@ -345,7 +345,11 @@ const resourceText = (row: OperationRow) =>
           >Retry</UiButton
         >
       </div>
-      <div v-if="!error || operations.length" style="overflow: auto; max-height: 680px">
+      <div
+        v-if="!error || operations.length"
+        style="overflow: auto; max-height: 680px"
+        :aria-busy="pending || undefined"
+      >
         <table class="tbl" style="width: 100%; min-width: 1060px">
           <thead>
             <tr>
@@ -406,7 +410,12 @@ const resourceText = (row: OperationRow) =>
                 >{{ row.error || '—' }}</td
               >
             </tr>
-            <tr v-if="!pending && !operations.length">
+            <tr v-if="pending && !operations.length">
+              <td colspan="8" class="muted" style="padding: 18px">
+                <span role="status">Loading operations…</span>
+              </td>
+            </tr>
+            <tr v-else-if="!pending && !operations.length">
               <td colspan="8" class="muted" style="padding: 18px">
                 No management operations match these filters.
               </td>

@@ -191,6 +191,17 @@ export interface ContainerMigrationDriveOptions {
   retryBackoffMs?: number
 }
 
+export class ContainerMigrationConfirmationMismatchError extends Error {
+  readonly code = 'OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH'
+
+  constructor() {
+    super(
+      'The endpoint diff changed since this migration was read; fetch the migration again before confirming cutover'
+    )
+    this.name = 'ContainerMigrationConfirmationMismatchError'
+  }
+}
+
 export type ContainerMigrationDriveOutcome =
   | { kind: 'terminal'; state: ContainerMigrationState }
   | {
@@ -293,6 +304,16 @@ function buildStepInput(
     envSnapshotId: migration.envSnapshotId,
     sourceCommit: migration.sourceCommit,
     rollbackOriginState: migration.rollbackOriginState,
+    // Cutover idempotency is bound to the exact endpoint plan the operator
+    // confirmed. Refreshing that plan (or clearing the digest after a stale
+    // plan is detected) must therefore supersede the in-flight cutover step
+    // rather than reusing evidence gathered for a different endpoint.
+    ...(stepKey === 'cutover'
+      ? {
+          publicTcpPlan: migration.publicTcpPlan,
+          confirmationDigest: migration.confirmationDigest,
+        }
+      : {}),
   }
 }
 
@@ -810,8 +831,9 @@ export async function driveContainerMigration(
  * Record the operator's cutover confirmation and enter `cutover`. The
  * confirmation digest binds the exact endpoint diff the operator reviewed;
  * the caller (the management API) verifies it against the planned diff
- * before invoking this. Entering `cutover` is the point of no return:
- * rollback is closed from here and the driver only retries forward.
+ * before invoking this. The placement transaction is still the point of no
+ * return; if it invalidates a stale endpoint plan before changing ownership,
+ * the migration first returns to `awaiting-cutover` for a new confirmation.
  */
 export async function confirmContainerMigrationCutover(
   store: ContainerMigrationStore,
@@ -827,6 +849,16 @@ export async function confirmContainerMigrationCutover(
       const migration = await tx.getMigrationForUpdate()
       if (!migration) throw new Error(`container migration not found: ${migrationId}`)
       assertContainerMigrationTransition(migration.state, 'cutover')
+      // Verify the digest under the same migration lock that serializes the
+      // cutover executor. The route performs this comparison as well, but a
+      // confirmation read before a concurrent endpoint-plan refresh must not
+      // be able to slip in afterwards with the stale digest.
+      const expectedDigest = containerMigrationInputHash({
+        targetCellId: migration.targetCellId,
+        publicTcpPlan: migration.publicTcpPlan,
+      })
+      if (input.confirmationDigest !== expectedDigest)
+        throw new ContainerMigrationConfirmationMismatchError()
       const now = new Date()
       const updated = {
         ...migration,
@@ -894,30 +926,38 @@ export async function requestContainerMigrationRollback(
         auditPlatform: true,
         auditOutcome: 'success',
       })
-      const activeStep = await tx.latestStep(migration.state)
-      if (
-        activeStep &&
-        activeStep.stepKey === migration.state &&
-        (activeStep.status === 'PENDING' || activeStep.status === 'RUNNING')
-      ) {
-        await tx.updateStepAttempt(activeStep.stepKey, activeStep.attempt, {
-          status: 'ROLLED_BACK',
-          output: activeStep.output,
-          error: activeStep.error,
-          cellOpId: activeStep.cellOpId,
-          publicationCellId: activeStep.publicationCellId,
-          publicationRevision: activeStep.publicationRevision,
-          finished: true,
-        })
-        await tx.appendMigrationEvent(migration, {
-          kind: 'step',
-          stepKey: activeStep.stepKey,
-          attempt: activeStep.attempt,
-          status: 'ROLLED_BACK',
-          details: { reason: 'rollback-requested' },
-          actorKind: input.actorKind ?? migration.actorKind,
-          actorId: input.actorId ?? migration.actorId,
-        })
+      // Endpoint-plan invalidation can hand a cutover attempt back to
+      // `awaiting-cutover` while that attempt is still pending. Abandoning the
+      // migration must finish both the origin step and that otherwise orphaned
+      // future-state attempt; normally there is only the origin step.
+      const activeStepKeys = new Set([migration.state])
+      if (migration.state === 'awaiting-cutover') activeStepKeys.add('cutover')
+      for (const stepKey of activeStepKeys) {
+        const activeStep = await tx.latestStep(stepKey)
+        if (
+          activeStep &&
+          activeStep.stepKey === stepKey &&
+          (activeStep.status === 'PENDING' || activeStep.status === 'RUNNING')
+        ) {
+          await tx.updateStepAttempt(activeStep.stepKey, activeStep.attempt, {
+            status: 'ROLLED_BACK',
+            output: activeStep.output,
+            error: activeStep.error,
+            cellOpId: activeStep.cellOpId,
+            publicationCellId: activeStep.publicationCellId,
+            publicationRevision: activeStep.publicationRevision,
+            finished: true,
+          })
+          await tx.appendMigrationEvent(migration, {
+            kind: 'step',
+            stepKey: activeStep.stepKey,
+            attempt: activeStep.attempt,
+            status: 'ROLLED_BACK',
+            details: { reason: 'rollback-requested' },
+            actorKind: input.actorKind ?? migration.actorKind,
+            actorId: input.actorId ?? migration.actorId,
+          })
+        }
       }
       return updated
     })

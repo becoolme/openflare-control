@@ -23,12 +23,14 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 const classes = computed(() => data.value?.classes ?? [])
 const keyOf = (c: { workerId: string; className: string }) => c.workerId + ':' + c.className
 const statsByClass = ref<Record<string, DoStatsInfo>>({})
+const failedStats = ref<Record<string, boolean>>({})
 const statsLoading = ref(false)
 let statsSeq = 0
 async function loadStats() {
   const seq = ++statsSeq
   if (!activeCell.value) {
     statsByClass.value = {}
+    failedStats.value = {}
     statsLoading.value = false
     return
   }
@@ -52,9 +54,15 @@ async function loadStats() {
     string,
     DoStatsInfo
   >
+  failedStats.value = Object.fromEntries(
+    entries.filter(([, v]) => !v).map(([k]) => [k, true])
+  )
 }
 // A cell switch must not show the previous cell's numbers while the new ones load.
-watch(activeCell, () => (statsByClass.value = {}))
+watch(activeCell, () => {
+  statsByClass.value = {}
+  failedStats.value = {}
+})
 watch([activeCell, classes], loadStats, { immediate: true })
 
 /** Totals over the classes that reported; `reported < classes` marks them partial. */
@@ -239,7 +247,9 @@ const workerLink = (id: string) => {
                     ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString()
                     : statsLoading
                       ? '…'
-                      : 'waiting'
+                      : failedStats[keyOf(c)]
+                        ? 'stats unavailable'
+                        : 'waiting'
                 }}</td>
                 <td style="text-align: right"
                   ><NuxtLink :to="detailPath(c)" aria-hidden="true" tabindex="-1"
@@ -253,6 +263,10 @@ const workerLink = (id: string) => {
           <span>{{ filtered.length }} class{{ filtered.length === 1 ? '' : 'es' }}</span>
           <span v-if="classes.length > STATS_LIMIT"
             >Stats shown for the first {{ STATS_LIMIT }} classes.</span
+          >
+          <span v-if="Object.keys(failedStats).length"
+            >Stats unavailable for {{ Object.keys(failedStats).length }} class(es) — use Refresh
+            to retry.</span
           >
         </div>
       </section>

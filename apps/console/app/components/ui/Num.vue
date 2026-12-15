@@ -35,5 +35,11 @@ const full = computed(() =>
 </script>
 
 <template>
-  <span class="num-compact" :title="full !== shown ? full : undefined">{{ shown }}</span>
+  <span
+    class="num-compact"
+    :title="full !== shown ? full : undefined"
+    :tabindex="full !== shown ? 0 : undefined"
+    :aria-label="full !== shown ? full : undefined"
+    >{{ shown }}</span
+  >
 </template>

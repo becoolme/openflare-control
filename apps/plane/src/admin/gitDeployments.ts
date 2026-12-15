@@ -363,6 +363,17 @@ async function bindingScopeStatus(
 
 const newBindingId = (): string => `gb${randomBytes(16).toString('hex')}`.slice(0, 26)
 
+/** The 409 for a binding whose installation/connection is no longer ACTIVE. */
+function bindingScopeInactive(connection: boolean): OfControlError {
+  return connection
+    ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
+    : new OfControlError(
+        409,
+        'GitHub installation is not active',
+        'OF_GITHUB_INSTALLATION_INACTIVE'
+      )
+}
+
 async function scopedWorkerId(
   deps: AdminDeps,
   cell: string,
@@ -549,6 +560,7 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
       cell,
       name,
       body: Readable.fromWeb(c.req.raw.body as never),
+      ...(Number.isFinite(declared) && declared > 0 ? { declaredBytes: declared } : {}),
       auditActor: { kind: 'git_runner', id: runnerIdHeader },
       auditDetailExtra: { sourceKind: 'github' },
     })
@@ -858,13 +870,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     // after the installation/connection is suspended or removed; every other
     // mutation still requires an ACTIVE scope.
     if (scope.status !== 'ACTIVE' && body.status !== 'DISABLED') {
-      throw body.connectionId
-        ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
-        : new OfControlError(
-            409,
-            'GitHub installation is not active',
-            'OF_GITHUB_INSTALLATION_INACTIVE'
-          )
+      throw bindingScopeInactive(body.connectionId !== undefined)
     }
     const repository = bindingRepository(body)
     // The team claim check runs before the GitHub repository probe so a foreign
@@ -881,18 +887,37 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       // Serialize the first-use claim of the credential scope with every other
-      // binding path, then apply the ownership check under the lock.
+      // binding path, then apply the ownership check under the lock. The
+      // status is re-read under the same lock: the earlier check ran before
+      // the GitHub repository probe, so a suspend that landed during that
+      // window must not be overwritten by an ACTIVE binding.
       if (body.provider === 'github' && body.installationId !== undefined) {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [
           `plane-git-installation:${body.installationId}`,
         ])
         const locked = await loadGitHubInstallation(client, body.installationId, true)
         await assertGitHubInstallationOwnedByTeam(client, params.team, locked.installation_id)
+        if (locked.status !== 'ACTIVE' && body.status !== 'DISABLED') {
+          throw bindingScopeInactive(false)
+        }
       } else if (body.connectionId !== undefined) {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [
           `plane-git-connection:${body.connectionId}`,
         ])
         await assertGitConnectionOwnedByTeam(client, params.team, body.connectionId)
+        const [locked] = await rows(
+          client,
+          `select status from plane_git_connections
+            where connection_id=$1 and provider=$2
+            for share`,
+          [body.connectionId, body.provider]
+        )
+        if (!locked) {
+          throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
+        }
+        if (String(locked.status) !== 'ACTIVE' && body.status !== 'DISABLED') {
+          throw bindingScopeInactive(true)
+        }
       }
       const existing = await rows(
         client,

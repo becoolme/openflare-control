@@ -448,16 +448,22 @@ async function signIn(req, res) {
   }
   const { token, principal, session, secondFactorRequired, secondFactorMethods } = result.data
   // Signing in again from the same browser ends the session it replaces.
+  // Only issue the new cookie once the plane confirms that replacement:
+  // when it does not, keep the previous cookie so the user can retry, and
+  // revoke the just-issued token (never sent to the browser) best-effort.
   const previous = readSessionToken(req.headers.cookie, mode)
-  if (previous) {
-    // Never block the fresh sign-in on the old session's revocation, but do
-    // not swallow it silently either: an unrevoked replaced session stays
-    // usable for whoever holds its token.
-    if (!(await revokeSessionOnPlane(previous))) {
-      console.warn(
-        '[openflare-console] sign-in replaced a session the plane did not confirm as revoked'
-      )
-    }
+  if (previous && previous !== token && !(await revokeSessionOnPlane(previous))) {
+    console.warn(
+      '[openflare-console] sign-in did not replace the previous session; the plane did not confirm its revocation'
+    )
+    await revokeSessionOnPlane(token)
+    return sendJson(res, 502, {
+      data: null,
+      error: {
+        code: 'OF_SIGN_IN_FAILED',
+        message: 'the control plane did not confirm the previous session ended; retry signing in',
+      },
+    })
   }
   const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
   sendJson(

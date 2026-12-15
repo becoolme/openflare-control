@@ -271,11 +271,13 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >
         </button>
         <button
-          v-if="currentInstance && spec.instancePreset === 'custom'"
+          v-if="currentInstance"
           type="button"
           role="radio"
-          aria-checked="true"
-          class="csf-preset on"
+          :aria-checked="spec.instancePreset === 'custom'"
+          class="csf-preset"
+          :class="{ on: spec.instancePreset === 'custom' }"
+          @click="spec.instancePreset = 'custom'"
         >
           <span class="csf-preset-n">Current</span>
           <span class="csf-preset-spec mono"

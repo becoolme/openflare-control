@@ -43,6 +43,7 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
 })
 const editing = ref(false)
 const editingExisting = ref(false)
+const editingId = ref('')
 const name = ref('')
 const store = ref('')
 const secret = ref('')
@@ -82,6 +83,8 @@ function confirmDelete(row: Resource) {
 function close(force = false) {
   if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
   editing.value = false
+  editingExisting.value = false
+  editingId.value = ''
   secret.value = ''
   config.value = ''
   removing.value = null
@@ -101,6 +104,7 @@ function edit(row?: Resource) {
   editBase.value = base.value
   editTeamId.value = activeTeam.value
   editingExisting.value = Boolean(row)
+  editingId.value = row?.id ?? ''
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
   secret.value = ''
@@ -117,7 +121,9 @@ async function save() {
     const teamId = editTeamId.value || activeTeam.value
     switch (product.value) {
       case 'Vectorize': return consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
-      case 'K2': return consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId } })
+      case 'K2': return editingExisting.value
+        ? consoleApi(targetBase + '/' + encodeURIComponent(editingId.value), { method: 'PATCH', body: { name: name.value } })
+        : consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId } })
       case 'Secrets Store': return consoleApi(targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
         method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
       })
@@ -152,7 +158,7 @@ async function remove() {
       <UiSkeleton v-else-if="pending && !data" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
-        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
         <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
       </tr></tbody></table>
     </section>
@@ -161,7 +167,7 @@ async function remove() {
       <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
-          <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
+          <label>Name <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
           <template v-if="product === 'Vectorize'">
             <div class="dlg-row">
               <label class="dlg-field">Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>

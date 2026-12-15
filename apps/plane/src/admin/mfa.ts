@@ -47,7 +47,6 @@ import {
   registrationOptions,
   relyingParty,
   storeChallenge,
-  userHandle,
   verifyAssertion,
   verifyRegistration,
 } from '../mfa/passkeys.js'
@@ -59,6 +58,7 @@ import {
   reserveAttempt,
 } from '../mfa/attempts.js'
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../mfa/totp.js'
+import { passkeyUserHandle, principalUserHandle, recoveryHashKeys } from '../mfa/rekey.js'
 import { stepUpAction } from '../stepUp/catalog.js'
 import {
   INLINE_PROOF_ACTIONS,
@@ -302,7 +302,11 @@ function principalLabel(principal: SessionPrincipal): string {
   return principal.login === 'admin' ? 'the admin' : `admin ${principal.login}`
 }
 
-function recoveryHash(deps: AdminDeps, principal: SessionPrincipal, normalized: string): string {
+function recoveryHash(
+  deps: AdminDeps,
+  principal: { kind: string; login: string },
+  normalized: string
+): string {
   return deps.secrets.hmacSha256Hex(
     RECOVERY_CODE_HMAC_DOMAIN,
     recoveryCodeMessage(principal.kind, principal.login, normalized)
@@ -587,9 +591,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
           // The user handle, when the authenticator returns one, must be the
           // one this principal's passkeys were created with.
           const handle = input.response.response.userHandle
-          const expectedHandle = Buffer.from(
-            userHandle(deps.secrets.hmacSha256Hex, principal.kind, principal.login)
-          ).toString('base64url')
+          const expectedHandle = passkeyUserHandle(deps.secrets.hmacSha256Hex, row, principal)
           if (handle !== undefined && handle.replace(/=+$/, '') !== expectedHandle)
             failure = { reason: 'user_handle_mismatch', ...named }
           else {
@@ -645,12 +647,19 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       } else {
         const normalized = normalizeRecoveryCode(input.code)
         if (normalized) {
+          // A renamed or re-roled user's codes keep the key they were
+          // hashed for; try each one the principal's codes carry.
+          const hashKeys = await recoveryHashKeys(deps.pool, principal)
           const [used] = await rows(
             deps,
             `update plane_mfa_recovery_codes set used_at=now()
-            where principal_kind=$1 and login=$2 and code_hash=$3 and used_at is null
+            where principal_kind=$1 and login=$2 and code_hash=any($3::text[]) and used_at is null
             returning 1`,
-            [principal.kind, principal.login, recoveryHash(deps, principal, normalized)]
+            [
+              principal.kind,
+              principal.login,
+              hashKeys.map((hashKey) => recoveryHash(deps, hashKey, normalized)),
+            ]
           )
           accepted = Boolean(used)
         }
@@ -1150,9 +1159,17 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       )
     const options = await registrationOptions({
       rp,
-      userId: userHandle(deps.secrets.hmacSha256Hex, principal.kind, principal.login),
+      userId: new Uint8Array(
+        Buffer.from(
+          await principalUserHandle(deps.pool, deps.secrets.hmacSha256Hex, principal),
+          'base64url'
+        )
+      ),
       userName: principal.login,
-      userDisplayName: principal.kind === 'admin' ? 'OpenFlare admin' : principal.login,
+      userDisplayName:
+        principal.kind === 'admin' && principal.login === 'admin'
+          ? 'OpenFlare admin'
+          : principal.login,
       exclude: existing,
     })
     const expiresAt = await storeChallenge(deps.pool, {
@@ -1211,11 +1228,12 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       let inserted
       try {
         await db.query('savepoint passkey_insert')
+        const handle = await principalUserHandle(db, deps.secrets.hmacSha256Hex, principal)
         inserted = await db.query(
           `insert into plane_mfa_passkeys
              (id, principal_kind, login, credential_id, public_key, sign_count, transports,
-              aaguid, backup_eligible, backed_up, nickname)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+              aaguid, backup_eligible, backed_up, nickname, user_handle)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            returning *`,
           [
             id,
@@ -1229,6 +1247,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
             verified.backupEligible,
             verified.backedUp,
             body.nickname,
+            handle,
           ]
         )
       } catch (error) {

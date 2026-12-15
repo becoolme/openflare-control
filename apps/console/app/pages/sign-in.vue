@@ -18,6 +18,8 @@ import {
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
+  type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
 
@@ -38,7 +40,10 @@ const signedInAs = ref<ConsolePrincipal | null>(null)
 /** What the principal holds, as the plane reports it. */
 const reported = ref<string[] | undefined>(undefined)
 /** Why a passkey cannot be used here, when the principal has one. */
-const passkeyBlocked = ref<string | null>(null)
+const passkeyBlocked = ref<PasskeySupport | null>(null)
+const passkeyBlockedText = computed(() =>
+  passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
+)
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
 
 interface SignInData {
@@ -52,7 +57,7 @@ function enterSecondStep(data: SignInData | undefined) {
   signedInAs.value = data?.principal ?? null
   reported.value = Array.isArray(data?.secondFactorMethods) ? data.secondFactorMethods : undefined
   const support = passkeySupport()
-  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support.message : null
+  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support : null
   method.value = methods.value[0] ?? 'recovery'
   code.value = ''
   step.value = 'second'
@@ -99,6 +104,7 @@ function describe(status: number, code: string | undefined, retryAfter: string |
   }
   if (status === 401) return t('signIn.error.invalidCredentials')
   if (code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('signIn.error.insecureOrigin')
+  if (code === 'OF_SIGN_IN_FAILED') return t('signIn.error.generic')
   if (status === 502 || status === 503) return t('signIn.error.unreachablePlane')
   return t('signIn.error.generic')
 }
@@ -143,17 +149,16 @@ async function verify() {
     let proof: unknown
     if (method.value === 'passkey') {
       try {
-        proof = await passkeyProof('sign_in')
+        proof = await passkeyProof('sign_in', undefined, t)
       } catch (e) {
         if (e instanceof PasskeyRequestError) {
           if (e.code === 'OF_PASSKEYS_UNAVAILABLE') {
             // The plane has no relying party (any more): fall back to codes.
-            passkeyBlocked.value = e.message
+            passkeyBlocked.value = { ok: false, code: 'unavailable', message: e.message }
             method.value = methods.value[0] ?? 'recovery'
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
-            startOver()
-            error.value = t('signIn.error.expired')
+            if (await startOver()) error.value = t('signIn.error.expired')
             return
           }
           // Unavailable: the notice under the hint already says why.
@@ -161,7 +166,7 @@ async function verify() {
             e.code === 'OF_PASSKEYS_UNAVAILABLE'
               ? null
               : describe(e.status, e.code, e.retryAfter ?? null)
-        } else error.value = passkeyErrorMessage(e)
+        } else error.value = passkeyErrorMessage(e, t)
         return
       }
     } else proof = { method: method.value, code: code.value.replace(/\s+/g, '') }
@@ -182,8 +187,7 @@ async function verify() {
     }
     const ended = ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(body?.error?.code ?? '')
     if (ended) {
-      startOver()
-      error.value = t('signIn.error.expired')
+      if (await startOver()) error.value = t('signIn.error.expired')
       return
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
@@ -205,19 +209,35 @@ const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
   recovery: t('signIn.method.recovery'),
 }))
 
-/** Back to the password step; the half-finished session is dropped. */
-function startOver() {
+/** Back to the password step, once the half-finished session is confirmed
+ *  ended. On failure the second-factor step stays up with an error: the
+ *  cookie still presents that session, so claiming a fresh start would be
+ *  wrong. Returns whether the password step was restored. */
+async function startOver(): Promise<boolean> {
+  pending.value = true
+  try {
+    const res = await fetch('/api/v1/auth/sign-out', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'x-openflare-console-request': '1' },
+    })
+    const body = (await res.json().catch(() => null)) as {
+      data?: { signedOut?: boolean }
+    } | null
+    if (!res.ok || body?.data?.signedOut !== true) throw new Error('sign-out not confirmed')
+  } catch {
+    error.value = t('signIn.error.unreachablePlane')
+    return false
+  } finally {
+    pending.value = false
+  }
   step.value = 'password'
   method.value = 'totp'
   reported.value = undefined
   passkeyBlocked.value = null
   code.value = ''
   error.value = null
-  void fetch('/api/v1/auth/sign-out', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'x-openflare-console-request': '1' },
-  }).catch(() => {})
+  return true
 }
 </script>
 
@@ -259,7 +279,7 @@ function startOver() {
           v-if="passkeyBlocked && method !== 'passkey'"
           class="muted signin-hint"
           data-test="passkey-unavailable"
-          >{{ passkeyBlocked }}</p
+          >{{ passkeyBlockedText }}</p
         >
         <label v-if="method !== 'passkey'" class="control-field"
           >{{ method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')

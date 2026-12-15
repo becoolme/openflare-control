@@ -234,7 +234,12 @@ async function submitDelete() {
       <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>
       <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px">{{ t('worker.back') }}</NuxtLink>
     </div>
-    <div v-else-if="error" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
+    <div v-else-if="error" style="padding: 30px 0">
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.loadFailed') }}</h1>
+      <p role="alert" style="color: var(--err); font-size: 13.5px; margin: 0 0 12px">{{ error }}</p>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
+      <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px; margin-left: 12px">{{ t('worker.back') }}</NuxtLink>
+    </div>
 
     <template v-else-if="worker">
     <!-- Identity + tabs stay pinned under the top bar while the tab content scrolls. -->
@@ -251,7 +256,7 @@ async function submitDelete() {
           <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap">
             <template v-if="primaryHostname">
               <span style="color: var(--t2)">{{ primaryHostname }}</span>
-              <UiIconButton icon="copy" label="Copy URL" @click="copyUrl" />
+              <UiIconButton icon="copy" :label="t('workers.copyUrl')" @click="copyUrl" />
             </template>
             <span v-else class="dim">{{ t('worker.noIngress') }}</span>
             <span class="dim">·</span>{{ worker.activeVersionId ?? t('worker.noActiveVersion') }}

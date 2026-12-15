@@ -126,10 +126,6 @@ export interface StandaloneContainer {
   secrets?: string[]
   activeDeploymentId?: string | null
   rollbackRetention?: number
-  /** True when the image's configured user is root (uid 0); null = unknown. */
-  runsAsRoot?: boolean | null
-  /** False when the cell cannot enforce disk quotas for this container. */
-  diskEnforced?: boolean | null
   createdAt?: string | null
   updatedAt?: string | null
   /** Public TCP exposures (containers-public-tcp-design); absent on older planes. */

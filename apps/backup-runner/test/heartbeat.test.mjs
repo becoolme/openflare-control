@@ -5,9 +5,12 @@ import { startJobHeartbeat } from '../lib/heartbeat.mjs'
 
 function manualTimers() {
   const timers = new Set()
+  const intervals = []
   return {
-    setIntervalImpl(fn) {
-      const t = { fn }
+    intervals,
+    setIntervalImpl(fn, intervalMs) {
+      const t = { fn, intervalMs }
+      intervals.push(intervalMs)
       timers.add(t)
       return t
     },
@@ -59,10 +62,63 @@ test('a plane without leases (no heartbeatIntervalMs) gets no heartbeat traffic'
   assert.equal(called, false)
 })
 
-test('a reaped job (404) logs lease loss once and stops heartbeating; other errors are logged and retried', async () => {
+test('accepts the boundary heartbeat intervals without changing them', () => {
+  for (const heartbeatIntervalMs of [1_000, 3_600_000]) {
+    const timers = manualTimers()
+    const hb = startJobHeartbeat({
+      api: async () => {},
+      job: { id: 'job1', heartbeatIntervalMs },
+      log: () => {},
+      ...timers,
+    })
+    assert.equal(timers.size, 1)
+    assert.deepEqual(timers.intervals, [heartbeatIntervalMs])
+    hb.stop()
+  }
+})
+
+test('rejects unsafe or out-of-range heartbeat intervals instead of passing them to setInterval', async () => {
+  const invalidIntervals = [
+    null,
+    true,
+    '1000',
+    0,
+    1,
+    999,
+    1_000.5,
+    3_600_001,
+    2 ** 31,
+    Number.MAX_SAFE_INTEGER + 1,
+    Number.POSITIVE_INFINITY,
+    Number.NaN,
+  ]
+  for (const heartbeatIntervalMs of invalidIntervals) {
+    const timers = manualTimers()
+    const logs = []
+    let called = false
+    const hb = startJobHeartbeat({
+      api: async () => {
+        called = true
+      },
+      job: { id: 'job1', heartbeatIntervalMs },
+      log: (message) => logs.push(message),
+      ...timers,
+    })
+    assert.equal(timers.size, 0, `interval ${String(heartbeatIntervalMs)} must not create a timer`)
+    assert.deepEqual(timers.intervals, [])
+    await timers.tick()
+    hb.stop()
+    assert.equal(called, false)
+    assert.equal(logs.length, 1)
+    assert.match(logs[0], /heartbeats disabled/)
+  }
+})
+
+test('a reaped job (404) logs lease loss once, invokes the cancellation callback exactly once and stops heartbeating; other errors are logged and retried', async () => {
   const logs = []
   const timers = manualTimers()
   let n = 0
+  let leaseLostCalls = 0
   const hb = startJobHeartbeat({
     api: async () => {
       n += 1
@@ -72,14 +128,42 @@ test('a reaped job (404) logs lease loss once and stops heartbeating; other erro
     },
     job: { id: 'job1', heartbeatIntervalMs: 1_000 },
     log: (m) => logs.push(m),
+    onLeaseLost: () => {
+      leaseLostCalls += 1
+    },
     ...timers,
   })
-  await timers.tick() // 503: transient, retried
+  await timers.tick() // 503: transient, retried — no cancellation
+  assert.equal(leaseLostCalls, 0)
   await timers.tick() // 404: lease lost
   await timers.tick() // no further calls
   hb.stop()
   assert.equal(n, 2)
+  assert.equal(leaseLostCalls, 1, 'the lease-loss callback fires exactly once')
+  assert.equal(hb.leaseLost, true)
   assert.match(logs[0], /heartbeat failed: plane down/)
   assert.match(logs[1], /lease lost/)
   assert.equal(logs.length, 2)
+})
+
+test('a throwing lease-loss callback cannot break the heartbeat loop', async () => {
+  const logs = []
+  const timers = manualTimers()
+  const hb = startJobHeartbeat({
+    api: async () => {
+      const error = new Error('gone')
+      error.status = 404
+      throw error
+    },
+    job: { id: 'job1', heartbeatIntervalMs: 1_000 },
+    log: (m) => logs.push(m),
+    onLeaseLost: () => {
+      throw new Error('callback exploded')
+    },
+    ...timers,
+  })
+  await timers.tick()
+  hb.stop()
+  assert.equal(hb.leaseLost, true)
+  assert.match(logs.join('\n'), /lease-loss callback failed: callback exploded/)
 })
