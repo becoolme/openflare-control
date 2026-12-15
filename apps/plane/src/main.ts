@@ -44,6 +44,11 @@ import {
   MAX_PUBLICATION_RENEWAL_CONCURRENCY,
   renewAllCellPublicationsIfDue,
 } from './publicationRenewal.js'
+import {
+  DEFAULT_CLIENT_REGISTRATION_TTL_S,
+  DEFAULT_MAX_REGISTERED_CLIENTS,
+  DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+} from './mcp/oauth.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
@@ -185,6 +190,24 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
       revokePerWindow: positiveInteger('PLANE_MCP_REVOKE_RATE_LIMIT', 60, 1, 10_000),
       mcpPerWindow: positiveInteger('PLANE_MCP_RATE_LIMIT', 240, 1, 100_000),
     },
+    registrationGlobalPerWindow: positiveInteger(
+      'PLANE_MCP_REGISTER_GLOBAL_RATE_LIMIT',
+      DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+      1,
+      100_000
+    ),
+    maxRegisteredClients: positiveInteger(
+      'PLANE_MCP_MAX_REGISTERED_CLIENTS',
+      DEFAULT_MAX_REGISTERED_CLIENTS,
+      1,
+      1_000_000
+    ),
+    clientRegistrationTtlS: positiveInteger(
+      'PLANE_MCP_CLIENT_REGISTRATION_TTL_S',
+      DEFAULT_CLIENT_REGISTRATION_TTL_S,
+      3600,
+      365 * 24 * 3600
+    ),
     sandboxMaxConcurrent,
     sandboxMaxConcurrentPerPrincipal,
   }
