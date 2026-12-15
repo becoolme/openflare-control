@@ -1375,60 +1375,76 @@ const CatalogTemplateFeatures = z.looseObject({
   multiService: z.boolean(),
 })
 
+const CatalogRecipeDetail = z.looseObject({
+  image: z.string(),
+  ports: z.array(
+    z.looseObject({
+      name: z.string(),
+      containerPort: z.number().int(),
+      protocol: z.enum(['http', 'tcp']).optional(),
+    })
+  ),
+  volumes: z.array(
+    z.looseObject({
+      name: z.string(),
+      mountPath: z.string(),
+      readOnly: z.boolean(),
+      sizeGb: z.number().int(),
+    })
+  ),
+  autoDomain: z.boolean(),
+  domainRequests: z.array(
+    z.looseObject({
+      requestedHost: z.string(),
+      portName: z.string(),
+      path: z.string().optional(),
+    })
+  ),
+  settings: z.array(
+    z.looseObject({
+      key: z.string(),
+      kind: z.enum(['env', 'secret']),
+      sensitive: z.boolean(),
+      required: z.boolean(),
+      inputPlaceholder: z.boolean(),
+      generated: z.boolean(),
+      editable: z
+        .boolean()
+        .describe(
+          'False for values derived from the selected template domain, or shared with other services of a stack; they cannot be overridden.'
+        ),
+      defaultValue: z
+        .string()
+        .nullable()
+        .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+    })
+  ),
+})
+
 export const CatalogTemplateDetail = named(
   'CatalogTemplateDetail',
   CatalogTemplateSummary.extend({
     verificationEvidence: z.array(z.unknown()),
     features: CatalogTemplateFeatures,
     diagnostics: z.array(CatalogTemplateReason),
-    recipe: z
+    recipe: CatalogRecipeDetail.optional().describe(
+      'Present for single-service `compatible-current` templates; stack templates carry `stack` instead.'
+    ),
+    stack: z
       .looseObject({
-        image: z.string(),
-        ports: z.array(
-          z.looseObject({
-            name: z.string(),
-            containerPort: z.number().int(),
-            protocol: z.enum(['http', 'tcp']).optional(),
-          })
-        ),
-        volumes: z.array(
-          z.looseObject({
-            name: z.string(),
-            mountPath: z.string(),
-            readOnly: z.boolean(),
-            sizeGb: z.number().int(),
-          })
-        ),
-        autoDomain: z.boolean(),
-        domainRequests: z.array(
-          z.looseObject({
-            requestedHost: z.string(),
-            portName: z.string(),
-            path: z.string().optional(),
-          })
-        ),
-        settings: z.array(
+        services: z.array(
           z.looseObject({
             key: z.string(),
-            kind: z.enum(['env', 'secret']),
-            sensitive: z.boolean(),
-            required: z.boolean(),
-            inputPlaceholder: z.boolean(),
-            generated: z.boolean(),
-            editable: z
-              .boolean()
-              .describe(
-                'False for values derived from the selected template domain; change the domain instead.'
-              ),
-            defaultValue: z
-              .string()
-              .nullable()
-              .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+            primary: z.boolean(),
+            dependsOn: z.array(z.string()),
+            recipe: CatalogRecipeDetail,
           })
         ),
       })
       .optional()
-      .describe('Present only for `compatible-current` templates.'),
+      .describe(
+        'Present only for multi-service `compatible-current` templates, in bundle order. Each service recipe follows the single-service detail shape; settings embedding a shared or serviceHost token are `editable: false`.'
+      ),
   }),
   'Catalog detail with the public settings schema. Secret values and concrete generated helper output are never served.'
 )
@@ -4844,9 +4860,31 @@ export const contracts: Record<string, OperationContract> = {
         ),
       revision,
       generatedSecrets: z
-        .array(z.looseObject({ name: z.string(), value: z.string() }))
+        .array(
+          z.looseObject({
+            name: z.string(),
+            value: z.string(),
+            service: z
+              .string()
+              .optional()
+              .describe('Stack template creates only: the stack service key owning the entry.'),
+          })
+        )
         .optional()
         .describe('Template creates only: generated passwords, returned once.'),
+      services: z
+        .array(
+          z.looseObject({
+            key: z.string(),
+            name: z.string(),
+            container: Container,
+            deployment: ContainerDeployment,
+          })
+        )
+        .optional()
+        .describe(
+          'Stack template creates only: every created service, dependencies first. The top-level container and deployment are the primary service.'
+        ),
       connection: z
         .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
         .nullable()

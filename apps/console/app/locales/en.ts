@@ -2564,6 +2564,17 @@ export const en = {
   'backups.tab.system': 'System',
   'backups.tab.apps': 'Apps',
   'backups.tab.destinations': 'Destinations',
+  'apps.catalog.stack.badge': '{count} services',
+  'apps.catalog.stack.servicesTitle': 'Services',
+  'apps.catalog.stack.primary': 'primary',
+  'apps.catalog.stack.dependsOn': 'depends on {services}',
+  'apps.catalog.stack.containerNames': 'This stack creates {count} apps: {names}.',
+  'apps.catalog.stack.lockedPlaceholder':
+    'Set automatically from the domain or a value shared across services',
+  'apps.catalog.stack.instanceHint':
+    'Applies to the primary service; other services use their template defaults.',
+  'apps.catalog.stack.createdApps': 'Created apps',
+  'apps.catalog.stack.generatedFor': 'Generated for {service}',
   'resourceHistory.noSamples': 'No samples in this period.',
   'resourceHistory.tryLongerPeriod': 'Try a longer period.',
   'resourceHistory.show7Days': 'Show 7 days',
