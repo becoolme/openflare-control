@@ -968,7 +968,8 @@ record in place (`{name}`, validated exactly like create). The `database_id` /
 `stream_id`, bound Workers and stored data are unchanged, so no delete +
 recreate is needed to rename. The new name must be free in the owning team on
 that cell (409 otherwise), and a rename while a storage purge is pending is
-rejected with 409.
+rejected with 409. Deployments that reference a database or stream by name
+must be updated to the new name; references by id are unaffected.
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 

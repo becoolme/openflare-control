@@ -254,6 +254,26 @@ maybe('k2 stream management e2e', () => {
       ).status
     ).toBe(404)
 
+    // Two streams racing for one name: exactly one rename wins and the
+    // loser is a clean 409 (unique index), never a 500 or a duplicate.
+    const raceA = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'race_a',
+    })
+    const raceB = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'race_b',
+    })
+    const [winA, winB] = await Promise.all([
+      call('PATCH', `/api/v1/cells/${cell}/k2/streams/${raceA.body.data.stream.stream_id}`, {
+        name: 'race_winner',
+      }),
+      call('PATCH', `/api/v1/cells/${cell}/k2/streams/${raceB.body.data.stream.stream_id}`, {
+        name: 'race_winner',
+      }),
+    ])
+    expect([winA.status, winB.status].sort()).toEqual([200, 409])
+
     expect((await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${streamId}`)).status).toBe(409)
 
     // Version creation and delete-purge enqueueing serialize on the same

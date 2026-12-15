@@ -540,6 +540,18 @@ maybe('api keys e2e', () => {
         (await call('GET', `${fixture.base}/ops/${query.body.data.opId}`, undefined, d1Read)).status
       ).toBe(403)
 
+      // Rename is a d1:write mutation: the read key is refused and the row
+      // keeps its name; the write key renames in place (same database_id).
+      const renamePath = `${fixture.base}/d1/databases/${fixture.databaseId}`
+      const newName = `renamed-${fixture.databaseId.slice(0, 10)}`
+      expect((await call('PATCH', renamePath, { name: newName }, d1Read)).status).toBe(403)
+      const renamed = await call('PATCH', renamePath, { name: newName }, d1Write)
+      expect(renamed.status).toBe(200)
+      expect(renamed.body.data.database).toMatchObject({
+        database_id: fixture.databaseId,
+        name: newName,
+      })
+
       const messagePath = `${fixture.base}/queues/${fixture.queueId}/messages`
       const messageBody = { messages: [{ body: 'hello' }] }
       expect((await call('POST', messagePath, messageBody, queuesRead)).status).toBe(403)
