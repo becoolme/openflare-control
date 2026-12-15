@@ -104,9 +104,17 @@ const diff = computed(() => {
         }}</UiButton></div
       ></header
     >
-    <p v-if="error || action.error.value" role="alert">{{
-      error?.message || action.error.value
-    }}</p>
+    <p v-if="error || action.error.value" role="alert"
+      >{{ error?.message || action.error.value }}
+      <UiButton
+        v-if="error"
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        @click="refresh()"
+        >Retry</UiButton
+      ></p
+    >
     <form v-if="editing" class="pnl-form control-row" @submit.prevent="save()">
       <label class="control-field"
         >Project

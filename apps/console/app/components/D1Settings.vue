@@ -31,7 +31,7 @@ const props = defineProps<{
   workers: D1BoundWorker[] | null
   workersError: string
 }>()
-const emit = defineEmits<{ deleted: [] }>()
+const emit = defineEmits<{ deleted: []; retryWorkers: [] }>()
 const action = useAction()
 const base = computed(
   () =>
@@ -156,9 +156,20 @@ const fmtTime = (iso: string | null | undefined) =>
         <span class="sec-t">Bound Workers</span>
         <span class="muted">Worker versions with a D1 binding to this database</span>
       </div>
-      <div v-if="workersError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
-        workersError
-      }}</div>
+      <div
+        v-if="workersError"
+        class="d1s-pad"
+        role="alert"
+        style="color: var(--err); font-size: 12.5px"
+        >{{ workersError }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          @click="emit('retryWorkers')"
+          >Retry</UiButton
+        ></div
+      >
       <UiSkeletonRows v-else-if="!workers" :rows="2" :cols="4" />
       <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px"
         >No Worker binds this database.</div
@@ -200,9 +211,21 @@ const fmtTime = (iso: string | null | undefined) =>
           >Promote writer</UiButton
         >
       </div>
-      <div v-if="writerError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
-        writerError
-      }}</div>
+      <div
+        v-if="writerError"
+        class="d1s-pad"
+        role="alert"
+        style="color: var(--err); font-size: 12.5px"
+        >{{ writerError }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          :disabled="writerLoading"
+          @click="loadWriter"
+          >Retry</UiButton
+        ></div
+      >
       <UiSkeletonRows v-else-if="writerLoading && !writer" :rows="2" :cols="2" />
       <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status"
         >Writer state unavailable.</div

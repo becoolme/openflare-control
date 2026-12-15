@@ -56,7 +56,7 @@ async function submitCreate() {
         <thead><tr><th>Project</th><th>Environments</th><th>Created</th></tr></thead>
         <tbody>
           <tr v-if="pending && !data"><td colspan="3" class="muted" style="padding: 14px 16px">Loading…</td></tr>
-          <tr v-else-if="error"><td colspan="3" role="alert" style="padding: 14px 16px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="3" role="alert" style="padding: 14px 16px; color: var(--err)">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr>
           <tr v-else-if="!projects.length"><td colspan="3" class="muted" style="padding: 14px 16px">No projects yet. Creating a standalone container creates one automatically.</td></tr>
           <tr v-for="p in projects" :key="p.name" :data-project="p.name">
             <td><NuxtLink :to="projectPath(p)" class="mono" style="color: inherit; font-weight: 500"><UiIcon name="folder" :size="13" /> {{ p.name }}</NuxtLink><div v-if="p.description" class="muted sm">{{ p.description }}</div></td>

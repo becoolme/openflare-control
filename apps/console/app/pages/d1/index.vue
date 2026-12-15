@@ -202,7 +202,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('d1.table.database') }}</th><th>{{ t('d1.table.boundBy') }}</th><th style="text-align: right">{{ t('d1.table.size') }}</th><th style="text-align: right">{{ t('d1.table.tables') }}</th><th>{{ t('d1.table.migrations') }}</th><th>{{ t('d1.table.node') }}</th><th>{{ t('d1.table.rows') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('d1.loading')" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="databases.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">

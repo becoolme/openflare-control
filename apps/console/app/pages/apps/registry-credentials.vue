@@ -233,7 +233,7 @@ function usedLabels(c: RegistryCredential): string[] {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="6" label="Loading credentials…" />
           <tr v-else-if="error"
-            ><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
+            ><td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr
           >
           <tr v-else-if="credentials.length === 0"
             ><td colspan="6" class="muted" style="padding: 18px"

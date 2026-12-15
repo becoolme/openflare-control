@@ -134,7 +134,7 @@ const rangeLabel = computed(
       {{ t('worker.analytics.emptyNoHostname') }}
     </section>
     <section v-else-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">
-      {{ error }}
+      {{ error }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton>
     </section>
     <UiSkeletonPage v-else-if="pending && !data" :label="t('worker.analytics.loading')" />
 

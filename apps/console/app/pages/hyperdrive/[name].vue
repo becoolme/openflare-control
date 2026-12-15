@@ -93,6 +93,11 @@ async function loadWorkers(seq: number, id: string) {
     if (seq === loadSeq) workersError.value = e instanceof Error ? e.message : String(e)
   }
 }
+async function reloadWorkers() {
+  if (!hd.value) return
+  workersError.value = ''
+  await loadWorkers(loadSeq, hd.value.hyperdrive_id)
+}
 
 /** Parts of the (masked) origin for display; null when it does not parse. */
 const target = computed(() => summarizeHyperdriveOrigin(hd.value?.origin ?? ''))
@@ -268,7 +273,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <template v-else>
-    <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="load()">{{ t('common.retry') }}</UiButton> <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.notFoundBodyBefore') }} <span class="mono">{{ hname }}</span> {{ t('hyperdrive.detail.notFoundBodyAfter') }}</p>
@@ -353,7 +358,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <table class="tbl">
           <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.detail.binding') }}</th><th>{{ t('common.version') }}</th></tr></thead>
           <tbody>
-            <tr v-if="workersError"><td colspan="4" style="padding: 18px; color: var(--err)">{{ workersError }}</td></tr>
+            <tr v-if="workersError"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ workersError }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="reloadWorkers()">{{ t('common.retry') }}</UiButton></td></tr>
             <UiSkeletonRows v-else-if="!workers" :cols="4" />
             <tr v-else-if="workers.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('hyperdrive.detail.noBoundWorkers') }}</td></tr>
             <tr v-for="w in workers ?? []" :key="w.workerId">
