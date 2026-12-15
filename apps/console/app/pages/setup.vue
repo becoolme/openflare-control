@@ -150,7 +150,6 @@ async function complete() {
         {{ t('common.retry') }}
       </UiButton>
     </template>
-    <template v-else-if="step === 'checking'" />
     <template v-else-if="step === 'closed'">
       <p class="muted account-hint" data-test="setup-closed">{{ t('setup.closed') }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
