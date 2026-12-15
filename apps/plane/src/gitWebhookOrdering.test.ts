@@ -123,6 +123,36 @@ describe('git push ordering decision', () => {
     })
   })
 
+  it('enqueues a force-push rollback to an earlier commit from the current head', () => {
+    // Head is C; the branch is force-pushed back to the already-deployed B.
+    expect(
+      decideGitPushOrdering(
+        facts({
+          commitSha: SHA_B,
+          beforeCommitSha: SHA_C,
+          commitDeploymentId: 'gd-b',
+          commitIsBefore: true,
+          headCommitSha: SHA_C,
+          headDeploymentId: 'gd-c',
+        })
+      )
+    ).toEqual({ kind: 'enqueue' })
+    // Replaying that same rollback is still an exact duplicate.
+    expect(
+      decideGitPushOrdering(
+        facts({
+          commitSha: SHA_B,
+          beforeCommitSha: SHA_C,
+          exactDeploymentId: 'gd-rollback',
+          exactStatus: 'SUCCEEDED',
+          commitDeploymentId: 'gd-b',
+          headCommitSha: SHA_B,
+          headDeploymentId: 'gd-rollback',
+        })
+      )
+    ).toEqual({ kind: 'duplicate', deploymentId: 'gd-rollback', status: 'SUCCEEDED' })
+  })
+
   it('enqueues a push whose before tip is unknown (recreated branch or new history)', () => {
     expect(
       decideGitPushOrdering(

@@ -622,6 +622,8 @@ export type GitPushOrderingDecision =
  * Pure ordering decision over {@link GitPushOrderingFacts}:
  * - a QUEUED job for the same commit, or an exact `(commit, before)`
  *   redelivery of any already-processed push, is a duplicate;
+ * - a push whose before tip is the current head enqueues, even for a
+ *   commit seen before (a force-push rollback to an earlier deploy);
  * - a commit that is already a processed tip (as a commit or as another
  *   push's before) is ancestor-or-equal of the current head;
  * - a push whose before tip is known but is no longer the head was
@@ -644,6 +646,14 @@ export function decideGitPushOrdering(facts: GitPushOrderingFacts): GitPushOrder
           reason: 'exact-stale-record',
         }
       : { kind: 'duplicate', deploymentId: facts.exactDeploymentId, status: facts.exactStatus }
+  }
+  // A push that advances from the current head is new work even when its
+  // commit was processed before: a force-push rolling the branch back to an
+  // earlier deployed commit names the head as its before tip. A delayed push
+  // cannot do that (the head has moved past its before), and an exact replay
+  // of an earlier head push is caught by the tuple check above.
+  if (facts.beforeCommitSha !== null && facts.beforeCommitSha === facts.headCommitSha) {
+    return { kind: 'enqueue' }
   }
   if (facts.commitDeploymentId !== null) {
     return {

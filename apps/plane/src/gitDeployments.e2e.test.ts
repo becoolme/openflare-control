@@ -1641,6 +1641,43 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(redeployed.body.data.supersededDeploymentIds).toEqual([pushD.body.data.deploymentId])
   })
 
+  it('deploys a force-push that rolls the branch back to an earlier deployed commit', async () => {
+    const fixture = await createFixture()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const shaC = commitSha()
+    const succeed = (deploymentId: string) =>
+      pool.query(
+        "update plane_git_deployments set status='SUCCEEDED', finished_at=now() where deployment_id=$1",
+        [deploymentId]
+      )
+
+    const pushB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(pushB.body.data.outcome).toBe('ENQUEUED')
+    await succeed(pushB.body.data.deploymentId)
+    const pushC = await webhook(payloadFor(fixture, shaC, { before: shaB }))
+    expect(pushC.body.data.outcome).toBe('ENQUEUED')
+    await succeed(pushC.body.data.deploymentId)
+
+    // `git push --force` from C back to B: the before tip is the head, so
+    // this is a new rollback deploy, not a delayed ancestor.
+    const rollback = await webhook(payloadFor(fixture, shaB, { before: shaC }))
+    expect(rollback.status).toBe(202)
+    expect(rollback.body.data.outcome).toBe('ENQUEUED')
+    expect(rollback.body.data.deploymentId).not.toBe(pushB.body.data.deploymentId)
+    const rollbackJob = (await jobsFor(fixture.workerId)).find(
+      (job) => job.deployment_id === rollback.body.data.deploymentId
+    )
+    expect(rollbackJob).toMatchObject({ commit_sha: shaB, status: 'QUEUED' })
+
+    // Replaying the rollback payload under a fresh delivery id deduplicates.
+    const replay = await webhook(payloadFor(fixture, shaB, { before: shaC }))
+    expect(replay.body.data).toMatchObject({
+      outcome: 'DEDUPLICATED',
+      deploymentId: rollback.body.data.deploymentId,
+    })
+  })
+
   it('pages and filters commit history without skipping deployments sharing a timestamp', async () => {
     const fixture = await createFixture()
     const ids = []

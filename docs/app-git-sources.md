@@ -533,7 +533,9 @@ Newer deployment intent for the same app orders older work as follows:
   `SUPERSEDED` job with error code `STALE_PUSH` (exact redeliveries of an
   already-processed push deduplicate against the original job instead).
   Stale records are audit history only — they never become the head, and
-  latest-known-commit reads behind operator redeploy exclude them.
+  latest-known-commit reads behind operator redeploy exclude them. A push
+  whose before tip is the current head always queues, so a force-push that
+  rolls the branch back to an earlier deployed commit still deploys.
 - An executing app source job receives explicit supersede intent. Unlike a
   Worker artifact deploy, every app source-job side effect is still local or
   inert before handoff, so there is no reason to let known-stale work finish.
