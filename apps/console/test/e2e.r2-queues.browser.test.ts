@@ -422,7 +422,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect((await bucketRow(pubName))?.public_access).toBe(true)
 
     const custom = `files-${sfx}.example.org`
-    await dlg.getByPlaceholder('Automatic hostname').fill(custom)
+    await dlg.getByLabel('Domain hostname (leave blank for automatic)').fill(custom)
     await dlg.getByRole('button', { name: 'Add', exact: true }).click()
     await expect.poll(() => toast(page, 'Domain attached').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).toContain(custom)

@@ -8081,7 +8081,17 @@
       "owner": "users",
       "api": [
         {
+          "key": "DELETE /api/v1/invites/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/auth/profile",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/invites",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -8106,12 +8116,47 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/auth/invites/accept",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/auth/password",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
         {
+          "key": "POST /api/v1/auth/password-reset",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/password-reset/complete",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/invites",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/invites/accept",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/invites/inspect",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/users",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/users/{login}/password-reset-link",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -8169,6 +8214,10 @@
         "derived.operation.PATCH_api_v1_users_login.body.role.null",
         "derived.operation.PATCH_api_v1_users_login.body.role.omit",
         "derived.operation.PATCH_api_v1_users_login.body.role.wrong-type",
+        "derived.operation.POST_api_v1_auth_invites_accept.body.token.null",
+        "derived.operation.POST_api_v1_auth_invites_accept.body.token.omit",
+        "derived.operation.POST_api_v1_auth_invites_accept.body.token.pattern-negative",
+        "derived.operation.POST_api_v1_auth_invites_accept.body.token.wrong-type",
         "derived.operation.POST_api_v1_auth_password.body.currentPassword.above-max-length",
         "derived.operation.POST_api_v1_auth_password.body.currentPassword.below-min-length",
         "derived.operation.POST_api_v1_auth_password.body.currentPassword.max-length",
@@ -8183,6 +8232,70 @@
         "derived.operation.POST_api_v1_auth_password.body.newPassword.null",
         "derived.operation.POST_api_v1_auth_password.body.newPassword.omit",
         "derived.operation.POST_api_v1_auth_password.body.newPassword.wrong-type",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.above-max-length",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.max-length",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.null",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.omit",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.pattern-negative",
+        "derived.operation.POST_api_v1_auth_password_reset.body.email.wrong-type",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.above-max-length",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.below-min-length",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.max-length",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.min-length",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.null",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.omit",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.password.wrong-type",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.token.null",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.token.omit",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.token.pattern-negative",
+        "derived.operation.POST_api_v1_auth_password_reset_complete.body.token.wrong-type",
+        "derived.operation.POST_api_v1_invites.body.email.above-max-length",
+        "derived.operation.POST_api_v1_invites.body.email.max-length",
+        "derived.operation.POST_api_v1_invites.body.email.null",
+        "derived.operation.POST_api_v1_invites.body.email.omit",
+        "derived.operation.POST_api_v1_invites.body.email.pattern-negative",
+        "derived.operation.POST_api_v1_invites.body.email.wrong-type",
+        "derived.operation.POST_api_v1_invites.body.platformRole.invalid-choice",
+        "derived.operation.POST_api_v1_invites.body.platformRole.null",
+        "derived.operation.POST_api_v1_invites.body.platformRole.omit",
+        "derived.operation.POST_api_v1_invites.body.platformRole.wrong-type",
+        "derived.operation.POST_api_v1_invites.body.teamId.above-max-length",
+        "derived.operation.POST_api_v1_invites.body.teamId.below-min-length",
+        "derived.operation.POST_api_v1_invites.body.teamId.max-length",
+        "derived.operation.POST_api_v1_invites.body.teamId.min-length",
+        "derived.operation.POST_api_v1_invites.body.teamId.null",
+        "derived.operation.POST_api_v1_invites.body.teamId.omit",
+        "derived.operation.POST_api_v1_invites.body.teamId.wrong-type",
+        "derived.operation.POST_api_v1_invites.body.teamRole.invalid-choice",
+        "derived.operation.POST_api_v1_invites.body.teamRole.null",
+        "derived.operation.POST_api_v1_invites.body.teamRole.omit",
+        "derived.operation.POST_api_v1_invites.body.teamRole.wrong-type",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.above-max-length",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.below-min-length",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.max-length",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.min-length",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.null",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.omit",
+        "derived.operation.POST_api_v1_invites_accept.body.displayName.wrong-type",
+        "derived.operation.POST_api_v1_invites_accept.body.login.null",
+        "derived.operation.POST_api_v1_invites_accept.body.login.omit",
+        "derived.operation.POST_api_v1_invites_accept.body.login.pattern-negative",
+        "derived.operation.POST_api_v1_invites_accept.body.login.wrong-type",
+        "derived.operation.POST_api_v1_invites_accept.body.password.above-max-length",
+        "derived.operation.POST_api_v1_invites_accept.body.password.below-min-length",
+        "derived.operation.POST_api_v1_invites_accept.body.password.max-length",
+        "derived.operation.POST_api_v1_invites_accept.body.password.min-length",
+        "derived.operation.POST_api_v1_invites_accept.body.password.null",
+        "derived.operation.POST_api_v1_invites_accept.body.password.omit",
+        "derived.operation.POST_api_v1_invites_accept.body.password.wrong-type",
+        "derived.operation.POST_api_v1_invites_accept.body.token.null",
+        "derived.operation.POST_api_v1_invites_accept.body.token.omit",
+        "derived.operation.POST_api_v1_invites_accept.body.token.pattern-negative",
+        "derived.operation.POST_api_v1_invites_accept.body.token.wrong-type",
+        "derived.operation.POST_api_v1_invites_inspect.body.token.null",
+        "derived.operation.POST_api_v1_invites_inspect.body.token.omit",
+        "derived.operation.POST_api_v1_invites_inspect.body.token.pattern-negative",
+        "derived.operation.POST_api_v1_invites_inspect.body.token.wrong-type",
         "derived.operation.POST_api_v1_users.body.displayName.above-max-length",
         "derived.operation.POST_api_v1_users.body.displayName.below-min-length",
         "derived.operation.POST_api_v1_users.body.displayName.max-length",

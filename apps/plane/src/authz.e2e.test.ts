@@ -1466,7 +1466,9 @@ maybe('authorization negative matrix e2e', () => {
       `${discover(team)}/${installationId}/catalog`
     const unclaimedId = '900641001'
     const foreignId = '900641002'
+    const ownId = '900641003'
     const claimBindingId = `gb${'641'.padEnd(24, '0')}`
+    const ownClaimBindingId = `gb${'642'.padEnd(24, '0')}`
 
     let deployerA: Headers
     let workerToken: Headers
@@ -1490,7 +1492,7 @@ maybe('authorization negative matrix e2e', () => {
         expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
       })
       workerToken = bearer(minted.data.token)
-      for (const installationId of [unclaimedId, foreignId]) {
+      for (const installationId of [unclaimedId, foreignId, ownId]) {
         await pool.query(
           `insert into plane_github_installations
              (installation_id, app_id, account_login, account_type, status,
@@ -1516,18 +1518,36 @@ maybe('authorization negative matrix e2e', () => {
          on conflict (binding_id) do nothing`,
         [claimBindingId, foreignId, CELL]
       )
+      if (!(await workerExists('authz-a', 'discovery-own')))
+        await ok('POST', `/api/v1/cells/${CELL}/workers`, {
+          teamId: 'authz-a',
+          name: 'discovery-own',
+        })
+      await pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+            repo_owner, repo_name, branch)
+         values ($1, $2, 'authz-a', $3, 'authz-a:discovery-own', 'discovery-own',
+            'acme', 'owned-site', 'main')
+         on conflict (binding_id) do nothing`,
+        [ownClaimBindingId, ownId, CELL]
+      )
     })
 
     afterAll(async () => {
       await setAllowA(false)
-      await pool.query('delete from plane_git_repositories where binding_id=$1', [claimBindingId])
-      await pool.query('delete from plane_workers where id=$1', ['authz-b:discovery-claim'])
-      await pool.query('delete from plane_github_installations where installation_id=$1', [
-        foreignId,
+      await pool.query('delete from plane_git_repositories where binding_id in ($1,$2)', [
+        claimBindingId,
+        ownClaimBindingId,
       ])
-      await pool.query('delete from plane_github_installations where installation_id=$1', [
-        unclaimedId,
+      await pool.query('delete from plane_workers where id in ($1,$2)', [
+        'authz-b:discovery-claim',
+        'authz-a:discovery-own',
       ])
+      await pool.query(
+        'delete from plane_github_installations where installation_id in ($1,$2,$3)',
+        [foreignId, unclaimedId, ownId]
+      )
     })
 
     it('lets a same-team deployer list usable installations only when the team allows member container deploy', async () => {
@@ -1538,6 +1558,7 @@ maybe('authorization negative matrix e2e', () => {
       expect(res.status).toBe(200)
       const ids = res.body.data.installations.map((i: any) => i.installationId)
       expect(ids).toContain(unclaimedId)
+      expect(ids).toContain(ownId)
       expect(ids).not.toContain(foreignId)
       const text = JSON.stringify(res.body)
       expect(text).not.toContain('authz-private')
@@ -1573,6 +1594,7 @@ maybe('authorization negative matrix e2e', () => {
       expect(list.status).toBe(200)
       const ids = list.body.data.installations.map((i: any) => i.installationId)
       expect(ids).toContain(unclaimedId)
+      expect(ids).toContain(ownId)
       expect(ids).not.toContain(foreignId)
       // An installation team B claimed first is refused in the handler.
       const foreign = await call('GET', catalog('authz-a', foreignId), writer)
@@ -1604,15 +1626,16 @@ maybe('authorization negative matrix e2e', () => {
         expect(res.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
       }
 
-      it('admits a same-team deployer on an unclaimed usable installation', async () => {
+      it('admits a same-team deployer only on an installation the team binds', async () => {
         await setAllowA(false)
-        expect((await call('GET', preview('authz-a', unclaimedId), deployerA)).status).toBe(403)
+        expect((await call('GET', preview('authz-a', ownId), deployerA)).status).toBe(403)
         await setAllowA(true)
-        admitted(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
+        admitted(await call('GET', preview('authz-a', ownId), deployerA), 'deployer-a')
       })
 
-      it('rejects an installation another team claimed and an unknown installation', async () => {
+      it('rejects unclaimed, foreign-claimed and unknown installations', async () => {
         await setAllowA(true)
+        notOwned(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
         notOwned(await call('GET', preview('authz-a', foreignId), deployerA), 'deployer-a')
         const unknown = await call('GET', preview('authz-a', '900641999'), deployerA)
         expect(unknown.status).toBe(404)
@@ -1632,16 +1655,17 @@ maybe('authorization negative matrix e2e', () => {
         }
       })
 
-      it('API keys need containers:write; a write key gets the first-team claim', async () => {
+      it('API keys need containers:write; a write key still needs a team binding', async () => {
         for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
           const auth = await key(scopes)
           expect(
-            (await call('GET', preview('authz-a', unclaimedId), auth)).status,
+            (await call('GET', preview('authz-a', ownId), auth)).status,
             `${scopes} preview`
           ).toBe(403)
         }
         const writer = await key(['containers:write'])
-        admitted(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
+        admitted(await call('GET', preview('authz-a', ownId), writer), 'containers-write')
+        notOwned(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
         notOwned(await call('GET', preview('authz-a', foreignId), writer), 'containers-write')
       })
 
