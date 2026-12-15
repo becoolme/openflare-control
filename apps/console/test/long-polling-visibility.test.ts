@@ -100,4 +100,38 @@ describe('long-interval polling visibility', () => {
     expect(updateApi.check).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
+
+  it('does not start the registry check when the tab hides during the status request', async () => {
+    updateApi.status.mockResolvedValue({ support: { supported: true } })
+    updateApi.check.mockResolvedValue({ updateAvailable: true, latestVersion: '1.2.3' })
+    let finishStatus!: (value: { support: { supported: boolean } }) => void
+    updateApi.status.mockImplementationOnce(
+      () =>
+        new Promise<{ support: { supported: boolean } }>((resolve) => {
+          finishStatus = resolve
+        })
+    )
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    expect(updateApi.status).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    finishStatus({ support: { supported: true } })
+    await flushPromises()
+    expect(updateApi.check).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(updateApi.status).toHaveBeenCalledTimes(2)
+    expect(updateApi.check).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
 })

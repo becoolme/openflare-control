@@ -21,6 +21,7 @@ export function useUpdatePolling() {
   async function tick() {
     try {
       const status = await apiUpdateStatus()
+      if (isHidden()) return
       if (!status.support.supported) {
         latest.value = null
         return

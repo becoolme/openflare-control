@@ -246,7 +246,7 @@ async function submitToggleDrain() {
                 >Keep endpoints</UiButton
               >
             </div>
-            <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
+            <p v-if="endpointError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="closeEndpoints">Cancel</UiButton>
               <UiButton
