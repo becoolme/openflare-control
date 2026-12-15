@@ -2,6 +2,7 @@
 import { nextTick, useTemplateRef } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
@@ -108,6 +109,19 @@ const buildsKnown = computed(
   () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
 )
 
+function requestErrorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = String((error as { message: unknown }).message)
+    if (message) return message
+  }
+  return fallback
+}
+const buildSettingsErrorMessage = computed(() =>
+  buildSettingsError.value
+    ? requestErrorMessage(buildSettingsError.value, 'request failed')
+    : null
+)
+
 /* ---------- browser upload ----------
  * The Upload card accepts a drop directly. Opening the panel on the same page
  * keeps the packed bytes (and later the build logs) in memory: navigating to
@@ -163,19 +177,23 @@ const unsupported = ref(false)
 const errors = computed(() => createErrors(draft))
 
 /* ---------- project / environment ---------- */
-const { data: projectData } = useLazyAsyncData(
+const {
+  data: projectData,
+  pending: projectsPending,
+  error: projectsError,
+  refresh: refreshProjects,
+} = useLazyAsyncData(
   () => `projects:${team.value}`,
   async () => {
-    if (!team.value) return [] as ProjectInfo[]
-    try {
-      return (await consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(team.value))).projects ?? []
-    } catch {
-      return [] as ProjectInfo[]
-    }
+    if (!team.value) return null
+    return (await consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(team.value))).projects ?? []
   },
   { watch: [team] }
 )
 const projectList = computed(() => projectData.value ?? [])
+const projectsErrorMessage = computed(() =>
+  projectsError.value ? requestErrorMessage(projectsError.value, 'request failed') : null
+)
 const projectMode = ref<'auto' | 'existing' | 'new'>('auto')
 const existingProject = computed(() => projectList.value.find((p) => p.name === draft.project) ?? null)
 const environmentOptions = computed(() => existingProject.value?.environments?.map((e) => e.name) ?? [])
@@ -208,21 +226,25 @@ function addVolume() {
 
 /* ---------- templates ---------- */
 const mode = ref<'template' | 'catalog' | 'custom'>('template')
-const { data: templateData, pending: templatesPending } = useLazyAsyncData(
+const {
+  data: templateData,
+  pending: templatesPending,
+  error: templatesError,
+  refresh: refreshTemplates,
+} = useLazyAsyncData(
   () => `container-templates:${activeCell.value}:${team.value}`,
   async () => {
     if (!activeCell.value || !team.value) return null
-    try {
-      return await consoleApi<{ templates: ContainerTemplateInfo[]; publicTcp: boolean }>(
-        templatesApiPath(activeCell.value, team.value)
-      )
-    } catch {
-      return null
-    }
+    return await consoleApi<{ templates: ContainerTemplateInfo[]; publicTcp: boolean }>(
+      templatesApiPath(activeCell.value, team.value)
+    )
   },
   { watch: [activeCell, team] }
 )
 const templates = computed(() => templateData.value?.templates ?? [])
+const templatesErrorMessage = computed(() =>
+  templatesError.value ? requestErrorMessage(templatesError.value, 'request failed') : null
+)
 const tdraft = reactive<TemplateDraft>({
   name: '',
   project: '',
@@ -291,9 +313,9 @@ const {
   { watch: [activeCell, team] }
 )
 watch(
-  [templateData, templatesPending, appCatalogData, appCatalogPending],
-  ([official, officialPending, catalog, catalogPending]) => {
-    if (officialPending || catalogPending || mode.value !== 'template') return
+  [templateData, templatesPending, templatesError, appCatalogData, appCatalogPending],
+  ([official, officialPending, officialError, catalog, catalogPending]) => {
+    if (officialPending || officialError || catalogPending || mode.value !== 'template') return
     if (official === null && catalog && catalog.templates.length > 0) mode.value = 'catalog'
     else if (official === null && (catalog?.templates?.length ?? 0) === 0)
       mode.value = 'custom'
@@ -731,23 +753,10 @@ async function focusFirstInvalid() {
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before uploading a project.
       </UiBanner>
-      <div
-        v-else-if="buildSettingsError"
-        role="alert"
-        class="csf-hint"
-        data-build-settings-error
-        style="color: var(--err)"
-      >
-        Could not load image build settings: {{ buildSettingsError.message }}
-        <UiButton
-          variant="secondary"
-          size="sm"
-          style="margin-left: 10px"
-          :disabled="buildSettingsPending"
-          @click="refreshBuildSettings()"
-          >Retry</UiButton
-        >
-      </div>
+      <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+        Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+      </UiBanner>
       <AppUploadPanel
         v-else-if="buildsEnabled"
         :cell="activeCell"
@@ -776,23 +785,10 @@ async function focusFirstInvalid() {
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before importing a repository.
       </UiBanner>
-      <div
-        v-else-if="buildSettingsError"
-        role="alert"
-        class="csf-hint"
-        data-build-settings-error
-        style="color: var(--err)"
-      >
-        Could not load image build settings: {{ buildSettingsError.message }}
-        <UiButton
-          variant="secondary"
-          size="sm"
-          style="margin-left: 10px"
-          :disabled="buildSettingsPending"
-          @click="refreshBuildSettings()"
-          >Retry</UiButton
-        >
-      </div>
+      <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+        Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+      </UiBanner>
       <AppGitImport
         v-else-if="buildsEnabled"
         :cell="activeCell"
@@ -819,13 +815,13 @@ async function focusFirstInvalid() {
       </NuxtLink>
       <article
         class="card nc-src nc-upload"
-        :data-builds="buildSettingsError ? 'error' : buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
+        :data-builds="buildSettingsErrorMessage ? 'error' : buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
         data-upload-card
       >
         <div class="nc-upload-top">
           <UiIcon name="upload" />
           <span style="font-weight: 600">Upload a project</span>
-          <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
+          <UiBadge v-if="buildsKnown && !buildSettingsErrorMessage" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
             {{ buildsEnabled ? 'available' : 'disabled' }}
           </UiBadge>
         </div>
@@ -834,7 +830,12 @@ async function focusFirstInvalid() {
           the console packs the build context, uploads it with progress and shows the build logs.
           Larger projects can use the CLI command below.
         </span>
+        <UiBanner v-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+          Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+        </UiBanner>
         <AppUploadDropZone
+          v-if="!buildSettingsErrorMessage"
           compact
           :disabled="!buildsEnabled"
           @items="droppedItems"
@@ -844,23 +845,9 @@ async function focusFirstInvalid() {
           <code class="mono" data-upload-command>{{ uploadCommand }}</code>
           <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
         </div>
-        <div
-          v-if="buildSettingsError"
-          role="alert"
-          class="csf-hint"
-          data-build-settings-error
-          style="color: var(--err)"
-        >
-          Could not load image build settings: {{ buildSettingsError.message }}
-          <UiButton
-            variant="secondary"
-            size="sm"
-            style="margin-left: 10px"
-            :disabled="buildSettingsPending"
-            @click="refreshBuildSettings()"
-            >Retry</UiButton
-          >
-        </div>
+        <p v-if="buildSettingsErrorMessage" class="csf-hint">
+          Uploads stay closed until availability is known.
+        </p>
         <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
         <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
           Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>). The command is shown for reference but will be refused until an operator enables builds.
@@ -1008,13 +995,23 @@ async function focusFirstInvalid() {
             <span v-if="shown(environmentError)" id="app-environment-error" class="csf-error" role="alert">{{ shown(environmentError) }}</span>
           </label>
         </div>
+        <UiBanner v-if="projectsErrorMessage" tone="err" icon="warn" role="alert" data-projects-error>
+          Projects could not be loaded: {{ projectsErrorMessage }}
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="projectsPending" @click="retryKeepingFocus('data-projects-error', refreshProjects)">Retry</UiButton>
+        </UiBanner>
+        <p v-else-if="projectsPending" class="csf-hint">Loading projects…</p>
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the app are created for it.</p>
       </section>
 
       <template v-if="mode === 'template'">
         <section class="card csf-sec">
           <div class="ch-h"><span class="t">Template</span><span class="muted" style="font-size: 12px">official images · pinned to a major version, resolved to a digest at deploy</span></div>
-          <div class="nc-tpl-grid">
+          <p v-if="templatesPending && !templateData" class="csf-hint">Loading templates…</p>
+          <UiBanner v-if="templatesErrorMessage" tone="err" icon="warn" role="alert" data-templates-error>
+            Templates could not be loaded: {{ templatesErrorMessage }}
+            <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="templatesPending" @click="retryKeepingFocus('data-templates-error', refreshTemplates)">Retry</UiButton>
+          </UiBanner>
+          <div v-if="templates.length" class="nc-tpl-grid">
             <button
               v-for="t in templates"
               :key="t.id"
@@ -1032,6 +1029,7 @@ async function focusFirstInvalid() {
               <span v-if="!t.available" class="dim" style="font-size: 12px">This cell does not support TCP ports yet.</span>
             </button>
           </div>
+          <p v-else-if="!templatesPending && !templatesErrorMessage" class="csf-hint">No official templates are available for this cell.</p>
         </section>
         <section v-if="selectedTemplate" class="card csf-sec">
           <div class="ch-h"><span class="t">{{ selectedTemplate.name }} settings</span></div>

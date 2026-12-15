@@ -38,6 +38,16 @@ export const TERMINAL_GIT_DEPLOYMENT_STATUSES = [
   'SKIPPED',
 ] as const
 
+/**
+ * SQL predicate matching birth-terminal rows that record an ignored stale
+ * push (see `recordStaleGitDeployment` in the webhook intake). Such rows are
+ * audit history, never a branch head: "latest known commit" queries must
+ * exclude them so an operator redeploy cannot resurrect an ancestor the
+ * queue deliberately ignored. Columns are unqualified; use only where
+ * `plane_git_deployments` columns are unambiguous.
+ */
+export const GIT_STALE_DEPLOYMENT_SQL = `(status='SUPERSEDED' and error_code='STALE_PUSH')`
+
 /** Default lease covers the runner's default ten-minute build with headroom. */
 export const DEFAULT_GIT_DEPLOYMENT_LEASE_MS = 15 * 60_000
 /**

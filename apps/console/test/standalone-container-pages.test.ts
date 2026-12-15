@@ -232,7 +232,7 @@ describe('new app source chooser', () => {
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('error')
     const failure = card.get('[data-build-settings-error]')
-    expect(failure.text()).toContain('Could not load image build settings')
+    expect(failure.text()).toContain('Image build availability could not be loaded')
     expect(failure.text()).toContain('image build settings unavailable')
     expect(card.find('[data-upload-disabled]').exists()).toBe(false)
     await failure.find('button').trigger('click')

@@ -5,19 +5,15 @@
  * a bare `host:port` with no scheme, credentials, or path. Anything richer
  * would imply a trust or routing decision the data plane does not make.
  */
-import { isIPv6 } from 'node:net'
+import { parseIpv4, parseIpv6 } from 'openflare-control'
 
 export interface ParsedCellEndpoint {
   host: string
   port: number
 }
 
-const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
-
-function isValidIpv4(host: string): boolean {
-  const m = IPV4.exec(host)
-  if (!m) return false
-  return m.slice(1).every((octet) => Number(octet) <= 255)
+function isNumericDottedQuad(host: string): boolean {
+  return /^[0-9]+(\.[0-9]+){3}$/.test(host)
 }
 
 function isValidDnsName(host: string): boolean {
@@ -35,17 +31,9 @@ function isValidDnsName(host: string): boolean {
 
 function isValidIpv6(host: string): boolean {
   // The router passes the bracketed literal to the socket layer unchanged, so
-  // registry validation must use the same real IPv6 grammar rather than a
-  // loose character-shape approximation.
-  return isIPv6(host)
-}
-
-function canonicalizeIpv6Host(host: string): string {
-  const zone = host.indexOf('%')
-  // Interface names in a zone identifier are case-sensitive; only the IPv6
-  // literal itself is case-insensitive.
-  if (zone === -1) return host.toLowerCase()
-  return `${host.slice(0, zone).toLowerCase()}${host.slice(zone)}`
+  // registry validation uses the runtime grammar shared with the standalone
+  // desired-state parser rather than a looser host-shaped approximation.
+  return parseIpv6(host) !== null
 }
 
 /**
@@ -67,7 +55,7 @@ export function parseCellEndpoint(value: unknown): ParsedCellEndpoint | null {
     host = value.slice(1, close)
     portText = value.slice(close + 2)
     if (!isValidIpv6(host)) return null
-    host = canonicalizeIpv6Host(host)
+    host = host.toLowerCase()
   } else {
     const split = value.lastIndexOf(':')
     if (split < 0) return null
@@ -75,7 +63,10 @@ export function parseCellEndpoint(value: unknown): ParsedCellEndpoint | null {
     portText = value.slice(split + 1)
     if (host.includes(':')) return null // unbracketed v6
     host = host.toLowerCase().replace(/\.$/, '')
-    if (!isValidIpv4(host) && !isValidDnsName(host)) return null
+    // A numeric dotted quad is an IPv4 literal, not a DNS fallback: otherwise
+    // a leading-zero or out-of-range octet would pass the DNS-label check.
+    if (parseIpv4(host) === null && (isNumericDottedQuad(host) || !isValidDnsName(host)))
+      return null
   }
 
   if (!/^[0-9]+$/.test(portText)) return null

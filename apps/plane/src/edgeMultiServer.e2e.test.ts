@@ -117,6 +117,21 @@ maybe('multi-server management e2e', () => {
     expect(missing.status).toBe(404)
   })
 
+  it('rejects address literals the runtime socket parser rejects', async () => {
+    for (const endpoint of [
+      '010.0.0.1:8080',
+      '00.0.0.1:8080',
+      '256.0.0.1:8080',
+      '[fe80::1%lo0]:8080',
+      '[FE80::1%Uplink0]:8080',
+      '[::1%25lo]:8080',
+    ]) {
+      const res = await call('PUT', `/api/v1/cells/${cell}/endpoint`, { endpoints: [endpoint] })
+      expect(res.status, endpoint).toBe(400)
+      expect(res.body.error.message, endpoint).toContain('Invalid endpoints')
+    }
+  })
+
   it('registers, canonicalizes and reads back endpoints', async () => {
     const put = await call('PUT', `/api/v1/cells/${cell}/endpoint`, {
       endpoints: ['10.8.0.12:8080', '[fd00::1]:8080', 'Edge-Host.example.com:443'],

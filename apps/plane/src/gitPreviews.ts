@@ -168,6 +168,8 @@ interface PullRequestFacts {
   actorLogin: string | null
   /** A head SHA a maintainer approved in this call (fork gating). */
   approveSha?: string | null
+  /** The provider action explicitly reopened the pull request. */
+  reopened?: boolean
 }
 
 interface PreviewStep {
@@ -228,6 +230,59 @@ const lockPreviewKey = (client: PoolClient, key: string) =>
   client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [key])
 
 /**
+ * Pure tombstone decision over the latest preview row for a pull request.
+ * A delayed `synchronize` delivered after teardown must not resurrect the
+ * preview: when the pull request itself closed (`CLOSED`), every non-reopen
+ * upsert is ignored. Plane-side endings (`DELETED`/`EXPIRED`/`ORPHANED`)
+ * tombstone only the exact head that was torn down (a delayed or replayed
+ * delivery of that commit), so a genuinely new push to a still-open pull
+ * request, an explicit maintainer approval of that head, or an explicit
+ * reopen can still start a fresh lifetime.
+ */
+export function previewUpsertTombstoned(
+  latest: { status: string; headSha: string } | null,
+  facts: { headSha: string; reopened?: boolean; approveSha?: string | null }
+): boolean {
+  if (!latest || facts.reopened === true) return false
+  if (latest.status === 'CLOSED') return true
+  if (latest.status === 'DELETED' || latest.status === 'EXPIRED' || latest.status === 'ORPHANED') {
+    return latest.headSha === facts.headSha && facts.approveSha !== facts.headSha
+  }
+  return false
+}
+
+/**
+ * Latest preview row for `(binding, pull request)` including terminal rows,
+ * locked for the caller transaction duration. Terminal rows are the
+ * tombstone a delayed upsert must consult before inserting a fresh preview.
+ */
+async function latestPreviewRow(
+  client: PoolClient,
+  bindingId: string,
+  prNumber: number,
+  targetType?: 'app'
+): Promise<SqlRow | undefined> {
+  const result = await client.query(
+    `select * from plane_git_previews
+      where binding_id=$1 and pr_number=$2 ${targetType === 'app' ? "and target_type='app'" : ''}
+      order by created_at desc, preview_id desc
+      limit 1
+        for update`,
+    [bindingId, prNumber]
+  )
+  return result.rows[0] as SqlRow | undefined
+}
+
+function tombstonedStep(latest: SqlRow): PreviewStep {
+  return {
+    outcome: 'PREVIEW_IGNORED',
+    previewId: text(latest.preview_id),
+    deploymentId: null,
+    supersededIds: [],
+  }
+}
+
+/**
  * Build, gate, or refresh the preview for one binding and pull request. The
  * caller's transaction holds everything: a rollback leaves no worker,
  * hostname, environment, or queued job behind.
@@ -255,6 +310,17 @@ export async function upsertPreview(
       previewId: text(live.preview_id),
       deploymentId: null,
       supersededIds: [],
+    }
+  }
+  // No live row: consult the tombstone before creating a fresh preview, so
+  // a pre-close synchronize delivered after teardown cannot resurrect it.
+  if (!live) {
+    const latest = await latestPreviewRow(client, bindingId, pr.number)
+    if (
+      latest &&
+      previewUpsertTombstoned({ status: text(latest.status), headSha: text(latest.head_sha) }, pr)
+    ) {
+      return tombstonedStep(latest)
     }
   }
   if (
@@ -414,6 +480,16 @@ export async function upsertPreview(
     buildEnvironment: null,
     supersedeMessage: 'superseded by a newer pull request commit',
   })
+  if (job.outcome === 'SUPERSEDED') {
+    // A delayed older synchronize: the queue recorded it as stale, so the
+    // preview stays on its newer head instead of regressing to this commit.
+    return {
+      outcome: 'PREVIEW_DEDUPLICATED',
+      previewId,
+      deploymentId: job.deploymentId,
+      supersededIds: [],
+    }
+  }
   await client.query(
     `update plane_git_previews
         set status='ACTIVE', status_reason=null, head_sha=$2, is_fork=$3,
@@ -488,6 +564,17 @@ async function upsertAppPreview(
       previewId: text(live.preview_id),
       deploymentId: null,
       supersededIds: [],
+    }
+  }
+  // App mirror of the Worker tombstone: no live row means the latest row
+  // (including terminal rows) decides whether this upsert may recreate.
+  if (!live) {
+    const latest = await latestPreviewRow(client, bindingId, pr.number, 'app')
+    if (
+      latest &&
+      previewUpsertTombstoned({ status: text(latest.status), headSha: text(latest.head_sha) }, pr)
+    ) {
+      return tombstonedStep(latest)
     }
   }
   if (
@@ -699,6 +786,16 @@ async function upsertAppPreview(
     buildEnvironment: null,
     supersedeMessage: 'superseded by a newer pull request commit',
   })
+  if (job.outcome === 'SUPERSEDED') {
+    // App mirror of the Worker stale-synchronize guard: keep the preview on
+    // its newer head and do not wake a stopped container for an old commit.
+    return {
+      outcome: 'PREVIEW_DEDUPLICATED',
+      previewId,
+      deploymentId: job.deploymentId,
+      supersededIds: [],
+    }
+  }
   await client.query(
     `update plane_git_previews
         set status='ACTIVE', status_reason=null, head_sha=$2, is_fork=$3,
@@ -1175,6 +1272,8 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
           deliveryId: event.deliveryId,
           actorLogin: event.actorLogin ?? null,
           approveSha,
+          // GitHub/Gitea send `reopened`; GitLab sends `reopen`.
+          reopened: pr.action === 'reopened' || pr.action === 'reopen',
         }
         steps.push(
           text(binding.target_type) === 'app'

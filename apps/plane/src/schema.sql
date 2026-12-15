@@ -904,6 +904,14 @@ create index if not exists plane_git_deployments_lease_expiry
 -- second pending deployment for the worker.
 create unique index if not exists plane_git_deployments_worker_commit_queued
   on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
+-- Push ordering (ancestor-or-equal and exact-redelivery checks) is scoped by
+-- binding and ref; these indexes keep those lookups off full history scans.
+create index if not exists plane_git_deployments_binding_ref_commit
+  on plane_git_deployments (binding_id, ref, commit_sha);
+create index if not exists plane_git_deployments_binding_ref_before
+  on plane_git_deployments (binding_id, ref, before_commit_sha);
+create index if not exists plane_git_deployments_binding_ref_created
+  on plane_git_deployments (binding_id, ref, created_at desc, deployment_id desc);
 
 -- State transitions carry bounded metadata. Stage captures are stored separately.
 -- Changed-file routing: a service may add repository-relative globs beyond its
@@ -4114,6 +4122,10 @@ create index if not exists plane_git_previews_team
 create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
   where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
+-- Tombstone lookups consult the latest row per (binding, pull request),
+-- including terminal rows the live-only unique index does not cover.
+create index if not exists plane_git_previews_binding_pr_created
+  on plane_git_previews (binding_id, pr_number, created_at desc);
 
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed

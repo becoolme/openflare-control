@@ -6,6 +6,8 @@ import {
   ofCellCapabilitiesSchema,
   OF_MAX_CONTAINER_DELETIONS,
   parseCidr,
+  parseIpv4,
+  parseIpv6,
   publicTcpCapabilityOf,
   standaloneStateNeedsStoppedState,
   standaloneStateNeedsStopTimeout,
@@ -249,6 +251,28 @@ describe('tcp ports and public TCP', () => {
     return built.payload.tenants[0]!.standaloneContainers![0] as Record<string, unknown>
   }
 
+  it('parses runtime IP literals strictly', () => {
+    for (const good of ['10.0.0.1', '0.0.0.0', '255.255.255.255']) {
+      expect(parseIpv4(good), good).not.toBeNull()
+    }
+    for (const bad of ['010.0.0.1', '00.0.0.1', '256.0.0.1', '10.0.0', '10.0.0.0.1']) {
+      expect(parseIpv4(bad), bad).toBeNull()
+    }
+
+    for (const good of ['fe80::1', '::1', '::ffff:192.0.2.1']) {
+      expect(parseIpv6(good), good).not.toBeNull()
+    }
+    for (const bad of [
+      'fe80::1%lo0',
+      'FE80::1%Uplink0',
+      '::1%25lo',
+      '::ffff:010.0.0.1',
+      '12345::',
+    ]) {
+      expect(parseIpv6(bad), bad).toBeNull()
+    }
+  })
+
   it('parses CIDRs strictly', () => {
     expect(parseCidr('203.0.113.0/24')).toMatchObject({ family: 4, prefix: 24 })
     expect(parseCidr('0.0.0.0/0')).toMatchObject({ family: 4, prefix: 0 })
@@ -340,9 +364,13 @@ describe('tcp ports and public TCP', () => {
       { address: 'a b', portRange: [20000, 20999] },
       { address: 'x', portRange: [20999, 20000] },
       { address: 'x', portRange: [80, 20000] },
-      { address: 'x', portRange: [20000, 20999], extra: 1 },
     ])
       expect(publicTcpCapabilityOf({ standaloneContainersPublicTcp: bad })).toBeNull()
+    expect(
+      publicTcpCapabilityOf({
+        standaloneContainersPublicTcp: { ...cap, extra: 1 },
+      })
+    ).toEqual(cap)
     const normalized = normalizeOfCellCapabilities({
       containerTcpPorts: true,
       standaloneContainersPublicTcp: cap,
