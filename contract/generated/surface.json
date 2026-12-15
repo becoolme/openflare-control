@@ -164,6 +164,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/invites/{id}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/member-api-keys/{id}"
     },
     {
@@ -848,6 +852,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/invites"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/member-api-keys"
     },
     {
@@ -1084,6 +1092,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/auth/invites/accept"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/auth/member-api-keys"
     },
     {
@@ -1109,6 +1121,14 @@
     {
       "method": "POST",
       "path": "/api/v1/auth/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset/complete"
     },
     {
       "method": "POST",
@@ -1516,6 +1536,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/invites"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/invites/accept"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/invites/inspect"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/maintenance/prune"
     },
     {
@@ -1593,6 +1625,10 @@
     {
       "method": "POST",
       "path": "/api/v1/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/{login}/password-reset-link"
     },
     {
       "method": "POST",
@@ -4812,6 +4848,132 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/invites/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "invite.acceptedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.acceptedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.platformRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "path": "invite.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "pending",
+              "accepted",
+              "revoked",
+              "expired"
+            ]
+          },
+          "values": [
+            "pending",
+            "accepted",
+            "revoked",
+            "expired"
+          ]
+        },
+        {
+          "path": "invite.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.teamRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
         }
       ]
     },
@@ -15636,6 +15798,132 @@
       ]
     },
     {
+      "key": "GET /api/v1/invites",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "invites[].acceptedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].acceptedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].platformRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "path": "invites[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "pending",
+              "accepted",
+              "revoked",
+              "expired"
+            ]
+          },
+          "values": [
+            "pending",
+            "accepted",
+            "revoked",
+            "expired"
+          ]
+        },
+        {
+          "path": "invites[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invites[].teamRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/member-api-keys",
       "typed": true,
       "bodyFields": [],
@@ -23099,6 +23387,50 @@
       ]
     },
     {
+      "key": "POST /api/v1/auth/invites/accept",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^ofi_[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "teamRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/auth/member-api-keys",
       "typed": true,
       "bodyFields": [
@@ -24231,6 +24563,99 @@
           "values": [
             true
           ]
+        },
+        {
+          "path": "sessionsRevoked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/password-reset",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "stringFormat": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+            "maxLength": 254
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "accepted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        },
+        {
+          "path": "emailDelivery",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/password-reset/complete",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "password",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^ofr_[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "sessionsRevoked",
@@ -40832,6 +41257,465 @@
       ]
     },
     {
+      "key": "POST /api/v1/invites",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "stringFormat": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+            "maxLength": 254
+          }
+        },
+        {
+          "path": "platformRole",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "teamRole",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "emailSent",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.acceptedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.acceptedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invite.platformRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "path": "invite.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "pending",
+              "accepted",
+              "revoked",
+              "expired"
+            ]
+          },
+          "values": [
+            "pending",
+            "accepted",
+            "revoked",
+            "expired"
+          ]
+        },
+        {
+          "path": "invite.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "invite.teamRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "url",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/invites/accept",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "displayName",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          }
+        },
+        {
+          "path": "password",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^ofi_[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "user.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.disabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.disabledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.email",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.hasPassword",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.hasSecondFactor",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.lastSignInAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.passwordUpdatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.role",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "owner",
+            "admin",
+            "member"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/invites/inspect",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^ofi_[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "email",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "existingUser",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invitedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "platformRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teamName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teamRole",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "deployer",
+              "viewer"
+            ]
+          },
+          "values": [
+            "deployer",
+            "viewer"
+          ]
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/metrics/alert-rules",
       "typed": true,
       "bodyFields": [
@@ -43243,6 +44127,49 @@
             "admin",
             "member"
           ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/users/{login}/password-reset-link",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "url",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },

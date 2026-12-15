@@ -1646,6 +1646,10 @@
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actorId":"actor@example.test","details":{"contractkey":"record-value"},"outcome":"success","sourceIp":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64},"defaulted":false,"nullable":false,"optional":true,"path":"sourceIp","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_audit_events.body.sourceIp.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/audit-events","operationPart":"body","owner":"derived-zod-surface","path":"sourceIp","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actorId":"actor@example.test","details":{"contractkey":"record-value"},"outcome":"success","sourceIp":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64},"defaulted":false,"nullable":false,"optional":true,"path":"sourceIp","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_audit_events.body.sourceIp.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/audit-events","operationPart":"body","owner":"derived-zod-surface","path":"sourceIp","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actorId":"actor@example.test","details":{"contractkey":"record-value"},"outcome":"success","sourceIp":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64},"defaulted":false,"nullable":false,"optional":true,"path":"sourceIp","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_audit_events.body.sourceIp.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/audit-events","operationPart":"body","owner":"derived-zod-surface","path":"sourceIp","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_invites_accept.body.token.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_invites_accept.body.token.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_auth_invites_accept.body.token.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_auth_invites_accept.body.token.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","password":"valid","scopes":["*"],"teamIds":["valid-name"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expiresAt","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/member-api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","password":"valid","scopes":["*"],"teamIds":["valid-name"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expiresAt","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/member-api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","password":"valid","scopes":["*"],"teamIds":["valid-name"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expiresAt","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/member-api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
@@ -1844,6 +1848,23 @@
     {"adapter":"derivedOperationParser","base":{"password":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":256,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_mfa_totp.body.password.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/mfa/totp","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"password":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":256,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_mfa_totp.body.password.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/mfa/totp","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"password":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":256,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_auth_mfa_totp.body.password.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/mfa/totp","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"a"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.min-length","input":{"kind":"valid","label":"min-length","value":"a"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.password.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofr_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.token.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofr_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.token.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofr_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.token.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"password":"valid","token":"ofr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofr_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_auth_password_reset_complete.body.token.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset/complete","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_auth_password_reset.body.email.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password-reset","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"currentPassword":"valid","newPassword":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"currentPassword","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_auth_password.body.currentPassword.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password","operationPart":"body","owner":"derived-zod-surface","path":"currentPassword","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"currentPassword":"valid","newPassword":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"currentPassword","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_auth_password.body.currentPassword.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password","operationPart":"body","owner":"derived-zod-surface","path":"currentPassword","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"currentPassword":"valid","newPassword":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"currentPassword","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_auth_password.body.currentPassword.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/auth/password","operationPart":"body","owner":"derived-zod-surface","path":"currentPassword","status":"supported","surface":"zod-operation-body"},
@@ -3818,6 +3839,53 @@
     {"adapter":"derivedOperationParser","base":{"accessToken":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseUrl":"valid","displayName":"valid","provider":"gitlab","tokenUsername":"valid.name","webhookSecret":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[!-~]{16,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"webhookSecret","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_git_deploy_connections.body.webhookSecret.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/git-deploy/connections","operationPart":"body","owner":"derived-zod-surface","path":"webhookSecret","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"accessToken":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseUrl":"valid","displayName":"valid","provider":"gitlab","tokenUsername":"valid.name","webhookSecret":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[!-~]{16,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"webhookSecret","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_git_deploy_connections.body.webhookSecret.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/git-deploy/connections","operationPart":"body","owner":"derived-zod-surface","path":"webhookSecret","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"accessToken":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseUrl":"valid","displayName":"valid","provider":"gitlab","tokenUsername":"valid.name","webhookSecret":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[!-~]{16,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"webhookSecret","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_git_deploy_connections.body.webhookSecret.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/git-deploy/connections","operationPart":"body","owner":"derived-zod-surface","path":"webhookSecret","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"a"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.min-length","input":{"kind":"valid","label":"min-length","value":"a"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"accept","presence":"keep-null"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":100,"minLength":1},"defaulted":false,"nullable":true,"optional":true,"path":"displayName","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites_accept.body.displayName.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"displayName","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z][a-z0-9_-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites_accept.body.login.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z][a-z0-9_-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_invites_accept.body.login.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z][a-z0-9_-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_invites_accept.body.login.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z][a-z0-9_-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites_accept.body.login.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"a"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.min-length","input":{"kind":"valid","label":"min-length","value":"a"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"password","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites_accept.body.password.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"password","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites_accept.body.token.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_invites_accept.body.token.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_invites_accept.body.token.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"displayName":"valid","login":"valid","password":"valid","token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites_accept.body.token.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/accept","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites_inspect.body.token.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/inspect","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_invites_inspect.body.token.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/inspect","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_invites_inspect.body.token.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/inspect","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"token":"ofi_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^ofi_[0-9a-f]{64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"token","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites_inspect.body.token.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites/inspect","operationPart":"body","owner":"derived-zod-surface","path":"token","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_invites.body.email.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"id":"derived.operation.POST_api_v1_invites.body.email.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites.body.email.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_invites.body.email.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_invites.body.email.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":false,"optional":false,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites.body.email.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"platformRole","type":"enum","values":["admin","member"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.POST_api_v1_invites.body.platformRole.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"platformRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"platformRole","type":"enum","values":["admin","member"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites.body.platformRole.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"platformRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"platformRole","type":"enum","values":["admin","member"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_invites.body.platformRole.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"platformRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"platformRole","type":"enum","values":["admin","member"]},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites.body.platformRole.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"platformRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_invites.body.teamId.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_invites.body.teamId.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_invites.body.teamId.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"a"},"id":"derived.operation.POST_api_v1_invites.body.teamId.min-length","input":{"kind":"valid","label":"min-length","value":"a"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites.body.teamId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_invites.body.teamId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites.body.teamId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["deployer","viewer"]},"defaulted":false,"nullable":false,"optional":true,"path":"teamRole","type":"enum","values":["deployer","viewer"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.POST_api_v1_invites.body.teamRole.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["deployer","viewer"]},"defaulted":false,"nullable":false,"optional":true,"path":"teamRole","type":"enum","values":["deployer","viewer"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_invites.body.teamRole.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["deployer","viewer"]},"defaulted":false,"nullable":false,"optional":true,"path":"teamRole","type":"enum","values":["deployer","viewer"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_invites.body.teamRole.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamRole","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"email":"user@example.test","platformRole":"admin","teamId":"valid","teamRole":"deployer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["deployer","viewer"]},"defaulted":false,"nullable":false,"optional":true,"path":"teamRole","type":"enum","values":["deployer","viewer"]},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_invites.body.teamRole.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/invites","operationPart":"body","owner":"derived-zod-surface","path":"teamRole","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"bucket":"host","comparison":"gt","denominatorMetric":"memory_bytes","enabled":true,"forMs":60000,"groupBy":["team_id"],"match":{"contractkey":"valid"},"metric":"memory_bytes","name":"valid","rate":true,"teamId":"valid","threshold":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["host","cell","container","worker","tenant","resource"]},"defaulted":false,"nullable":false,"optional":false,"path":"bucket","type":"enum","values":["host","cell","container","worker","tenant","resource"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/metrics/alert-rules","operationPart":"body","owner":"derived-zod-surface","path":"bucket","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"bucket":"host","comparison":"gt","denominatorMetric":"memory_bytes","enabled":true,"forMs":60000,"groupBy":["team_id"],"match":{"contractkey":"valid"},"metric":"memory_bytes","name":"valid","rate":true,"teamId":"valid","threshold":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["host","cell","container","worker","tenant","resource"]},"defaulted":false,"nullable":false,"optional":false,"path":"bucket","type":"enum","values":["host","cell","container","worker","tenant","resource"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/metrics/alert-rules","operationPart":"body","owner":"derived-zod-surface","path":"bucket","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"bucket":"host","comparison":"gt","denominatorMetric":"memory_bytes","enabled":true,"forMs":60000,"groupBy":["team_id"],"match":{"contractkey":"valid"},"metric":"memory_bytes","name":"valid","rate":true,"teamId":"valid","threshold":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["host","cell","container","worker","tenant","resource"]},"defaulted":false,"nullable":false,"optional":false,"path":"bucket","type":"enum","values":["host","cell","container","worker","tenant","resource"]},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/metrics/alert-rules","operationPart":"body","owner":"derived-zod-surface","path":"bucket","status":"supported","surface":"zod-operation-body"},
@@ -13925,6 +13993,97 @@
           "operation": "users.rename",
           "owner": "users",
           "path": "/api/v1/users/{login}/rename"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "email",
+            "platformRole",
+            "teamId",
+            "teamRole"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "invites.create",
+          "owner": "users",
+          "path": "/api/v1/invites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "token"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "invites.inspect",
+          "owner": "users",
+          "path": "/api/v1/invites/inspect"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "displayName",
+            "login",
+            "password",
+            "token"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "invites.accept",
+          "owner": "users",
+          "path": "/api/v1/invites/accept"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "token"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "auth.invites.accept",
+          "owner": "users",
+          "path": "/api/v1/auth/invites/accept"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "email"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "auth.password_reset.request",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals.",
+          "fields": [
+            "password",
+            "token"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "auth.password_reset.complete",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset/complete"
         }
       ],
       "operations": [
@@ -14048,6 +14207,141 @@
           "owner": "users",
           "path": "/api/v1/users/{login}/rename",
           "source": "admin/users.ts#registerUsers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "invites.list",
+          "input": [],
+          "method": "GET",
+          "owner": "users",
+          "path": "/api/v1/invites",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "invites.revoke",
+          "input": [],
+          "method": "DELETE",
+          "owner": "users",
+          "path": "/api/v1/invites/{id}",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "invites.create",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/invites",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "invites.inspect",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/invites/inspect",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "invites.accept",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/invites/accept",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "auth.invites.accept",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/auth/invites/accept",
+          "source": "admin/invites.ts#registerInvites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "auth.password_reset.request",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset",
+          "source": "admin/passwordResets.ts#registerPasswordResets"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "auth.password_reset.complete",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset/complete",
+          "source": "admin/passwordResets.ts#registerPasswordResets"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+          "evidence": [
+            "apps/plane/src/invites.e2e.test.ts"
+          ],
+          "id": "users.password_reset_link",
+          "input": [],
+          "method": "POST",
+          "owner": "users",
+          "path": "/api/v1/users/{login}/password-reset-link",
+          "source": "admin/passwordResets.ts#registerPasswordResets"
         }
       ],
       "owner": "users",
@@ -14235,6 +14529,185 @@
           "operation": "users.rename",
           "owner": "users",
           "path": "/api/v1/users/{login}/rename"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "invites[].acceptedAt",
+            "invites[].acceptedBy",
+            "invites[].createdAt",
+            "invites[].createdBy",
+            "invites[].email",
+            "invites[].expiresAt",
+            "invites[].id",
+            "invites[].platformRole",
+            "invites[].revokedAt",
+            "invites[].status",
+            "invites[].teamId",
+            "invites[].teamRole"
+          ],
+          "method": "GET",
+          "operation": "invites.list",
+          "owner": "users",
+          "path": "/api/v1/invites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "invite.acceptedAt",
+            "invite.acceptedBy",
+            "invite.createdAt",
+            "invite.createdBy",
+            "invite.email",
+            "invite.expiresAt",
+            "invite.id",
+            "invite.platformRole",
+            "invite.revokedAt",
+            "invite.status",
+            "invite.teamId",
+            "invite.teamRole"
+          ],
+          "method": "DELETE",
+          "operation": "invites.revoke",
+          "owner": "users",
+          "path": "/api/v1/invites/{id}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "emailSent",
+            "invite.acceptedAt",
+            "invite.acceptedBy",
+            "invite.createdAt",
+            "invite.createdBy",
+            "invite.email",
+            "invite.expiresAt",
+            "invite.id",
+            "invite.platformRole",
+            "invite.revokedAt",
+            "invite.status",
+            "invite.teamId",
+            "invite.teamRole",
+            "path",
+            "token",
+            "url"
+          ],
+          "method": "POST",
+          "operation": "invites.create",
+          "owner": "users",
+          "path": "/api/v1/invites"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "email",
+            "existingUser",
+            "expiresAt",
+            "invitedBy",
+            "platformRole",
+            "teamId",
+            "teamName",
+            "teamRole"
+          ],
+          "method": "POST",
+          "operation": "invites.inspect",
+          "owner": "users",
+          "path": "/api/v1/invites/inspect"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "user.createdAt",
+            "user.createdBy",
+            "user.disabled",
+            "user.disabledAt",
+            "user.displayName",
+            "user.email",
+            "user.hasPassword",
+            "user.hasSecondFactor",
+            "user.lastSignInAt",
+            "user.login",
+            "user.passwordUpdatedAt",
+            "user.role"
+          ],
+          "method": "POST",
+          "operation": "invites.accept",
+          "owner": "users",
+          "path": "/api/v1/invites/accept"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "teamId",
+            "teamRole"
+          ],
+          "method": "POST",
+          "operation": "auth.invites.accept",
+          "owner": "users",
+          "path": "/api/v1/auth/invites/accept"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "accepted",
+            "emailDelivery"
+          ],
+          "method": "POST",
+          "operation": "auth.password_reset.request",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "login",
+            "sessionsRevoked"
+          ],
+          "method": "POST",
+          "operation": "auth.password_reset.complete",
+          "owner": "users",
+          "path": "/api/v1/auth/password-reset/complete"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response.",
+          "fields": [
+            "expiresAt",
+            "login",
+            "path",
+            "token",
+            "url"
+          ],
+          "method": "POST",
+          "operation": "users.password_reset_link",
+          "owner": "users",
+          "path": "/api/v1/users/{login}/password-reset-link"
         }
       ],
       "schemaVersion": 1,
@@ -16216,6 +16689,141 @@
       "owner": "users",
       "path": "/api/v1/users/{login}/rename",
       "source": "admin/users.ts#registerUsers"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "invites.list",
+      "input": [],
+      "method": "GET",
+      "owner": "users",
+      "path": "/api/v1/invites",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "invites.revoke",
+      "input": [],
+      "method": "DELETE",
+      "owner": "users",
+      "path": "/api/v1/invites/{id}",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "invites.create",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/invites",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "invites.inspect",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/invites/inspect",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "invites.accept",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/invites/accept",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "auth.invites.accept",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/auth/invites/accept",
+      "source": "admin/invites.ts#registerInvites"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "auth.password_reset.request",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/auth/password-reset",
+      "source": "admin/passwordResets.ts#registerPasswordResets"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "auth.password_reset.complete",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/auth/password-reset/complete",
+      "source": "admin/passwordResets.ts#registerPasswordResets"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender.",
+      "evidence": [
+        "apps/plane/src/invites.e2e.test.ts"
+      ],
+      "id": "users.password_reset_link",
+      "input": [],
+      "method": "POST",
+      "owner": "users",
+      "path": "/api/v1/users/{login}/password-reset-link",
+      "source": "admin/passwordResets.ts#registerPasswordResets"
     },
     {
       "basis": {
