@@ -423,11 +423,36 @@ describe('WorkerGitDeploy', () => {
       .find((button) => button.text() === 'Edit')!
       .trigger('click')
     expect(wrapper.emitted('edit')).toHaveLength(1)
+    // The first Disconnect click only arms the inline confirmation naming
+    // the repository/branch; nothing is emitted until it is confirmed.
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    expect(wrapper.text()).toContain('Disconnect openflare-test/demo (main)?')
+    expect(wrapper.text()).toContain('Pushes will stop deploying')
+    // Cancel disarms without emitting.
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Disconnect')!
+      .find((button) => button.text() === 'Cancel')!
       .trigger('click')
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    // Re-arm and confirm: exactly one disconnect.
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    await wrapper.get('[data-test="git-disconnect-confirm"]').trigger('click')
     expect(wrapper.emitted('disconnect')).toHaveLength(1)
+  })
+
+  it('does not leave an armed disconnect confirmation behind after the binding changes', async () => {
+    const wrapper = mountManager({ binding })
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(true)
+    // A successful disconnect reports the DISABLED binding: the armed
+    // confirmation must not survive into a later reconnect.
+    await wrapper.setProps({ binding: { ...binding, status: 'DISABLED' as const } })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    await wrapper.setProps({ binding })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
   })
 
   it('shows per-field repository binding errors and does not emit an invalid save', async () => {

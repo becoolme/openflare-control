@@ -185,6 +185,30 @@ const canRedeploy = computed(
 const canDisconnect = computed(
   () => props.binding?.status === 'ACTIVE' && bindingInstallationActive.value
 )
+/* Disconnect is an inline two-step confirm (the AppSourceSettings pattern):
+ * the first click only names what would stop deploying. The armed state is
+ * keyed to the binding itself — once the parent reports a different
+ * status/repository/branch (a successful disconnect or reconnect), the
+ * confirmation must not lie in wait for the next binding. */
+const confirmDisconnect = ref(false)
+watch(
+  () =>
+    [
+      props.binding?.bindingId,
+      props.binding?.status,
+      props.binding?.repository,
+      props.binding?.branch,
+    ] as const,
+  () => {
+    confirmDisconnect.value = false
+  }
+)
+watch(
+  () => props.editing,
+  (editing) => {
+    if (editing) confirmDisconnect.value = false
+  }
+)
 const installationLifecycleBlocked = computed(
   () => Boolean(props.binding) && !bindingInstallationActive.value
 )
@@ -324,15 +348,46 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       >
         {{ t('workerGitDeploy.connectRepository') }}
       </UiButton>
-      <UiButton
-        v-if="binding?.status === 'ACTIVE'"
-        variant="secondary"
-        size="sm"
-        :disabled="pending || !canDisconnect"
-        @click="emit('disconnect')"
-      >
-        {{ t('workerGitDeploy.disconnect') }}
-      </UiButton>
+      <template v-if="binding?.status === 'ACTIVE'">
+        <span v-if="confirmDisconnect" class="muted" style="font-size: 12.5px">
+          {{
+            t('workerGitDeploy.disconnectConfirmText', {
+              repository: binding.repository,
+              branch: binding.branch,
+            })
+          }}
+        </span>
+        <UiButton
+          v-if="!confirmDisconnect"
+          variant="secondary"
+          size="sm"
+          data-test="git-disconnect"
+          :disabled="pending || !canDisconnect"
+          @click="confirmDisconnect = true"
+        >
+          {{ t('workerGitDeploy.disconnect') }}
+        </UiButton>
+        <template v-else>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            class="danger"
+            data-test="git-disconnect-confirm"
+            :disabled="pending || !canDisconnect"
+            @click="emit('disconnect')"
+          >
+            {{ t('workerGitDeploy.disconnectConfirm') }}
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="pending"
+            @click="confirmDisconnect = false"
+          >
+            {{ t('common.cancel') }}
+          </UiButton>
+        </template>
+      </template>
       <UiButton
         v-if="binding?.status === 'DISABLED'"
         variant="secondary"

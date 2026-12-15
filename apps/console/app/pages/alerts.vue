@@ -3,6 +3,7 @@
  *  Team rules (container/tenant buckets) are written by team deployers;
  *  platform-global rules need the master admin token. Rules evaluate on the
  *  plane's maintenance round and notify through the alert.firing event. */
+import { nextTick } from 'vue'
 import type { MetricAlert } from '~/composables/useConsoleApi'
 
 definePageMeta({
@@ -142,12 +143,26 @@ const formErrors = computed(() => {
   return errors
 })
 
-function openForm() {
+const alertForm = ref<HTMLElement | null>(null)
+/* The form renders mid-page between the alerts table and the rules table,
+ * while the buttons that open it sit at the top and bottom of the page:
+ * bring it into view and focus its first field so the click visibly did
+ * something (the SecurityTwoFactor pattern). */
+async function focusForm() {
+  await nextTick()
+  const root = alertForm.value
+  if (!root) return
+  root.scrollIntoView?.({ block: 'nearest' })
+  root.querySelector<HTMLInputElement>('input')?.focus()
+}
+
+async function openForm() {
   editingRule.value = null
   draft.value = defaults()
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function closeForm() {
@@ -158,7 +173,7 @@ function closeForm() {
 /** Populate the create form from an existing rule. Scope, bucket, metric and
  *  denominator are identity fields the PATCH endpoint refuses, so the form
  *  locks them in edit mode (see the template). */
-function openEdit(rule: AlertRule) {
+async function openEdit(rule: AlertRule) {
   editingRule.value = rule
   draft.value = {
     name: rule.name,
@@ -177,6 +192,7 @@ function openEdit(rule: AlertRule) {
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function parseMatch(text: string): Record<string, string> {
@@ -200,6 +216,10 @@ const sameMatch = (a: Record<string, string>, b: Record<string, string>) => {
 }
 
 async function submit() {
+  // A second submit (double-Enter in a field) while one is in flight is a
+  // no-op: resetting submitted/submitError here would wipe the in-flight
+  // run's feedback, and useAction would silently drop the duplicate anyway.
+  if (action.pending.value) return
   submitted.value = true
   submitError.value = null
   if (formErrors.value.length) return
@@ -357,7 +377,7 @@ const matchText = (rule: AlertRule) =>
       </footer>
     </section>
 
-    <section v-if="showForm" class="card pnl">
+    <section v-if="showForm" ref="alertForm" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? 'Edit alert rule' : 'New alert rule' }}</h2></header>
       <form class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
         <p v-if="editingRule" class="csf-hint span-all">
@@ -431,8 +451,8 @@ const matchText = (rule: AlertRule) =>
         </ul>
         <div class="pnl-form-acts span-all">
           <span v-if="submitError" role="alert">{{ submitError }}</span>
-          <UiButton size="sm" @click="closeForm">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit">{{ editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="action.pending.value">{{ action.pending.value ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
         </div>
       </form>
     </section>
