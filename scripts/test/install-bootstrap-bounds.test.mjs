@@ -181,7 +181,9 @@ test('a never-ending chunked checksum stream is cut at the byte bound while down
       const write = () => {
         if (stopped || res.destroyed || res.writableEnded) return
         if (!res.write(chunk)) {
-          res.once('drain', () => setTimeout(write, 5))
+          res.once('drain', () => {
+            timer = setTimeout(write, 5)
+          })
           return
         }
         timer = setTimeout(write, 5)

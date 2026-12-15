@@ -346,8 +346,11 @@ test_capped_download_streaming() {
   test_begin 'capped curl downloads stream at most one byte past their bound'
   local dir="$TEST_TMP/capped-download"
   mkdir -p "$dir"
-  local rc size
+  local small_rc=0 exact_rc=0 oversize_rc=0 failing_rc=0 status_rc=0
+  local capped_fixture size status
 
+  # The mock is parameterized so it can be removed before any assertion runs;
+  # a failed assertion must never leak a curl override into later tests.
   curl() {
     local out=''
     while (($#)); do
@@ -356,81 +359,47 @@ test_capped_download_streaming() {
         *) shift ;;
       esac
     done
-    printf 'abc' >"$out"
-    return 0
+    [[ -n $out ]] || return 2
+    case $capped_fixture in
+      small) printf 'abc' >"$out" ;;
+      exact) printf 'abcd' >"$out" ;;
+      oversize) head -c 128 /dev/zero | tr '\0' 'x' >"$out" ;;
+      failing)
+        printf 'partial' >"$out"
+        return 22
+        ;;
+      status)
+        printf 'ok' >"$out"
+        printf '200'
+        ;;
+      *) return 2 ;;
+    esac
   }
-  rc=0
-  installer_curl_download_capped 'https://example.test/small' "$dir/small" 4 "$dir/err" curl -fsS || rc=$?
-  assert_eq 0 "$rc" 'in-bound capped download status' || return 1
+
+  capped_fixture=small
+  installer_curl_download_capped 'https://example.test/small' "$dir/small" 4 "$dir/err" curl -fsS || small_rc=$?
+  capped_fixture=exact
+  installer_curl_download_capped 'https://example.test/exact' "$dir/exact" 4 "$dir/err" curl -fsS || exact_rc=$?
+  capped_fixture=oversize
+  installer_curl_download_capped 'https://example.test/oversize' "$dir/oversize" 4 "$dir/err" curl -fsS || oversize_rc=$?
+  capped_fixture=failing
+  installer_curl_download_capped 'https://example.test/failing' "$dir/failing" 64 "$dir/err" curl -fsS || failing_rc=$?
+  capped_fixture=status
+  status=$(installer_curl_download_capped 'https://example.test/status' "$dir/status-body" 4 "$dir/err" curl -fsS -w '%{http_code}') || status_rc=$?
+  unset -f curl
+
+  assert_eq 0 "$small_rc" 'in-bound capped download status' || return 1
   assert_eq abc "$(cat "$dir/small")" 'in-bound capped download content' || return 1
-
-  curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o) out=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    printf 'abcd' >"$out"
-    return 0
-  }
-  rc=0
-  installer_curl_download_capped 'https://example.test/exact' "$dir/exact" 4 "$dir/err" curl -fsS || rc=$?
-  assert_eq 0 "$rc" 'exact-bound capped download status' || return 1
+  assert_eq 0 "$exact_rc" 'exact-bound capped download status' || return 1
   assert_eq abcd "$(cat "$dir/exact")" 'exact-bound capped download content' || return 1
-
-  curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o) out=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    head -c 128 /dev/zero | tr '\0' 'x' >"$out"
-  }
-  rc=0
-  installer_curl_download_capped 'https://example.test/oversize' "$dir/oversize" 4 "$dir/err" curl -fsS || rc=$?
-  assert_eq 63 "$rc" 'oversize capped download status' || return 1
+  assert_eq 63 "$oversize_rc" 'oversize capped download status' || return 1
   size=$(installer_file_size_bytes "$dir/oversize")
   assert_eq 5 "$size" 'oversize capped download stops at bound plus one' || return 1
-
-  curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o) out=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    printf 'partial' >"$out"
-    return 22
-  }
-  rc=0
-  installer_curl_download_capped 'https://example.test/failing' "$dir/failing" 64 "$dir/err" curl -fsS || rc=$?
-  assert_eq 22 "$rc" 'downloader failure status is preserved' || return 1
+  assert_eq 22 "$failing_rc" 'downloader failure status is preserved' || return 1
   assert_eq partial "$(cat "$dir/failing")" 'downloader failure keeps bounded partial evidence' || return 1
-
-  curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o) out=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    printf 'ok' >"$out"
-    printf '200'
-    return 0
-  }
-  rc=0
-  local status
-  status=$(installer_curl_download_capped 'https://example.test/status' "$dir/status-body" 4 "$dir/err" curl -fsS -w '%{http_code}') || rc=$?
-  assert_eq 0 "$rc" 'status-capturing capped download status' || return 1
+  assert_eq 0 "$status_rc" 'status-capturing capped download status' || return 1
   assert_eq 200 "$status" 'curl write-out stdout survives the capped sink' || return 1
   assert_eq ok "$(cat "$dir/status-body")" 'status-capturing capped download body' || return 1
-  unset -f curl
 }
 
 test_validation_and_normalization() {
@@ -4452,18 +4421,12 @@ cf_edge_fetch_case() {
         http://*|https://*) url=$arg ;;
       esac
     done
-    [[ -n $url ]] || return 2
-    local source=''
+    [[ -n $outfile && -n $url ]] || return 2
     case $url in
-      *'ips-v4') source=$v4_file ;;
-      *'ips-v6') source=$v6_file ;;
+      *'ips-v4') cat "$v4_file" >"$outfile" ;;
+      *'ips-v6') cat "$v6_file" >"$outfile" ;;
       *) return 2 ;;
     esac
-    if [[ -n $outfile ]]; then
-      cat "$source" >"$outfile"
-    else
-      cat "$source"
-    fi
   }
   INSTALLER_TMPDIR="$TEST_TMP/cf-edge-fetch"
   mkdir -p "$INSTALLER_TMPDIR"
@@ -4545,6 +4508,13 @@ EOF
   printf '2400:cb00::/32\n' >"$dir/ips-v6-truncated.txt"
   expect_failure_with 'Cloudflare edge IP range response was incomplete' \
     cf_edge_fetch_case "$dir/ips-v4-truncated.txt" "$dir/ips-v6-truncated.txt" || return 1
+
+  # The response body is capped while streaming, before range parsing or any
+  # post-transfer check has a chance to run.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-oversize.txt"
+  head -c 20000 /dev/zero | tr '\0' 'x' >>"$dir/ips-v4-oversize.txt"
+  expect_failure_with 'exceeded the 16 KiB installer bound' \
+    cf_edge_fetch_case "$dir/ips-v4-oversize.txt" "$dir/ips-v6.txt" || return 1
 }
 
 test_cloudflare_name_server_validation_fails_closed() {
@@ -4939,6 +4909,39 @@ test_cloudflare_api_rate_limit_retry() {
     return 1
   fi
   assert_content_line "$(cat "$out")" 'status=200 count=2' || return 1
+
+  # An oversized API body is refused after one attempt: it is neither retried
+  # nor allowed to grow past the streaming sink's one-byte detection margin.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-oversize"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local oversize_err="$TEST_TMP/cf-oversize.err"
+  if (
+    sleep() { :; }
+    curl() {
+      local -a args=("$@")
+      local index output=''
+      for ((index = 0; index < ${#args[@]}; index++)); do
+        if [[ ${args[$index]} == -o ]]; then
+          index=$((index + 1))
+          output=${args[$index]}
+        fi
+      done
+      [[ -n $output ]] || return 2
+      printf '1' >"$INSTALLER_TMPDIR/oversize-count"
+      head -c 1100000 /dev/zero | tr '\0' 'x' >"$output"
+      printf '200'
+    }
+    cloudflare_api_request token GET '/oversize' "$INSTALLER_TMPDIR/oversize.json"
+  ) >"$out" 2>"$oversize_err"; then
+    test_fail 'oversized Cloudflare API body was accepted'
+    return 1
+  fi
+  assert_eq 1 "$(cat "$INSTALLER_TMPDIR/oversize-count")" 'oversized Cloudflare API body is not retried' || return 1
+  assert_eq 1048577 "$(installer_file_size_bytes "$INSTALLER_TMPDIR/oversize.json")" 'oversized Cloudflare API body stops at bound plus one' || return 1
+  grep -Fq 'exceeded the 1 MiB installer bound' "$INSTALLER_TMPDIR/cloudflare-curl.err" || {
+    test_fail 'oversized Cloudflare API refusal did not name the byte bound'
+    return 1
+  }
 }
 
 run_cloudflare_create_dns_mock() {
@@ -7497,11 +7500,8 @@ test_release_image_digest_enforcement() {
           *) shift ;;
         esac
       done
-      if [[ -n $out ]]; then
-        head -c 262144 /dev/zero | tr '\0' 'x' >"$out"
-      else
-        head -c 262144 /dev/zero | tr '\0' 'x'
-      fi
+      [[ -n $out ]] || return 2
+      head -c 262144 /dev/zero | tr '\0' 'x' >"$out"
       return 0
     }
     compose_fetch_release_image_digests_or_die

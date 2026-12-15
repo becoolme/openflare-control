@@ -39,10 +39,17 @@ RUN set -eux; \
       *) echo "unsupported updater architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     cosign_max_bytes=536870912; \
-    wget -q -O - "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-${cosign_arch}" | \
-      head -c "$((cosign_max_bytes + 1))" > /tmp/cosign; \
+    cosign_status_file=/tmp/cosign.downloader-status; \
+    rm -f "$cosign_status_file"; \
+    pipeline_rc=0; \
+    ( wget -q -O - "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-${cosign_arch}" || \
+      printf '%s' "$?" > "$cosign_status_file" ) | \
+      head -c "$((cosign_max_bytes + 1))" > /tmp/cosign || pipeline_rc=$?; \
     cosign_size=$(stat -c %s /tmp/cosign); \
     [ "$cosign_size" -le "$cosign_max_bytes" ] || { echo "cosign download exceeded the ${cosign_max_bytes}-byte bound" >&2; exit 1; }; \
+    [ ! -s "$cosign_status_file" ] || { echo 'unable to download the pinned cosign verifier' >&2; exit 1; }; \
+    [ "$pipeline_rc" -eq 0 ] || { echo 'unable to download the pinned cosign verifier' >&2; exit 1; }; \
+    rm -f "$cosign_status_file"; \
     echo "${cosign_sha}  /tmp/cosign" | sha256sum -c -; \
     install -m 0755 /tmp/cosign /usr/local/bin/cosign; \
     rm -f /tmp/cosign

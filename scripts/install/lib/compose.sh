@@ -299,7 +299,7 @@ compose_fetch_release_image_digests_or_die() {
   # bytes and then exits, SIGPIPEing curl mid-transfer — the download can
   # never fill the tempdir before sigstore verification runs. Exactly 65537
   # bytes on disk means the cap was hit, which is a hard refusal either way
-  # (the legitimate asset is a few KiB); any other pipeline failure is the
+  # (the legitimate asset is a few KiB); any other curl or sink failure is the
   # honest download error. --max-filesize stays as cheap early evidence for
   # endpoints honest enough to declare a length.
   # The download lands in a scratch file and moves into place only once it
@@ -1344,7 +1344,7 @@ edge_plane_api_request() {
   else
     EDGE_PLANE_BODY=$(cat "$body_file" 2>/dev/null || true)
   fi
-  return "$EDGE_PLANE_RC"
+  return "$rc"
 }
 
 edge_plane_api_expect() {
