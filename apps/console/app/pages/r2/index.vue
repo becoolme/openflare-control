@@ -99,6 +99,12 @@ async function probe(it: R2BucketInfo, update = false) {
 const writeTest = ref(false)
 const probeMessage = ref('')
 const testing = ref(false)
+function closeCreate() {
+  if (!action.pending.value && !testing.value) createOpen.value = false
+}
+function closeRotate() {
+  if (!action.pending.value) rotate.value = null
+}
 let testGeneration = 0
 watch(
   [remote, backendType, writeTest, createOpen, activeCell, activeTeam],
@@ -202,6 +208,9 @@ const rowActions = computed(() => [
 ])
 const router = useRouter()
 const confirmDelete = ref(false)
+function closeConfirmDelete() {
+  if (!action.pending.value) confirmDelete.value = false
+}
 function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
@@ -260,7 +269,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
@@ -273,7 +282,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
       </table>
     </section>
 
-    <UiDialog :open="createOpen" :label="t('r2.createTitle')" width="min(420px, 100%)" @close="createOpen = false">
+    <UiDialog :open="createOpen" :label="t('r2.createTitle')" width="min(420px, 100%)" :static="action.pending.value || testing" @close="closeCreate">
       <template #title>{{ t('r2.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('r2.bucketName') }} <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
@@ -299,22 +308,22 @@ function syncPublicAccess(updated: R2BucketInfo) {
             </template>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value || testing" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+    <UiDialog :open="confirmDelete" width="400px" alert :static="action.pending.value" @close="closeConfirmDelete">
       <template #title>{{ rowMenu.item?.backend ? t('r2.detachTitle', { name: rowMenu.item?.bucket_name ?? '' }) : t('r2.deleteTitle', { name: rowMenu.item?.bucket_name ?? '' }) }}</template>
       <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? t('r2.detachBody') : t('r2.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeConfirmDelete">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? t('r2.detach') : t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>
-    <UiDialog :open="rotate" :label="t('r2.rotateCredentials')" width="min(440px, 100%)" @close="rotate = null">
+    <UiDialog :open="rotate" :label="t('r2.rotateCredentials')" width="min(440px, 100%)" :static="action.pending.value" @close="closeRotate">
       <template #title>{{ t('r2.rotateTitle', { name: rotate!.bucket_name }) }}</template>
       <form v-if="rotate" class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
             <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
@@ -322,7 +331,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <p class="dlg-hint">{{ t('r2.rotateHint') }}</p>
             <p v-if="action.error.value" style="color: var(--err); font-size: 12.5px">{{ action.error.value }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="rotate = null">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRotate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('r2.testAndRotate') }}</UiButton>
             </div>
           </form>

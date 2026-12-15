@@ -585,7 +585,7 @@ watch(
 
 <template>
   <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
-    <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/queues">Queues</NuxtLink></p>
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">Retry</UiButton> <NuxtLink to="/queues">Queues</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
       <p class="muted" style="font-size: 13.5px"

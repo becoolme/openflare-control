@@ -3,6 +3,7 @@
  *  Team rules (container/tenant buckets) are written by team deployers;
  *  platform-global rules need the master admin token. Rules evaluate on the
  *  plane's maintenance round and notify through the alert.firing event. */
+import { nextTick, useTemplateRef } from 'vue'
 import type { MetricAlert } from '~/composables/useConsoleApi'
 
 definePageMeta({
@@ -76,6 +77,10 @@ const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rul
 const showForm = ref(false)
 const submitted = ref(false)
 const submitError = ref<string | null>(null)
+/* True only while this form's own submit is in flight. The shared action
+ * runner's pending also covers row toggle/delete, which must not spin or
+ * relabel the submit button. */
+const submitting = ref(false)
 const editingRule = ref<AlertRule | null>(null)
 // The match text the edit form opened with. The text rendering is lossy (a
 // stored value containing ',' or edge whitespace does not survive
@@ -124,30 +129,63 @@ const matchError = computed(() => {
   return ''
 })
 
-const formErrors = computed(() => {
+type AlertErrorField =
+  | 'name'
+  | 'metric'
+  | 'denominatorMetric'
+  | 'threshold'
+  | 'forMinutes'
+  | 'match'
+const fieldErrors = computed<Record<AlertErrorField, string>>(() => {
   const d = draft.value
-  const errors: string[] = []
-  if (!d.name.trim()) errors.push('Name is required.')
-  if (!/^[a-z][a-z0-9_]{0,63}$/.test(d.metric)) errors.push('Metric must be a snake_case name.')
-  if (d.denominatorMetric && !/^[a-z][a-z0-9_]{0,63}$/.test(d.denominatorMetric))
-    errors.push('Denominator metric must be a snake_case name.')
-  if (d.denominatorMetric === d.metric && d.denominatorMetric)
-    errors.push('Denominator must differ from the metric.')
-  if (!Number.isFinite(d.threshold)) errors.push('Threshold must be a number.')
-  // Fractional minutes are allowed so an edit round-trips a rule created
-  // through the API with a forMs that is not a whole number of minutes.
-  if (!Number.isFinite(d.forMinutes) || d.forMinutes < 1 || d.forMinutes > 24 * 60)
-    errors.push('Duration must be between 1 minute and 24 hours.')
-  if (matchError.value) errors.push(matchError.value)
-  return errors
+  return {
+    name: d.name.trim() ? '' : 'Name is required.',
+    metric: /^[a-z][a-z0-9_]{0,63}$/.test(d.metric)
+      ? ''
+      : 'Metric must be a snake_case name.',
+    denominatorMetric:
+      d.denominatorMetric && !/^[a-z][a-z0-9_]{0,63}$/.test(d.denominatorMetric)
+        ? 'Denominator metric must be a snake_case name.'
+        : d.denominatorMetric === d.metric && d.denominatorMetric
+          ? 'Denominator must differ from the metric.'
+          : '',
+    threshold: Number.isFinite(d.threshold) ? '' : 'Threshold must be a number.',
+    // Fractional minutes are allowed so an edit round-trips a rule created
+    // through the API with a forMs that is not a whole number of minutes.
+    forMinutes:
+      Number.isFinite(d.forMinutes) && d.forMinutes >= 1 && d.forMinutes <= 24 * 60
+        ? ''
+        : 'Duration must be between 1 minute and 24 hours.',
+    match: matchError.value,
+  }
 })
+const formErrors = computed(() => Object.values(fieldErrors.value).filter(Boolean))
+const ruleForm = useTemplateRef<HTMLFormElement>('ruleForm')
+async function focusFirstInvalid() {
+  await nextTick()
+  ruleForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
 
-function openForm() {
+const alertForm = ref<HTMLElement | null>(null)
+/* The form renders mid-page between the alerts table and the rules table,
+ * while the buttons that open it sit at the top and bottom of the page:
+ * bring it into view and focus its first field so the click visibly did
+ * something (the SecurityTwoFactor pattern). */
+async function focusForm() {
+  await nextTick()
+  const root = alertForm.value
+  if (!root) return
+  root.scrollIntoView?.({ block: 'nearest' })
+  root.querySelector<HTMLInputElement>('input')?.focus()
+}
+
+async function openForm() {
   editingRule.value = null
   draft.value = defaults()
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function closeForm() {
@@ -158,7 +196,7 @@ function closeForm() {
 /** Populate the create form from an existing rule. Scope, bucket, metric and
  *  denominator are identity fields the PATCH endpoint refuses, so the form
  *  locks them in edit mode (see the template). */
-function openEdit(rule: AlertRule) {
+async function openEdit(rule: AlertRule) {
   editingRule.value = rule
   draft.value = {
     name: rule.name,
@@ -177,6 +215,7 @@ function openEdit(rule: AlertRule) {
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function parseMatch(text: string): Record<string, string> {
@@ -200,9 +239,25 @@ const sameMatch = (a: Record<string, string>, b: Record<string, string>) => {
 }
 
 async function submit() {
+  // A second submit (double-Enter in a field) while one is in flight is a
+  // no-op: resetting submitted/submitError here would wipe the in-flight
+  // run's feedback, and useAction would silently drop the duplicate anyway.
+  if (action.pending.value) return
+  submitting.value = true
+  try {
+    await runSubmit()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function runSubmit() {
   submitted.value = true
   submitError.value = null
-  if (formErrors.value.length) return
+  if (formErrors.value.length) {
+    await focusFirstInvalid()
+    return
+  }
   const match = parseMatch(draft.value.match)
   const name = draft.value.name.trim()
   const groupBy = draft.value.groupBy.split(',').map((x) => x.trim()).filter(Boolean)
@@ -357,15 +412,26 @@ const matchText = (rule: AlertRule) =>
       </footer>
     </section>
 
-    <section v-if="showForm" class="card pnl">
+    <section v-if="showForm" ref="alertForm" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? 'Edit alert rule' : 'New alert rule' }}</h2></header>
-      <form class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
+      <form ref="ruleForm" class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
         <p v-if="editingRule" class="csf-hint span-all">
           Scope, bucket, metric and denominator are fixed for a rule — delete and recreate the
           rule to change them.
         </p>
         <label class="control-field">Name
-          <input v-model="draft.name" class="inp" maxlength="80" placeholder="Container memory high" aria-label="Rule name">
+          <input
+            v-model="draft.name"
+            class="inp"
+            maxlength="80"
+            placeholder="Container memory high"
+            aria-label="Rule name"
+            :aria-invalid="submitted && !!fieldErrors.name"
+            :aria-describedby="submitted && fieldErrors.name ? 'alert-name-error' : undefined"
+          >
+          <span v-if="submitted && fieldErrors.name" id="alert-name-error" class="alert-error" role="alert">
+            {{ fieldErrors.name }}
+          </span>
         </label>
         <label class="control-field">Scope
           <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule">
@@ -385,10 +451,40 @@ const matchText = (rule: AlertRule) =>
           <span v-if="draft.scope" class="csf-hint">Team rules read container and tenant metrics.</span>
         </label>
         <label class="control-field">Metric
-          <input v-model="draft.metric" class="inp mono" aria-label="Metric" spellcheck="false" :disabled="!!editingRule">
+          <input
+            v-model="draft.metric"
+            class="inp mono"
+            aria-label="Metric"
+            spellcheck="false"
+            :disabled="!!editingRule"
+            :aria-invalid="submitted && !!fieldErrors.metric"
+            :aria-describedby="submitted && fieldErrors.metric ? 'alert-metric-error' : undefined"
+          >
+          <span v-if="submitted && fieldErrors.metric" id="alert-metric-error" class="alert-error" role="alert">
+            {{ fieldErrors.metric }}
+          </span>
         </label>
         <label class="control-field">Denominator (optional)
-          <input v-model="draft.denominatorMetric" class="inp mono" aria-label="Denominator metric" spellcheck="false" placeholder="memory_max_bytes" :disabled="!!editingRule">
+          <input
+            v-model="draft.denominatorMetric"
+            class="inp mono"
+            aria-label="Denominator metric"
+            spellcheck="false"
+            placeholder="memory_max_bytes"
+            :disabled="!!editingRule"
+            :aria-invalid="submitted && !!fieldErrors.denominatorMetric"
+            :aria-describedby="
+              submitted && fieldErrors.denominatorMetric ? 'alert-denominator-error' : undefined
+            "
+          >
+          <span
+            v-if="submitted && fieldErrors.denominatorMetric"
+            id="alert-denominator-error"
+            class="alert-error"
+            role="alert"
+          >
+            {{ fieldErrors.denominatorMetric }}
+          </span>
           <span class="csf-hint">Compares metric ÷ denominator, e.g. 0.9 = 90%.</span>
         </label>
         <label class="control-field">Comparison
@@ -398,10 +494,43 @@ const matchText = (rule: AlertRule) =>
           </UiSelect>
         </label>
         <label class="control-field">Threshold
-          <input v-model.number="draft.threshold" class="inp mono" type="number" step="any" aria-label="Threshold">
+          <input
+            v-model.number="draft.threshold"
+            class="inp mono"
+            type="number"
+            step="any"
+            aria-label="Threshold"
+            :aria-invalid="submitted && !!fieldErrors.threshold"
+            :aria-describedby="submitted && fieldErrors.threshold ? 'alert-threshold-error' : undefined"
+          >
+          <span
+            v-if="submitted && fieldErrors.threshold"
+            id="alert-threshold-error"
+            class="alert-error"
+            role="alert"
+          >
+            {{ fieldErrors.threshold }}
+          </span>
         </label>
         <label class="control-field">For (minutes)
-          <input v-model.number="draft.forMinutes" class="inp mono" type="number" min="1" max="1440" aria-label="Duration minutes">
+          <input
+            v-model.number="draft.forMinutes"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="1440"
+            aria-label="Duration minutes"
+            :aria-invalid="submitted && !!fieldErrors.forMinutes"
+            :aria-describedby="submitted && fieldErrors.forMinutes ? 'alert-duration-error' : undefined"
+          >
+          <span
+            v-if="submitted && fieldErrors.forMinutes"
+            id="alert-duration-error"
+            class="alert-error"
+            role="alert"
+          >
+            {{ fieldErrors.forMinutes }}
+          </span>
           <span class="csf-hint">Fires once the condition holds this long.</span>
         </label>
         <label class="control-field">Group by labels
@@ -431,8 +560,8 @@ const matchText = (rule: AlertRule) =>
         </ul>
         <div class="pnl-form-acts span-all">
           <span v-if="submitError" role="alert">{{ submitError }}</span>
-          <UiButton size="sm" @click="closeForm">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit">{{ editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
         </div>
       </form>
     </section>

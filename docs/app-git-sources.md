@@ -526,6 +526,16 @@ exists.
 Newer deployment intent for the same app orders older work as follows:
 
 - Older `QUEUED` source jobs become `SUPERSEDED` in the enqueue transaction.
+- A delayed or replayed push whose commit is ancestor-or-equal of the
+  current head for its binding and ref never queues: under the per-target
+  queue lock the intake validates the push against the persisted
+  `before_commit_sha -> commit_sha` chain and records it as a birth-terminal
+  `SUPERSEDED` job with error code `STALE_PUSH` (exact redeliveries of an
+  already-processed push deduplicate against the original job instead).
+  Stale records are audit history only — they never become the head, and
+  latest-known-commit reads behind operator redeploy exclude them. A push
+  whose before tip is the current head always queues, so a force-push that
+  rolls the branch back to an earlier deployed commit still deploys.
 - An executing app source job receives explicit supersede intent. Unlike a
   Worker artifact deploy, every app source-job side effect is still local or
   inert before handoff, so there is no reason to let known-stale work finish.

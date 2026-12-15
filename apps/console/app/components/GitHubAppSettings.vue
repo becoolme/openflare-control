@@ -48,6 +48,7 @@ function clearConnectErrors() {
 }
 
 function close() {
+  if (action.pending.value) return
   dialog.value = null
   formError.value = null
   clearConnectErrors()
@@ -222,7 +223,17 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
     </div>
 
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="2" /></div>
-    <div v-else-if="error" class="muted" style="padding: 14px 16px">{{ error }}</div>
+    <div v-else-if="error" class="muted" role="alert" style="padding: 14px 16px"
+      >{{ error }}
+      <UiButton
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        :disabled="loading"
+        @click="emit('refresh')"
+        >{{ t('common.retry') }}</UiButton
+      ></div
+    >
     <div v-else-if="apps.length === 0" class="muted" style="padding: 14px 16px">
       {{ t('githubApp.empty') }}
     </div>
@@ -272,6 +283,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         :open="dialog === 'create'"
         :label="t('githubApp.create')"
         width="560px"
+        :static="action.pending.value"
         @close="close"
       >
         <div class="dlg-h">{{ t('githubApp.create') }}</div>
@@ -294,7 +306,9 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
+              t('common.cancel')
+            }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.continueToGitHub') }}
             </UiButton>
@@ -306,6 +320,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         :open="dialog === 'connect'"
         :label="t('githubApp.connectTitle')"
         width="620px"
+        :static="action.pending.value"
         @close="close"
       >
         <div class="dlg-h">{{ t('githubApp.connectTitle') }}</div>
@@ -393,7 +408,9 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
+              t('common.cancel')
+            }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.connectAndVerify') }}
             </UiButton>
@@ -405,6 +422,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         :open="dialog === 'rotate'"
         :label="t('githubApp.rotateKey')"
         width="620px"
+        :static="action.pending.value"
         @close="close"
       >
         <div class="dlg-h">{{ t('githubApp.rotateTitle') }}</div>
@@ -424,7 +442,9 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
+              t('common.cancel')
+            }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.verifyAndReplace') }}
             </UiButton>

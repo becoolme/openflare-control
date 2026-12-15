@@ -291,6 +291,7 @@ export interface GitDeploymentLeaseExpiryResult {
   requeuedDeploymentIds: string[]
   failedDeploymentIds: string[]
   canceledDeploymentIds: string[]
+  succeededDeploymentIds: string[]
 }
 
 interface LeaseExpiryScope {
@@ -381,6 +382,7 @@ export async function expireGitDeploymentLeasesWithClient(
     requeuedDeploymentIds: [],
     failedDeploymentIds: [],
     canceledDeploymentIds: [],
+    succeededDeploymentIds: [],
   }
 
   for (const candidate of candidates.rows as SqlRow[]) {
@@ -403,6 +405,52 @@ export async function expireGitDeploymentLeasesWithClient(
       !(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(status) ||
       row.lease_expired !== true
     ) {
+      continue
+    }
+
+    // VERIFYING is reachable only through the atomic artifact-deploy fence,
+    // which commits activation, the signed publication, and the job's
+    // version_id / artifact_digest / plane_revision coordinates together.
+    // A lease that lapses after that commit (runner crash, partition longer
+    // than the lease, plane restart) therefore cannot mean the deployment
+    // failed: the new version is live. Reconcile from the stored coordinates
+    // instead of trusting lease state alone — history and commit status must
+    // never report FAILED for traffic the new version is already serving.
+    // This precedes cancel/supersede handling for the same reason: exact
+    // cancellation and supersession are both impossible after activation
+    // committed (see failGitDeployment).
+    if (
+      status === 'VERIFYING' &&
+      row.version_id != null &&
+      row.artifact_digest != null &&
+      row.plane_revision != null
+    ) {
+      const updated = await client.query(
+        `update plane_git_deployments
+            set status='SUCCEEDED', error_code=null, error_message=null,
+                finished_at=coalesce(finished_at,now()), updated_at=now()
+          where deployment_id=$1
+          returning *`,
+        [deploymentId]
+      )
+      const updatedRow = updated.rows[0] as SqlRow
+      await notifyDeploymentOutcome(client, updatedRow, 'SUCCEEDED', null, null)
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'SUCCEEDED',
+        step: 'lease-expired',
+        message:
+          'runner lease expired after activation committed; deployment reconciled from stored coordinates',
+        metadata: {
+          previousStatus: status,
+          runnerId: nullableText(row.runner_id),
+          attemptCount: numberValue(row.attempt_count),
+          leaseExpiredAfterActivation: true,
+          versionId: text(row.version_id),
+          artifactDigest: text(row.artifact_digest),
+          planeRevision: numberValue(row.plane_revision),
+        },
+      })
+      result.succeededDeploymentIds.push(deploymentId)
       continue
     }
 

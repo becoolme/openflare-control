@@ -85,6 +85,13 @@ import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js
 import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
 import { SETUP_TOKEN_MIN_LENGTH } from './admin/setup.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
+import {
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+  MAX_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+} from './containerUploadDetectionLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
   alertNotifier,
@@ -470,6 +477,38 @@ const d1TransferArtifactStore = new DirD1TransferArtifactStore(
 const containerUploadStore = new DirContainerUploadStore(
   env('PLANE_CONTAINER_UPLOAD_DIR', './data/container-uploads')
 )
+// Detection-preview bounds are hard safety limits on plane CPU (one preview
+// can inflate up to the detector's decompressed cap), so they stay in
+// deployment configuration and apply on restart like the upload caps below.
+const containerUploadDetectionMaxConcurrent = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT',
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT,
+  1,
+  128
+)
+const containerUploadDetectionMaxPerPrincipal = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_PRINCIPAL',
+  // Clamp the fallback so lowering only the global cap does not make the
+  // unset per-principal default suddenly out of range at startup.
+  Math.min(
+    DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+    containerUploadDetectionMaxConcurrent
+  ),
+  1,
+  containerUploadDetectionMaxConcurrent
+)
+const containerUploadDetectionMaxPerTeam = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_TEAM',
+  Math.min(DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM, containerUploadDetectionMaxConcurrent),
+  1,
+  containerUploadDetectionMaxConcurrent
+)
+const containerUploadDetectionTimeoutMs = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS',
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+  1_000,
+  MAX_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS
+)
 const imageBuilds = {
   enabled: process.env.PLANE_IMAGE_BUILDS === '1',
   uploadMaxBytes: intEnv(
@@ -500,6 +539,10 @@ const imageBuilds = {
   ),
   leaseMs: buildRunnerLeaseMs,
   contextFetchTimeoutMs: buildContextFetchTimeoutMs,
+  detectionPreviewMaxConcurrent: containerUploadDetectionMaxConcurrent,
+  detectionPreviewMaxPerPrincipal: containerUploadDetectionMaxPerPrincipal,
+  detectionPreviewMaxPerTeam: containerUploadDetectionMaxPerTeam,
+  detectionPreviewTimeoutMs: containerUploadDetectionTimeoutMs,
   // Validated unconditionally: a bad limit must fail startup even while the
   // image-build flag is off, before an operator can flip it on.
   limits: parseBuildLimits(process.env),

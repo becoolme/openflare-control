@@ -669,6 +669,7 @@ describe('new app from the application catalog', () => {
     expect((w.get('input[aria-label="Setting TIMEZONE"]').element as HTMLInputElement).value).toBe(
       'Europe/Berlin'
     )
+    expect(w.find('[data-catalog-instance-hint]').exists()).toBe(false)
     await w.get('input[aria-label="Catalog app name"]').setValue('notes-app')
     await w.get('input[aria-label="Setting TIMEZONE"]').setValue('UTC')
     await w.get('input[aria-label="Setting NOTES_SECRET_KEY"]').setValue('chosen-secret')
@@ -692,6 +693,274 @@ describe('new app from the application catalog', () => {
     })
     expect(w.get('[data-generated-secret]').text()).toContain('generated-secret')
     expect(w.get('[data-created-hostnames]').text()).toContain('notes.example.com')
+    expect(w.text()).toContain('only once')
+  })
+})
+
+const stackSetting = (
+  key: string,
+  extra: Partial<{
+    kind: 'env' | 'secret'
+    sensitive: boolean
+    required: boolean
+    inputPlaceholder: boolean
+    generated: boolean
+    editable: boolean
+    defaultValue: string | null
+  }> = {}
+) => ({
+  key,
+  kind: 'env' as const,
+  sensitive: false,
+  required: false,
+  inputPlaceholder: false,
+  generated: false,
+  editable: true,
+  defaultValue: null,
+  ...extra,
+})
+
+const plausibleSummary = {
+  id: 'plausible',
+  name: 'Plausible',
+  description: 'Web analytics.',
+  tags: ['analytics'],
+  status: 'compatible-current',
+  verification: 'not-run',
+  serviceCount: 3,
+  multiService: true,
+  available: true,
+  reasons: [],
+}
+
+const plausibleDetail = {
+  ...plausibleSummary,
+  diagnostics: [],
+  stack: {
+    services: [
+      {
+        key: 'web',
+        primary: true,
+        dependsOn: ['db', 'events-db'],
+        recipe: {
+          image: 'ghcr.io/plausible/community-edition:v3',
+          ports: [{ name: 'p8000', containerPort: 8000, protocol: 'http' }],
+          volumes: [],
+          autoDomain: true,
+          domainRequests: [{ requestedHost: '<automatic hostname>', portName: 'p8000' }],
+          settings: [
+            stackSetting('BASE_URL', { editable: false }),
+            stackSetting('SECRET_KEY_BASE', {
+              kind: 'secret',
+              sensitive: true,
+              generated: true,
+            }),
+            stackSetting('MAILER_EMAIL', { defaultValue: 'hello@example.com' }),
+          ],
+        },
+      },
+      {
+        key: 'db',
+        primary: false,
+        dependsOn: [],
+        recipe: {
+          image: 'docker.io/library/postgres:16',
+          ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+          volumes: [
+            { name: 'data', mountPath: '/var/lib/postgresql/data', readOnly: false, sizeGb: 2 },
+          ],
+          autoDomain: false,
+          domainRequests: [],
+          settings: [
+            stackSetting('POSTGRES_PASSWORD', { kind: 'secret', sensitive: true, generated: true }),
+          ],
+        },
+      },
+      {
+        key: 'events-db',
+        primary: false,
+        dependsOn: [],
+        recipe: {
+          image: 'docker.io/clickhouse/clickhouse-server:24',
+          ports: [],
+          volumes: [{ name: 'data', mountPath: '/var/lib/clickhouse', readOnly: false, sizeGb: 5 }],
+          autoDomain: false,
+          domainRequests: [],
+          settings: [stackSetting('CLICKHOUSE_DB', { defaultValue: 'plausible_events' })],
+        },
+      },
+    ],
+  },
+}
+
+describe('new app from a multi-service catalog stack', () => {
+  async function openPlausible(post?: unknown) {
+    appCatalog = { ...catalogSummary, templates: [...catalogSummary.templates, plausibleSummary] }
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (opts?.method === 'POST') return post
+      if (path.endsWith('/app-catalog/plausible')) return { template: plausibleDetail }
+      return { projects: [] }
+    })
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('[data-catalog-template="plausible"]').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('badges stack cards with their service count', async () => {
+    appCatalog = { ...catalogSummary, templates: [...catalogSummary.templates, plausibleSummary] }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.get('[data-catalog-template="plausible"] [data-catalog-stack-badge]').text()).toBe(
+      '3 services'
+    )
+    expect(w.find('[data-catalog-template="acme-notes"] [data-catalog-stack-badge]').exists()).toBe(
+      false
+    )
+  })
+
+  it('groups settings per service, locks non-editable ones and lists every container name', async () => {
+    const w = await openPlausible()
+    const detail = w.get('[data-catalog-detail]')
+    expect(
+      detail.findAll('[data-catalog-service]').map((el) => el.attributes('data-catalog-service'))
+    ).toEqual(['web', 'db', 'events-db'])
+    expect(w.get('[data-catalog-service="db"]').text()).toContain('docker.io/library/postgres:16')
+    const locked = w.get('[data-catalog-service="web"] input[aria-label="Setting BASE_URL"]')
+    expect(locked.attributes('readonly')).toBeDefined()
+    expect(locked.attributes('placeholder')).toBe(
+      'Set automatically from the domain or a value shared across services'
+    )
+    expect(w.get('[data-catalog-instance-hint]').text()).toBe(
+      'Applies to the primary service; other services use their template defaults.'
+    )
+    const open = w.get('[data-catalog-service="web"] input[aria-label="Setting MAILER_EMAIL"]')
+    expect(open.attributes('readonly')).toBeUndefined()
+    expect(
+      w.find('[data-catalog-service="db"] input[aria-label="Setting POSTGRES_PASSWORD"]').exists()
+    ).toBe(true)
+    // Domains only appear under services that declare them.
+    expect(w.find('[data-catalog-service="db"] [data-catalog-domain]').exists()).toBe(false)
+
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    const hint = w.get('[data-catalog-container-names]').text()
+    expect(hint).toContain('myplausible')
+    expect(hint).toContain('myplausible-db')
+    expect(hint).toContain('myplausible-events-db')
+  })
+
+  it('posts per-service overrides and never sends locked settings', async () => {
+    const w = await openPlausible({
+      container: { name: 'myplausible', teamId: 'team-1', hostnames: [] },
+      services: [],
+      generatedSecrets: [],
+    })
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    // A non-blank draft value for a locked setting must still never be sent.
+    const lockedInput = w.get('input[aria-label="Setting BASE_URL"]').element as HTMLInputElement
+    lockedInput.value = 'https://forced.example.com'
+    lockedInput.dispatchEvent(new Event('input'))
+    await w.get('[data-catalog-service="db"] input[aria-label="Volume data size"]').setValue(7)
+    await w
+      .get('[data-catalog-service="web"] input[aria-label="Setting MAILER_EMAIL"]')
+      .setValue('ops@example.com')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'myplausible',
+      template: { source: 'catalog', id: 'plausible' },
+      templateInput: {
+        services: {
+          web: { values: { MAILER_EMAIL: 'ops@example.com' } },
+          db: { volumes: { data: 7 } },
+          'events-db': { volumes: { data: 5 } },
+        },
+        autoDomain: true,
+      },
+    })
+    expect(JSON.stringify(post[1].body)).not.toContain('BASE_URL')
+    expect(JSON.stringify(post[1].body)).not.toContain('forced.example.com')
+  })
+
+  it('shows field errors inline under the stack service that owns them', async () => {
+    const w = await openPlausible()
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    const dbVolume = w.get('[data-catalog-service="db"] input[aria-label="Volume data size"]')
+    await dbVolume.setValue(0)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(dbVolume.attributes('aria-invalid')).toBe('true')
+    const errorId = dbVolume.attributes('aria-describedby')!
+    expect(errorId).toBe('catalog-volume-db-data-error')
+    expect(w.get(`[data-catalog-service="db"] #${errorId}`).text()).toBe(
+      'Enter a whole number from 1 to 100 GB.'
+    )
+    expect(
+      w
+        .get('[data-catalog-service="events-db"] input[aria-label="Volume data size"]')
+        .attributes('aria-invalid')
+    ).toBe('false')
+    expect(api.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
+  })
+
+  it('rejects names whose derived service container names exceed 63 characters', async () => {
+    const w = await openPlausible()
+    // 55 chars: valid on its own, but `${name}-events-db` is 65.
+    const long = 'a'.repeat(55)
+    await w.get('input[aria-label="Catalog app name"]').setValue(long)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.get('ul[role="alert"]').text()).toContain(`${long}-events-db`)
+    expect(api.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
+
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.find('ul[role="alert"]').exists()).toBe(false)
+  })
+
+  it('lists every created app and shows each generated secret once, grouped by service', async () => {
+    const w = await openPlausible({
+      container: {
+        name: 'myplausible',
+        teamId: 'team-1',
+        hostnames: [{ hostname: 'stats.example.com' }],
+      },
+      services: [
+        { key: 'web', name: 'myplausible', container: {}, deployment: {}, revision: 1 },
+        { key: 'db', name: 'myplausible-db', container: {}, deployment: {}, revision: 1 },
+        {
+          key: 'events-db',
+          name: 'myplausible-events-db',
+          container: {},
+          deployment: {},
+          revision: 1,
+        },
+      ],
+      generatedSecrets: [
+        { service: 'web', name: 'SECRET_KEY_BASE', value: 'web-secret-value' },
+        { service: 'db', name: 'POSTGRES_PASSWORD', value: 'db-secret-value' },
+      ],
+      connection: null,
+    })
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(w.findAll('[data-created-app]').map((el) => el.attributes('data-created-app'))).toEqual([
+      'myplausible',
+      'myplausible-db',
+      'myplausible-events-db',
+    ])
+    const groups = w.findAll('[data-generated-service]')
+    expect(groups.map((el) => el.attributes('data-generated-service'))).toEqual(['web', 'db'])
+    expect(w.findAll('[data-generated-secret]')).toHaveLength(2)
+    expect(w.get('[data-generated-service="db"]').text()).toContain('db-secret-value')
+    expect(w.get('[data-generated-service="db"]').text()).not.toContain('web-secret-value')
+    expect(w.text().split('db-secret-value').length - 1).toBe(1)
     expect(w.text()).toContain('only once')
   })
 })
@@ -986,6 +1255,31 @@ describe('public TCP access card', () => {
 })
 
 describe('standalone container settings', () => {
+  it('shows spec validation beside the invalid field and focuses it', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const image = w.get('input[aria-label="Image reference"]')
+    await image.setValue('')
+    expect(image.attributes('aria-invalid')).not.toBe('true')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(image.attributes('aria-invalid')).toBe('true')
+    const errorId = image.attributes('aria-describedby')
+    expect(errorId).toBeTruthy()
+    expect(w.find(`[id="${errorId}"]`).text()).toContain('Image is required')
+    expect(focused[0]).toBe(image.element)
+    expect(api.mock.calls.some(([, o]) => o?.method === 'PATCH')).toBe(false)
+    focusSpy.mockRestore()
+  })
+
   it('shows the build environment section for this app', async () => {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)

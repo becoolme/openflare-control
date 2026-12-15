@@ -22,6 +22,7 @@ import {
   emailSchema,
   insertUser,
   loadUser,
+  lockedManagerRole,
   managerRole,
   mapUser,
   passwordSchema,
@@ -175,24 +176,41 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
     const actor = c.get('consoleSession')?.login ?? 'master'
     const id = 'inv_' + randomBytes(12).toString('hex')
     const token = newLinkToken('ofi_')
-    const [row] = await rows(
-      deps,
-      `insert into plane_invites
-         (id, token_hash, email, platform_role, team_id, team_role, created_by, expires_at)
-       values ($1, $2, $3, $4, $5, $6, $7,
-               now() + make_interval(secs => $8::double precision))
-       returning *`,
-      [
-        id,
-        sha256(token),
-        body.email,
-        platformRole,
-        body.teamId ?? null,
-        teamRole,
-        actor,
-        INVITE_TTL_MS / 1000,
-      ]
-    )
+    // The manager's grant is re-proved under its row lock in the insert
+    // transaction, and the existing-user check is repeated there: both ran
+    // as unlocked reads after the admission snapshot above.
+    const [row] = await withTransaction(deps, async (db) => {
+      requireOwnerFor(await lockedManagerRole(c, db), platformRole)
+      if (body.teamId) {
+        const [team] = await rows(db, 'select 1 from plane_teams where team_id=$1', [body.teamId])
+        if (!team) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      }
+      const [currentExisting] = await rows(
+        db,
+        'select platform_role from plane_users where lower(email)=$1',
+        [body.email]
+      )
+      if (currentExisting && (!body.teamId || currentExisting.platform_role !== 'member'))
+        throw new OfControlError(409, 'That email belongs to another user', 'OF_USER_EMAIL_TAKEN')
+      return rows(
+        db,
+        `insert into plane_invites
+           (id, token_hash, email, platform_role, team_id, team_role, created_by, expires_at)
+         values ($1, $2, $3, $4, $5, $6, $7,
+                 now() + make_interval(secs => $8::double precision))
+         returning *`,
+        [
+          id,
+          sha256(token),
+          body.email,
+          platformRole,
+          body.teamId ?? null,
+          teamRole,
+          actor,
+          INVITE_TTL_MS / 1000,
+        ]
+      )
+    })
     const link = consoleLink(deps, 'invite', token)
     let emailSent = false
     if (emailDeliveryAvailable(deps) && link.url) {
@@ -241,22 +259,29 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/invites/:id', async (c) => {
-    const manager = await managerRole(c, deps)
+    await managerRole(c, deps)
     const id = parse(z.string().regex(/^inv_[0-9a-f]{24}$/), c.req.param('id'))
-    const [current] = await rows(deps, 'select platform_role from plane_invites where id=$1', [id])
-    if (!current) throw new OfControlError(404, 'Invitation not found', 'OF_INVITE_NOT_FOUND')
-    requireOwnerFor(manager, String(current.platform_role))
-    const [row] = await rows(
-      deps,
-      `update plane_invites set revoked_at=now() where id=$1 and ${LIVE} returning *`,
-      [id]
-    )
-    if (!row)
-      throw new OfControlError(
-        409,
-        'The invitation is already used, revoked or expired',
-        'OF_INVITE_NOT_PENDING'
+    const row = await withTransaction(deps, async (db) => {
+      const [current] = await rows(
+        db,
+        'select platform_role from plane_invites where id=$1 for share',
+        [id]
       )
+      if (!current) throw new OfControlError(404, 'Invitation not found', 'OF_INVITE_NOT_FOUND')
+      requireOwnerFor(await lockedManagerRole(c, db), String(current.platform_role))
+      const [updated] = await rows(
+        db,
+        `update plane_invites set revoked_at=now() where id=$1 and ${LIVE} returning *`,
+        [id]
+      )
+      if (!updated)
+        throw new OfControlError(
+          409,
+          'The invitation is already used, revoked or expired',
+          'OF_INVITE_NOT_PENDING'
+        )
+      return updated
+    })
     auditHint(c, { resourceKind: 'invite', resourceId: id, details: { email: row.email } })
     return c.json({ data: { invite: mapInvite(row) } })
   })

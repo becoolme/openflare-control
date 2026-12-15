@@ -47,11 +47,17 @@ describe('githubAppCallbackRelay', () => {
 })
 
 describe('githubAppRelayPage', () => {
-  it('escapes the URL in both the link and the script', () => {
+  it('escapes the URL in the refresh and the link, with no inline script', () => {
     const page = githubAppRelayPage(`${MANIFEST}?code="</script><b>&state=x`)
     expect(page).not.toContain('</script><b>')
+    expect(page).not.toContain('<script')
     expect(page).toContain('&quot;&lt;/script&gt;&lt;b&gt;&amp;state=x')
-    expect(page).toContain('\\u003c/script>\\u003cb>')
-    expect(page).toContain('location.replace(')
+    // The second navigation (which carries the Strict cookie) is a meta
+    // refresh to the relay URL, with the anchor as a fallback: a script
+    // would be blocked by the console CSP, which has no per-request hash.
+    expect(page).toContain(
+      `<meta http-equiv="refresh" content="0; url=${MANIFEST}?code=&quot;&lt;/script&gt;&lt;b&gt;&amp;state=x">`
+    )
+    expect(page).toContain(`href="${MANIFEST}?code=&quot;&lt;/script&gt;&lt;b&gt;&amp;state=x"`)
   })
 })

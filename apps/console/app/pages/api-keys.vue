@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+
 definePageMeta({
   nav: 'API Keys',
   crumbs: () => [{ label: 'api keys' }],
@@ -35,6 +41,8 @@ const fullAccess = ref(false)
 // resource → 'read' | 'write' | 'both' | undefined
 const picks = reactive<Record<string, string | undefined>>({})
 const createError = ref<string | null>(null)
+const fieldErrors = reactive({ label: '', expiresAt: '', scopes: '' })
+const createForm = ref<HTMLFormElement | null>(null)
 const createdToken = ref<string | null>(null)
 
 function scopesFromPicks(): string[] {
@@ -49,9 +57,18 @@ function scopesFromPicks(): string[] {
 
 async function createKey() {
   createError.value = null
+  fieldErrors.label = ''
+  fieldErrors.expiresAt = ''
+  fieldErrors.scopes = ''
+  const trimmedLabel = label.value.trim()
+  if (!trimmedLabel) fieldErrors.label = 'Label is required'
+  else if (trimmedLabel.length > 80) fieldErrors.label = 'Label must be at most 80 characters'
+  if (expiresAt.value && Number.isNaN(new Date(expiresAt.value).getTime()))
+    fieldErrors.expiresAt = 'Expiry must be a valid date and time'
   const scopes = scopesFromPicks()
-  if (scopes.length === 0) {
-    createError.value = 'Select at least one permission'
+  if (scopes.length === 0) fieldErrors.scopes = 'Select at least one permission'
+  if (fieldErrors.label || fieldErrors.expiresAt || fieldErrors.scopes) {
+    await focusFirstInvalidControl(createForm.value)
     return
   }
   const done = await action.run(
@@ -59,7 +76,7 @@ async function createKey() {
       consoleApi<{ key: ApiKey & { token: string } }>('/api/v1/api-keys', {
         method: 'POST',
         body: JSON.stringify({
-          label: label.value,
+          label: trimmedLabel,
           scopes,
           ...(expiresAt.value ? { expiresAt: new Date(expiresAt.value).toISOString() } : {}),
         }),
@@ -74,7 +91,18 @@ async function createKey() {
     fullAccess.value = false
     for (const r of RESOURCES) delete picks[r]
     await refresh()
-  } else createError.value = action.error.value
+  } else {
+    const detail = action.errorDetail.value
+    const message = action.error.value ?? ''
+    const field = serverErrorField(message, [
+      ['expiresAt', ['expiresat', 'expiry']],
+      ['scopes', ['scope', 'permission']],
+      ['label', ['label']],
+    ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) fieldErrors[field] = message
+    else createError.value = message
+    await focusFirstInvalidControl(createForm.value)
+  }
 }
 
 const revokeTarget = ref<ApiKey | null>(null)
@@ -144,13 +172,15 @@ async function copyToken() {
     <!-- create form -->
     <section v-if="showCreate" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">New API key</h2></header>
-      <form class="pnl-form pnl-grid" @submit.prevent="createKey">
-        <label class="control-field">Label<input v-model="label" required class="inp" placeholder="ci-deploy"></label>
-        <label class="control-field">Expires at (optional)<input v-model="expiresAt" type="datetime-local" class="inp"></label>
+      <form ref="createForm" class="pnl-form pnl-grid" novalidate @submit.prevent="createKey">
+        <label class="control-field">Label<input id="api-key-label" v-model="label" required maxlength="80" class="inp" placeholder="ci-deploy" :aria-invalid="fieldErrors.label ? 'true' : undefined" :aria-describedby="fieldErrors.label ? 'api-key-label-error' : undefined" @input="fieldErrors.label = ''"></label>
+        <p v-if="fieldErrors.label" id="api-key-label-error" role="alert" class="key-field-error">{{ fieldErrors.label }}</p>
+        <label class="control-field">Expires at (optional)<input id="api-key-expires-at" v-model="expiresAt" type="datetime-local" class="inp" :aria-invalid="fieldErrors.expiresAt ? 'true' : undefined" :aria-describedby="fieldErrors.expiresAt ? 'api-key-expires-at-error' : undefined" @input="fieldErrors.expiresAt = ''"></label>
+        <p v-if="fieldErrors.expiresAt" id="api-key-expires-at-error" role="alert" class="key-field-error">{{ fieldErrors.expiresAt }}</p>
 
         <div class="span-all" style="display: grid; gap: 10px">
           <label class="chk-inline">
-            <input v-model="fullAccess" type="checkbox">
+            <input v-model="fullAccess" type="checkbox" @change="fieldErrors.scopes = ''">
             <span>Full access (<span class="mono">*</span>) — everything except key management</span>
           </label>
           <table v-if="!fullAccess" class="tbl key-scopes">
@@ -161,7 +191,15 @@ async function copyToken() {
               <tr v-for="r in RESOURCES" :key="r">
                 <td class="sm mono">{{ r }}</td>
                 <td>
-                  <UiSelect v-model="picks[r]" :aria-label="`${r} permission`" style="width: 180px">
+                  <UiSelect
+                    :id="r === 'workers' ? 'api-key-permission-first' : undefined"
+                    v-model="picks[r]"
+                    :aria-label="`${r} permission`"
+                    :aria-invalid="r === 'workers' && fieldErrors.scopes ? 'true' : undefined"
+                    :aria-describedby="r === 'workers' && fieldErrors.scopes ? 'api-key-scopes-error' : undefined"
+                    style="width: 180px"
+                    @change="fieldErrors.scopes = ''"
+                  >
                     <option :value="undefined">no access</option>
                     <option value="read">read</option>
                     <option value="write">write</option>
@@ -171,6 +209,9 @@ async function copyToken() {
               </tr>
             </tbody>
           </table>
+          <p v-if="fieldErrors.scopes" id="api-key-scopes-error" role="alert" class="key-field-error">
+            {{ fieldErrors.scopes }}
+          </p>
         </div>
 
         <div class="pnl-form-acts span-all">

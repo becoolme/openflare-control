@@ -23,6 +23,15 @@ Idempotency is keyed on (project, PR number, head SHA): a new push supersedes
 the previous preview job and rebuilds the same preview Worker; reopening a
 closed PR starts a new preview record.
 
+Closing is final for delivery ordering too. Once teardown has finished, the
+terminal preview row is a tombstone: a delayed pre-close `synchronize`
+delivered for the first time afterwards is recorded as ignored and does not
+recreate the preview Worker/container, its hostname, or a deployment for the
+closed PR's code. Only an explicit reopen starts a fresh lifetime. After a
+plane-side ending (`DELETED`, `EXPIRED`, `ORPHANED`), the tombstone covers
+the exact torn-down head; a genuinely new push to a still-open pull request
+recreates the preview.
+
 The runner fetches the provider-maintained head ref (`refs/pull/<n>/head`, or
 `refs/merge-requests/<n>/head` on GitLab), which also covers fork heads, and
 then verifies the exact head SHA. If the PR moved between the webhook and the

@@ -22,8 +22,11 @@ const endpointText = ref('')
 const endpointError = ref<string | null>(null)
 
 const confirmClearEndpoints = ref(false)
+/* Covers the whole submit, including the freshness refresh before a clear:
+ * action.pending only turns true once the PUT/DELETE itself starts. */
+const endpointSubmitting = ref(false)
 function closeEndpoints() {
-  if (action.pending.value) return
+  if (action.pending.value || endpointSubmitting.value) return
   endpointDialog.value = false
   confirmClearEndpoints.value = false
 }
@@ -37,7 +40,15 @@ function openEndpoints(cell: CellInfo) {
 
 async function submitEndpoints() {
   const cell = endpointCell.value
-  if (!cell) return
+  if (!cell || endpointSubmitting.value) return
+  endpointSubmitting.value = true
+  try {
+    await submitEndpointsInner(cell)
+  } finally {
+    endpointSubmitting.value = false
+  }
+}
+async function submitEndpointsInner(cell: CellInfo) {
   endpointError.value = null
   const endpoints = endpointText.value
     .split('\n')
@@ -51,8 +62,14 @@ async function submitEndpoints() {
     let hadEndpoints = (cell.endpoints ?? []).length > 0
     try {
       await refresh()
-    } catch {
-      // Fall back to the snapshot taken when the dialog opened.
+    } catch (refreshFailure) {
+      endpointError.value =
+        refreshFailure instanceof Error ? refreshFailure.message : String(refreshFailure)
+      return
+    }
+    if (error.value) {
+      endpointError.value = error.value.message || String(error.value)
+      return
     }
     const fresh = cells.value.find((c) => c.cellId === cell.cellId)
     if ((fresh?.endpoints ?? []).length > 0) hadEndpoints = true
@@ -104,6 +121,9 @@ const drainDialog = ref(false)
 function askToggleDrain(cell: CellInfo) {
   drainTarget.value = cell
   drainDialog.value = true
+}
+function closeDrain() {
+  if (!action.pending.value) drainDialog.value = false
 }
 
 async function submitToggleDrain() {
@@ -161,7 +181,7 @@ async function submitToggleDrain() {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">No cells yet.</td>
@@ -203,7 +223,7 @@ async function submitToggleDrain() {
       </table>
     </section>
 
-    <UiDialog :open="endpointDialog" width="460px" @close="closeEndpoints">
+    <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value || endpointSubmitting" @close="closeEndpoints">
       <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
@@ -235,26 +255,26 @@ async function submitToggleDrain() {
               <UiButton
                 variant="secondary"
                 type="button"
-                :disabled="action.pending.value"
+                :disabled="action.pending.value || endpointSubmitting"
                 @click="confirmClearEndpoints = false"
                 >Keep endpoints</UiButton
               >
             </div>
-            <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
+            <p v-if="endpointError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="closeEndpoints">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">Cancel</UiButton>
               <UiButton
                 variant="primary"
                 :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
                 type="submit"
-                :disabled="action.pending.value"
+                :disabled="action.pending.value || endpointSubmitting"
                 >{{ confirmClearEndpoints ? 'Confirm clear endpoints' : 'Save' }}</UiButton
               >
             </div>
           </form>
     </UiDialog>
 
-    <UiDialog :open="drainDialog" width="420px" alert @close="drainDialog = false">
+    <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">
       <div class="dlg-h">
             {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }} {{ drainTarget?.cellId }}?
           </div>
@@ -270,7 +290,7 @@ async function submitToggleDrain() {
               </template>
             </p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="drainDialog = false">Cancel</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">Cancel</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
                 {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }}
               </UiButton>

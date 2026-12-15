@@ -89,7 +89,9 @@ const rollbackPlan = ref<ContainerRollbackPlan | null>(null)
 const rollbackEnvDiff = ref<ContainerRollbackEnvDiff | null>(null)
 const rollbackPlanError = ref<string | null>(null)
 const rollbackPlanLoading = ref(false)
+let rollbackSeq = 0
 async function openRollback(d: StandaloneDeployment) {
+  const seq = ++rollbackSeq
   target.value = d
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
@@ -99,22 +101,26 @@ async function openRollback(d: StandaloneDeployment) {
     const res = await consoleApi<{ plan: ContainerRollbackPlan; envDiff: ContainerRollbackEnvDiff }>(
       `${apiPath.value}/rollback/${encodeURIComponent(d.deploymentId)}/plan`
     )
+    if (seq !== rollbackSeq) return
     rollbackPlan.value = res.plan
     rollbackEnvDiff.value = res.envDiff
   } catch (e) {
-    rollbackPlanError.value = e instanceof Error ? e.message : String(e)
+    if (seq === rollbackSeq) rollbackPlanError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    rollbackPlanLoading.value = false
+    if (seq === rollbackSeq) rollbackPlanLoading.value = false
   }
 }
 function retryRollback() {
   if (target.value) void openRollback(target.value)
 }
 function closeRollback() {
+  if (action.pending.value) return
+  rollbackSeq++
   target.value = null
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
   rollbackPlanError.value = null
+  rollbackPlanLoading.value = false
 }
 async function rollback() {
   const d = target.value
@@ -338,7 +344,7 @@ onBeforeUnmount(() => {
   </section>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="loading" @click="load()">Retry</UiButton></p>
     <table class="tbl">
       <thead><tr><th>Deployment</th><th>Status</th><th>Source</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
       <tbody>
@@ -420,7 +426,7 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
   </section>
-  <UiDialog :open="!!target" label="Roll back" width="420px" @close="closeRollback">
+  <UiDialog :open="!!target" label="Roll back" width="420px" :static="action.pending.value" @close="closeRollback">
     <template #title>Roll back to {{ target?.deploymentId.slice(0, 18) }}?</template>
     <div class="dlg-body">
       <p v-if="rollbackPlanLoading" class="muted" style="font-size: 13px; margin: 0">Checking the frozen deployment…</p>
@@ -442,7 +448,7 @@ onBeforeUnmount(() => {
           @click="retryRollback"
           >Retry</UiButton
         >
-        <UiButton variant="secondary" @click="closeRollback">Cancel</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? 'Rolling back…' : 'Roll back' }}</UiButton>
       </div>
     </div>

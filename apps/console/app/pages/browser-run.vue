@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+
 definePageMeta({
   nav: 'BrowserRun',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'browser run' }],
@@ -59,6 +65,8 @@ const filteredWorkers = computed(() => {
 const selectedWorker = ref('')
 const bindingName = ref('BROWSER')
 const formError = ref<string | null>(null)
+const fieldErrors = reactive({ worker: '', bindingName: '' })
+const attachForm = ref<HTMLFormElement | null>(null)
 const bindingNameRe = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const selectableWorkers = computed(() =>
   allWorkers.value.filter((worker) => worker.status === 'ACTIVE' && worker.activeVersionId)
@@ -66,15 +74,20 @@ const selectableWorkers = computed(() =>
 
 async function submitAttach() {
   formError.value = null
+  fieldErrors.worker = ''
+  fieldErrors.bindingName = ''
   const worker = allWorkers.value.find((item) => item.workerId === selectedWorker.value)
   if (!worker) {
-    formError.value = workersError.value
+    fieldErrors.worker = workersError.value
       ? 'Worker list could not be loaded — retry loading workers, then pick one.'
       : 'Pick a deployed worker.'
+    await focusFirstInvalidControl(attachForm.value)
     return
   }
   if (!bindingNameRe.test(bindingName.value.trim())) {
-    formError.value = 'Binding names must be valid JavaScript identifiers, for example BROWSER.'
+    fieldErrors.bindingName =
+      'Binding names must be valid JavaScript identifiers, for example BROWSER.'
+    await focusFirstInvalidControl(attachForm.value)
     return
   }
   const done = await action.run(
@@ -88,7 +101,17 @@ async function submitAttach() {
   if (done !== undefined) {
     bindingName.value = 'BROWSER'
     await refresh()
+    return
   }
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['bindingName', ['bindingname', 'binding name', 'name']],
+    ['worker', ['worker']],
+  ] as const)
+  if (field && isFieldValidationStatus(detail?.status)) fieldErrors[field] = message
+  else formError.value = message
+  await focusFirstInvalidControl(attachForm.value)
 }
 
 const removeTarget = ref<BrowserRunWorkerInfo | null>(null)
@@ -263,23 +286,39 @@ const restSnippet = `# OpenFlare control-plane binding record
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.</div>
         </div>
       </div>
-      <form class="br-attach" @submit.prevent="submitAttach">
+      <form ref="attachForm" class="br-attach" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Worker</span>
-          <UiSelect v-model="selectedWorker">
+          <UiSelect
+            id="browser-worker"
+            v-model="selectedWorker"
+            :aria-invalid="fieldErrors.worker ? 'true' : undefined"
+            :aria-describedby="fieldErrors.worker ? 'browser-worker-error' : undefined"
+            @change="fieldErrors.worker = ''"
+          >
             <option value="" disabled>Select a deployed worker…</option>
             <option v-for="worker in selectableWorkers" :key="worker.workerId" :value="worker.workerId">{{ worker.name }} · {{ worker.teamId }}</option>
           </UiSelect>
+          <span v-if="fieldErrors.worker" id="browser-worker-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.worker }}</span>
         </label>
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Binding name</span>
-          <input v-model="bindingName" class="inp" placeholder="BROWSER" />
+          <input
+            id="browser-binding-name"
+            v-model="bindingName"
+            class="inp"
+            placeholder="BROWSER"
+            :aria-invalid="fieldErrors.bindingName ? 'true' : undefined"
+            :aria-describedby="fieldErrors.bindingName ? 'browser-binding-name-error' : undefined"
+            @input="fieldErrors.bindingName = ''"
+          />
+          <span v-if="fieldErrors.bindingName" id="browser-binding-name-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.bindingName }}</span>
         </label>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !overview?.capability">
           <UiIcon name="plus" />{{ action.pending.value ? 'Publishing…' : 'Attach binding' }}
         </UiButton>
         <p v-if="workersError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">Could not load workers: {{ workersError }} <UiButton size="sm" @click="loadAllWorkers(activeCell)">Retry</UiButton></p>
-        <p v-if="formError" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
+        <p v-if="formError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
       </form>
     </section>
 

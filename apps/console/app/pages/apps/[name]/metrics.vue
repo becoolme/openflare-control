@@ -94,7 +94,7 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
       class="card"
       style="padding: 16px 18px; color: var(--err)"
       role="alert"
-      >{{ error }}</section
+      >{{ error }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="load()">Retry</UiButton></section
     >
     <UiSkeletonPage v-else-if="pending && !data" label="Loading app metrics…" />
     <template v-else-if="data">

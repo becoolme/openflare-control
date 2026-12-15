@@ -452,6 +452,63 @@ maybe('reference plane routes', () => {
     ])
   })
 
+  it('accepts unknown capability bits and drops them before persistence', async () => {
+    const capsCell = `${cluster}-caps`
+    await provisionCellToken(capsCell)
+    const desired = await app.request(`/api/internal/clusters/${capsCell}/of/desired`, {
+      headers: auth,
+    })
+    expect(desired.status).toBe(200)
+    const envelope = (await desired.json()) as Record<string, unknown> & {
+      revision: number
+      payloadDigest: string
+    }
+    const res = await app.request(`/api/internal/clusters/${capsCell}/of/desired/ack`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        revision: envelope.revision,
+        payloadDigest: envelope.payloadDigest,
+        envelopeDigest: sha256(canonicalControlPlaneSnapshotV2(envelope)),
+        fenceRevision: envelope.revision,
+        status: 'APPLIED',
+        capabilities: {
+          cron: true,
+          assets: true,
+          someFutureBit: true,
+          standaloneContainersPublicTcp: {
+            address: '203.0.113.10',
+            portRange: [20000, 20999],
+            someFutureField: true,
+          },
+        },
+      }),
+    })
+    expect(res.status, await res.text()).toBe(200)
+    const capabilities = await store.cellCapabilities(capsCell)
+    expect(capabilities).toMatchObject({
+      cron: true,
+      assets: true,
+      standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] },
+    })
+    expect(capabilities).not.toHaveProperty('someFutureBit')
+    expect(capabilities?.standaloneContainersPublicTcp).not.toHaveProperty('someFutureField')
+
+    const wrongType = await app.request(`/api/internal/clusters/${capsCell}/of/desired/ack`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        revision: envelope.revision,
+        payloadDigest: envelope.payloadDigest,
+        envelopeDigest: sha256(canonicalControlPlaneSnapshotV2(envelope)),
+        fenceRevision: envelope.revision,
+        status: 'APPLIED',
+        capabilities: { cron: 'yes', assets: true },
+      }),
+    })
+    expect(wrongType.status).toBe(400)
+  })
+
   it('answers malformed bodies with 400, never 500', async () => {
     const invalid = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',

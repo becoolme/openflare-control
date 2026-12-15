@@ -144,13 +144,38 @@ interface D1Stats {
 const errorTotal = (q: D1Stats['queries24h']) =>
   q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
+const statsError = ref<string | null>(null)
+let statsSeq = 0
 async function loadStats() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++statsSeq
   try {
-    stats.value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
-  } catch {
+    const result = await consoleApi<D1Stats>(`${path}/stats`)
+    if (seq !== statsSeq || dbPath.value !== path) return
+    stats.value = result
+    statsError.value = null
+  } catch (e) {
+    if (seq !== statsSeq || dbPath.value !== path) return
     stats.value = null
+    statsError.value = e instanceof Error ? e.message : String(e)
   }
 }
+const statsSampledFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : stats.value?.sampledAt
+      ? t('d1db.sampledAgo', { time: ago(stats.value.sampledAt) })
+      : t('d1db.notReported')
+)
+const statsReportFoot = computed(() =>
+  statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
+)
+const statsLastOpFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : t('d1db.lastOperation', { time: ago(stats.value?.lastOpAt ?? null) })
+)
 const ago = (iso: string | null) => {
   if (!iso) return t('d1db.never')
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
@@ -169,12 +194,19 @@ const ago = (iso: string | null) => {
 /* ---------- bound workers ---------- */
 const workers = ref<D1BoundWorker[] | null>(null)
 const workersError = ref('')
+let workersSeq = 0
 async function loadWorkers() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++workersSeq
   workersError.value = ''
   try {
-    workers.value = (await consoleApi<{ workers: D1BoundWorker[] }>(`${dbPath.value}/workers`)).workers
+    const result = await consoleApi<{ workers: D1BoundWorker[] }>(`${path}/workers`)
+    if (seq !== workersSeq || dbPath.value !== path) return
+    workers.value = result.workers
   } catch (e) {
-    workersError.value = e instanceof Error ? e.message : String(e)
+    if (seq === workersSeq && dbPath.value === path)
+      workersError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -209,7 +241,18 @@ async function loadSchema() {
 }
 
 watch(db, () => {
-  if (!db.value) return
+  // The database (or cell) changed underneath loads already in flight:
+  // invalidate them and drop the previous database's stats (and, with no
+  // database left, its workers) so they are never shown as the new one's.
+  statsSeq++
+  stats.value = null
+  statsError.value = null
+  if (!db.value) {
+    workersSeq++
+    workers.value = null
+    workersError.value = ''
+    return
+  }
   void loadSchema()
   void loadStats()
   void loadWorkers()
@@ -432,6 +475,9 @@ function finishCreate(name: string) {
   void loadSchema()
   void navigateTo(tabTo('tables', { table: name }))
 }
+function closeCreate() {
+  if (!creating.value) createOpen.value = false
+}
 async function submitCreate() {
   createError.value = null
   if (!createSql.value || creating.value || createPending.value) {
@@ -535,10 +581,14 @@ watch(activeCell, () => {
     <template v-if="db">
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
+      <div v-if="statsError" role="alert" data-d1-stats-error style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--err); font-size: 13px">
+        <span>{{ t('d1db.statsUnavailable') }}: {{ statsError }}</span>
+        <UiButton variant="secondary" size="sm" @click="loadStats">{{ t('common.retry') }}</UiButton>
+      </div>
       <div class="d1-ov">
         <UiMetricCard :label="t('d1db.databaseSize')">
           <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
-          <UiMetricFoot>{{ stats?.sampledAt ? t('d1db.sampledAgo', { time: ago(stats.sampledAt) }) : t('d1db.notReported') }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsSampledFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.tab.tables')">
           <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
@@ -546,7 +596,7 @@ watch(activeCell, () => {
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.operations')">
           <template #value><UiNum :value="stats?.ops ?? null" /></template>
-          <UiMetricFoot>{{ t('d1db.lastOperation', { time: ago(stats?.lastOpAt ?? null) }) }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsLastOpFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.failedPendingOps')">
           <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
@@ -567,7 +617,7 @@ watch(activeCell, () => {
               }) }}<template v-if="errorTotal(stats.queries24h)">
                 · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.queryLatency24h')">
@@ -576,7 +626,7 @@ watch(activeCell, () => {
             <template v-if="stats?.queries24h">
               {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
       </div>
@@ -592,7 +642,7 @@ watch(activeCell, () => {
         </section>
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.boundWorkers') }}</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">{{ t('d1db.settingsLink') }}</NuxtLink></div>
-          <div v-if="workersError" class="d1-pad" style="color: var(--err); font-size: 12.5px">{{ workersError }}</div>
+          <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">{{ t('common.retry') }}</UiButton></div>
           <div v-else-if="workers && workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
           <div v-else-if="workers" class="d1-chips">
             <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
@@ -713,7 +763,7 @@ watch(activeCell, () => {
     <D1Transfer v-else-if="tab === 'transfer'" :key="db.database_id" :cell="activeCell" :db="db" />
 
     <!-- ============ settings ============ -->
-    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" />
+    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" @retry-workers="loadWorkers" />
     </template>
 
     <!-- cell / raw json viewer -->
@@ -731,7 +781,7 @@ watch(activeCell, () => {
     </UiDialog>
 
     <!-- create table dialog -->
-    <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" @close="createOpen = false">
+    <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" :static="creating" @close="closeCreate">
       <template #title>{{ t('d1db.createTable') }}</template>
       <div class="dlg-body">
         <label>
@@ -755,7 +805,7 @@ watch(activeCell, () => {
         <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
         <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" :disabled="creating" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="!createSql || creating || !!createPending" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
         </div>
       </div>

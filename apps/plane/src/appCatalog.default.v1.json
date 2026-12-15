@@ -1276,7 +1276,7 @@
       "id": "plausible",
       "name": "Plausible Analytics",
       "version": "3.2.2",
-      "description": "Lightweight, privacy-friendly web analytics. Requires two databases: PostgreSQL (deploy the official postgres template) and ClickHouse (deploy the clickhouse template), then paste both connection strings. Database migrations run automatically on startup.",
+      "description": "Lightweight, privacy-friendly web analytics. Deploys as three services: the Plausible web app, PostgreSQL and ClickHouse, wired together automatically. Database creation and migrations run on startup.",
       "logo": null,
       "tags": ["analytics"],
       "status": "compatible-current",
@@ -1285,148 +1285,307 @@
         "evidence": [
           {
             "type": "docker-boot-probe-restart",
-            "date": "2026-12-12",
+            "service": "web",
+            "date": "2026-12-15",
             "image": "ghcr.io/plausible/community-edition:v3.2.2",
             "probe": {
               "port": 8000,
               "protocol": "http",
               "httpStatus": 302
             },
-            "restart": true
+            "restart": true,
+            "environment": "local-docker",
+            "platformPath": false
+          },
+          {
+            "type": "docker-boot-probe-restart",
+            "service": "db",
+            "date": "2026-12-15",
+            "image": "postgres:16-alpine",
+            "probe": {
+              "port": 5432,
+              "protocol": "tcp",
+              "reachedFrom": "web"
+            },
+            "restart": false,
+            "environment": "local-docker",
+            "platformPath": false
+          },
+          {
+            "type": "docker-boot-probe-restart",
+            "service": "events-db",
+            "date": "2026-12-15",
+            "image": "clickhouse/clickhouse-server:24.12-alpine",
+            "probe": {
+              "port": 8123,
+              "protocol": "http",
+              "reachedFrom": "web"
+            },
+            "restart": false,
+            "environment": "local-docker",
+            "platformPath": false
           }
         ]
       },
       "features": {
-        "serviceCount": 1,
-        "activeServiceCount": 1,
-        "multiService": false
+        "serviceCount": 3,
+        "activeServiceCount": 3,
+        "multiService": true
       },
       "diagnostics": [],
-      "recipe": {
-        "autoDomain": true,
-        "domainRequests": [
-          {
-            "portName": "p8000",
-            "requestedHost": "__OPENFLARE_GENERATED_1__"
-          }
-        ],
-        "env": [
-          {
-            "name": "BASE_URL",
-            "value": "https://__OPENFLARE_GENERATED_1__"
-          },
-          {
-            "name": "TMPDIR",
-            "value": "/var/lib/plausible/tmp"
-          }
-        ],
-        "secrets": [
-          {
-            "name": "DATABASE_URL",
-            "value": "openflare-required-database-url"
-          },
-          {
-            "name": "CLICKHOUSE_DATABASE_URL",
-            "value": "openflare-required-clickhouse-database-url"
-          },
-          {
-            "name": "SECRET_KEY_BASE",
-            "value": "__OPENFLARE_GENERATED_2__"
-          }
-        ],
-        "image": "ghcr.io/plausible/community-edition:v3.2.2",
-        "inputPlaceholders": [
-          {
-            "key": "DATABASE_URL",
-            "placeholder": "openflare-required-database-url"
-          },
-          {
-            "key": "CLICKHOUSE_DATABASE_URL",
-            "placeholder": "openflare-required-clickhouse-database-url"
-          }
-        ],
-        "instance": "standard-1",
-        "ports": [
-          {
-            "containerPort": 8000,
-            "name": "p8000",
-            "protocol": "http"
-          }
-        ],
-        "replicas": 1,
-        "restartPolicy": "always",
-        "settings": [
-          {
-            "generated": true,
-            "inputPlaceholder": false,
-            "key": "BASE_URL",
-            "kind": "env",
-            "required": false,
-            "sensitive": false,
-            "value": "https://__OPENFLARE_GENERATED_1__"
-          },
-          {
-            "generated": false,
-            "inputPlaceholder": false,
-            "key": "TMPDIR",
-            "kind": "env",
-            "required": false,
-            "sensitive": false,
-            "value": "/var/lib/plausible/tmp"
-          },
-          {
-            "generated": false,
-            "inputPlaceholder": true,
-            "key": "DATABASE_URL",
-            "kind": "secret",
-            "required": true,
-            "sensitive": true,
-            "value": "openflare-required-database-url"
-          },
-          {
-            "generated": false,
-            "inputPlaceholder": true,
-            "key": "CLICKHOUSE_DATABASE_URL",
-            "kind": "secret",
-            "required": true,
-            "sensitive": true,
-            "value": "openflare-required-clickhouse-database-url"
-          },
-          {
-            "generated": true,
-            "inputPlaceholder": false,
-            "key": "SECRET_KEY_BASE",
-            "kind": "secret",
-            "required": false,
-            "sensitive": true,
-            "value": "__OPENFLARE_GENERATED_2__"
-          }
-        ],
+      "stack": {
         "tokens": [
           {
-            "helper": "domain",
-            "sensitive": false,
-            "token": "__OPENFLARE_GENERATED_1__"
+            "token": "__OPENFLARE_GENERATED_1__",
+            "helper": "password",
+            "sensitive": true,
+            "length": 24
           },
           {
-            "helper": "base64",
-            "bytes": 48,
-            "sensitive": true,
-            "token": "__OPENFLARE_GENERATED_2__"
-          }
-        ],
-        "volumes": [
+            "token": "__OPENFLARE_GENERATED_2__",
+            "helper": "serviceHost",
+            "sensitive": false,
+            "service": "db"
+          },
           {
-            "mountPath": "/var/lib/plausible",
-            "name": "plausible-data",
-            "readOnly": false,
-            "sizeGb": 1
+            "token": "__OPENFLARE_GENERATED_3__",
+            "helper": "serviceHost",
+            "sensitive": false,
+            "service": "events-db"
           }
         ],
-        "args": [
-          "sh",
-          "-c",
-          "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+        "services": [
+          {
+            "key": "db",
+            "dependsOn": [],
+            "recipe": {
+              "image": "postgres:16-alpine",
+              "env": [
+                {
+                  "name": "PGDATA",
+                  "value": "/var/lib/postgresql/data/pgdata"
+                }
+              ],
+              "secrets": [
+                {
+                  "name": "POSTGRES_PASSWORD",
+                  "value": "__OPENFLARE_GENERATED_1__"
+                }
+              ],
+              "ports": [
+                {
+                  "name": "p5432",
+                  "containerPort": 5432,
+                  "protocol": "tcp"
+                }
+              ],
+              "instance": "standard-1",
+              "replicas": 1,
+              "restartPolicy": "always",
+              "volumes": [
+                {
+                  "name": "db-data",
+                  "mountPath": "/var/lib/postgresql/data",
+                  "readOnly": false,
+                  "sizeGb": 1
+                }
+              ],
+              "autoDomain": false,
+              "domainRequests": [],
+              "tokens": [],
+              "inputPlaceholders": [],
+              "settings": [
+                {
+                  "key": "PGDATA",
+                  "kind": "env",
+                  "sensitive": false,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": false,
+                  "value": "/var/lib/postgresql/data/pgdata"
+                },
+                {
+                  "key": "POSTGRES_PASSWORD",
+                  "kind": "secret",
+                  "sensitive": true,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "__OPENFLARE_GENERATED_1__"
+                }
+              ]
+            }
+          },
+          {
+            "key": "events-db",
+            "dependsOn": [],
+            "recipe": {
+              "image": "clickhouse/clickhouse-server:24.12-alpine",
+              "env": [
+                {
+                  "name": "CLICKHOUSE_SKIP_USER_SETUP",
+                  "value": "1"
+                }
+              ],
+              "secrets": [],
+              "ports": [
+                {
+                  "name": "p8123",
+                  "containerPort": 8123,
+                  "protocol": "tcp"
+                }
+              ],
+              "instance": "standard-1",
+              "replicas": 1,
+              "restartPolicy": "always",
+              "volumes": [
+                {
+                  "name": "events-data",
+                  "mountPath": "/var/lib/clickhouse",
+                  "readOnly": false,
+                  "sizeGb": 1
+                }
+              ],
+              "autoDomain": false,
+              "domainRequests": [],
+              "tokens": [],
+              "inputPlaceholders": [],
+              "settings": [
+                {
+                  "key": "CLICKHOUSE_SKIP_USER_SETUP",
+                  "kind": "env",
+                  "sensitive": false,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": false,
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          {
+            "key": "web",
+            "primary": true,
+            "dependsOn": ["db", "events-db"],
+            "recipe": {
+              "image": "ghcr.io/plausible/community-edition:v3.2.2",
+              "env": [
+                {
+                  "name": "BASE_URL",
+                  "value": "https://__OPENFLARE_GENERATED_4__"
+                },
+                {
+                  "name": "TMPDIR",
+                  "value": "/var/lib/plausible/tmp"
+                },
+                {
+                  "name": "CLICKHOUSE_DATABASE_URL",
+                  "value": "http://__OPENFLARE_GENERATED_3__:8123/plausible_events_db"
+                }
+              ],
+              "secrets": [
+                {
+                  "name": "DATABASE_URL",
+                  "value": "postgres://postgres:__OPENFLARE_GENERATED_1__@__OPENFLARE_GENERATED_2__:5432/plausible_db"
+                },
+                {
+                  "name": "SECRET_KEY_BASE",
+                  "value": "__OPENFLARE_GENERATED_5__"
+                }
+              ],
+              "ports": [
+                {
+                  "name": "p8000",
+                  "containerPort": 8000,
+                  "protocol": "http"
+                }
+              ],
+              "instance": "standard-1",
+              "replicas": 1,
+              "restartPolicy": "always",
+              "volumes": [
+                {
+                  "name": "plausible-data",
+                  "mountPath": "/var/lib/plausible",
+                  "readOnly": false,
+                  "sizeGb": 1
+                }
+              ],
+              "autoDomain": true,
+              "domainRequests": [
+                {
+                  "portName": "p8000",
+                  "requestedHost": "__OPENFLARE_GENERATED_4__"
+                }
+              ],
+              "tokens": [
+                {
+                  "token": "__OPENFLARE_GENERATED_4__",
+                  "helper": "domain",
+                  "sensitive": false
+                },
+                {
+                  "token": "__OPENFLARE_GENERATED_5__",
+                  "helper": "base64",
+                  "sensitive": true,
+                  "bytes": 48
+                }
+              ],
+              "inputPlaceholders": [],
+              "settings": [
+                {
+                  "key": "BASE_URL",
+                  "kind": "env",
+                  "sensitive": false,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "https://__OPENFLARE_GENERATED_4__"
+                },
+                {
+                  "key": "TMPDIR",
+                  "kind": "env",
+                  "sensitive": false,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": false,
+                  "value": "/var/lib/plausible/tmp"
+                },
+                {
+                  "key": "CLICKHOUSE_DATABASE_URL",
+                  "kind": "env",
+                  "sensitive": false,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "http://__OPENFLARE_GENERATED_3__:8123/plausible_events_db"
+                },
+                {
+                  "key": "DATABASE_URL",
+                  "kind": "secret",
+                  "sensitive": true,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "postgres://postgres:__OPENFLARE_GENERATED_1__@__OPENFLARE_GENERATED_2__:5432/plausible_db"
+                },
+                {
+                  "key": "SECRET_KEY_BASE",
+                  "kind": "secret",
+                  "sensitive": true,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "__OPENFLARE_GENERATED_5__"
+                }
+              ],
+              "args": [
+                "sh",
+                "-c",
+                "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+              ]
+            }
+          }
         ]
       }
     }

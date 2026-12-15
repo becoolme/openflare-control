@@ -394,8 +394,10 @@ a send lease, so several plane replicas can run it safely. The B5 job sweeper
 (`PLANE_JOB_SWEEP_MS`) also resolves stuck rows on plane startup and on every
 tick (expired send leases, rows past the 24 h deadline, retention pruning), so
 nothing stays `sending` even when the delivery loop is disabled. A backup job
-the sweeper reaps also emits `backup.failed` (deduplicated with the runner's
-own failure report).
+the sweeper terminally reaps also emits `backup.failed` (deduplicated with the
+runner's own failure report); a first lease expiry instead requeues the job
+silently, and a late-accepted completion with failed uploads announces
+separately with `late: true` in its data.
 
 Channel create, update, secret rotation and delete are recorded in the
 platform audit log (`notification.channel.*`) with the channel kind, name and
