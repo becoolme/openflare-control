@@ -1,5 +1,5 @@
 import { createServer, type AddressInfo } from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { classifyManagementCredential } from './mcp/principal.js'
@@ -12,7 +12,12 @@ import {
   resolveManagementRoute,
 } from './mcp/access.js'
 import { buildOpenApiDocument } from './openapi/document.js'
-import { createCimdPinnedLookup, createOAuthApp } from './mcp/oauth.js'
+import {
+  CimdClientCache,
+  createCimdPinnedLookup,
+  createOAuthApp,
+  runWithRollback,
+} from './mcp/oauth.js'
 import { truncateResponse } from './mcp/truncate.js'
 import { runInQuickJsSandbox } from './mcp/sandbox.js'
 import { SandboxConcurrencyLimiter } from './mcp/server.js'
@@ -161,6 +166,58 @@ describe('QuickJS MCP sandbox', () => {
     ).rejects.toThrow(/timed out|interrupted/i)
   })
 
+  it('aborts an in-flight management dispatch at the sandbox deadline instead of abandoning it', async () => {
+    let dispatchAborted = false
+    const startedAt = Date.now()
+    await expect(
+      runInQuickJsSandbox({
+        // Start the dispatch late, so a fresh per-request timeout would let
+        // it outlive the reported sandbox timeout and still commit.
+        code: 'async () => { await sleep(80); return await openflare.request({ method: "POST", path: "/api/v1/cells" }) }',
+        timeoutMs: 150,
+        openflareRequest: (_request, signal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                dispatchAborted = true
+                reject(new Error('dispatch aborted'))
+              },
+              { once: true }
+            )
+          }),
+      })
+    ).rejects.toThrow(/timed out|aborted/i)
+    expect(dispatchAborted).toBe(true)
+    expect(Date.now() - startedAt).toBeLessThan(2_000)
+  })
+
+  it('aborts execution and its dispatch when the caller signal fires', async () => {
+    const controller = new AbortController()
+    let dispatchAborted = false
+    const run = runInQuickJsSandbox({
+      code: 'async () => await openflare.request({ method: "GET", path: "/api/v1/cells" })',
+      timeoutMs: 5_000,
+      signal: controller.signal,
+      openflareRequest: (_request, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              dispatchAborted = true
+              reject(new Error('dispatch aborted'))
+            },
+            { once: true }
+          )
+        }),
+    })
+    const rejection = expect(run).rejects.toThrow(/aborted/i)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    controller.abort()
+    await rejection
+    expect(dispatchAborted).toBe(true)
+  })
+
   it('interrupts unbounded guest loops', async () => {
     await expect(
       runInQuickJsSandbox({ code: 'async () => { while (true) {} }', timeoutMs: 150 })
@@ -207,6 +264,66 @@ describe('sandbox concurrency limiter', () => {
     releaseSecond()
     const releaseThird = await third
     releaseThird()
+  })
+
+  it('expires queued waiters at the overall deadline and never runs their operation', async () => {
+    const limiter = new SandboxConcurrencyLimiter(1, 1)
+    const releaseFirst = await limiter.acquire('principal-a')
+    const operation = vi.fn(async () => 'ran')
+    await expect(limiter.run('principal-b', operation, { timeoutMs: 30 })).rejects.toThrow(
+      /timed out while queued/i
+    )
+    expect(operation).not.toHaveBeenCalled()
+    releaseFirst()
+    // Even after a slot frees, the expired waiter must not run.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(operation).not.toHaveBeenCalled()
+  })
+
+  it('removes queued waiters when the caller aborts and frees their queue slot', async () => {
+    const limiter = new SandboxConcurrencyLimiter(1, 1)
+    const releaseFirst = await limiter.acquire('same-principal')
+    const controller = new AbortController()
+    const queued = limiter.acquire('same-principal', { signal: controller.signal })
+    const rejection = expect(queued).rejects.toThrow(/cancelled while queued/i)
+    controller.abort()
+    await rejection
+    // The aborted waiter freed the per-principal queue slot (limit 2 queued
+    // for a limit-1 principal): a fresh waiter queues instead of being
+    // refused as full, and runs once the slot frees.
+    const next = limiter.acquire('same-principal')
+    releaseFirst()
+    const releaseNext = await next
+    releaseNext()
+  })
+
+  it('rejects immediately when the caller signal is already aborted', async () => {
+    const limiter = new SandboxConcurrencyLimiter(1, 1)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(limiter.acquire('principal-a', { signal: controller.signal })).rejects.toThrow(
+      /cancelled before it started/i
+    )
+  })
+
+  it('deducts queue wait from the budget handed to the operation', async () => {
+    const limiter = new SandboxConcurrencyLimiter(1, 1)
+    const releaseFirst = await limiter.acquire('principal-a')
+    let remaining: number | undefined
+    const run = limiter.run(
+      'principal-b',
+      async (remainingMs) => {
+        remaining = remainingMs
+        return 'done'
+      },
+      { timeoutMs: 150 }
+    )
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    releaseFirst()
+    await expect(run).resolves.toBe('done')
+    expect(remaining).toBeDefined()
+    expect(remaining!).toBeGreaterThan(0)
+    expect(remaining!).toBeLessThan(150)
   })
 
   it('does not waste free capacity behind waiters blocked by their own principal limit', async () => {
@@ -502,6 +619,170 @@ describe('MCP operation access policy', () => {
   })
 })
 
+describe('OAuth transaction rollback release', () => {
+  function fakeConnection({ failRollback = false }: { failRollback?: boolean } = {}) {
+    const released: Array<Error | undefined> = []
+    const queries: string[] = []
+    const connection = {
+      query: async (text: string) => {
+        queries.push(text)
+        if (text === 'rollback' && failRollback) throw new Error('connection dropped')
+        return { rows: [], rowCount: 1 }
+      },
+      release: (error?: Error) => {
+        released.push(error)
+      },
+    }
+    return { connection: connection as never, released, queries }
+  }
+
+  it('releases the client for reuse when rollback succeeds', async () => {
+    const { connection, released } = fakeConnection()
+    await expect(
+      runWithRollback(connection, async () => {
+        throw new Error('work failed')
+      })
+    ).rejects.toThrow('work failed')
+    expect(released).toEqual([undefined])
+  })
+
+  it('destroys the client when rollback fails, preserving the original error', async () => {
+    const { connection, released } = fakeConnection({ failRollback: true })
+    await expect(
+      runWithRollback(connection, async () => {
+        throw new Error('work failed')
+      })
+    ).rejects.toThrow('work failed')
+    expect(released).toHaveLength(1)
+    expect(released[0]).toBeInstanceOf(Error)
+    expect(released[0]?.message).toBe('connection dropped')
+  })
+
+  it('releases without error and without rollback on success', async () => {
+    const { connection, released, queries } = fakeConnection({ failRollback: true })
+    await expect(runWithRollback(connection, async () => 42)).resolves.toBe(42)
+    expect(released).toEqual([undefined])
+    expect(queries).not.toContain('rollback')
+  })
+})
+
+describe('CIMD client metadata cache', () => {
+  const clientFor = (id: string) => ({ clientId: id }) as never
+
+  it('caches positive results until the TTL expires', async () => {
+    let now = 1_000
+    let fetches = 0
+    const cache = new CimdClientCache({ ttlMs: 1_000, negativeTtlMs: 100, now: () => now })
+    const fetchClient = async () => {
+      fetches += 1
+      return clientFor('https://client.example.com/meta.json')
+    }
+    const first = await cache.resolve('https://client.example.com/meta.json', fetchClient)
+    const second = await cache.resolve('https://client.example.com/meta.json', fetchClient)
+    expect(second).toBe(first)
+    expect(fetches).toBe(1)
+    now += 1_001
+    await cache.resolve('https://client.example.com/meta.json', fetchClient)
+    expect(fetches).toBe(2)
+  })
+
+  it('caches failures only briefly and treats fetcher rejection as a failure', async () => {
+    let now = 0
+    let fetches = 0
+    const cache = new CimdClientCache({ ttlMs: 60_000, negativeTtlMs: 100, now: () => now })
+    const fetchClient = async () => {
+      fetches += 1
+      throw new Error('metadata host down')
+    }
+    await expect(
+      cache.resolve('https://down.example.com/meta.json', fetchClient)
+    ).resolves.toBeNull()
+    await expect(
+      cache.resolve('https://down.example.com/meta.json', fetchClient)
+    ).resolves.toBeNull()
+    expect(fetches).toBe(1)
+    now += 101
+    await expect(
+      cache.resolve('https://down.example.com/meta.json', fetchClient)
+    ).resolves.toBeNull()
+    expect(fetches).toBe(2)
+  })
+
+  it('coalesces concurrent resolutions of one client onto a single fetch', async () => {
+    let fetches = 0
+    let releaseFetch: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve
+    })
+    const cache = new CimdClientCache()
+    const pending = Array.from({ length: 5 }, () =>
+      cache.resolve('https://client.example.com/meta.json', async () => {
+        fetches += 1
+        await gate
+        return clientFor('https://client.example.com/meta.json')
+      })
+    )
+    expect(fetches).toBe(1)
+    releaseFetch?.()
+    const results = await Promise.all(pending)
+    expect(new Set(results).size).toBe(1)
+    expect(fetches).toBe(1)
+  })
+
+  it('caps concurrent fetches across distinct clients without caching refusals', async () => {
+    let fetches = 0
+    const releases = new Map<string, () => void>()
+    const cache = new CimdClientCache({ maxConcurrent: 2 })
+    const fetchFor = (id: string) => async () => {
+      fetches += 1
+      await new Promise<void>((resolve) => releases.set(id, resolve))
+      return clientFor(id)
+    }
+    const first = cache.resolve(
+      'https://a.example.com/meta.json',
+      fetchFor('https://a.example.com/meta.json')
+    )
+    const second = cache.resolve(
+      'https://b.example.com/meta.json',
+      fetchFor('https://b.example.com/meta.json')
+    )
+    // At the cap: a third distinct client is refused immediately, not queued
+    // behind (or pile onto) the two outbound fetches.
+    await expect(
+      cache.resolve('https://c.example.com/meta.json', fetchFor('https://c.example.com/meta.json'))
+    ).resolves.toBeNull()
+    expect(fetches).toBe(2)
+    releases.get('https://a.example.com/meta.json')?.()
+    await first
+    // The refusal was not cached: retrying now fetches for real.
+    const third = cache.resolve(
+      'https://c.example.com/meta.json',
+      fetchFor('https://c.example.com/meta.json')
+    )
+    releases.get('https://b.example.com/meta.json')?.()
+    releases.get('https://c.example.com/meta.json')?.()
+    await expect(third).resolves.toMatchObject({ clientId: 'https://c.example.com/meta.json' })
+    await second
+    expect(fetches).toBe(3)
+  })
+
+  it('evicts the oldest entries past the size bound', async () => {
+    const counts = new Map<string, number>()
+    const cache = new CimdClientCache({ maxEntries: 2 })
+    const fetchFor = (id: string) => async () => {
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+      return clientFor(id)
+    }
+    await cache.resolve('a', fetchFor('a'))
+    await cache.resolve('b', fetchFor('b'))
+    await cache.resolve('c', fetchFor('c'))
+    await cache.resolve('b', fetchFor('b'))
+    await cache.resolve('a', fetchFor('a'))
+    expect(counts.get('a')).toBe(2)
+    expect(counts.get('b')).toBe(1)
+  })
+})
+
 describe('OAuth client ID metadata documents', () => {
   const pool = {
     query: async () => ({ rows: [], rowCount: 0 }),
@@ -579,6 +860,64 @@ describe('OAuth client ID metadata documents', () => {
       `/oauth/authorize?${authorizationQuery()}`
     )
     expect(missingNameResponse.status).toBe(400)
+  })
+
+  it('fetches CIMD metadata once across authorize requests, coalescing concurrent ones', async () => {
+    let fetches = 0
+    let releaseFetch: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve
+    })
+    const countingFetch = (async () => {
+      fetches += 1
+      await gate
+      return new Response(
+        JSON.stringify({
+          client_id: clientId,
+          client_name: 'CIMD cached client',
+          redirect_uris: [redirectUri],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }) as typeof fetch
+    const app = appWithMetadata({}, countingFetch)
+    const pending = Array.from({ length: 5 }, () =>
+      app.request(`/oauth/authorize?${authorizationQuery()}`)
+    )
+    await vi.waitFor(() => expect(fetches).toBe(1))
+    // Give every request a chance to reach client resolution while the one
+    // fetch is still in flight; they must join it, not start their own.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetches).toBe(1)
+    releaseFetch?.()
+    const responses = await Promise.all(pending)
+    for (const response of responses) expect(response.status).toBe(200)
+    expect(fetches).toBe(1)
+
+    const again = await app.request(`/oauth/authorize?${authorizationQuery()}`)
+    expect(again.status).toBe(200)
+    expect(fetches).toBe(1)
+  })
+
+  it('caches failed CIMD metadata resolutions briefly', async () => {
+    let fetches = 0
+    const failingFetch = (async () => {
+      fetches += 1
+      return new Response(
+        JSON.stringify({
+          client_id: 'https://other.example.com/oauth/client.json',
+          client_name: 'wrong client',
+          redirect_uris: [redirectUri],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }) as typeof fetch
+    const app = appWithMetadata({}, failingFetch)
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await app.request(`/oauth/authorize?${authorizationQuery()}`)
+      expect(response.status).toBe(400)
+    }
+    expect(fetches).toBe(1)
   })
 
   it('does not fetch invalid or oversized client metadata documents', async () => {
@@ -714,6 +1053,33 @@ describe('tool result truncation', () => {
     const parsed = JSON.parse(output) as { arr: unknown[]; note: string }
     expect(parsed.arr.length).toBeGreaterThan(0)
     expect(parsed.note).toBe('hello')
+  })
+
+  it('falls back to text slicing for deeply nested results instead of walking them', () => {
+    // A few hundred levels around a large leaf was the pathological case:
+    // re-serializing the leaf once per level blocked the event loop.
+    let input: unknown = 'x'.repeat(64 * 1024)
+    for (let depth = 0; depth < 400; depth += 1) input = [input]
+    const output = truncateResponse(input, 4_000)
+    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output).toContain('--- TRUNCATED ---')
+    expect(output).toContain('Response was ~')
+    expect(output.startsWith('[[[')).toBe(true)
+  })
+
+  it('falls back to text slicing for enormously oversized results', () => {
+    const input = { data: 'y'.repeat(512 * 1024) }
+    const output = truncateResponse(input, 4_000)
+    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output).toContain('--- TRUNCATED ---')
+    expect(output).toContain('Response was ~')
+  })
+
+  it('falls back to text slicing when the node count is enormous', () => {
+    const input = Array.from({ length: 100_001 }, () => 0)
+    const output = truncateResponse(input, 4_000)
+    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output).toContain('Response was ~')
   })
 
   it('structurally truncates a string that itself contains JSON', () => {

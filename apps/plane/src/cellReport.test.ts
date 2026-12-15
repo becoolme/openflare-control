@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { aggregateMetrics, cellReportSchema, percentile, type CellReport } from './cellReport.js'
+import {
+  aggregateMetrics,
+  cellReportSchema,
+  MAX_RESOURCE_CLASSES_PER_OWNER,
+  MAX_RESOURCE_RECORDS_PER_KIND,
+  MAX_RESOURCE_RECORDS_TOTAL,
+  percentile,
+  type CellReport,
+} from './cellReport.js'
 
 const report = (over: Partial<CellReport> = {}): CellReport => ({
   schemaVersion: 1,
@@ -474,4 +482,132 @@ describe('alert-facing cell report text validation', () => {
       }
     }
   )
+})
+
+describe('cellReportSchema resource record caps', () => {
+  const d1Stats = {
+    sizeBytes: 0,
+    pageCount: 0,
+    pageSize: 0,
+    tableCount: 0,
+    tables: [] as string[],
+    indexCount: 0,
+    userVersion: 0,
+  }
+  const queueStats = {
+    backlog: 0,
+    backlogBytes: 0,
+    oldestMessageTimestampMs: null,
+    visible: 0,
+    inFlight: 0,
+    delayed: 0,
+    dead: 0,
+  }
+  const instanceSet = {
+    declared: false,
+    instances: [] as Array<{ id: string; bytes: number }>,
+    instanceCount: 0,
+    storageBytes: 0,
+    truncated: false,
+    sampledAtMs: 0,
+  }
+  const d1Records = (n: number) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i).padStart(26, '0'), d1Stats]))
+  const withResources = (resources: Partial<NonNullable<CellReport['resources']>>) =>
+    report({
+      resources: {
+        sampledAtMs: 1_000,
+        d1: {},
+        queues: {},
+        workflows: {},
+        durableObjects: {},
+        errors: [],
+        ...resources,
+      },
+    })
+
+  it('accepts records at the per-kind cap and rejects one past it', () => {
+    const atCap = withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND) })
+    expect(cellReportSchema.safeParse(atCap).success).toBe(true)
+
+    const overCap = withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND + 1) })
+    const parsed = cellReportSchema.safeParse(overCap)
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(parsed.error.issues.map((i) => i.path.join('.'))).toContain('resources.d1')
+    }
+  })
+
+  it('rejects queue records past the per-kind cap', () => {
+    const queues = Object.fromEntries(
+      Array.from({ length: MAX_RESOURCE_RECORDS_PER_KIND + 1 }, (_, i) => [
+        String(i).padStart(26, '0'),
+        queueStats,
+      ])
+    )
+    expect(cellReportSchema.safeParse(withResources({ queues })).success).toBe(false)
+  })
+
+  it('rejects classes past the per-owner cap', () => {
+    const classes = Object.fromEntries(
+      Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER + 1 }, (_, i) => [
+        `cls-${i}`,
+        instanceSet,
+      ])
+    )
+    const parsed = cellReportSchema.safeParse(
+      withResources({ durableObjects: { 'team:worker': classes } })
+    )
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(parsed.error.issues.map((i) => i.path.join('.'))).toContain(
+        'resources.durableObjects.team:worker'
+      )
+    }
+  })
+
+  it('rejects a report whose total resource records exceed the cap', () => {
+    // Each individual map stays within its own cap; only the total is over.
+    const owners = Math.ceil(
+      (MAX_RESOURCE_RECORDS_TOTAL -
+        MAX_RESOURCE_RECORDS_PER_KIND * 2 -
+        MAX_RESOURCE_CLASSES_PER_OWNER +
+        1) /
+        MAX_RESOURCE_CLASSES_PER_OWNER
+    )
+    const workflows = Object.fromEntries(
+      Array.from({ length: owners }, (_, i) => [
+        `owner-${i}`,
+        Object.fromEntries(
+          Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER }, (_, j) => [
+            `cls-${j}`,
+            instanceSet,
+          ])
+        ),
+      ])
+    )
+    const raw = withResources({
+      d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND),
+      queues: Object.fromEntries(
+        Array.from({ length: MAX_RESOURCE_RECORDS_PER_KIND }, (_, i) => [
+          String(i).padStart(26, '0'),
+          queueStats,
+        ])
+      ),
+      durableObjects: {
+        'team:worker': Object.fromEntries(
+          Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER }, (_, j) => [
+            `cls-${j}`,
+            instanceSet,
+          ])
+        ),
+      },
+      workflows,
+    })
+    const parsed = cellReportSchema.safeParse(raw)
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((i) => i.message.includes('in total'))).toBe(true)
+    }
+  })
 })

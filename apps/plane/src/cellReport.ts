@@ -213,16 +213,94 @@ const queueStatsSchema = z
 const resourceKey = z.string().min(1).max(160)
 const classKey = z.string().min(1).max(64)
 
+/**
+ * Caps on resource record counts. The report body is already size-limited,
+ * but a near-limit body made of tiny records still held tens of thousands of
+ * d1/queue/class entries, and ingest expanded all of them into one
+ * synchronous store write that blocked the event loop for the whole report.
+ * These bounds sit at the scale of the schema's other caps (2,000 containers
+ * per report, 5,000 workers per pod) and keep one report's point expansion
+ * bounded; the production ingest path additionally chunks and yields.
+ */
+export const MAX_RESOURCE_RECORDS_PER_KIND = 2_000
+export const MAX_RESOURCE_OWNERS_PER_KIND = 2_000
+export const MAX_RESOURCE_CLASSES_PER_OWNER = 256
+export const MAX_RESOURCE_RECORDS_TOTAL = 10_000
+
+function boundedRecord<V extends z.ZodType>(
+  keySchema: z.ZodType<string>,
+  valueSchema: V,
+  max: number,
+  label: string
+) {
+  return z.record(keySchema, valueSchema).superRefine((record, ctx) => {
+    if (Object.keys(record).length > max) {
+      ctx.addIssue({ code: 'custom', message: `${label} is limited to ${max} entries` })
+    }
+  })
+}
+
+function resourceRecordCount(resources: {
+  d1: Record<string, unknown>
+  queues: Record<string, unknown>
+  workflows: Record<string, Record<string, unknown>>
+  durableObjects: Record<string, Record<string, unknown>>
+}): number {
+  let total = Object.keys(resources.d1).length + Object.keys(resources.queues).length
+  for (const classes of Object.values(resources.workflows)) total += Object.keys(classes).length
+  for (const classes of Object.values(resources.durableObjects))
+    total += Object.keys(classes).length
+  return total
+}
+
 const resourcesSchema = z
   .object({
     sampledAtMs: count,
-    d1: z.record(z.string().regex(/^[a-z0-9]{26}$/), d1StatsSchema),
-    queues: z.record(z.string().regex(/^[a-z0-9]{26}$/), queueStatsSchema),
-    workflows: z.record(resourceKey, z.record(classKey, instanceSetSchema)),
-    durableObjects: z.record(resourceKey, z.record(classKey, instanceSetSchema)),
+    d1: boundedRecord(
+      z.string().regex(/^[a-z0-9]{26}$/),
+      d1StatsSchema,
+      MAX_RESOURCE_RECORDS_PER_KIND,
+      'd1 records'
+    ),
+    queues: boundedRecord(
+      z.string().regex(/^[a-z0-9]{26}$/),
+      queueStatsSchema,
+      MAX_RESOURCE_RECORDS_PER_KIND,
+      'queue records'
+    ),
+    workflows: boundedRecord(
+      resourceKey,
+      boundedRecord(
+        classKey,
+        instanceSetSchema,
+        MAX_RESOURCE_CLASSES_PER_OWNER,
+        'workflow classes per owner'
+      ),
+      MAX_RESOURCE_OWNERS_PER_KIND,
+      'workflow owners'
+    ),
+    durableObjects: boundedRecord(
+      resourceKey,
+      boundedRecord(
+        classKey,
+        instanceSetSchema,
+        MAX_RESOURCE_CLASSES_PER_OWNER,
+        'durable object classes per owner'
+      ),
+      MAX_RESOURCE_OWNERS_PER_KIND,
+      'durable object owners'
+    ),
     errors: z.array(z.string().max(512)).max(500),
   })
   .strict()
+  .superRefine((resources, ctx) => {
+    if (resourceRecordCount(resources) > MAX_RESOURCE_RECORDS_TOTAL) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `resource records are limited to ${MAX_RESOURCE_RECORDS_TOTAL} in total`,
+      })
+    }
+  })
 
 // Whole-machine sample of the cell node. Fields the runtime cannot read are
 // omitted, never zero-filled.

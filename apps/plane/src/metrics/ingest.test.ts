@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cellReportSchema, type CellReport } from '../cellReport.js'
 import { bucketDefaults } from './config.js'
-import { ingestCellReport, reportToPoints, type BucketPoints } from './ingest.js'
+import {
+  ingestCellReport,
+  ingestCellReportAsync,
+  reportToPoints,
+  type BucketPoints,
+} from './ingest.js'
 import { MetricsStore } from './store.js'
 import type { BucketName, Point } from './types.js'
 
@@ -668,6 +673,50 @@ describe('ingestCellReport', () => {
     expect(series?.points.reduce((n, p) => n + (p.v ?? 0), 0)).toBe(5)
     expect(store.latestTs('cell', { cell: 'c1' })).toBe(TS)
     expect(store.latestTs('host', { node: 'node-a' })).toBe(host.sampledAtMs)
+  })
+
+  it('async ingest chunks writes, yields between them, and dedupes retries', async () => {
+    const containers = Array.from({ length: 30 }, (_, n) => ({
+      ...container,
+      instance: `i${n}`,
+    }))
+    const r = report({ pods: [pod('a')], containers })
+    let yields = 0
+    const opts = {
+      chunkSize: 10,
+      yieldToEventLoop: async () => {
+        yields += 1
+      },
+    }
+    expect(await ingestCellReportAsync(store, r, opts)).toEqual({ deduped: false })
+    // 30 containers x 8 fields = 240 container points in chunks of 10, plus
+    // at least one yield between buckets: the write was not one sync block.
+    expect(yields).toBeGreaterThan(10)
+    const cpu = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'c1' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      agg: 'sum',
+    })
+    const written = cpu.reduce(
+      (total, s) => total + s.points.reduce((sum, p) => sum + (p.v ?? 0), 0),
+      0
+    )
+    expect(written).toBe(30 * container.cpuSeconds)
+
+    yields = 0
+    expect(await ingestCellReportAsync(store, r, opts)).toEqual({ deduped: true })
+    const afterRetry = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'c1' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      agg: 'sum',
+    })
+    expect(
+      afterRetry.reduce((total, s) => total + s.points.reduce((sum, p) => sum + (p.v ?? 0), 0), 0)
+    ).toBe(30 * container.cpuSeconds)
   })
 
   it("deleting a cell's series clears its host and container series only", () => {

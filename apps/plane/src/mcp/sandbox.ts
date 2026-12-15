@@ -1,4 +1,4 @@
-import { newQuickJSWASMModule, shouldInterruptAfterDeadline } from 'quickjs-emscripten'
+import { newQuickJSWASMModule } from 'quickjs-emscripten'
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten'
 
 export class SandboxError extends Error {}
@@ -17,8 +17,18 @@ export interface SandboxRunOptions {
   timeoutMs: number
   memoryBytes?: number
   catalogJson?: string
-  openflareRequest?: (request: ManagementApiRequest) => Promise<unknown>
+  /**
+   * Receives an `AbortSignal` that fires when the sandbox deadline passes
+   * (or when `signal` below aborts), so an in-flight management dispatch is
+   * actually cancelled at the deadline instead of being abandoned by a
+   * race and committing after the agent was told it timed out.
+   */
+  openflareRequest?: (request: ManagementApiRequest, signal: AbortSignal) => Promise<unknown>
   globals?: Record<string, unknown>
+  /** External cancellation (for example the HTTP client disconnecting).
+   * Firing it aborts the deadline signal handed to host operations and
+   * interrupts guest execution, instead of running to the deadline. */
+  signal?: AbortSignal
 }
 
 interface HeldHandle {
@@ -164,17 +174,47 @@ function marshalValue(
   return object
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+/** The `SandboxError` an aborted signal surfaces as inside the sandbox. */
+function abortError(signal: AbortSignal): SandboxError {
+  const reason = (signal as { reason?: unknown }).reason
+  if (reason instanceof SandboxError) return reason
+  if (reason instanceof Error && reason.name === 'TimeoutError') {
+    return new SandboxError('sandbox execution timed out')
+  }
+  return new SandboxError('sandbox execution aborted')
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+  signal?: AbortSignal
+): Promise<T> {
+  // Racing alone abandons the underlying promise; the optional signal lets
+  // callers also cancel the work itself. The race remains as the backstop
+  // for hosts that ignore their signal.
+  if (signal?.aborted) throw abortError(signal)
   let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
   try {
-    return await Promise.race([
+    const competitors: Array<Promise<T>> = [
       promise,
       new Promise<T>((_resolve, reject) => {
         timer = setTimeout(() => reject(new SandboxError(message)), timeoutMs + 20)
       }),
-    ])
+    ]
+    if (signal) {
+      competitors.push(
+        new Promise<T>((_resolve, reject) => {
+          onAbort = () => reject(abortError(signal))
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+      )
+    }
+    return await Promise.race(competitors)
   } finally {
     if (timer) clearTimeout(timer)
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort)
   }
 }
 
@@ -199,7 +239,27 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
   runtime.setMemoryLimit(options.memoryBytes ?? 32 * 1024 * 1024)
   runtime.setMaxStackSize(512 * 1024)
   const deadline = Date.now() + options.timeoutMs
-  runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
+  // One controller for the whole execution: it fires at the sandbox
+  // deadline, and also when the caller's signal (HTTP disconnect) fires.
+  // Host bridge operations receive this signal, so a management request
+  // started near the deadline is cancelled with the execution instead of
+  // outliving the reported timeout and committing a duplicate operation.
+  const deadlineController = new AbortController()
+  const deadlineTimer = setTimeout(
+    () => {
+      deadlineController.abort(new SandboxError('sandbox execution timed out'))
+    },
+    Math.max(0, options.timeoutMs)
+  )
+  deadlineTimer.unref?.()
+  const forwardExternalAbort = () => {
+    deadlineController.abort(options.signal?.reason)
+  }
+  if (options.signal) {
+    if (options.signal.aborted) forwardExternalAbort()
+    else options.signal.addEventListener('abort', forwardExternalAbort, { once: true })
+  }
+  runtime.setInterruptHandler(() => deadlineController.signal.aborted || Date.now() >= deadline)
 
   // Host-backed QuickJS promises can resolve after the guest's outer promise
   // has already settled (for example when guest code deliberately does not
@@ -293,8 +353,20 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
     const sleepFn = context.newFunction('sleep', (msHandle: QuickJSHandle) => {
       const requested = Math.max(0, Math.min(2000, Number(context.dump(msHandle)) || 0))
       const milliseconds = Math.min(requested, Math.max(0, deadline - Date.now()))
-      const operation = new Promise<QuickJSHandle>((resolve) => {
-        setTimeout(() => resolve(context.undefined), milliseconds)
+      const operation = new Promise<QuickJSHandle>((resolve, reject) => {
+        if (deadlineController.signal.aborted) {
+          reject(abortError(deadlineController.signal))
+          return
+        }
+        const onAbort = () => {
+          clearTimeout(timer)
+          reject(abortError(deadlineController.signal))
+        }
+        const timer = setTimeout(() => {
+          deadlineController.signal.removeEventListener('abort', onAbort)
+          resolve(context.undefined)
+        }, milliseconds)
+        deadlineController.signal.addEventListener('abort', onAbort, { once: true })
       })
       return promiseHandle(operation)
     })
@@ -317,9 +389,10 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
         const request = context.dump(requestHandle) as ManagementApiRequest
         const operation = (async () => {
           const result = await withTimeout(
-            hostRequest(request),
+            hostRequest(request, deadlineController.signal),
             remaining,
-            'management API request timed out'
+            'management API request timed out',
+            deadlineController.signal
           )
           return marshalValue(context, result)
         })()
@@ -375,7 +448,8 @@ ${RESULT_PRELUDE}
         await withTimeout(
           settledSignal,
           Math.max(1, deadline - Date.now()),
-          'sandbox execution timed out'
+          'sandbox execution timed out',
+          deadlineController.signal
         )
       } catch (error) {
         abandonSettledResult = true
@@ -399,6 +473,8 @@ ${RESULT_PRELUDE}
       disposeHandle(evaluationValue)
     }
   } finally {
+    clearTimeout(deadlineTimer)
+    options.signal?.removeEventListener('abort', forwardExternalAbort)
     try {
       await drainPendingSettlements()
     } finally {

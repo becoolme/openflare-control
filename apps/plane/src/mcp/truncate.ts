@@ -15,6 +15,40 @@ const TRUNCATION_MARKER = '--- TRUNCATED ---'
  * its siblings rather than reduced to a bare marker.
  */
 const MIN_SLOT = 128
+/**
+ * Guards in front of structural shrinking. Shrinking walks the whole parsed
+ * value, and the old implementation re-serialized every subtree at every
+ * level, so a few hundred levels of nesting around a multi-megabyte string
+ * blocked the event loop for seconds to minutes. Structural shrinking is
+ * now skipped (the compact text is sliced with the truncation marker
+ * instead) when the compact form is enormous relative to the budget, or
+ * when the value is too deep / has too many nodes to walk safely.
+ */
+const STRUCTURAL_SHRINK_MULTIPLE = 16
+const STRUCTURAL_SHRINK_MIN_CHARS = 256 * 1024
+const MAX_STRUCTURAL_DEPTH = 256
+const MAX_STRUCTURAL_NODES = 100_000
+
+function structuralShrinkLimit(maxChars: number): number {
+  return Math.max(STRUCTURAL_SHRINK_MIN_CHARS, maxChars * STRUCTURAL_SHRINK_MULTIPLE)
+}
+
+/** Iterative depth/node-count check; true when structural shrinking is unsafe. */
+function exceedsStructuralBudget(value: Json): boolean {
+  let nodes = 0
+  const stack: Array<{ value: Json; depth: number }> = [{ value, depth: 1 }]
+  while (stack.length > 0) {
+    const { value: current, depth } = stack.pop()!
+    nodes += 1
+    if (nodes > MAX_STRUCTURAL_NODES || depth > MAX_STRUCTURAL_DEPTH) return true
+    if (Array.isArray(current)) {
+      for (const child of current) stack.push({ value: child, depth: depth + 1 })
+    } else if (typeof current === 'object' && current !== null) {
+      for (const child of Object.values(current)) stack.push({ value: child, depth: depth + 1 })
+    }
+  }
+  return false
+}
 
 /** Renders a tool's result value as the text content sent to the MCP client. */
 type Json = string | number | boolean | null | Array<Json> | { [key: string]: Json }
@@ -33,8 +67,16 @@ export function truncateResponse(content: unknown, maxChars = DEFAULT_MAX_CHARS)
     if (content.length <= maxChars) {
       return content
     }
+    // Enormous JSON text is sliced as text rather than parsed and walked:
+    // parse+shrink of a multi-megabyte document is the blocking case.
+    if (content.length > structuralShrinkLimit(maxChars)) {
+      return truncateText(content, maxChars)
+    }
     const json = parseJsonContainer(content)
-    return json === undefined ? truncateText(content, maxChars) : shrinkToText(json, maxChars)
+    if (json === undefined) return truncateText(content, maxChars)
+    return exceedsStructuralBudget(json)
+      ? truncateText(content, maxChars)
+      : shrinkToText(json, maxChars)
   }
 
   const compact: string | undefined = JSON.stringify(content)
@@ -43,7 +85,13 @@ export function truncateResponse(content: unknown, maxChars = DEFAULT_MAX_CHARS)
   }
   // Re-parse so `toJSON` and `undefined` members are seen the way they serialize.
   if (compact.length > maxChars) {
-    return shrinkToText(JSON.parse(compact) as Json, maxChars)
+    if (compact.length > structuralShrinkLimit(maxChars)) {
+      return truncateText(compact, maxChars)
+    }
+    const parsed = JSON.parse(compact) as Json
+    return exceedsStructuralBudget(parsed)
+      ? truncateText(compact, maxChars)
+      : shrinkToText(parsed, maxChars)
   }
 
   const pretty = JSON.stringify(content, null, 2)
@@ -68,7 +116,7 @@ function parseJsonContainer(text: string): Json | undefined {
 }
 
 function shrinkToText(value: Json, maxChars: number): string {
-  return JSON.stringify(shrink(value, maxChars))
+  return JSON.stringify(shrink(newShrinkContext(), value, maxChars))
 }
 
 // ---------------------------------------------------------------------------
@@ -83,9 +131,51 @@ function shrinkToText(value: Json, maxChars: number): string {
 // Arrays drop from the tail (order carries meaning); objects drop their
 // largest values first (keys are all meaningful).
 
+/**
+ * Per-call memo for subtree sizes. Container sizes are computed bottom-up
+ * exactly once (each child size summed into its parent), so the large leaf
+ * under hundreds of nested containers is measured once, not re-serialized
+ * once per ancestor. Large string sizes are memoized by value for the same
+ * reason. A fresh context per top-level shrink keeps this single-threaded
+ * memo from retaining anything between calls.
+ */
+interface ShrinkContext {
+  containerSizes: WeakMap<object, number>
+  stringSizes: Map<string, number>
+}
+
+function newShrinkContext(): ShrinkContext {
+  return { containerSizes: new WeakMap(), stringSizes: new Map() }
+}
+
 /** Serialized size in characters (compact JSON). */
-function size(value: Json): number {
-  return JSON.stringify(value).length
+function size(ctx: ShrinkContext, value: Json): number {
+  if (typeof value === 'string') {
+    const cached = ctx.stringSizes.get(value)
+    if (cached !== undefined) return cached
+    const computed = JSON.stringify(value).length
+    // Only large strings are worth a map entry; small ones are cheap to
+    // measure and numerous.
+    if (value.length > 64) ctx.stringSizes.set(value, computed)
+    return computed
+  }
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value)?.length ?? 0
+  }
+  const cached = ctx.containerSizes.get(value)
+  if (cached !== undefined) return cached
+  let total = 2
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      total += size(ctx, item) + (index > 0 ? 1 : 0)
+    })
+  } else {
+    Object.entries(value).forEach(([key, child], index) => {
+      total += keyCost(ctx, key) + size(ctx, child) + (index > 0 ? 1 : 0)
+    })
+  }
+  ctx.containerSizes.set(value, total)
+  return total
 }
 
 /** Characters a container spends on brackets and commas for `count` children. */
@@ -94,8 +184,8 @@ function skeleton(count: number): number {
 }
 
 /** Characters an object entry spends on its quoted key and colon. */
-function keyCost(key: string): number {
-  return size(key) + 1
+function keyCost(ctx: ShrinkContext, key: string): number {
+  return size(ctx, key) + 1
 }
 
 function sum(values: Array<number>): number {
@@ -112,8 +202,8 @@ function shrinkable(value: Json): boolean {
  * whole. The floor never exceeds half the container's own budget, so tiny
  * budgets still keep something rather than nothing.
  */
-function floorSize(value: Json, maxChars: number): number {
-  const full = size(value)
+function floorSize(ctx: ShrinkContext, value: Json, maxChars: number): number {
+  const full = size(ctx, value)
   return shrinkable(value) ? Math.min(full, MIN_SLOT, Math.max(2, Math.floor(maxChars / 2))) : full
 }
 
@@ -122,41 +212,44 @@ function floorSize(value: Json, maxChars: number): number {
  * arrays inside may still be clipped to their `floorSize`, but no object loses
  * an entry.
  */
-function keyFloor(value: Json, maxChars: number): number {
+function keyFloor(ctx: ShrinkContext, value: Json, maxChars: number): number {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return floorSize(value, maxChars)
+    return floorSize(ctx, value, maxChars)
   }
   const entries = Object.entries(value)
-  return skeleton(entries.length) + sum(entries.map(([k, v]) => keyCost(k) + keyFloor(v, maxChars)))
+  return (
+    skeleton(entries.length) +
+    sum(entries.map(([k, v]) => keyCost(ctx, k) + keyFloor(ctx, v, maxChars)))
+  )
 }
 
-function shrink(value: Json, maxChars: number): Json {
-  if (size(value) <= maxChars) {
+function shrink(ctx: ShrinkContext, value: Json, maxChars: number): Json {
+  if (size(ctx, value) <= maxChars) {
     return value
   }
   if (typeof value === 'string') {
-    return shrinkString(value, maxChars)
+    return shrinkString(ctx, value, maxChars)
   }
   if (Array.isArray(value)) {
-    return shrinkArray(value, maxChars)
+    return shrinkArray(ctx, value, maxChars)
   }
   if (typeof value === 'object' && value !== null) {
-    return shrinkObject(value, maxChars)
+    return shrinkObject(ctx, value, maxChars)
   }
   return value
 }
 
-function shrinkString(value: string, maxChars: number): string {
+function shrinkString(ctx: ShrinkContext, value: string, maxChars: number): string {
   const suffix = ` ${TRUNCATION_MARKER} ${value.length.toLocaleString()} chars`
   let keep = Math.max(0, maxChars - suffix.length - 2)
   let out = value.slice(0, keep) + suffix
   // Escapes inflate the serialized form; back off until it fits.
-  while (keep > 0 && size(out) > maxChars) {
-    keep = Math.max(0, keep - (size(out) - maxChars))
+  while (keep > 0 && size(ctx, out) > maxChars) {
+    keep = Math.max(0, keep - (size(ctx, out) - maxChars))
     out = value.slice(0, keep) + suffix
   }
   // No room for a prefix and the size note: keep as much of the marker as fits.
-  return size(out) <= maxChars ? out : TRUNCATION_MARKER.slice(0, Math.max(0, maxChars - 2))
+  return size(ctx, out) <= maxChars ? out : TRUNCATION_MARKER.slice(0, Math.max(0, maxChars - 2))
 }
 
 /**
@@ -182,16 +275,16 @@ function allocate(sizes: Array<number>, floors: Array<number>, available: number
 
 const marker = (dropped: number) => `${TRUNCATION_MARKER} ${dropped.toLocaleString()} more items`
 
-function shrinkArray(items: Array<Json>, maxChars: number): Array<Json> {
+function shrinkArray(ctx: ShrinkContext, items: Array<Json>, maxChars: number): Array<Json> {
   // Items keep every key, so a list of records keeps whole records from the
   // start rather than every record cut down to a few fields.
-  const floors = items.map((item) => keyFloor(item, maxChars))
+  const floors = items.map((item) => keyFloor(ctx, item, maxChars))
 
   let keep = items.length
   if (sum(floors) + skeleton(keep) > maxChars) {
     // Keep the longest prefix whose floors fit beside a tail marker (sized for
     // the largest possible count, so the real one always fits).
-    let used = skeleton(0) + size(marker(items.length)) + 1
+    let used = skeleton(0) + size(ctx, marker(items.length)) + 1
     keep = 0
     while (keep < items.length && used + floors[keep]! + 1 <= maxChars) {
       used += floors[keep]! + 1
@@ -200,7 +293,7 @@ function shrinkArray(items: Array<Json>, maxChars: number): Array<Json> {
     // The next item cannot keep all its keys. Keep it cut down anyway when
     // nothing else fit or a quarter of the budget would otherwise go unused.
     const room = maxChars - used - 1
-    const cutDown = floorSize(items[keep]!, maxChars)
+    const cutDown = floorSize(ctx, items[keep]!, maxChars)
     if ((keep === 0 || room >= maxChars / 4) && cutDown <= room) {
       floors[keep]! = cutDown
       keep++
@@ -209,30 +302,34 @@ function shrinkArray(items: Array<Json>, maxChars: number): Array<Json> {
 
   const kept = items.slice(0, keep)
   const dropped = items.length - keep
-  const tail = dropped > 0 ? size(marker(dropped)) + (keep > 0 ? 1 : 0) : 0
+  const tail = dropped > 0 ? size(ctx, marker(dropped)) + (keep > 0 ? 1 : 0) : 0
   const allocation = allocate(
-    kept.map(size),
+    kept.map((item) => size(ctx, item)),
     floors.slice(0, keep),
     maxChars - skeleton(keep) - tail
   )
-  const out = kept.map((item, i) => shrink(item, allocation[i]!))
-  if (dropped > 0 && size([...out, marker(dropped)]) <= maxChars) {
+  const out = kept.map((item, i) => shrink(ctx, item, allocation[i]!))
+  if (dropped > 0 && size(ctx, [...out, marker(dropped)]) <= maxChars) {
     out.push(marker(dropped))
   }
   return out
 }
 
-function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key: string]: Json } {
+function shrinkObject(
+  ctx: ShrinkContext,
+  value: { [key: string]: Json },
+  maxChars: number
+): { [key: string]: Json } {
   const entries = Object.entries(value)
-  const valueSizes = entries.map(([, v]) => size(v))
+  const valueSizes = entries.map(([, v]) => size(ctx, v))
 
   // Every key fits: keep them all and share the rest. `Object.fromEntries`
   // keeps a `__proto__` key as data, where assignment would not.
-  const keyFloors = entries.map(([, v]) => keyFloor(v, maxChars))
-  const fixed = skeleton(entries.length) + sum(entries.map(([k]) => keyCost(k)))
+  const keyFloors = entries.map(([, v]) => keyFloor(ctx, v, maxChars))
+  const fixed = skeleton(entries.length) + sum(entries.map(([k]) => keyCost(ctx, k)))
   if (fixed + sum(keyFloors) <= maxChars) {
     const allocation = allocate(valueSizes, keyFloors, maxChars - fixed)
-    return Object.fromEntries(entries.map(([k, v], i) => [k, shrink(v, allocation[i]!)]))
+    return Object.fromEntries(entries.map(([k, v], i) => [k, shrink(ctx, v, allocation[i]!)]))
   }
 
   // The marker entry must not shadow a real key.
@@ -240,7 +337,7 @@ function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key:
   while (Object.hasOwn(value, markerKey)) {
     markerKey += ' '
   }
-  const floors = entries.map(([k, v]) => keyCost(k) + floorSize(v, maxChars))
+  const floors = entries.map(([k, v]) => keyCost(ctx, k) + floorSize(ctx, v, maxChars))
   const noteFloor = (chars: number) =>
     Math.min(chars, MIN_SLOT, Math.max(2, Math.floor(maxChars / 2)))
 
@@ -255,7 +352,7 @@ function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key:
   const noteLength = () =>
     `${dropped.size.toLocaleString()} keys omitted: `.length + namesLength + 2 * (dropped.size - 1)
   const cost = () => {
-    const marker = dropped.size > 0 ? keyCost(markerKey) + noteFloor(noteLength() + 2) : 0
+    const marker = dropped.size > 0 ? keyCost(ctx, markerKey) + noteFloor(noteLength() + 2) : 0
     return skeleton(present + (dropped.size > 0 ? 1 : 0)) + floorsSum + marker
   }
   for (const i of byValueSize) {
@@ -265,7 +362,7 @@ function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key:
     dropped.add(i)
     present--
     floorsSum -= floors[i]!
-    namesLength += size(entries[i]![0]) - 2
+    namesLength += size(ctx, entries[i]![0]) - 2
   }
 
   const kept = entries.filter((_, i) => !dropped.has(i))
@@ -274,8 +371,8 @@ function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key:
   if (cost() > maxChars) {
     // Not even the marker fits at its floor: keep as much of it as there is
     // room for, or nothing.
-    const room = maxChars - 2 - keyCost(markerKey)
-    return room >= 2 ? { [markerKey]: shrink(note, room) } : {}
+    const room = maxChars - 2 - keyCost(ctx, markerKey)
+    return room >= 2 ? { [markerKey]: shrink(ctx, note, room) } : {}
   }
   const all: Array<[string, Json]> = [...kept]
   if (omitted.length > 0) {
@@ -284,9 +381,9 @@ function shrinkObject(value: { [key: string]: Json }, maxChars: number): { [key:
   const values = all.map(([, v]) => v)
   // The note is shrunk like any other value, so it can never overshoot.
   const allocation = allocate(
-    values.map(size),
-    values.map((v) => floorSize(v, maxChars)),
-    maxChars - skeleton(all.length) - sum(all.map(([k]) => keyCost(k)))
+    values.map((v) => size(ctx, v)),
+    values.map((v) => floorSize(ctx, v, maxChars)),
+    maxChars - skeleton(all.length) - sum(all.map(([k]) => keyCost(ctx, k)))
   )
-  return Object.fromEntries(all.map(([k, v], i) => [k, shrink(v, allocation[i]!)]))
+  return Object.fromEntries(all.map(([k, v], i) => [k, shrink(ctx, v, allocation[i]!)]))
 }

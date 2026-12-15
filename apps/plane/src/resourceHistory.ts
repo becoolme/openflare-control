@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
 import { scopeCellReport, type CellReportDrops } from './cellReportScope.js'
-import { DO_USAGE_FIELDS, ingestCellReport } from './metrics/ingest.js'
+import { DO_USAGE_FIELDS, ingestCellReportAsync } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
 
 const fiveMinutes = 300_000
@@ -192,7 +192,9 @@ export async function storeCellReport(
   sampledAt: Date
 ): Promise<StoredCellReport> {
   const scoped = await scopeCellReport(pool, report.cellId, report)
-  const { deduped } = ingestCellReport(store, scoped.report)
+  // Chunked and yielding: a schema-bounded but large report must not block
+  // the plane's event loop in one synchronous store write.
+  const { deduped } = await ingestCellReportAsync(store, scoped.report)
   const { resources } = scoped.report
   const connection = await pool.connect()
   try {

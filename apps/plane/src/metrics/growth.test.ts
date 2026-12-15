@@ -6,6 +6,7 @@ import {
   type GrowthSink,
   JOB_DURATION_BUCKETS_SECONDS,
   jobRunPoints,
+  MIN_TABLE_GROWTH_INTERVAL_MS,
   readTableSizes,
   startTableGrowthSampler,
   TABLE_GROWTH_TABLES,
@@ -119,12 +120,12 @@ describe('table growth metrics', () => {
       const sampler = startTableGrowthSampler(
         fakeDb([{ relname: 'plane_logs', rows: '42', bytes: '4096' }]),
         sink,
-        { intervalMs: 1_000 }
+        { intervalMs: MIN_TABLE_GROWTH_INTERVAL_MS }
       )
-      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(MIN_TABLE_GROWTH_INTERVAL_MS)
       expect(written).toHaveLength(1)
       sampler.stop()
-      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(MIN_TABLE_GROWTH_INTERVAL_MS)
       expect(written).toHaveLength(1)
     } finally {
       vi.useRealTimers()
@@ -144,12 +145,56 @@ describe('table growth metrics', () => {
         db,
         { write: () => 0 },
         {
-          intervalMs: 1_000,
+          intervalMs: MIN_TABLE_GROWTH_INTERVAL_MS,
           reportError: (error) => errors.push(error),
         }
       )
-      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(MIN_TABLE_GROWTH_INTERVAL_MS)
       expect(errors).toHaveLength(1)
+      sampler.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects intervals below the sane minimum', () => {
+    expect(() =>
+      startTableGrowthSampler(fakeDb([]), { write: () => 0 }, { intervalMs: 1 })
+    ).toThrow(/at least 60000/)
+    expect(() =>
+      startTableGrowthSampler(fakeDb([]), { write: () => 0 }, { intervalMs: 0 })
+    ).toThrow(/at least 60000/)
+  })
+
+  it('skips ticks while a sample is still in flight', async () => {
+    vi.useFakeTimers()
+    try {
+      let queries = 0
+      let releaseQuery: (() => void) | undefined
+      const db: GrowthQueryable = {
+        async query<T extends Record<string, unknown>>(): Promise<{ rows: T[] }> {
+          queries += 1
+          await new Promise<void>((resolve) => {
+            releaseQuery = resolve
+          })
+          return { rows: [{ relname: 'plane_logs', rows: '1', bytes: '1' }] as unknown as T[] }
+        },
+      }
+      const sampler = startTableGrowthSampler(db, { write: () => 0 }, {})
+      const first = sampler.runOnce()
+      // Overlapping runOnce calls share the in-flight sample.
+      expect(sampler.runOnce()).toBe(first)
+      await vi.advanceTimersByTimeAsync(MIN_TABLE_GROWTH_INTERVAL_MS)
+      await vi.advanceTimersByTimeAsync(MIN_TABLE_GROWTH_INTERVAL_MS)
+      expect(queries).toBe(1)
+      releaseQuery?.()
+      await first
+      // The slot frees after completion, so the next tick samples again.
+      const second = sampler.runOnce()
+      expect(second).not.toBe(first)
+      releaseQuery?.()
+      await second
+      expect(queries).toBe(2)
       sampler.stop()
     } finally {
       vi.useRealTimers()
