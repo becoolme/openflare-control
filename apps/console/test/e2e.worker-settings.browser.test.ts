@@ -773,7 +773,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       const type = dialog.getByLabel('Binding type')
       const bindingName = dialog.getByRole('textbox', { name: 'Binding name', exact: true })
       const addBtn = dialog.getByRole('button', { name: 'Add binding' })
-      const err = dialog.locator('.binding-row [role=alert]')
+      const err = dialog.locator('.binding-row .rb-error[role=alert]')
       const row = (n: string) =>
         dialog.locator('.binding-row', {
           has: page.locator('code', { hasText: new RegExp(`^${n}$`) }),

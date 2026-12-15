@@ -260,6 +260,7 @@ defineExpose({ prepare })
           >Binding name
           <input
             v-model="name"
+            aria-label="Binding name"
             required
             :aria-invalid="!!bindingNameError"
             :aria-describedby="

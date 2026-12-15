@@ -115,7 +115,7 @@ async function save() {
     quotas[f.setting] = n
   }
   if (firstInvalid) {
-    issue.value = fieldIssues[firstInvalid.setting]
+    issue.value = ''
     await nextTick()
     document.getElementById(`tmu-${firstInvalid.setting}`)?.focus()
     return

@@ -469,8 +469,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await dialog.getByLabel('Failed run retention').count()).toBe(1)
     await exportedBy.selectOption(ledgerId)
     // retention is not configurable for a cross-worker target
-    expect(await dialog.getByLabel('Failed run retention').count()).toBe(0)
-    expect(await dialog.getByLabel('Successful run retention').count()).toBe(0)
+    expect(await dialog.getByLabel('Failed run retention').isDisabled()).toBe(true)
+    expect(await dialog.getByLabel('Successful run retention').isDisabled()).toBe(true)
+    await dialog.getByRole('note').filter({ hasText: 'Retention applies only' }).waitFor()
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => dialog.count(), T).toBe(0)
     expect(
@@ -811,8 +812,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
       .toContain('No version references')
     const save = form.getByRole('button', { name: 'Save' })
-    await expect.poll(() => save.isEnabled(), T).toBe(true)
+    // Save stays disabled until a non-empty secret value is entered.
+    expect(await save.isDisabled()).toBe(true)
     await form.getByLabel('Value').fill('rotated-secret-value')
+    await expect.poll(() => save.isEnabled(), T).toBe(true)
     await save.click()
     await expect.poll(() => form.count(), T).toBe(0)
     await expect

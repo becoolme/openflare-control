@@ -179,6 +179,7 @@ async function remove() {
             <input
               id="binding-secret-value"
               v-model="secret"
+              aria-label="Value"
               type="password"
               autocomplete="new-password"
               class="inp"

@@ -111,6 +111,7 @@ function remove(key: string) {
         <textarea
           v-model="source"
           class="inp mono"
+          aria-label="JSON value"
           rows="4"
           spellcheck="false"
           :aria-invalid="!!parsed.error"

@@ -222,9 +222,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     await dialog.getByPlaceholder('my-worker').fill('Bad_Name')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
-    await dialog
-      .getByText('Lowercase letters, digits and dashes; must start with a letter or digit.')
-      .waitFor()
+    await dialog.getByRole('alert').filter({ hasText: 'Invalid worker name.' }).waitFor()
+    expect(await dialog.getByPlaceholder('my-worker').getAttribute('aria-invalid')).toBe('true')
     expect((await detail('Bad_Name')).status).toBe(404)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -232,7 +231,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // reopening resets the form
     await page.getByRole('button', { name: 'Create worker', exact: true }).click()
     expect(await dialog.getByPlaceholder('my-worker').inputValue()).toBe('')
-    expect(await dialog.getByText(/Lowercase letters/).count()).toBe(0)
+    expect(await dialog.getByRole('alert').count()).toBe(0)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
 
@@ -504,8 +503,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
+    // Cancel with edited source asks before discarding; accept to discard.
+    let discardPrompt = ''
+    page.once('dialog', (d) => {
+      discardPrompt = d.message()
+      void d.accept()
+    })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
+    expect(discardPrompt).toContain('Discard unsaved')
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits
