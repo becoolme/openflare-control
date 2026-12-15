@@ -1041,6 +1041,7 @@
     "control": {
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
+      "d1-query-idempotency": ["d1"],
       "domains-tls-typed": ["domains-tls"],
       "extended-binding-smokes": [
         "analytics-engine",
