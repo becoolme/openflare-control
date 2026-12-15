@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
+import { isValidWorkerName } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 /** Hyperdrive config detail: connection target, credential state and
  *  connection editing, the binding to paste into a Worker, and which Workers bind it. */
@@ -183,7 +184,7 @@ async function submitDeployWorker() {
     deployError.value = deployBlockedReason.value
     return
   }
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
+  if (!isValidWorkerName(name)) {
     deployError.value = t('hyperdrive.detail.error.nameInvalid')
     return
   }
