@@ -273,6 +273,51 @@ describe('SecurityStepUp', () => {
     expect(panel.get('[data-test="step-up-preset-strict"]').attributes('aria-pressed')).toBe('true')
   })
 
+  it('confirms a preset over a saved custom policy even with a clean draft', async () => {
+    // The saved policy is custom, so the draft equals it: there are no
+    // unsaved edits, but applying a preset still discards every custom
+    // per-action mode and must ask first.
+    api.mockImplementation(
+      async (path: string, options: { method?: string; body?: PolicyBody } = {}) => {
+        if (path === '/api/v1/auth/step-up/actions') return catalog
+        if (path === '/api/v1/auth/step-up/policy' && !options.method)
+          return policy({
+            preset: 'custom',
+            actions: { 'auth.policy.update': 'always', 'workers.delete': 'off' },
+          })
+        if (path === '/api/v1/auth/step-up/policy' && options.method === 'PUT')
+          return options.body?.preset
+            ? policy({ preset: options.body.preset })
+            : policy({ preset: 'custom', ...options.body })
+        throw new Error('unexpected ' + path)
+      }
+    )
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-custom"]').exists()).toBe(true)
+    await panel.get('[data-test="step-up-preset-strict"]').trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === '/api/v1/auth/step-up/policy' &&
+          (options as { method?: string; body?: PolicyBody } | undefined)?.method === 'PUT'
+      )
+    ).toBe(false)
+    const bar = panel.get('[data-test="step-up-preset-confirm-bar"]')
+    expect(bar.text()).toContain('Apply the Strict preset?')
+    expect(bar.text()).toContain('discards your custom per-action modes')
+    expect(bar.text()).not.toContain('unsaved edits')
+    // Confirming applies the named preset.
+    await panel.get('[data-test="step-up-preset-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/auth/step-up/policy', {
+      method: 'PUT',
+      body: { preset: 'strict' },
+    })
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+  })
+
   it('confirms a preset that would discard unsaved edits instead of saving at once', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()

@@ -70,6 +70,7 @@ const form = reactive<Record<LimitKey, string>>({
   workersMax: '',
 })
 const issue = ref('')
+const note = ref('')
 const fieldIssues = reactive<Record<LimitKey, string>>({
   requestsMonth: '',
   cpuMsMonth: '',
@@ -83,17 +84,20 @@ function edit() {
   for (const f of fields) form[f.setting] = data.value[f.key].limit ?? ''
   editing.value = true
   issue.value = ''
+  note.value = ''
   clearFieldIssues()
 }
 function cancelEdit() {
   editing.value = false
   issue.value = ''
+  note.value = ''
   clearFieldIssues()
 }
 async function save() {
   if (!data.value || saving.value) return
   const quotas: Partial<Record<LimitKey, number>> = {}
   clearFieldIssues()
+  note.value = ''
   let firstInvalid: (typeof fields)[number] | null = null
   for (const f of fields) {
     const raw = form[f.setting]
@@ -120,13 +124,18 @@ async function save() {
     document.getElementById(`tmu-${firstInvalid.setting}`)?.focus()
     return
   }
+  if (!Object.keys(quotas).length) {
+    note.value = 'No changes to save.'
+    return
+  }
   saving.value = true
   issue.value = ''
+  note.value = ''
   try {
-    if (Object.keys(quotas).length)
-      await consoleApi(base.value, { method: 'PATCH', body: { quotas } })
+    await consoleApi(base.value, { method: 'PATCH', body: { quotas } })
     editing.value = false
     await refresh()
+    note.value = 'Thresholds saved.'
   } catch (e) {
     issue.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -245,9 +254,12 @@ async function save() {
             >{{ fieldIssues[f.setting] }}</span
           ></label
         >
-        <UiButton type="submit" variant="primary" :disabled="saving">Save thresholds</UiButton>
+        <UiButton type="submit" variant="primary" :disabled="saving">{{
+          saving ? 'Saving…' : 'Save thresholds'
+        }}</UiButton>
         <UiButton type="button" size="sm" :disabled="saving" @click="cancelEdit">Cancel</UiButton>
       </form>
+      <p v-if="note" role="status" class="pnl-note">{{ note }}</p>
       <p v-if="issue" role="alert">{{ issue }}</p>
     </template>
   </section>
