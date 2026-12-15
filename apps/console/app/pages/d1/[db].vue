@@ -469,7 +469,16 @@ async function submitCreate() {
       })
       if (latest === null || gen !== createGen) return
       if (latest.status === 'DONE') {
-        finishCreate(name)
+        if (createOpen.value) {
+          finishCreate(name)
+        } else {
+          // The dialog was closed while following: record the outcome
+          // without yanking the operator to the tables tab.
+          createPending.value = null
+          createKey.value = null
+          useToasts().ok(t('d1db.tableCreated'))
+          void loadSchema()
+        }
       } else if (latest.status === 'PENDING') {
         createError.value = opFailure(latest, t)
       } else {

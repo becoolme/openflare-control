@@ -99,21 +99,34 @@ const DEDICATED_OP_EXPIRY_KINDS = [
  * The read path derives the same EXPIRED state (see opWireStatus) so the
  * transition is visible even between sweeps.
  */
+/** Per-sweep cap per channel: a long offline backlog drains over successive
+ *  sweeps instead of one unbounded update holding row locks. */
+const OP_EXPIRY_BATCH = 1_000
+
 export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> {
   const cell = await pool.query(
     `update plane_cell_ops
         set status='EXPIRED', finished_at=clock_timestamp(),
             error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
-      where status='PENDING' and expires_at is not null and expires_at <= now()
-        and delivered_at is null and kind <> all($1::text[])`,
-    [DEDICATED_OP_EXPIRY_KINDS]
+      where id in (
+        select id from plane_cell_ops
+         where status='PENDING' and expires_at is not null and expires_at <= now()
+           and delivered_at is null and kind <> all($1::text[])
+         order by expires_at limit $2
+      )`,
+    [DEDICATED_OP_EXPIRY_KINDS, OP_EXPIRY_BATCH]
   )
   const d1 = await pool.query(
     `update plane_d1_ops
         set status='EXPIRED', finished_at=clock_timestamp(),
             error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
-      where status='PENDING' and expires_at is not null and expires_at <= now()
-        and delivered_at is null`
+      where id in (
+        select id from plane_d1_ops
+         where status='PENDING' and expires_at is not null and expires_at <= now()
+           and delivered_at is null
+         order by expires_at limit $1
+      )`,
+    [OP_EXPIRY_BATCH]
   )
   return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
 }
