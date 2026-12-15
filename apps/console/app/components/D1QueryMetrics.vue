@@ -86,6 +86,11 @@ const intervalLabel = computed(() => {
   const step = data.value?.stepMs ?? 0
   return step >= 3_600_000 ? `${Math.round(step / 3_600_000)}h` : `${Math.round(step / 60_000)}m`
 })
+function errorClassLabel(errorClass: string) {
+  const key = 'd1Metrics.errorClass.' + errorClass
+  const label = t(key)
+  return label === key ? errorClass : label
+}
 </script>
 
 <template>
@@ -133,7 +138,9 @@ const intervalLabel = computed(() => {
             ><b class="mono">{{ formatCount(totals.errors) }}</b> {{ t('d1Metrics.errors')
             }}<template v-if="errorBreakdown.length">
               ({{
-                errorBreakdown.map(([cls, n]) => `${formatCount(n)} ${cls}`).join(', ')
+                errorBreakdown
+                  .map(([cls, n]) => `${formatCount(n)} ${errorClassLabel(cls)}`)
+                  .join(', ')
               }})</template
             ></span
           >

@@ -1471,6 +1471,11 @@ export const en = {
   'workerHostnames.time.retryIn.d': 'retry in {count}d',
 
   'd1Metrics.aria': 'Query metrics',
+  'd1Metrics.errorClass.constraint': 'constraint',
+  'd1Metrics.errorClass.syntax': 'syntax',
+  'd1Metrics.errorClass.timeout': 'timeout',
+  'd1Metrics.errorClass.busy': 'busy',
+  'd1Metrics.errorClass.other': 'other',
   'd1Metrics.title': 'Queries',
   'd1Metrics.period': 'Query metrics period',
   'd1Metrics.loading': 'Loading query metrics…',

@@ -1434,6 +1434,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workerHostnames.time.retryIn.d': '{count} 天后重试',
 
   'd1Metrics.aria': '查询指标',
+  'd1Metrics.errorClass.constraint': '约束',
+  'd1Metrics.errorClass.syntax': '语法',
+  'd1Metrics.errorClass.timeout': '超时',
+  'd1Metrics.errorClass.busy': '繁忙',
+  'd1Metrics.errorClass.other': '其他',
   'd1Metrics.title': '查询',
   'd1Metrics.period': '查询指标周期',
   'd1Metrics.loading': '正在加载查询指标…',
