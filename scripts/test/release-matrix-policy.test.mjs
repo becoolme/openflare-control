@@ -170,6 +170,61 @@ function checkPolicy(workflows) {
     (pipeline.steps ?? []).some((s) => s.if === 'always()' && s.run === 'docker compose down -v'),
     'build pipeline lane cleanup required'
   )
+  // The container-metrics lane (#1706) is the evidence lane for the
+  // standalone-container cgroup series: it must stay unconditional and
+  // blocking, run the metric matrix strictly (no local-gate fallback
+  // that tolerates the blocked Container prerequisite), provide the
+  // gVisor standalone runtime and a digest-pinned HTTP container image,
+  // preserve the report, and clean its compose project up.
+  const containerMetrics = matrix.jobs['e2e-container-metrics']
+  mandatory(containerMetrics, 'real container metric matrix')
+  assert.ok(
+    (containerMetrics.steps ?? []).some((s) => s.run === 'pnpm test:contract-metrics'),
+    'container metrics lane must run the metric matrix as its own strict step'
+  )
+  assert.doesNotMatch(
+    commands(containerMetrics),
+    /check-local-metric-report/,
+    'container metrics lane must not fall back to the local gate that allows a blocked Container prerequisite'
+  )
+  assert.match(
+    containerMetrics.env.COMPOSE_FILE,
+    /docker-compose\.all-in-one\.standalone-containers\.yml/,
+    'container metrics lane must start the standalone-containers overlay'
+  )
+  assert.equal(
+    containerMetrics.env.OPENFLARE_ENABLE_STANDALONE_CONTAINERS,
+    '1',
+    'container metrics lane must enable standalone containers'
+  )
+  assert.equal(
+    containerMetrics.env.OF_STANDALONE_RUNTIME,
+    'runsc',
+    'container metrics lane must run standalone containers under gVisor'
+  )
+  assert.match(
+    containerMetrics.env.CONTRACT_CONTAINER_IMAGE ?? '',
+    /^nginx@sha256:[0-9a-f]{64}$/,
+    'container metrics lane must provide a digest-pinned HTTP container image'
+  )
+  assert.match(
+    commands(containerMetrics),
+    /runsc install/,
+    'container metrics lane must register the gVisor runtime with dockerd'
+  )
+  assert.ok(
+    (containerMetrics.steps ?? []).some(
+      (s) =>
+        s.uses?.startsWith('actions/upload-artifact@') && s.with.name === 'container-metrics-real'
+    ),
+    'container metrics lane must preserve its metric report as evidence'
+  )
+  assert.ok(
+    (containerMetrics.steps ?? []).some(
+      (s) => s.if === 'always()' && s.run === 'docker compose down -v'
+    ),
+    'container metrics lane cleanup required'
+  )
   const gate = workflows['release-security'].jobs['resource-matrix']
   mandatory(gate, 'release matrix caller')
   assert.equal(gate.uses, './.github/workflows/release-matrix.yml')
@@ -379,6 +434,51 @@ for (const [name, mutate, message] of [
       )
     },
     /daily schema\/catalog\/structure checks required/,
+  ],
+  [
+    'container metrics lane removed',
+    (w) => {
+      delete w['release-matrix'].jobs['e2e-container-metrics']
+    },
+    /real container metric matrix missing/,
+  ],
+  [
+    'container metrics lane made conditional',
+    (w) => {
+      w['release-matrix'].jobs['e2e-container-metrics'].if = 'false'
+    },
+    /real container metric matrix must not be conditional/,
+  ],
+  [
+    'container metrics lane weakened to the local report gate',
+    (w) => {
+      const job = w['release-matrix'].jobs['e2e-container-metrics']
+      job.steps = job.steps.map((s) =>
+        s.run === 'pnpm test:contract-metrics'
+          ? {
+              ...s,
+              run: 'pnpm test:contract-metrics || node scripts/check-local-metric-report.mjs',
+            }
+          : s
+      )
+    },
+    /must run the metric matrix as its own strict step|must not fall back to the local gate/,
+  ],
+  [
+    'container metrics lane drops the standalone overlay',
+    (w) => {
+      w['release-matrix'].jobs['e2e-container-metrics'].env.COMPOSE_FILE =
+        'docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml'
+    },
+    /must start the standalone-containers overlay/,
+  ],
+  [
+    'container metrics lane leaves the container image unpinned',
+    (w) => {
+      w['release-matrix'].jobs['e2e-container-metrics'].env.CONTRACT_CONTAINER_IMAGE =
+        'nginx:latest'
+    },
+    /digest-pinned HTTP container image/,
   ],
 ]) {
   test(`policy rejects ${name}`, () => {
