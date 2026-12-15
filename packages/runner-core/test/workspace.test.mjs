@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WorkspaceManager } from 'openflare-runner-core'
@@ -52,6 +52,19 @@ test('workspace root with a foreign reported owner still requires mode 0700', as
     await withReportedUid((process.getuid?.() ?? 0) + 1, async () => {
       await assert.rejects(() => manager.create(deploymentId), /mode 0700/)
     })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('startup sweep removes a leftover ownership probe but keeps unrelated entries', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runner-core-probe-sweep-'))
+  try {
+    await mkdir(join(root, '.ownership-probe-stale'), { mode: 0o700 })
+    await mkdir(join(root, 'operator-notes'), { mode: 0o700 })
+    const manager = new WorkspaceManager({ rootDir: root })
+    await manager.cleanupStale()
+    assert.deepEqual(await readdir(root), ['operator-notes'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

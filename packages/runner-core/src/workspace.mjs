@@ -59,11 +59,14 @@ export class WorkspaceManager {
    * Remove job directories left by a previous crash. The root is a single
    * runner's private root by contract; sharing it between concurrent runner
    * processes is invalid because there is no cross-process ownership marker.
+   * An ownership probe left behind by a startup killed between its creation
+   * and removal is swept here too; it is ours by prefix and carries no job
+   * data.
    */
   async cleanupStale() {
     await this.prepare()
     for (const entry of await readdir(this.rootDir)) {
-      if (/^([a-z0-9]{26}|dep_[0-9a-f]{20})-/.test(entry)) {
+      if (/^(\.ownership-probe-|[a-z0-9]{26}-|dep_[0-9a-f]{20}-)/.test(entry)) {
         await rm(join(this.rootDir, entry), { recursive: true, force: true })
       }
     }
