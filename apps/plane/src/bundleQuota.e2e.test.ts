@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { buildRuntimeBundle, bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
+import { uploadPlaneBundle } from './admin/bundles.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -223,6 +224,28 @@ maybe('per-team bundle quota', () => {
     expect(Number(versions.rows[0].n)).toBe(0)
     await pool.query('delete from plane_bundle_objects where digest=$1', [digest])
     await bundles.delete(bundleKeyFor(digest))
+  })
+
+  it('refuses a team-attributed upload past the quota before storing bytes', async () => {
+    // The exact helper the scoped git-runner artifact endpoint calls with the
+    // job's team: at the quota boundary it must refuse without registering
+    // the digest or writing its bytes.
+    const bundle = expectedBundle('second-' + suffix)
+    const deps = {
+      pool,
+      store: createPlaneStore(pool),
+      bundleStore: bundles,
+      teamBundleQuotaBytes: QUOTA,
+    } as unknown as Parameters<typeof uploadPlaneBundle>[0]
+    await expect(
+      uploadPlaneBundle(deps, bundle.digest, new Uint8Array(bundle.bytes), {
+        requireRuntimeBundle: true,
+        teamId: team,
+      })
+    ).rejects.toMatchObject({ status: 409, errorCode: 'TEAM_BUNDLE_QUOTA_EXCEEDED' })
+    expect(bundles.objects.has(bundleKeyFor(bundle.digest))).toBe(false)
+    expect(await bundleRow(bundle.digest)).toBeUndefined()
+    expect(await claimRows(team, bundle.digest)).toBe(0)
   })
 
   it('refuses a direct bundle PUT once the staged-bytes budget is full', async () => {
