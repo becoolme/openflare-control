@@ -1316,6 +1316,11 @@ maybe('TOTP second factor e2e', () => {
     expect(skewRefused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
     // The master token itself (automation, the console's own calls) is unaffected.
     expect((await call('GET', '/api/v1/teams', admin)).status).toBe(200)
+    const directMutation = await call('POST', '/api/v1/teams', admin, {
+      teamId: `mfa-skew-direct-${suffix}`,
+      name: 'MFA skew direct',
+    })
+    expect(directMutation.status, directMutation.text).toBeLessThan(300)
 
     const pending = await signIn('admin', PASSWORD)
     expect(pending.secondFactorRequired).toBe(true)
