@@ -550,6 +550,66 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(
       (await fetch(`${base}/api/v1/cells`, { headers: { authorization: BASIC } })).status
     ).toBe(200)
+
+    // Wrong passwords never reach the plane's sign-in limiter, so the console
+    // counts them per client address, answers 429 with backoff, and reports
+    // each counted failure to the audit log.
+    const lastAuditId = async () => {
+      const { rows } = await pool.query(
+        `select coalesce(max(id), 0)::int as id from plane_audit_events`
+      )
+      return rows[0].id as number
+    }
+    const auditFrom = await lastAuditId()
+    const auditedFailures = async () => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_audit_events
+          where action='console.login.failed' and id > $1`,
+        [auditFrom]
+      )
+      return rows[0].n as number
+    }
+    const wrongBasic = (password: string) => {
+      const header = 'Basic ' + Buffer.from(`admin:${password}`).toString('base64')
+      return fetch(`${base}/api/v1/cells`, { headers: { authorization: header } })
+    }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const failed = await wrongBasic(`not-the-password-${attempt}`)
+      expect(failed.status).toBe(401)
+    }
+    const locked = await wrongBasic('not-the-password-lock')
+    expect(locked.status).toBe(429)
+    expect(locked.headers.get('retry-after')).toMatch(/^\d+$/)
+    // The backoff covers the right password too, so a guess cannot be
+    // confirmed while the address is locked.
+    const correctDuringLock = await fetch(`${base}/api/v1/cells`, {
+      headers: { authorization: BASIC },
+    })
+    expect(correctDuringLock.status).toBe(429)
+
+    const lockedReport = async () => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_audit_events
+          where action='console.login.failed' and id > $1
+            and details->>'lockedForSeconds' = '60'
+            and details->>'clientIp' = '127.0.0.1'`,
+        [auditFrom]
+      )
+      return rows[0].n as number
+    }
+    const deadline = Date.now() + 5_000
+    while ((await lockedReport()) < 1 && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 100))
+    expect(await lockedReport()).toBeGreaterThanOrEqual(1)
+    expect(await auditedFailures()).toBeGreaterThanOrEqual(4)
+    const { rows: audited } = await pool.query(
+      `select details from plane_audit_events
+        where action='console.login.failed' and id > $1
+          and details->>'lockedForSeconds' = '60'
+        order by id desc limit 1`,
+      [auditFrom]
+    )
+    expect(audited[0].details).toMatchObject({ reason: 'invalid_credentials' })
   })
 
   it('finishes a second-factor sign-in through the console without exposing either token', async () => {

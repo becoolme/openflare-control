@@ -46,6 +46,12 @@ console (**Audit log** in the side navigation) or through
 - **Sensitive reads**: backup downloads, and member logins: a successful
   `GET /api/v1/identity` that carries `x-openflare-audit-login: 1` is recorded
   as `member.login`.
+- **Legacy Basic sign-in**: `console.login.failed` (the deprecated
+  `CONSOLE_LEGACY_BASIC_AUTH` gate compares the password in the console, so
+  the console reports each counted failure, up to 300 per minute, with
+  `details.reason` `invalid_credentials`, the client address as
+  `details.clientIp`, and `lockedForSeconds` when the failure tripped its
+  per-address backoff).
 - **Console sign-in**: `auth.sign_in` (with the session's public id),
   `auth.sign_in_failed` (`details.reason`: `invalid_credentials` or
   `admin_sign_in_disabled`, plus `lockedForSeconds` when the attempt tripped
@@ -201,6 +207,7 @@ address.
   `api_key.update` (label, scopes, expiry).
 - The plane has no backup restore endpoint, so restores are not audited.
 - The console proxy forwards client `X-Forwarded-For` unchanged and does not
-  yet report in-panel update triggers (`update.*`), nor failed logins in the
-  deprecated `CONSOLE_LEGACY_BASIC_AUTH` mode (`console.login.failed`); the
-  reporting endpoint exists. Session sign-ins are recorded by the plane.
+  yet report in-panel update triggers (`update.*`). Session sign-ins are
+  recorded by the plane; failed logins in the deprecated
+  `CONSOLE_LEGACY_BASIC_AUTH` mode are reported by the console as
+  `console.login.failed`.

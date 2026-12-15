@@ -198,7 +198,22 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   Basic credential is refused directly, and requests the console forwards
   with the admin token for a Basic-authenticated browser carry
   `x-openflare-legacy-basic: admin`, which the plane refuses once the admin
-  has a factor. The console checks this before serving any page.
+  has a factor. The console checks this before serving any page. Because this
+  gate compares the password in the console process, failed guesses never
+  reach the plane's sign-in limiter: the console counts them per client
+  address (IPv6 grouped by /64), answers 429 with `Retry-After` from five
+  failures in five minutes (one minute, doubling to an hour), refuses even the
+  right password while locked, and reports each counted failure (up to 300
+  per minute) as `console.login.failed` through `POST /api/v1/audit-events`.
+- **Unauthenticated ingress limits.** Git provider webhook deliveries and the
+  CLI login exchange are charged before any secret resolution, body buffering
+  or transaction, against a per-client key (IPv6 grouped by /64) and a
+  process-wide key. Over either bound the answer is 429
+  (`OF_WEBHOOK_RATE_LIMITED`, `OF_CLI_AUTH_RATE_LIMITED`) with `Retry-After`,
+  so a flood of invalid-signature multi-MiB deliveries cannot saturate the
+  pool, memory or database lookups. Both limiters are in-memory and per
+  process; a restart forgets them. Behind a reverse proxy, set
+  `PLANE_TRUST_PROXY=1` so the per-client key is the real address.
 - **Member credentials.** Once a member holds a confirmed second factor
   (`hasSecondFactor` in `mfa/store.ts`, the one check later factor kinds plug
   into), its `ofm_` credential only signs in to the console, where the

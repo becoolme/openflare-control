@@ -38,6 +38,8 @@ export interface AdminDeps {
   setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** Test override for the unauthenticated CLI login exchange limiter. */
+  cliAuthExchangeLimit?: import('../ingressRateLimit.js').IngressLimit
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */

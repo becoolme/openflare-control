@@ -4,7 +4,12 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, adminTokenValue, parse, readJson, requireMasterToken } from './context.js'
 import { ADMIN_USER_COLUMNS, ADMIN_USER_JOIN, adminSessionLive } from './authSessions.js'
-import { auditHint } from '../audit.js'
+import { auditHint, requestIp } from '../audit.js'
+import {
+  CLI_EXCHANGE_GLOBAL_RATE_LIMIT,
+  CLI_EXCHANGE_RATE_LIMIT,
+  createIngressLimit,
+} from '../ingressRateLimit.js'
 
 /**
  * Browser login for the `of` CLI (loopback + PKCE, like `wrangler login`).
@@ -60,6 +65,11 @@ export const cliAuthExchangeInput = z
   .strict()
 
 export function registerCliAuth(app: Hono, deps: AdminDeps): void {
+  // The exchange is unauthenticated and opens a transaction per attempt.
+  // Charge it before the body is parsed so a flood cannot reach the database.
+  const exchangeLimit =
+    deps.cliAuthExchangeLimit ??
+    createIngressLimit(CLI_EXCHANGE_RATE_LIMIT, CLI_EXCHANGE_GLOBAL_RATE_LIMIT)
   app.post('/api/v1/cli-auth/approve', async (c) => {
     requireMasterToken(
       c,
@@ -128,6 +138,20 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   })
 
   app.post(CLI_AUTH_EXCHANGE_PATH, async (c) => {
+    const wait = exchangeLimit.take(requestIp(c, deps.trustProxy === true))
+    if (wait > 0) {
+      return c.json(
+        {
+          data: null,
+          error: {
+            code: 'OF_CLI_AUTH_RATE_LIMITED',
+            message: 'Too many login exchanges; try again later',
+          },
+        },
+        429,
+        { 'Retry-After': String(wait) }
+      )
+    }
     const body = parse(cliAuthExchangeInput, await readJson(c))
     const fail = () =>
       new OfControlError(400, 'Invalid or expired login code', 'OF_CLI_AUTH_INVALID')

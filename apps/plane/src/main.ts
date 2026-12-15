@@ -52,6 +52,7 @@ import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
+import { consolePasswordProblem } from './auth/password.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { openLogStore, TailHub } from './logstore/index.js'
@@ -392,6 +393,10 @@ if (backupAgeRecipients.length === 0) {
 const consolePassword = envSecret('CONSOLE_AUTH_PASSWORD') || undefined
 if (consolePassword && consolePassword.length < 16) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
+}
+if (consolePassword) {
+  const problem = consolePasswordProblem(consolePassword)
+  if (problem) throw new Error(`CONSOLE_AUTH_PASSWORD is too weak: ${problem}`)
 }
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
