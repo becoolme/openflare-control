@@ -3,12 +3,15 @@
 import type { Context } from 'hono'
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, type OfCellCapabilities } from 'openflare-control'
 import { recordAudit } from './audit.js'
 import type { AdminDeps } from './admin/context.js'
 import { pruneDeploymentHistory } from './containerDeploymentHistory.js'
 import { containerLock } from './containerLocks.js'
 import { assertContainerSpec, type ContainerSpec } from './containerSpec.js'
+import { migrateTemplateSpec } from './containerTemplates.js'
+import { postgresCommandUsesTlsSecretFiles } from './postgresTls.js'
+import { storePostgresServerCertificate } from './postgresTlsStore.js'
 import {
   buildEnvSnapshot,
   encryptEnvSnapshot,
@@ -540,7 +543,7 @@ async function activateImageBuild(
       }
       const build = lockedBuild
       const containerRows = await client.query(
-        `select c.container_id, c.active_deployment_id, c.deleted_at,
+        `select c.container_id, c.active_deployment_id, c.deleted_at, c.template_id,
                 active.spec as active_spec,
                 pending.spec as pending_spec
            from plane_containers c
@@ -606,8 +609,8 @@ async function activateImageBuild(
         imageCredentialRef = pull.credentialRef
       }
 
-      const secrets = await secretValues(client, deps.secrets, coordinates.containerId)
-      const spec: ContainerSpec = JSON.parse(
+      let secrets = await secretValues(client, deps.secrets, coordinates.containerId)
+      const builtSpec: ContainerSpec = JSON.parse(
         JSON.stringify({
           ...baseSpec,
           image: reference.digestRef,
@@ -615,6 +618,32 @@ async function activateImageBuild(
           ...(imageCredentialRef ? { imageCredentialRef } : {}),
         })
       ) as ContainerSpec
+      // Activation is a deployment boundary like any redeploy: carry a
+      // legacy PostgreSQL template spec to the current template command.
+      const templateMigration = migrateTemplateSpec(
+        container.template_id == null ? null : text(container.template_id),
+        builtSpec
+      )
+      const spec = templateMigration.spec
+      // Moving onto the platform-CA template command also needs the server
+      // certificate files that command reads; containers created before the
+      // platform CA never had them.
+      if (
+        templateMigration.migrated &&
+        !postgresCommandUsesTlsSecretFiles(builtSpec.command) &&
+        postgresCommandUsesTlsSecretFiles(spec.command)
+      ) {
+        const cellRows = await client.query(
+          'select capabilities from plane_cells where cluster_id=$1',
+          [coordinates.cellId]
+        )
+        await storePostgresServerCertificate(client, deps.secrets, {
+          containerId: coordinates.containerId,
+          name: coordinates.containerName,
+          capabilities: (cellRows.rows[0]?.capabilities as OfCellCapabilities | null) ?? null,
+        })
+        secrets = await secretValues(client, deps.secrets, coordinates.containerId)
+      }
       assertContainerSpec(
         spec,
         secrets.map((entry) => entry.name)
@@ -717,6 +746,9 @@ async function activateImageBuild(
           imageRef: reference.tagRef,
           ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
           ...(publicationRevision === null ? {} : { publicationRevision }),
+          ...(templateMigration.migrated
+            ? { templateSpecMigrated: 'postgres-application-role' }
+            : {}),
         },
       })
       // Success is reported only after digest verification and activation
@@ -743,6 +775,9 @@ async function activateImageBuild(
             imageRef: reference.tagRef,
             ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
             ...(publicationRevision === null ? {} : { publicationRevision }),
+            ...(templateMigration.migrated
+              ? { templateSpecMigrated: 'postgres-application-role' }
+              : {}),
           },
         },
         client

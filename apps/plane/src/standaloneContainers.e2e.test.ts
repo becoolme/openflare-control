@@ -2659,6 +2659,81 @@ maybe('standalone containers e2e', () => {
       },
     })
 
+    // PostgreSQL containers stored before the application-role template
+    // command existed name the application role in their connection, and
+    // the next restart (or start) rewrites the stored spec to the current
+    // template command so the entrypoint migrates the existing data
+    // volume on that start instead of leaving them on the legacy setup.
+    const pgLegacyCreated = await call('POST', base, {
+      name: 'tpl-pglegacy',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    expect(pgLegacyCreated.status).toBe(201)
+    const pgLegacyDeploymentId = pgLegacyCreated.body.data.container.activeDeploymentId
+    const pgLegacySpec = (
+      await pool.query('select spec from plane_container_deployments where deployment_id=$1', [
+        pgLegacyDeploymentId,
+      ])
+    ).rows[0].spec
+    const { command: _legacyCommand, ...legacyPgSpec } = pgLegacySpec
+    const rewriteLegacyPgSpec = async (deploymentId: string) => {
+      await pool.query('update plane_container_deployments set spec=$2 where deployment_id=$1', [
+        deploymentId,
+        JSON.stringify(legacyPgSpec),
+      ])
+    }
+    await rewriteLegacyPgSpec(pgLegacyDeploymentId)
+    const legacyPg = (await call('GET', `${base}/tpl-pglegacy`)).body.data.container
+    // Containers created before the platform CA have no server certificate
+    // secrets; the migrated command reads them, so the migration issues them.
+    const pgLegacyTlsSecrets = async () =>
+      (
+        await pool.query(
+          `select key, as_file from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%' order by key`,
+          [legacyPg.containerId]
+        )
+      ).rows
+    await pool.query(
+      `delete from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+      [legacyPg.containerId]
+    )
+    expect(await pgLegacyTlsSecrets()).toEqual([])
+    expect(legacyPg.template.connection.internal).toBe(
+      'postgres://app:***@tpl-pglegacy.internal:5432/shop'
+    )
+    const restarted = await call('POST', `${base}/tpl-pglegacy/restart`)
+    expect(restarted.status).toBe(200)
+    const restartedCommand = (restarted.body.data.container.spec.command ?? []).join('\n')
+    expect(restartedCommand).toContain('unix_socket_directories')
+    expect(restartedCommand).toContain('ALTER ROLE postgres PASSWORD NULL')
+    expect(restartedCommand).toContain('/run/secrets/OPENFLARE_POSTGRES_SERVER_CERT')
+    expect(await pgLegacyTlsSecrets()).toEqual([
+      { key: 'OPENFLARE_POSTGRES_SERVER_CERT', as_file: true },
+      { key: 'OPENFLARE_POSTGRES_SERVER_KEY', as_file: true },
+    ])
+    expect(restarted.body.data.container.template.connection.internal).toBe(
+      'postgres://app:***@tpl-pglegacy.internal:5432/shop'
+    )
+    // Start is the other deployment boundary: a stopped container whose
+    // stored spec is legacy again comes up on the migrated spec.
+    const afterRestart = (await call('GET', `${base}/tpl-pglegacy`)).body.data.container
+    await rewriteLegacyPgSpec(afterRestart.activeDeploymentId)
+    await pool.query(
+      `update plane_cells set capabilities = capabilities || '{"containerStoppedState":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    const stoppedLegacy = await call('POST', `${base}/tpl-pglegacy/stop`)
+    expect(stoppedLegacy.status, JSON.stringify(stoppedLegacy.body)).toBe(200)
+    const started = await call('POST', `${base}/tpl-pglegacy/start`)
+    expect(started.status).toBe(200)
+    const startedCommand = (started.body.data.container.spec.command ?? []).join('\n')
+    expect(startedCommand).toContain('unix_socket_directories')
+    await pool.query(
+      `update plane_cells set capabilities = capabilities - 'containerStoppedState' where cell_id=$1`,
+      [cell]
+    )
+
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',
       template: { id: 'mongodb', major: '8' },
