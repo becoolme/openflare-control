@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { normalizeOfContainers, serializeBinding, type OfBindingRecord } from 'openflare-control'
+import type { PoolClient } from 'pg'
+import {
+  MAX_WORKFLOWS_PER_WORKER,
+  normalizeOfContainers,
+  serializeBinding,
+  type OfBindingRecord,
+} from 'openflare-control'
 import {
   templateNames,
   planTemplate,
@@ -8,6 +14,7 @@ import {
   templateCrons,
   templateDurableObjects,
   templateCompatibilityFlags,
+  provisionTemplateResources,
   templateQueueConsumers,
   templateRequiredCapabilities,
   templateWorkflows,
@@ -266,7 +273,7 @@ describe('worker templates', () => {
     ).toBe(405)
     expect((await mod.fetch(new Request('http://worker/elsewhere'), env)).status).toBe(404)
   })
-  it('the workflow and queue templates bind QUEUE/declare OrderWorkflow and require their cell capabilities', () => {
+  it('the workflow and queue templates bind QUEUE/declare OrderWorkflow and require their cell capabilities', async () => {
     const workflow = planTemplate('workflow', 'main.js', '2025-01-01')
     // No version binding: the ORDER_WORKFLOW env name comes from the
     // worker-scoped workflow declaration the template provisions.
@@ -310,6 +317,44 @@ describe('worker templates', () => {
       queueName: binding!.resourceId,
       permissions: { read: true, write: true },
     })
+
+    // Provisioning a fresh workflow declaration respects the per-Worker cap
+    // the workflows service enforces (adopting an identical one adds no row).
+    const workflowClient = (existing: number, sameName: boolean) => {
+      const queries: string[] = []
+      const client = {
+        query: async (sql: string) => {
+          queries.push(sql)
+          if (sql.includes('count(*)')) return { rows: [{ n: existing }] }
+          if (sql.includes('select name from plane_workflows')) {
+            return { rows: sameName ? [{ name: 'order-workflow' }] : [] }
+          }
+          return { rows: [], rowCount: 1 }
+        },
+      } as unknown as PoolClient
+      return { client, queries }
+    }
+    const capped = workflowClient(MAX_WORKFLOWS_PER_WORKER, false)
+    await expect(
+      provisionTemplateResources(
+        capped.client,
+        planTemplate('workflow', 'main.js', '2025-01-01'),
+        'team',
+        'cell',
+        'orders'
+      )
+    ).rejects.toMatchObject({ status: 409, errorCode: 'OF_TEMPLATE_RESOURCE_CONFLICT' })
+    expect(capped.queries.some((q) => q.includes('insert into plane_workflows'))).toBe(false)
+    const adopting = workflowClient(MAX_WORKFLOWS_PER_WORKER, true)
+    await expect(
+      provisionTemplateResources(
+        adopting.client,
+        planTemplate('workflow', 'main.js', '2025-01-01'),
+        'team',
+        'cell',
+        'orders'
+      )
+    ).resolves.toBeUndefined()
 
     // No other template picks up the new hooks or capability requirements.
     for (const name of templateNames) {

@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import {
+  MAX_WORKFLOWS_PER_WORKER,
   OfControlError,
   containerCapabilityNeeds,
   requiredCapabilities,
@@ -440,6 +441,28 @@ export async function provisionTemplateResources(
       )
     ).rows
     if (collision || targetCollision) throw conflict()
+    // Adopting an identical declaration adds no row; a fresh one must keep
+    // the per-Worker cap the workflows service enforces.
+    const [sameName] = (
+      await client.query('select name from plane_workflows where worker_id=$1 and name=$2', [
+        worker,
+        wf.name,
+      ])
+    ).rows
+    if (!sameName) {
+      const [count] = (
+        await client.query('select count(*)::int as n from plane_workflows where worker_id=$1', [
+          worker,
+        ])
+      ).rows
+      if (Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
+        throw new OfControlError(
+          409,
+          'Too many workflows for this worker',
+          'OF_TEMPLATE_RESOURCE_CONFLICT'
+        )
+      }
+    }
     await client.query(
       `insert into plane_workflows
        (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key)
