@@ -25,8 +25,7 @@ import {
   D1_TRANSFER_SHA256_HEADER,
   D1_TRANSFER_BYTES_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
-  DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS,
-  DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES,
+  D1TransferQuota,
   mintD1TransferArtifactId,
 } from '../../d1TransferArtifacts.js'
 import {
@@ -972,35 +971,12 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   // team could pile up, and unbound assets sat in the store for a week.
   // The quota counts every live artifact byte the team owns (both import
   // and export rows share the same disk) plus a reservation for each
-  // in-flight upload, so concurrent streaming cannot overrun it either:
-  // the check and the reservation are one synchronous step, and anything
-  // not yet inserted is visible in the reservation ledger.
-  const transferInflight = new Map<string, number>()
-  async function reserveTransferQuota(
-    team: string,
-    reservation: number
-  ): Promise<(() => void) | null> {
-    const byteCap = deps.d1TransferTeamQuotaBytes ?? DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES
-    const countCap = deps.d1TransferTeamMaxArtifacts ?? DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS
-    const [usage] = await rows(
-      deps,
-      `select coalesce(sum(bytes),0)::bigint as bytes, count(*)::int as n
-         from plane_d1_transfer_artifacts where team_id=$1`,
-      [team]
-    )
-    const inflight = transferInflight.get(team) ?? 0
-    if (Number(usage?.n ?? 0) >= countCap) return null
-    if (Number(usage?.bytes ?? 0) + inflight + reservation > byteCap) return null
-    transferInflight.set(team, inflight + reservation)
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const left = (transferInflight.get(team) ?? 0) - reservation
-      if (left > 0) transferInflight.set(team, left)
-      else transferInflight.delete(team)
-    }
-  }
+  // in-flight upload. createApp normally injects one ledger shared with the
+  // internal export-ingest router; the fallback keeps direct admin-router
+  // construction usable in surface-discovery and unit fixtures.
+  const transferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
 
   // Import asset upload: the script bytes stream into the artifact store
   // (never buffered wholesale — the cap is 256 MiB), the row attests the
@@ -1036,7 +1012,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       Number.isFinite(declaredLength) && declaredLength > 0
         ? Math.min(declaredLength, maxBytes)
         : maxBytes
-    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), reservation)
+    const releaseQuota = await transferQuota.reserve(deps.pool, String(dbRow.team_id), reservation)
     if (!releaseQuota) {
       throw new OfControlError(
         429,
@@ -1150,7 +1126,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
 
     // CSV-generated SQL can amplify the input, so reserve the full cap:
     // the conversion stream may cost that much disk before it ends.
-    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), maxBytes)
+    const releaseQuota = await transferQuota.reserve(deps.pool, String(dbRow.team_id), maxBytes)
     if (!releaseQuota) {
       throw new OfControlError(
         429,

@@ -1000,7 +1000,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     expect(opsOf('MIGRATIONS_APPLY', (op) => op.databaseId === id)).toHaveLength(0)
     holdExecuteFor.delete(id)
-    await shown(section.getByRole('status').filter({ hasText: 'DONE' }))
+    await shown(section.getByRole('status').filter({ hasText: 'migration applied successfully' }))
     await gone(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     const applied = section.locator('tr').filter({ hasText: '0001_notes.sql' })
     await shown(applied)
@@ -1026,7 +1026,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       buffer: Buffer.from('BOGUS STATEMENT;'),
     })
     await apply.click()
-    await shown(section.getByRole('status').filter({ hasText: 'near "BOGUS": syntax error' }))
+    await shown(section.getByRole('alert').filter({ hasText: 'near "BOGUS": syntax error' }))
     const op2 = await cell.waitFor(
       (op) =>
         op.kind === 'MIGRATIONS_APPLY' &&

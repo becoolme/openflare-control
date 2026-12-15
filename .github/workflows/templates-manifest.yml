@@ -14,13 +14,23 @@ permissions:
 
 jobs:
   manifests:
+    # Only reviewed code on main may run with the issues:write token. A
+    # manual dispatch from any other branch would otherwise let anyone
+    # with write access execute that branch's install scripts with the
+    # token. The schedule already runs on the default branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       issues: write
     timeout-minutes: 10
     steps:
+      # No later step needs git credentials: the check talks to public
+      # registries and the issue step uses GH_TOKEN from its own env.
+      # Keep the job token out of the git config that install scripts read.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

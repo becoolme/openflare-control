@@ -878,6 +878,14 @@ test('boundary assertion rejects credential env and any host mount in the build 
   spec.env.GITHUB_TOKEN = testInstallationToken
   assert.throws(() => assertBuildContainerSpecIsolated(spec), /credential-shaped key/)
 
+  const accessKeySpec = specFixture()
+  accessKeySpec.env.OF_R2_ACCESS_KEY = testInstallationToken
+  assert.throws(() => assertBuildContainerSpecIsolated(accessKeySpec), /credential-shaped key/)
+
+  const appKeySpec = specFixture()
+  appKeySpec.env.APP_KEY = testInstallationToken
+  assert.throws(() => assertBuildContainerSpecIsolated(appKeySpec), /credential-shaped key/)
+
   const mounted = specFixture()
   mounted.env = { CI: 'true', HOME: '/tmp', OPENFLARE_ROOT_DIRECTORY: 'apps/worker' }
   mounted.mounts = [{ source: '/tmp/ofgit-job/repo', target: '/work/repo', readOnly: false }]

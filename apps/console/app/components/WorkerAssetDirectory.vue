@@ -8,6 +8,7 @@ const props = defineProps<{
   busy: boolean
 }>()
 const entries = ref<{ file: File; path: string }[]>([])
+const excludedPaths = ref<string[]>([])
 interface Manifest {
   schemaVersion: number
   files: { path: string; mime: string; sha256: string; size: number }[]
@@ -131,16 +132,17 @@ function selectDirectory(event: Event) {
   error.value = ''
   completed.value = 0
   const files = Array.from((event.target as HTMLInputElement).files ?? [])
-  const selected = files
-    .map((file) => ({
-      file,
-      path: file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/')),
-    }))
-    .filter(
-      ({ path }) =>
-        path &&
-        !path.split('/').some((segment) => segment.startsWith('.') && segment !== '.well-known')
-    )
+  const mapped = files.map((file) => ({
+    file,
+    path: file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/')),
+  }))
+  const isHidden = ({ path }: { path: string }) =>
+    path.split('/').some((segment) => segment.startsWith('.') && segment !== '.well-known')
+  excludedPaths.value = mapped
+    .filter(({ path }) => path && isHidden({ path }))
+    .map(({ path }) => path)
+  const selected = mapped
+    .filter(({ path }) => path && !isHidden({ path }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   entries.value = selected
   name.value = assetBinding.value?.name ?? 'ASSETS'
@@ -151,6 +153,7 @@ function selectDirectory(event: Event) {
 }
 function clear() {
   entries.value = []
+  excludedPaths.value = []
   error.value = ''
   inputKey.value++
 }
@@ -236,6 +239,12 @@ defineExpose({ prepare })
         <input :key="inputKey" type="file" webkitdirectory multiple @change="selectDirectory"
       /></label>
       <p v-if="error" role="alert" class="asset-wide">{{ error }}</p>
+      <p v-if="excludedPaths.length" role="status" class="asset-wide muted">
+        {{ excludedPaths.length }} hidden file{{ excludedPaths.length === 1 ? '' : 's' }} excluded
+        from the upload (paths with a segment starting with “.”, except .well-known):
+        {{ excludedPaths.slice(0, 3).join(', ')
+        }}{{ excludedPaths.length > 3 ? `, and ${excludedPaths.length - 3} more` : '' }}
+      </p>
       <template v-if="entries.length">
         <details class="asset-wide"
           ><summary>{{ entries.length }} files</summary>

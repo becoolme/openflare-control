@@ -1450,7 +1450,12 @@ count, and `POST .../d1/databases/{id}/import` binds that asset id to exactly
 one IMPORT op. The cell downloads the artifact digest-verified and of-sql
 executes it through the same idempotent writer path as other D1 writes. Both
 the input upload and the stored artifact are bounded by the transfer cap
-(default 256 MiB).
+(default 256 MiB). Import and export artifacts also share one per-team budget
+for live artifact rows (default 1 GiB and 64 artifacts, set by the deployment
+hard limits `PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES` and
+`PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS`). An upload or export ingest that would
+exceed that budget is refused before its bytes are stored; retention pruning
+releases the budget held by expired rows.
 
 | Method | Path                                                                 | Purpose                                                                                                                   |
 | ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |

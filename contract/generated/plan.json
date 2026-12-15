@@ -9696,6 +9696,22 @@
             "apps/plane/src/users.e2e.test.ts"
           ],
           "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "users.rename",
+          "method": "POST",
+          "path": "/api/v1/users/{login}/rename",
+          "source": "admin/users.ts#registerUsers",
+          "input": [],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/users.e2e.test.ts",
+            "apps/plane/src/passkeys.e2e.test.ts"
+          ],
+          "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
         }
       ],
       "inputCoverage": [
@@ -9763,6 +9779,20 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+        },
+        {
+          "operation": "users.rename",
+          "method": "POST",
+          "path": "/api/v1/users/{login}/rename",
+          "io": "body",
+          "fields": [
+            "login"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers self and owner/admin renames, taken, reserved and retired logins and the role rules."
         }
       ],
       "responseCoverage": [
@@ -9923,6 +9953,32 @@
             "kind": "status-quo"
           },
           "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+        },
+        {
+          "operation": "users.rename",
+          "method": "POST",
+          "path": "/api/v1/users/{login}/rename",
+          "fields": [
+            "sessionContinues",
+            "sessionsRevoked",
+            "user.createdAt",
+            "user.createdBy",
+            "user.disabled",
+            "user.disabledAt",
+            "user.displayName",
+            "user.email",
+            "user.hasPassword",
+            "user.hasSecondFactor",
+            "user.lastSignInAt",
+            "user.login",
+            "user.passwordUpdatedAt",
+            "user.role"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the renamed user, the revoked session count and whether the caller's session continues; src/passkeys.e2e.test.ts asserts second factors survive the rename."
         }
       ],
       "file": "users.v1.json"
@@ -11752,6 +11808,22 @@
       "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
     },
     {
+      "id": "users.rename",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/rename",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/users.e2e.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
       "id": "backups.settings.get",
       "method": "GET",
       "path": "/api/v1/backups/settings",
@@ -11956,7 +12028,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4232,
+    "generatedCases": 4236,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -335792,6 +335864,164 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_users_login_rename.body.login.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/users/{login}/rename",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+        }
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_users_login_rename.body.login.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/users/{login}/rename",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+        }
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_users_login_rename.body.login.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/users/{login}/rename",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+        }
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_users_login_rename.body.login.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/users/{login}/rename",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+        }
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_users.body.displayName.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -356486,6 +356716,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "e2dbcb39b4cbf03d42b7260ff40fa42230f553570df3e04cf34ea698cc9eec7c",
-  "planDigest": "869c25f9e32e041945236a94f382a8bfbb162fd8a121d0a7b63b057b6e4c3009"
+  "definitionsDigest": "b59c125dd3c651ed5b660efe1671997a9f747219239e569bb76a26ac9258690c",
+  "planDigest": "7b9bc30bf33162e6b401e399dffba52a5e97f827a530fa1557f9d6a6187bf984"
 }

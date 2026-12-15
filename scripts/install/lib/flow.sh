@@ -311,6 +311,89 @@ installer_lock_contention_or_die() {
   esac
 }
 
+# Reclaim a lock already classified stale (or a foreign pid-reuse artifact)
+# without the check-then-delete race an unconditional rm would leave. A
+# reclaimer first takes a short-lived guard (`$lockpath.reclaim`, claimed by
+# the same atomic hard-link publish as the lock itself), then re-reads the
+# lock and deletes it in place only if it still names the classified pid.
+# Holding the guard closes every window: no peer can remove the lockpath
+# without the guard (the dead or foreign holder never releases it), and no
+# peer can create it while it still exists. The lock is never moved aside,
+# so a live peer's lock is never vacated — a contender delayed between
+# classification and reclaim re-reads the peer's pid, leaves the lock where
+# it is, and the caller's retry loop fails closed on that live holder.
+installer_release_lock_reclaim_guard() {
+  local guard=${INSTALLER_LOCK_RECLAIM_GUARD:-}
+  [[ -n $guard ]] || return 0
+  if [[ -f $guard && ! -L $guard ]] && [[ $(cat "$guard" 2>/dev/null || printf '') == "$$" ]]; then
+    rm -f -- "$guard" 2>/dev/null || true
+  fi
+  INSTALLER_LOCK_RECLAIM_GUARD=''
+}
+
+installer_reclaim_stale_lock() {
+  local lockpath=$1 holder_pid=$2
+  local guard="$lockpath.reclaim"
+  local guard_staging="$guard.$$.tmp"
+  local guard_pid='' current_pid=''
+
+  if [[ ! -d $guard ]] && printf '%s\n' "$$" >"$guard_staging" 2>/dev/null && ln -- "$guard_staging" "$guard" 2>/dev/null; then
+    rm -f -- "$guard_staging" 2>/dev/null || true
+    INSTALLER_LOCK_RECLAIM_GUARD=$guard
+  else
+    rm -f -- "$guard_staging" 2>/dev/null || true
+    guard_pid=$(cat "$guard" 2>/dev/null || printf '')
+    if [[ $guard_pid =~ ^[0-9]+$ ]] && kill -0 "$guard_pid" 2>/dev/null; then
+      # A peer is mid-reclaim; the retry loop re-reads whatever it leaves.
+      log_verbose "install lock at $lockpath is being reclaimed by pid $guard_pid; retrying acquisition"
+      return 0
+    fi
+    if [[ ! -e $guard && ! -L $guard ]]; then
+      log_verbose "install lock reclaim guard at $guard was released while reclaiming; retrying acquisition"
+      return 0
+    fi
+    # The guard is only held for the few operations below, and installer
+    # cleanup releases it on every exit path, so a guard naming a dead pid
+    # means a reclaimer was killed outright. Removing it automatically would
+    # need a guard of its own; fail closed and let the operator verify.
+    die_input 'E_INSTALL_LOCK' "stale-lock reclaim guard $guard was left by an interrupted installer (pid ${guard_pid:-unknown}); verify no installer is running, then remove $guard and retry"
+  fi
+
+  if [[ -d $lockpath ]]; then
+    current_pid=$(cat "$lockpath/pid" 2>/dev/null || printf '')
+  elif [[ -e $lockpath || -L $lockpath ]]; then
+    current_pid=$(cat "$lockpath" 2>/dev/null || printf '')
+  else
+    installer_release_lock_reclaim_guard
+    log_verbose "install lock at $lockpath vanished while reclaiming it; retrying acquisition"
+    return 0
+  fi
+
+  if [[ $current_pid != "$holder_pid" ]]; then
+    # A peer reclaimed and re-acquired before this contender got the guard.
+    # Its lock is live and stays exactly where it is.
+    installer_release_lock_reclaim_guard
+    log_verbose "install lock at $lockpath was re-acquired by pid ${current_pid:-unknown} while reclaiming it; retrying acquisition"
+    return 0
+  fi
+
+  # Still the classified stale lock; delete it in place. The legacy layout is
+  # emptied file-by-file and rmdir'd, never recursed.
+  if [[ -d $lockpath ]]; then
+    rm -f -- "$lockpath/pid" 2>/dev/null || true
+    rmdir -- "$lockpath" 2>/dev/null || {
+      installer_release_lock_reclaim_guard
+      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
+    }
+  else
+    rm -f -- "$lockpath" 2>/dev/null || {
+      installer_release_lock_reclaim_guard
+      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
+    }
+  fi
+  installer_release_lock_reclaim_guard
+}
+
 installer_acquire_install_lock() {
   # The lock lives in the config root. Establish its shared default here
   # as well: mutation paths that never ran installer_init_defaults (the
@@ -354,17 +437,9 @@ installer_acquire_install_lock() {
   # upgrade --enable-updater runs a reconfigure and then keeps mutating) must
   # hold one lock throughout. Re-entering the acquisition while this process
   # already owns the lock is a no-op, not contention with itself.
-  if [[ -n ${INSTALLER_LOCK_DIR:-} ]]; then
-    local held=''
-    if [[ -d $INSTALLER_LOCK_DIR ]]; then
-      held=$(cat "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || printf '')
-    elif [[ -f $INSTALLER_LOCK_DIR ]]; then
-      held=$(cat "$INSTALLER_LOCK_DIR" 2>/dev/null || printf '')
-    fi
-    if [[ $held == "$$" ]]; then
-      log_verbose "install lock already held by this process: $INSTALLER_LOCK_DIR"
-      return 0
-    fi
+  if installer_holds_install_lock; then
+    log_verbose "install lock already held by this process: $INSTALLER_LOCK_DIR"
+    return 0
   fi
 
   for attempt in 1 2; do
@@ -398,18 +473,7 @@ installer_acquire_install_lock() {
     fi
     if ((attempt == 1)); then
       log_verbose "reclaiming stale install lock at $lockpath"
-      # Current layout is a plain file; the pre-hardening layout was a
-      # directory holding a pid file. Reclaim either, never recursively.
-      if [[ -d $lockpath ]]; then
-        rm -f -- "$lockpath/pid" 2>/dev/null || true
-        rmdir -- "$lockpath" 2>/dev/null || {
-          die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
-        }
-      else
-        rm -f -- "$lockpath" 2>/dev/null || {
-          die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
-        }
-      fi
+      installer_reclaim_stale_lock "$lockpath" "$holder_pid"
     fi
   done
 

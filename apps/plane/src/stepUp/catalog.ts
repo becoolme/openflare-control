@@ -204,6 +204,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['PATCH /api/v1/users/:login'],
     ],
     [
+      'users.login.update',
+      'high',
+      'Rename a console user (yourself, or as an owner or admin anyone)',
+      ['POST /api/v1/users/:login/rename'],
+    ],
+    [
       'auth.profile.update',
       'medium',
       'Change your own email or display name',

@@ -24,11 +24,17 @@ import type {
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
 
+export interface CellPublicTcpCapability {
+  address: string
+  portRange: [number, number]
+}
+
 export interface CellInfo {
   cellId: string
   clusterId: string
   revision: number
-  capabilities?: Record<string, boolean> | null
+  /** Mostly boolean feature bits; public TCP is the one structured capability. */
+  capabilities?: Record<string, boolean | CellPublicTcpCapability> | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them

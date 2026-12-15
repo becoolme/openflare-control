@@ -230,6 +230,13 @@ insert into plane_users (login, platform_role)
 insert into plane_users (login, platform_role, disabled_at)
   select login, 'member', revoked_at from plane_members
   on conflict (login) do nothing;
+-- Logins a renamed user gave up. They are never handed out again, so a new
+-- user cannot pass for the old one in audit history or shared links.
+create table if not exists plane_retired_logins (
+  login text primary key,
+  renamed_to text not null,
+  retired_at timestamptz not null default now()
+);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display
@@ -318,6 +325,11 @@ create table if not exists plane_mfa_recovery_codes (
   created_at timestamptz not null default now(),
   primary key (principal_kind, login, code_hash)
 );
+-- The principal a code's hash was computed for (the hash input includes
+-- kind and login). Null means the row's own (principal_kind, login); a
+-- rekey records the old pair here before moving the row.
+alter table plane_mfa_recovery_codes add column if not exists hash_kind text;
+alter table plane_mfa_recovery_codes add column if not exists hash_login text;
 -- Passkeys (WebAuthn credentials) registered as a second factor; a
 -- principal may hold several. `id` is the public handle used by the API;
 -- `credential_id` (base64url) and `public_key` (COSE) come from the
@@ -340,6 +352,12 @@ create table if not exists plane_mfa_passkeys (
 );
 create index if not exists plane_mfa_passkeys_principal
   on plane_mfa_passkeys(principal_kind, login, created_at);
+-- The WebAuthn user handle (base64url) the passkey was created with. It is
+-- derived from the principal at registration and stored, so renaming a user
+-- or moving it between principal kinds keeps its passkeys working. Rows from
+-- before this column carry null: their handle is still derived from the
+-- current (kind, login), and a rekey fills it in before moving them.
+alter table plane_mfa_passkeys add column if not exists user_handle text;
 -- Names identify who holds a passkey (the admin identity is shared), so
 -- they are unique per principal.
 create unique index if not exists plane_mfa_passkeys_nickname
@@ -388,6 +406,27 @@ create table if not exists plane_team_members (
   role text not null check (role in ('viewer','deployer')),
   primary key (login,team_id)
 );
+
+-- Renaming a user renames its member principal; its team grants and member
+-- API keys follow.
+do $$
+declare fk record;
+begin
+  for fk in
+    select c.conname, c.conrelid::regclass as tbl
+      from pg_constraint c
+     where c.contype = 'f'
+       and c.confrelid = 'plane_members'::regclass
+       and c.conrelid in ('plane_team_members'::regclass, 'plane_member_api_keys'::regclass)
+       and c.confupdtype <> 'c'
+  loop
+    execute format('alter table %s drop constraint %I', fk.tbl, fk.conname);
+    execute format(
+      'alter table %s add constraint %I foreign key (login) references plane_members(login) on update cascade',
+      fk.tbl, fk.conname
+    );
+  end loop;
+end $$;
 
 create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
@@ -4281,9 +4320,10 @@ create table if not exists plane_volume_backups (
 );
 -- The cell declares bytes/sha256/part-count when it OPENS the multipart
 -- upload; complete and the op ack must agree with the declaration, and the
--- completed object is independently measured (HeadObject) before the backup
--- may finish. Without the persisted declaration the cell controlled every
--- value the plane recorded.
+-- completed object is independently measured (HeadObject size/ETag and a
+-- streamed SHA-256 over its bytes) before the backup may finish. Without
+-- the persisted declaration the cell controlled every value the plane
+-- recorded.
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
