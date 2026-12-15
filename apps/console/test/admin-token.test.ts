@@ -25,11 +25,13 @@ describe('bearer token matcher', () => {
   })
 
   it('hashes both sides and compares the digests with timingSafeEqual', () => {
-    const matches = createBearerTokenMatcher('expected-token')
     vi.mocked(createHash).mockClear()
     vi.mocked(timingSafeEqual).mockClear()
+    const matches = createBearerTokenMatcher('expected-token')
+    expect(vi.mocked(createHash)).toHaveBeenCalledTimes(1)
 
     expect(matches('Bearer wrong-token')).toBe(false)
+    expect(vi.mocked(createHash)).toHaveBeenCalledTimes(2)
     expect(vi.mocked(createHash)).toHaveBeenCalledWith('sha256')
     expect(vi.mocked(timingSafeEqual)).toHaveBeenCalledTimes(1)
     const [presented, expected] = vi.mocked(timingSafeEqual).mock.calls[0]!

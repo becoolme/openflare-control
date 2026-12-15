@@ -19,7 +19,11 @@ import {
 
 // Deterministic randomness so expansion output can be compared byte for byte.
 // Hashing (createHash/createHmac) stays real; only the random sources are stubbed.
-const rng = vi.hoisted(() => ({ counter: 0, randomIntRanges: [] as number[] }))
+const rng = vi.hoisted(() => ({
+  counter: 0,
+  randomIntRanges: [] as number[],
+  randomIntValues: [] as number[],
+}))
 vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
   const next = () => (rng.counter = (rng.counter * 1103515245 + 12345) % 2147483648) >>> 16
@@ -27,7 +31,8 @@ vi.mock('node:crypto', async (importOriginal) => {
     ...real,
     randomInt: (a: number, b?: number) => {
       rng.randomIntRanges.push(b === undefined ? a : b - a)
-      return b === undefined ? next() % a : a + (next() % (b - a))
+      const value = rng.randomIntValues.length > 0 ? rng.randomIntValues.shift()! : next()
+      return b === undefined ? value % a : a + (value % (b - a))
     },
     randomBytes: (n: number) => Buffer.from(Array.from({ length: n }, () => next() % 256)),
     randomUUID: () => {
@@ -39,6 +44,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 beforeEach(() => {
   rng.counter = 42
   rng.randomIntRanges = []
+  rng.randomIntValues = []
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-15T00:00:00Z'))
 })
@@ -197,9 +203,10 @@ describe('single-service expansion is unchanged', () => {
 
   it('samples password characters from the exact lowercase alphanumeric alphabet', () => {
     load(plainFixture)
+    rng.randomIntValues = Array(4).fill([0, 25, 26, 35]).flat()
     const out = expand({ name: 'notes', template: { source: 'catalog', id: 'acme-notes' } })
     expect(rng.randomIntRanges).toEqual(Array(16).fill(36))
-    expect(out.generatedSecrets[0]?.value).toMatch(/^[a-z0-9]{16}$/)
+    expect(out.generatedSecrets[0]?.value).toBe('az09az09az09az09')
   })
 
   it('bundled vaultwarden with an automatic domain', () => {
