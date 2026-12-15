@@ -245,7 +245,13 @@ export async function resolvesGloballyRoutable(
 export function createPinnedLookup(
   resolve: OutboundDnsLookup,
   label = 'outbound',
-  isAllowed: AddressGuard = globallyRoutableIp
+  isAllowed: AddressGuard = globallyRoutableIp,
+  /** Hostnames refused without resolving. Defaults to the `public` policy's
+      internal names; the `private-network` policy passes
+      `loopbackOrMetadataHostname` so names such as `minio.internal` that
+      resolve to private addresses stay dialable, matching
+      `blockedEgressHost(hostname, 'private-network')`. */
+  isBlockedHostname: (hostname: string) => boolean = internalHostname
 ): LookupFunction {
   return (hostname, _options, callback) => {
     const literal = unbracketIpLiteral(hostname)
@@ -255,7 +261,7 @@ export function createPinnedLookup(
       else callback(new Error(`${label} IP literal is not globally routable`), '', 0)
       return
     }
-    if (internalHostname(literal)) {
+    if (isBlockedHostname(literal) || literal.includes(':') || literal.includes('%')) {
       callback(new Error(`${label} hostname is internal`), '', 0)
       return
     }

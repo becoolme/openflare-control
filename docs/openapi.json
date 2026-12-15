@@ -740,7 +740,7 @@
       "post": {
         "operationId": "post_audit_events",
         "summary": "Report a console-side audit event",
-        "description": "Master token only. Restricted to `console.*` and `update.*` actions.",
+        "description": "Master bearer token only (console sessions are refused). Restricted to `console.*` and `update.*` actions.",
         "tags": [
           "management"
         ],
@@ -33731,7 +33731,7 @@
       "post": {
         "operationId": "post_git_deploy_connections",
         "summary": "Create a GitLab/Gitea connection",
-        "description": "A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.",
+        "description": "Master token only. A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.",
         "tags": [
           "git-deploy"
         ],
@@ -33908,7 +33908,7 @@
       "patch": {
         "operationId": "patch_git_deploy_connections_by_connectionId",
         "summary": "Update a GitLab/Gitea connection",
-        "description": "With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.",
+        "description": "Master token only. With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.",
         "tags": [
           "git-deploy"
         ],
