@@ -24,6 +24,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
@@ -955,6 +956,11 @@ const server = createServer(async (req, res) => {
     else res.end()
   }
 })
+
+// Keep the Cloudflare edge ranges used by clientIp() fresh in the
+// background; the cache serves the built-in fallback until the first
+// sync lands, and keeps the last good snapshot on fetch failures.
+startCloudflareRangeSync()
 
 server.listen(port, () => {
   const bound = server.address()?.port ?? port

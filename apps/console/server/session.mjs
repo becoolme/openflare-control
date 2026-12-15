@@ -8,6 +8,7 @@
  * session request.
  */
 import { isIP } from 'node:net'
+import { isCloudflareIp } from './cloudflareRanges.mjs'
 import { safeNext } from './safeNext.mjs'
 
 export { safeNext }
@@ -150,7 +151,17 @@ export function clearSessionCookies(mode) {
 const unmapped = (ip) => (ip?.startsWith('::ffff:') && isIP(ip.slice(7)) === 4 ? ip.slice(7) : ip)
 
 /** The browser's address. Behind a trusted proxy, the last
- *  `X-Forwarded-For` hop is the one that proxy appended itself. */
+ *  `X-Forwarded-For` hop is the one that proxy appended itself.
+ *
+ *  Cloudflare in front of that proxy: the last hop is then a Cloudflare
+ *  edge address, and Cloudflare itself sets `CF-Connecting-IP` to the
+ *  visitor address (overwriting any client-supplied copy). That header
+ *  is only believable when the last hop really is inside Cloudflare's
+ *  published ranges - a direct caller can put anything in the header.
+ *  When the range check passes we take the visitor address from the
+ *  header; otherwise we keep the last-hop behavior above. If the range
+ *  list goes stale, the check simply stops matching and we fall back to
+ *  recording the edge hop - degraded precision, never spoofability. */
 export function clientIp(req, trustProxy) {
   if (trustProxy) {
     const forwarded = String(firstHeader(req.headers['x-forwarded-for']) ?? '')
@@ -160,7 +171,16 @@ export function clientIp(req, trustProxy) {
       .at(-1)
     if (forwarded) {
       const bare = forwarded.replace(/^\[|\]$/g, '')
-      if (isIP(bare)) return unmapped(bare)
+      if (isIP(bare)) {
+        const lastHop = unmapped(bare)
+        const cfHeader = unmapped(
+          String(firstHeader(req.headers['cf-connecting-ip']) ?? '')
+            .trim()
+            .replace(/^\[|\]$/g, '')
+        )
+        if (cfHeader && isIP(cfHeader) && isCloudflareIp(lastHop)) return cfHeader
+        return lastHop
+      }
     }
   }
   const remote = unmapped(req.socket?.remoteAddress)

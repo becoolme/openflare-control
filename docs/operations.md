@@ -283,7 +283,21 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
 > a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
 > otherwise a client picks its own address for every attempt and only the
-> per-login and account-wide ceilings still hold.
+> per-login and account-wide ceilings still hold. `CF-Connecting-IP` and
+> `True-Client-IP` are stripped inbound at the console proxy before
+> anything reaches the plane. The console itself reads
+> `CF-Connecting-IP` only when `CONSOLE_TRUST_PROXY` is on **and** the
+> last `X-Forwarded-For` hop falls inside Cloudflare's published IP
+> ranges (kept fresh by the background sync in
+> `apps/console/server/cloudflareRanges.mjs`, which caches the lists in
+> memory and falls back to a built-in snapshot when fetching fails) -
+> that proves the request
+> really arrived via a Cloudflare edge, which is what makes the header
+> (set by Cloudflare, overwriting any client copy) believable. In every
+> other case the header is ignored and the recorded address is the last
+> proxy hop or the socket peer. If Cloudflare's ranges change and this
+> hop stops matching, the recorded address degrades to the edge hop -
+> less precise, never forgeable.
 
 > **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for
