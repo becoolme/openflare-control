@@ -76,6 +76,151 @@ test('a done report failure is retried and never contradicted by a failed report
   ])
 })
 
+const DEST = {
+  id: 'd1',
+  name: 'offsite',
+  endpoint: 'https://s3.example',
+  bucket: 'backups',
+  accessKey: 'access-key-value',
+  secretKey: 'secret-key-value',
+  region: 'auto',
+  prefix: 'p',
+}
+
+// Exercises the real revalidation (no injected stand-in): the destination
+// list served after the job-start fetch is what decides whether an upload
+// may start or continue.
+async function runWithChangingDestinations(secondReply) {
+  let destinationCalls = 0
+  const api = async (method, path) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      destinationCalls += 1
+      if (destinationCalls > 1) {
+        if (secondReply instanceof Error) throw secondReply
+        return secondReply
+      }
+      return { destinations: [DEST] }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  const uploaded = []
+  let reportedUploads = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async ({ uploads }) => {
+      reportedUploads = uploads
+      return { reported: true }
+    },
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploaded.push(name)
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    logger: silent,
+  })
+  return { uploaded, reportedUploads }
+}
+
+test('#919 a destination that cannot be revalidated is not uploaded to', async () => {
+  for (const secondReply of [
+    new Error('plane timeout'),
+    { destinations: [{ ...DEST, secretKey: 'rotated-secret-value' }] },
+    { destinations: [{ ...DEST, endpoint: 'https://other.example' }] },
+    { destinations: [] },
+  ]) {
+    const { uploaded, reportedUploads } = await runWithChangingDestinations(secondReply)
+    assert.deepEqual(uploaded, [])
+    assert.deepEqual(reportedUploads, [
+      {
+        destinationId: 'd1',
+        name: 'offsite',
+        status: 'failed',
+        error: 'destination disabled or changed before upload',
+      },
+    ])
+  }
+})
+
+test('#919 a destination changed after the artifact upload receives no sidecar', async () => {
+  let destinationCalls = 0
+  const api = async (method, path) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      destinationCalls += 1
+      // Job-start fetch and the pre-upload recheck see DEST unchanged; the
+      // recheck after the artifact upload sees it retargeted.
+      if (destinationCalls > 2) {
+        return { destinations: [{ ...DEST, bucket: 'other-bucket' }] }
+      }
+      return { destinations: [DEST] }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  const uploaded = []
+  let reportedUploads = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async ({ uploads }) => {
+      reportedUploads = uploads
+      return { reported: true }
+    },
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploaded.push(name)
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    logger: silent,
+  })
+  assert.deepEqual(uploaded, [artifact.file])
+  assert.equal(reportedUploads.length, 1)
+  assert.equal(reportedUploads[0].status, 'failed')
+  assert.match(reportedUploads[0].error, /disabled or changed/)
+})
+
+test('#919 malformed destination entries do not block valid destinations', async () => {
+  const api = async (method, path) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [null, DEST] }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  const uploaded = []
+  let reportedUploads = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async ({ uploads }) => {
+      reportedUploads = uploads
+      return { reported: true }
+    },
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploaded.push(name)
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    logger: silent,
+  })
+  assert.equal(uploaded.length, 2)
+  assert.deepEqual(reportedUploads, [
+    {
+      destinationId: 'd1',
+      name: 'offsite',
+      status: 'done',
+      key: `p/${artifact.file}`,
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    },
+  ])
+})
+
 test('an upload failure after the artifact landed still records its key and target', async () => {
   const posts = []
   const api = async (method, path, body) => {

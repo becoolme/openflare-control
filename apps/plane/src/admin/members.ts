@@ -112,6 +112,8 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['POST', /^\/api\/v1\/auth\/password$/],
   ['GET', /^\/api\/v1\/auth\/profile$/],
   ['PATCH', /^\/api\/v1\/auth\/profile$/],
+  // Take the team grant of an invitation sent to the member's own email.
+  ['POST', /^\/api\/v1\/auth\/invites\/accept$/],
   // Self-rename only: the handler refuses anyone else's login to a member.
   ['POST', /^\/api\/v1\/users\/[a-z][a-z0-9_-]{0,62}\/rename$/],
 ]

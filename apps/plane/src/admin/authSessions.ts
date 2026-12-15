@@ -734,7 +734,7 @@ function assertSignInAuthorization(c: Context, deps: AdminDeps): void {
 
 /** Browser address for the limiter and the audit row. The console relays it
  * in a header that only counts when the master admin token comes with it. */
-function signInClientIp(c: Context, deps: AdminDeps): string | null {
+export function signInClientIp(c: Context, deps: AdminDeps): string | null {
   const header = c.req.header('authorization') ?? ''
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const relayed = c.req.header(CONSOLE_CLIENT_IP_HEADER)?.trim()

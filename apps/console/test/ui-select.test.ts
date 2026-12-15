@@ -79,13 +79,14 @@ describe('UiSelect', () => {
     key(select, 'ArrowDown') // opens
     await nextTick()
     expect(list()).not.toBeNull()
+    const activeDescendant = () => select.getAttribute('aria-activedescendant')
+    expect(activeDescendant()).toBe(options()[0]!.id)
     key(select, 'ArrowDown') // Locked is disabled → Deployer
     await nextTick()
-    expect(
-      options()
-        .find((o) => o.classList.contains('is-active'))
-        ?.textContent?.trim()
-    ).toBe('Deployer')
+    const activeOption = options().find((o) => o.classList.contains('is-active'))!
+    expect(activeOption.textContent.trim()).toBe('Deployer')
+    expect(activeDescendant()).toBe(activeOption.id)
+    expect(document.getElementById(activeDescendant()!)).toBe(activeOption)
     key(select, 'End')
     key(select, 'Enter')
     await nextTick()
