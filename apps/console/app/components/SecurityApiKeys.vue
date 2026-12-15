@@ -103,11 +103,27 @@ async function loadAll() {
 }
 onMounted(() => void loadAll())
 
-const expiryUseable = computed(() => {
-  const max = policy.value?.maxExpiryDays ?? 90
-  return Number.isInteger(expiryDays.value) && expiryDays.value >= 1 && expiryDays.value <= max
-})
+const expiryMax = computed(() => policy.value?.maxExpiryDays ?? 90)
+const expiryUseable = computed(
+  () =>
+    Number.isInteger(expiryDays.value) &&
+    expiryDays.value >= 1 &&
+    expiryDays.value <= expiryMax.value
+)
+const expiryError = computed(() =>
+  expiryUseable.value ? '' : t('apiKeys.error.expiryRange', { max: expiryMax.value })
+)
 const scopesValid = computed(() => !restrictScopes.value || selectedScopes.value.length > 0)
+const teamsValid = computed(() => !restrictTeams.value || selectedTeams.value.length > 0)
+const createHint = computed(() => {
+  if (!policy.value || policy.value.enabled !== true || busy.value) return ''
+  if (!label.value.trim()) return t('apiKeys.hint.label')
+  if (expiryError.value) return expiryError.value
+  if (!teamsValid.value) return t('apiKeys.hint.teams')
+  if (!scopesValid.value) return t('apiKeys.hint.scopes')
+  if (requiresPassword.value && !password.value) return t('apiKeys.hint.credential')
+  return ''
+})
 const canCreate = computed(
   () =>
     !busy.value &&
@@ -115,6 +131,7 @@ const canCreate = computed(
     label.value.trim().length > 0 &&
     expiryUseable.value &&
     scopesValid.value &&
+    teamsValid.value &&
     (!requiresPassword.value || password.value.length > 0)
 )
 
@@ -129,6 +146,7 @@ function teamToggle(team: string, checked: boolean) {
     : selectedTeams.value.filter((item) => item !== team)
 }
 function createKey() {
+  if (!canCreate.value) return
   return run(async () => {
     const expiresAt = new Date(Date.now() + expiryDays.value * 86_400_000).toISOString()
     const created = await consoleApi<{ key: MemberApiKey & { token: string } }>(
@@ -231,9 +249,19 @@ const teamText = (key: MemberApiKey) =>
               name="member-api-key-expiry-days"
               type="number"
               min="1"
-              :max="policy?.maxExpiryDays ?? 90"
+              :max="expiryMax"
               required
-          /></label>
+              :aria-invalid="!!expiryError"
+              :aria-describedby="expiryError ? 'member-api-key-expiry-error' : undefined"
+            />
+            <span
+              v-if="expiryError"
+              id="member-api-key-expiry-error"
+              class="key-error"
+              role="alert"
+              >{{ expiryError }}</span
+            ></label
+          >
         </div>
         <label v-if="requiresPassword" class="control-field"
           >{{ t('apiKeys.currentCredential')
@@ -251,7 +279,7 @@ const teamText = (key: MemberApiKey) =>
             ><input v-model="restrictTeams" type="checkbox" />
             {{ t('apiKeys.restrictTeams') }}</label
           >
-          <div v-if="restrictTeams" class="checks">
+          <div v-if="restrictTeams" class="checks" role="group" aria-label="Allowed teams">
             <label v-for="team in teams" :key="team.teamId" class="check"
               ><input
                 :checked="selectedTeams.includes(team.teamId)"
@@ -261,11 +289,19 @@ const teamText = (key: MemberApiKey) =>
               {{ team.teamId }}</label
             >
           </div>
+          <p v-if="restrictTeams && !teamsValid" class="key-error" role="alert">
+            Select at least one team, or turn off Restrict teams.
+          </p>
           <label class="check"
             ><input v-model="restrictScopes" type="checkbox" />
             {{ t('apiKeys.restrictScopes') }}</label
           >
-          <div v-if="restrictScopes" class="checks scope-checks">
+          <div
+            v-if="restrictScopes"
+            class="checks scope-checks"
+            role="group"
+            aria-label="Allowed scopes"
+          >
             <template v-for="resource in RESOURCE_SCOPES" :key="resource">
               <label class="check"
                 ><input
@@ -289,6 +325,9 @@ const teamText = (key: MemberApiKey) =>
               >
             </template>
           </div>
+          <p v-if="restrictScopes && !scopesValid" class="key-error" role="alert">
+            Select at least one scope, or turn off Restrict scopes.
+          </p>
         </div>
         <div class="control-row">
           <UiButton
@@ -296,8 +335,18 @@ const teamText = (key: MemberApiKey) =>
             type="submit"
             data-test="member-api-key-submit"
             :disabled="!canCreate"
+            :aria-describedby="createHint ? 'member-api-key-create-hint' : undefined"
             >{{ t('apiKeys.create') }}</UiButton
           >
+          <span v-if="createHint" id="member-api-key-create-hint" class="pnl-note" role="status">{{
+            createHint
+          }}</span>
+          <span class="pnl-note" v-else-if="policy">{{
+            t('apiKeys.policyLimits', {
+              maxKeys: policy.maxKeysPerMember,
+              maxDays: policy.maxExpiryDays,
+            })
+          }}</span>
           <span class="pnl-note" v-if="policy">{{
             t('apiKeys.policyLimits', {
               maxKeys: policy.maxKeysPerMember,
@@ -396,6 +445,11 @@ const teamText = (key: MemberApiKey) =>
   align-items: center;
   gap: 6px;
   font-size: 13px;
+}
+.key-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
 }
 .created-key {
   display: flex;

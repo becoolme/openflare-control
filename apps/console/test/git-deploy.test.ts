@@ -395,6 +395,7 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.find('select').exists()).toBe(true)
     await wrapper.get('input[placeholder="owner/repo"]').setValue('openflare-test/demo')
     expect(wrapper.emitted('update:repository')).toEqual([['openflare-test/demo']])
+    await wrapper.setProps({ repository: 'openflare-test/demo' })
     const connect = wrapper.findAll('button').find((button) => button.text() === 'Connect')!
     expect(connect.attributes('type')).toBe('submit')
     await wrapper.get('form').trigger('submit')
@@ -427,6 +428,26 @@ describe('WorkerGitDeploy', () => {
       .find((button) => button.text() === 'Disconnect')!
       .trigger('click')
     expect(wrapper.emitted('disconnect')).toHaveLength(1)
+  })
+
+  it('shows per-field repository binding errors and does not emit an invalid save', async () => {
+    const wrapper = mountManager({
+      editing: true,
+      repository: '',
+      branch: '',
+      rootDirectory: '../worker',
+      installCommand: 'x'.repeat(1025),
+      buildCommand: 'x'.repeat(1025),
+    })
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.get('#git-repository-error').text()).toContain('owner/repo')
+    expect(wrapper.get('#git-branch-error').text()).toContain('branch')
+    expect(wrapper.get('#git-root-error').text()).toContain('repository-relative directory')
+    expect(wrapper.get('#git-install-error').text()).toContain('1024 characters')
+    expect(wrapper.get('#git-build-error').text()).toContain('1024 characters')
+    expect(wrapper.get('input[placeholder="owner/repo"]').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.emitted('save')).toBeUndefined()
   })
 
   it('shows the form while editing and emits cancel', async () => {

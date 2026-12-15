@@ -874,6 +874,21 @@ details.fsec[open] > summary,
 .csf-row-top {
   align-items: flex-start;
 }
+/* A titled block inside a section (catalog Ports, Settings…): stacked rows
+ * get the same rhythm as .csf-sec without another card around them. */
+.csf-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+.csf-sec > .csf-sub,
+.csf-sub > .csf-sub {
+  margin-top: 0;
+}
+.csf-sub > .ch-h {
+  margin-bottom: 0;
+}
 .csf-link {
   color: var(--t1) !important;
   text-decoration: underline !important;

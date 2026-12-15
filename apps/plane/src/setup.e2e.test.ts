@@ -71,10 +71,15 @@ maybe('first-run setup e2e', () => {
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
     })
-    async function call(method: string, path: string, body?: unknown) {
+    async function call(
+      method: string,
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = anon
+    ) {
       const res = await app.request(path, {
         method,
-        headers: anon,
+        headers,
         body: body === undefined ? undefined : JSON.stringify(body),
       })
       return {
@@ -209,6 +214,48 @@ maybe('first-run setup e2e', () => {
     expect(done.body.data.team).toBeNull()
     const { rows } = await pool.query('select require_enrollment from plane_step_up_policy')
     expect(rows).toEqual([{ require_enrollment: 'everyone' }])
+  })
+
+  it('never lets the enrollment policy drop below owners and admins after setup', async () => {
+    const { call } = await install({ setupToken: SETUP_TOKEN })
+    const master = { ...anon, authorization: `Bearer ${ADMIN}` }
+    const before = await call('GET', '/api/v1/auth/step-up/policy', undefined, master)
+    expect(before.body.data).toMatchObject({
+      requireEnrollment: 'off',
+      requireEnrollmentMin: 'off',
+    })
+    expect(
+      (await call('POST', '/api/v1/setup/complete', complete({ team: undefined }))).status
+    ).toBe(201)
+
+    const policy = await call('GET', '/api/v1/auth/step-up/policy', undefined, master)
+    expect(policy.body.data).toMatchObject({
+      requireEnrollment: 'admin',
+      requireEnrollmentMin: 'admin',
+    })
+    const off = await call(
+      'PUT',
+      '/api/v1/auth/step-up/policy',
+      { requireEnrollment: 'off' },
+      master
+    )
+    expect(off.status).toBe(400)
+    expect(off.body.error.code).toBe('OF_STEP_UP_ENROLLMENT_FLOOR')
+    const everyone = await call(
+      'PUT',
+      '/api/v1/auth/step-up/policy',
+      { requireEnrollment: 'everyone' },
+      master
+    )
+    expect(everyone.status, JSON.stringify(everyone.body)).toBe(200)
+    expect(everyone.body.data.requireEnrollment).toBe('everyone')
+    const back = await call(
+      'PUT',
+      '/api/v1/auth/step-up/policy',
+      { requireEnrollment: 'admin' },
+      master
+    )
+    expect(back.status).toBe(200)
   })
 
   it('lets only one of two concurrent completions win', async () => {

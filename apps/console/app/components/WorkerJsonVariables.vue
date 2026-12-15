@@ -33,6 +33,11 @@ function updateDraft(value: Record<string, unknown>) {
   savedVersion.value = ''
 }
 function reload() {
+  if (
+    (updated.value || editing.value) &&
+    !window.confirm('Reload variables and discard the unsaved JSON edits?')
+  )
+    return
   reset()
   emit('reload')
 }

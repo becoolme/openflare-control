@@ -156,7 +156,16 @@ async function retryLoad() {
   else await load()
 }
 
+const rangeError = computed(() => {
+  if (!form.since || !form.until) return ''
+  const since = Date.parse(form.since)
+  const until = Date.parse(form.until)
+  if (!Number.isFinite(since) || !Number.isFinite(until)) return ''
+  return since > until ? t('ops.error.rangeOrder') : ''
+})
+
 async function applyFilters() {
+  if (rangeError.value) return
   const query = { ...route.query }
   for (const key of keys) {
     const value = form[key]
@@ -280,9 +289,26 @@ const resourceText = (row: OperationRow) =>
         :aria-label="t('ops.apiKeyPlaceholder')"
       />
       <input v-model="form.cell" :placeholder="t('ops.cellId')" :aria-label="t('ops.cellId')" />
-      <input v-model="form.since" type="datetime-local" :aria-label="t('ops.since')" />
-      <input v-model="form.until" type="datetime-local" :aria-label="t('ops.until')" />
-      <UiButton type="submit" size="sm" :disabled="pending">{{ t('common.apply') }}</UiButton>
+      <input
+        v-model="form.since"
+        type="datetime-local"
+        :aria-label="t('ops.since')"
+        :aria-invalid="!!rangeError"
+        :aria-describedby="rangeError ? 'operations-range-error' : undefined"
+      />
+      <input
+        v-model="form.until"
+        type="datetime-local"
+        :aria-label="t('ops.until')"
+        :aria-invalid="!!rangeError"
+        :aria-describedby="rangeError ? 'operations-range-error' : undefined"
+      />
+      <UiButton type="submit" size="sm" :disabled="pending || !!rangeError">{{
+        t('common.apply')
+      }}</UiButton>
+      <p v-if="rangeError" id="operations-range-error" class="op-range-error" role="alert">
+        {{ rangeError }}
+      </p>
     </form>
 
     <section class="card" style="padding: 0; min-width: 0">
@@ -442,3 +468,12 @@ const resourceText = (row: OperationRow) =>
     </section>
   </div>
 </template>
+
+<style scoped>
+.op-range-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
+</style>

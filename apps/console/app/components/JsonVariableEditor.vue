@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean }>()
 const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
 const { t } = useI18n()
+const uid = useId()
+const nameHintId = `${uid}-name-hint`
+const nameErrorId = `${uid}-name-error`
+const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
 const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
@@ -111,14 +116,29 @@ function remove(key: string) {
           class="inp mono"
           :aria-label="t('jsonEditor.nameAria')"
           :readonly="original !== null"
-      /></label>
+          :aria-invalid="!!keyError"
+          :aria-describedby="keyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
+        />
+        <span :id="nameHintId" class="csf-hint">{{ t('jsonEditor.nameHint') }}</span>
+        <span v-if="keyError" :id="nameErrorId" class="json-error" role="alert">{{
+          keyError
+        }}</span>
+      </label>
       <label class="control-field"
         >{{ t('jsonEditor.value') }}
-        <textarea v-model="source" class="inp mono" rows="4" spellcheck="false" />
+        <textarea
+          v-model="source"
+          class="inp mono"
+          :aria-label="t('jsonEditor.value')"
+          rows="4"
+          spellcheck="false"
+          :aria-invalid="!!parsed.error"
+          :aria-describedby="parsed.error ? valueErrorId : undefined"
+        />
+        <span v-if="parsed.error" :id="valueErrorId" class="json-error" role="alert">{{
+          parsed.error
+        }}</span>
       </label>
-      <p v-if="(name && keyError) || (source && parsed.error)" role="alert">{{
-        (name && keyError) || parsed.error
-      }}</p>
       <output v-if="!parsed.error" class="json-preview" :aria-label="t('jsonEditor.preview')"
         ><UiBadge tone="neu">{{ kind(parsed.value) }}</UiBadge
         ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
@@ -200,6 +220,10 @@ function remove(key: string) {
   display: grid;
   gap: 6px;
   justify-items: start;
+}
+.json-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 pre {
   margin: 6px 0 0;
