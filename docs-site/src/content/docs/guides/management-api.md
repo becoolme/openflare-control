@@ -140,7 +140,7 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"mainModule":"index.js","modules":[{"name":"index.js","type":"esModule","text":"export default { fetch: () => new Response(\"hi\") }"}],"activate":true,"publish":true}'
 ```
 
-Returns `{version, created, activated, revision, bundleDigest, deploymentState}` with status `201` if a version was created. When `deploymentState` is present, poll its `path`; `readiness.hostnameReady` becomes true after the cell applies a publication containing the Worker and an enabled verified route. `readiness.versionId` identifies the served version and `readiness.routeCount` distinguishes a Worker with no ingress route from one still converging.
+Returns `{version, created, activated, revision, bundleDigest, deploymentState}` with status `201` if a version was created. When `deploymentState` is present, poll its `path`; `readiness.hostnameReady` becomes true after the cell applies a publication containing the Worker and an enabled verified route. `readiness.versionId` identifies the served version and `readiness.routeCount` distinguishes a Worker with no ingress route from one still converging. On a redeploy, wait for both `hostnameReady` and a `versionId` match with the new version: the old version can already be ready.
 
 ### 5. Activate (roll back to) a version
 

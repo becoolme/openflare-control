@@ -234,10 +234,10 @@ maybe('worker lifecycle e2e', () => {
     )
     const legacyAck = await call('GET', statePath)
     expect(legacyAck.body.data.readiness).toMatchObject({
-      publicationRevision: revision,
-      versionId: `v1-${suffix}`,
-      routeCount: 1,
-      hostnameReady: true,
+      publicationRevision: null,
+      versionId: null,
+      routeCount: 0,
+      hostnameReady: false,
     })
     await pool.query(
       "update plane_publications set ack_status='APPLIED' where cell_id=$1 and revision=$2",

@@ -707,7 +707,7 @@ export const DeploymentStatePointer = named(
     path: z
       .string()
       .describe(
-        'Worker deployment-state URL carrying the exact `?revision=` query; poll it until `readiness.hostnameReady` is true or the publication reaches a failed state.'
+        'Worker deployment-state URL carrying the exact `?revision=` query; poll it until `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed version, or until the publication reaches a failed state.'
       ),
   }),
   'Pointer to the publication/readiness poll for a deployment mutation.'
@@ -3087,7 +3087,7 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
       'receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` ' +
-      'until `readiness.hostnameReady` is true before expecting the managed hostname to answer.',
+      'until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.',
     body: templateDeploymentBody,
     status: 201,
     alsoStatus: [200],
@@ -6068,7 +6068,7 @@ export const contracts: Record<string, OperationContract> = {
       'without it, `publication` is null. `readiness` always describes the newest applied cell publication, ' +
       'independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains ' +
       'this Worker with at least one enabled verified route and reports no failure targeting it. ' +
-      'Compare `readiness.versionId` with the deployed version when tracking rollout of a specific version.',
+      '`hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.',
     response: z.looseObject({
       workerId: z.string(),
       activeVersionId: z.string().nullable(),
