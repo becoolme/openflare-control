@@ -26,7 +26,7 @@ Replace `default` with your cell id; `GET /api/v1/cells` lists them.
 | Team member | A member credential (`ofm_...`) as a bearer token; roles are `viewer` and `deployer` |
 | Worker automation | A worker API token (`ofw_...`) with scopes `logs:read`, `metrics:read`, `code:deploy` |
 
-Worker tokens can call only a few routes for their own worker: logs (including `/api/v1/observability/*` reads), metrics and usage series reads, `deployment-state`, and `deploy-source`. Anything else returns `403`; an invalid token returns `401`.
+Worker tokens can call only a few routes for their own worker: logs (including `/api/v1/observability/*` reads), metrics and usage series reads, `deployment-state`, `deploy-source`, and the authenticated deploy-hook trigger (`POST .../workers/{name}/deploy-hook`). Anything else returns `403`; an invalid token returns `401`.
 
 The console serves the API behind session sign-in (HTTP Basic auth is a deprecated legacy mode, enabled only with `CONSOLE_LEGACY_BASIC_AUTH=true`) and a proxy; mutating requests from the console need the header `X-OpenFlare-Console-Request: 1`. Scripts should talk to the plane directly with a bearer token, and the plane should be reachable only from trusted networks ([Security](/operations/security/)).
 
@@ -61,6 +61,7 @@ All paths are under `/api/v1`. `{w}` stands for `/cells/{cell}/teams/{team}/work
 | Teams and members | `GET/POST /members`, `POST /members/{login}/rotate`, `DELETE /members/{login}`, `PUT/DELETE /teams/{teamId}/members/{login}` |
 | Workers | `POST /cells/{cell}/workers`, `{w}`, `{w}/dependencies` |
 | Versions | `{w}/deploy`, `{w}/deploy-source`, `{w}/versions/{id}/activate`, `{w}/versions/{id}/source`, `{w}/deployment-state` |
+| Deploy hooks | `{w}/deploy-hook` (authenticated trigger), `{w}/deploy-hooks` (secret-token management), `POST /deploy-hooks/workers/{hookId}/{secret}/trigger`; container equivalents under `/cells/{cell}/teams/{team}/containers/{name}/…` and `/deploy-hooks/containers/{hookId}/{secret}/trigger` — see [Trigger a redeploy with a deploy hook](#trigger-a-redeploy-with-a-deploy-hook) |
 | Config | `{w}/vars[/{key}]`, `{w}/secrets[/{key}]`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |
 | Hostnames | `{w}/hostnames`, `{w}/hostnames/{hostname}/verify`, `{w}/default-hostname` |
 | API tokens | `{w}/api-tokens` |
@@ -188,6 +189,43 @@ curl -sS -X POST -H "Authorization: Bearer $OFW_TOKEN" -H 'Content-Type: applica
 ```
 
 Only `baseVersionId`, `mainModule`, `modules`, `changeNote`, `activate` and `publish` are accepted from a token or member; other fields return `403`. A stale `baseVersionId` returns `409`.
+
+### Trigger a redeploy with a deploy hook
+
+A deploy hook redeploys an already-configured Worker or app with one request — no code or image upload. Parameters travel in the query string of each request, so the same hook can be driven differently per call:
+
+| Parameter | Values | Meaning |
+| --- | --- | --- |
+| `env` | environment slug | Selects the project environment when the same Worker name exists in several (missing `env` with several candidates is `409 OF_DEPLOY_HOOK_ENV_REQUIRED`; a non-matching `env` is `409 OF_DEPLOY_HOOK_ENV_MISMATCH`). For apps, whose names are unique per team and cell, `env` is a guard: a mismatch is the same 409. |
+| `build` | `latest` (default), `current` | `latest` redeploys the newest available source: the newest commit already known for a git binding (the branch head is not fetched again), a rebuild of an app's last build context, a re-resolution of a direct image reference, or re-activation of the active Worker version. `current` redeploys exactly what is active now, without fetching or building anything new. |
+| `cache` | `1`/`true` (default), `0`/`false` | `0` records an image-build cache policy of `off` for any build the hook enqueues, instead of the default per-project policy. It has no effect when no build runs. |
+
+Unknown or repeated parameters are `400 OF_DEPLOY_HOOK_PARAM_INVALID`, naming the key. There are two ways to call a hook, sharing the same execution:
+
+**Secret URL (Cloudflare-style, no other credential).** Mint a token per target with the master token — the response carries the plaintext secret exactly once (only its SHA-256 hash is stored), and the returned `path` is ready to call:
+
+```sh
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  $PLANE/api/v1/cells/$CELL/teams/$TEAM/workers/hello/deploy-hooks \
+  -d '{"label":"ci"}'
+# {"data":{"hook":{...},"secret":"dhk_...","path":"/api/v1/deploy-hooks/workers/dh_.../dhk_.../trigger"}}
+
+# From CI — no Authorization header needed; the URL is the credential:
+curl -sS -X POST "$PLANE<path-from-the-response>?env=prod&build=latest&cache=0"
+```
+
+List tokens with `GET .../deploy-hooks` (metadata only — never the secret) and revoke with `DELETE .../deploy-hooks/{hookId}`; revocation kills the URL immediately. Unknown, wrong, and revoked secrets all return the same `401 OF_DEPLOY_HOOK_INVALID`. Triggers are rate-limited per hook (30 per minute, then `429 OF_DEPLOY_HOOK_RATE_LIMITED`) and audited under the `deploy_hook` actor. Treat the URL like a password: anyone holding it can redeploy that one target.
+
+**Authenticated alias.** The same trigger under the target's own path, for management-API callers and the console's in-page button:
+
+```sh
+curl -sS -X POST -H "$AUTH" \
+  "$PLANE/api/v1/cells/$CELL/teams/$TEAM/workers/hello/deploy-hook?build=latest&cache=0"
+curl -sS -X POST -H "$AUTH" \
+  "$PLANE/api/v1/cells/$CELL/teams/$TEAM/containers/my-app/deploy-hook?build=current"
+```
+
+Use a scoped API key (`workers:write` / `containers:write`), a Worker token with `code:deploy` (bound to its own Worker), or a session. Token management stays master-token-only even for scoped keys. Responses echo the normalized `hook: {env, build, cache}` plus the `action` taken (`git-redeploy`, `rebuild`, `image-redeploy`, `redeploy-current`, `reactivate`) and whether a build was enqueued (`built`); image-build enqueues return `202`, immediate deployments/jobs `201`. Other errors you may see: `409 OF_DEPLOY_HOOK_NO_ACTIVE_VERSION` (nothing deployed yet), `409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED` (an app's last build context is gone — upload again or deploy via the deployments API), and the usual git-binding errors (`OF_GIT_BINDING_DISABLED`, `OF_GIT_REDEPLOY_COMMIT_UNKNOWN`) on git-bound targets. Both settings pages also offer the card directly: open the Worker or app **Settings** tab, choose env/build/cache, copy the URL or curl, or press **Trigger deploy**.
 
 ### 9. Purge cache for a worker
 

@@ -790,6 +790,21 @@ POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hook?env=prod&build
 POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hook?env=prod&build=latest&cache=0
 ```
 
+| Method | Path                                                              | Auth              | Purpose                                                                                                    |
+| ------ | ----------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger`          | secret URL only   | Trigger the Worker hook the secret was minted for.                                                         |
+| POST   | `/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger`       | secret URL only   | Trigger the container app hook the secret was minted for.                                                  |
+| GET    | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | List hook token metadata (label, creation, last use, revocation); never a secret.                          |
+| POST   | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | Mint a token from `{label}`; returns `{hook, secret, path}` once — only the SHA-256 hash is stored.        |
+| DELETE | `.../workers/{name}/deploy-hooks/{hookId}` (and container equiv.) | master token only | Revoke a token; its URL stops working immediately. Unknown/revoked ids are `404 OF_DEPLOY_HOOK_NOT_FOUND`. |
+| POST   | `.../workers/{name}/deploy-hook` (and container equivalent)       | management API    | Authenticated alias of the trigger (scoped API key, Worker token `code:deploy`, session, or master token). |
+
+Secret-URL triggers are rate-limited per hook (30/minute, then
+`429 OF_DEPLOY_HOOK_RATE_LIMITED`), return an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID` for unknown/wrong/revoked secrets, update the
+token's `lastUsedAt`, and are audited under the `deploy_hook` actor kind
+(the secret itself is never written to the audit log).
+
 | Parameter | Values                            | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `env`     | environment slug                  | Selects the project environment when the same Worker name exists in several (missing `env` with several candidates is `409 OF_DEPLOY_HOOK_ENV_REQUIRED`; a non-matching `env` is `409 OF_DEPLOY_HOOK_ENV_MISMATCH`). For containers, whose names are unique per team and cell, `env` is a guard: a mismatch is the same 409 instead of deploying the wrong environment.                                                                                                                                                                                         |

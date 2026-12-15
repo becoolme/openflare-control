@@ -107,6 +107,10 @@ Issue or rotate a cell token with the management API (`POST /api/v1/cells/:cellI
 
 Use the narrowest tokens that work, scoped to the zones you use: together they need Zone Read, DNS Write/Edit, SSL and Certificates Read, and Zone Settings Read (the installer reads zone SSL mode and Universal SSL state in preflight). Certificates are issued with DNS-01 only. See [DNS and Cloudflare](/docker/dns-cloudflare/).
 
+### Deploy-hook secret URLs
+
+A deploy-hook secret URL is a capability credential: whoever holds it can trigger a redeploy of the one Worker or app it was minted for, with no other authentication. The plane stores only the secret's SHA-256 hash, shows the plaintext once at creation, rate-limits triggers per hook (30 per minute), and audits every attempt — successful, denied, and failed — under the `deploy_hook` actor with the hook id (the secret itself is never written to the audit log). Minting and revoking tokens requires the master token; scoped API keys cannot. Store hook URLs in your CI secret store, never in git, and revoke a hook as soon as a leaked URL is suspected — revocation takes effect immediately. See [Trigger a redeploy with a deploy hook](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
+
 ## Signing key
 
 The Ed25519 key is derived from `PLANE_SIGNING_SECRET` with HKDF. The plane prints the key id and public key at startup. Every cell must trust that public key. In the Docker stack the `cell-init` one-shot container derives the public key from the same secret and renders it into the cell's configuration each time it runs. To see your current key, read the plane boot log: `docker compose … logs plane | grep trustedKeys` — the line reads `trustedKeys: keyId=… publicKey=…`, which is the value every cell must have in its trusted set.
