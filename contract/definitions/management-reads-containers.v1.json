@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-containers",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers",
+      "io": "query",
+      "fields": ["kind", "teamId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/containers/{className}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers/{className}",
+      "io": "query",
+      "fields": ["workerId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "fields": [
+        "afterId",
+        "before",
+        "kind",
+        "level",
+        "limit",
+        "outcome",
+        "q",
+        "since",
+        "until",
+        "workerId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/standaloneContainers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "fields": ["from", "instance", "step", "to"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/standaloneContainers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers",
+      "fields": [
+        "containers[].className",
+        "containers[].containerId",
+        "containers[].environmentName",
+        "containers[].git.branch",
+        "containers[].git.repository",
+        "containers[].git.status",
+        "containers[].hostnames[].hostname",
+        "containers[].hostnames[].portName",
+        "containers[].hostnames[].status",
+        "containers[].image",
+        "containers[].instance",
+        "containers[].instances",
+        "containers[].kind",
+        "containers[].maxInstances",
+        "containers[].name",
+        "containers[].namedImages[].image",
+        "containers[].namedImages[].name",
+        "containers[].namedImages[].registryCredential",
+        "containers[].projectName",
+        "containers[].registryCredential",
+        "containers[].runtime",
+        "containers[].schedulingPolicy",
+        "containers[].status",
+        "containers[].teamId",
+        "containers[].updatedAt",
+        "containers[].versionId",
+        "containers[].workerId",
+        "containers[].workerName"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/containers/{className}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers/{className}",
+      "fields": [
+        "container.activatedVersionCreatedAt",
+        "container.className",
+        "container.image",
+        "container.instance",
+        "container.instances",
+        "container.maxInstances",
+        "container.namedImages[].image",
+        "container.namedImages[].name",
+        "container.namedImages[].registryCredential",
+        "container.registryCredential",
+        "container.schedulingPolicy",
+        "container.teamId",
+        "container.versionId",
+        "container.workerId",
+        "container.workerName",
+        "durableObjectClass.className",
+        "durableObjectClass.enableSql",
+        "history[].active",
+        "history[].createdAt",
+        "history[].status",
+        "history[].versionId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "fields": [
+        "domains[].certExpiresAt",
+        "domains[].hostname",
+        "domains[].kind",
+        "domains[].portName",
+        "domains[].preemption",
+        "domains[].status",
+        "domains[].tlsActionRequired",
+        "domains[].tlsCheckedAt",
+        "domains[].tlsError",
+        "domains[].tlsErrorKind",
+        "domains[].tlsNextRetryAt",
+        "domains[].tlsStale",
+        "domains[].tlsStatus",
+        "domains[].verification.expiresAt",
+        "domains[].verification.name",
+        "domains[].verification.value"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/standaloneContainers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "fields": [
+        "hasMore",
+        "logs[].bootId",
+        "logs[].code",
+        "logs[].id",
+        "logs[].kind",
+        "logs[].level",
+        "logs[].message",
+        "logs[].outcome",
+        "logs[].seq",
+        "logs[].status",
+        "logs[].truncated",
+        "logs[].tsMs",
+        "logs[].workerId",
+        "nextCursor"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/standaloneContainers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "fields": [
+        "instances[]",
+        "series[].labels.*",
+        "series[].metric",
+        "series[].points[].t",
+        "series[].points[].v"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/standaloneContainers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

@@ -78,6 +78,9 @@ const promoteOpen = ref(false)
 const promoteReason = ref('')
 const promoteError = ref<string | null>(null)
 const promoting = ref(false)
+function closePromote() {
+  if (!promoting.value) promoteOpen.value = false
+}
 async function submitPromote() {
   if (!writer.value) return
   promoteError.value = null
@@ -119,6 +122,9 @@ const deleteConfirm = ref('')
 function openDelete() {
   deleteConfirm.value = ''
   deleteOpen.value = true
+}
+function closeDelete() {
+  if (!action.pending.value) deleteOpen.value = false
 }
 async function submitDelete() {
   const done = await action.run(() => apiDeleteD1(props.cell, props.db.database_id), {
@@ -264,7 +270,13 @@ const fmtTime = (iso: string | null | undefined) =>
       </div>
     </section>
 
-    <UiDialog :open="promoteOpen" label="Promote writer" width="440px" @close="promoteOpen = false">
+    <UiDialog
+      :open="promoteOpen"
+      label="Promote writer"
+      width="440px"
+      :static="promoting"
+      @close="closePromote"
+    >
       <template #title>Promote writer</template>
       <form class="dlg-body" @submit.prevent="submitPromote">
         <p class="dlg-hint">
@@ -288,7 +300,9 @@ const fmtTime = (iso: string | null | undefined) =>
           promoteError
         }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="promoteOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote"
+            >Cancel</UiButton
+          >
           <UiButton variant="primary" type="submit" :disabled="promoting">{{
             promoting ? 'Promoting…' : 'Promote'
           }}</UiButton>
@@ -301,7 +315,8 @@ const fmtTime = (iso: string | null | undefined) =>
       label="Delete database"
       width="420px"
       alert
-      @close="deleteOpen = false"
+      :static="action.pending.value"
+      @close="closeDelete"
     >
       <template #title>Delete {{ db.name }}?</template>
       <form class="dlg-body" @submit.prevent="submitDelete">
@@ -316,7 +331,13 @@ const fmtTime = (iso: string | null | undefined) =>
             spellcheck="false"
         /></label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="deleteOpen = false">Cancel</UiButton>
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeDelete"
+            >Cancel</UiButton
+          >
           <UiButton
             variant="primary"
             type="submit"

@@ -726,9 +726,11 @@ maybe('notifications e2e', () => {
     })
     const jobId = `notify-reaped-${Date.now()}`
     await pool.query(`delete from plane_backup_jobs where status in ('pending','running')`)
+    // attempt_count at the budget: a first expiry requeues silently, so the
+    // terminal reap this test announces is the budget-exhausted one.
     await pool.query(
-      `insert into plane_backup_jobs (id, kind, status, started_at, lease_expires_at)
-         values ($1,'manual','running', now() - interval '1 hour', now() - interval '1 minute')`,
+      `insert into plane_backup_jobs (id, kind, status, started_at, lease_expires_at, attempt_count)
+         values ($1,'manual','running', now() - interval '1 hour', now() - interval '1 minute', 2)`,
       [jobId]
     )
     const sweep = await sweepStuckJobs(pool)
@@ -744,6 +746,66 @@ maybe('notifications e2e', () => {
     const payload = JSON.parse(received.find((r) => r.path === '/reaped')!.body)
     expect(payload).toMatchObject({ type: 'backup.failed', data: { jobId, outcome: 'expired' } })
     expect(payload.summary).toBe(BACKUP_LEASE_EXPIRED_ERROR)
+  })
+
+  it('distinguishes a late backup completion in its failure-upload notification', async () => {
+    await api('POST', globalChannels, {
+      kind: 'webhook',
+      name: 'late',
+      url: `${base}/late`,
+      events: ['backup.failed'],
+    })
+    const jobId = `notify-late-${Date.now()}`
+    await pool.query(`delete from plane_backup_jobs where status in ('pending','running')`)
+    // Final attempt, lease already lapsed: the complete handler reaps the
+    // row to failed, then accepts the finished backup as a late done report
+    // (one upload failed, so a backup.failed notification is due).
+    await pool.query(
+      `insert into plane_backup_jobs (id, kind, status, started_at, lease_expires_at, attempt_count)
+         values ($1,'manual','running', now() - interval '1 hour', now() - interval '1 minute', 2)`,
+      [jobId]
+    )
+    const res = await app.request(`/api/internal/backup/jobs/${jobId}/complete`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${BACKUP}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        outcome: 'done',
+        artifact: {
+          file: `openflare-backup-late-${jobId}.tar.gz`,
+          bytes: 10,
+          sha256: 'a'.repeat(64),
+        },
+        uploads: [{ destinationId: 'd1', name: 'offsite', status: 'failed', error: 'refused' }],
+      }),
+    })
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data).toMatchObject({ completed: true, late: true })
+    const row = await pool.query(
+      'select status, late, uploads from plane_backup_jobs where id=$1',
+      [jobId]
+    )
+    expect(row.rows[0].status).toBe('done')
+    expect(row.rows[0].late).toBe(true)
+    expect(row.rows[0].uploads[0]).toMatchObject({ status: 'failed', late: true })
+
+    await runNotificationRound(deps())
+    // The reap also notified this channel (plain dedupe key); the late
+    // completion announcement is the second delivery on the same path.
+    const payload = received
+      .filter((r) => r.path === '/late')
+      .map((r) => JSON.parse(r.body))
+      .find((p) => p.data?.late === true)!
+    expect(payload).toMatchObject({
+      type: 'backup.failed',
+      title: `Backup ${jobId} completed late but 1 upload(s) failed`,
+      data: { jobId, outcome: 'done', late: true },
+    })
+    const queued = await pool.query(
+      'select count(*)::int as n from plane_notification_deliveries where dedupe_key=$1',
+      [`backup:${jobId}:late`]
+    )
+    expect(queued.rows[0].n).toBe(1)
   })
 
   it('maps cell liveness alerts and quota thresholds to events', async () => {

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { manifestStartBody } from './admin/githubApps.js'
+import {
+  installCallbackQuery,
+  manifestCallbackQuery,
+  manifestStartBody,
+} from './admin/githubApps.js'
+import { logQuery, numericLogQuery } from './admin/logs.js'
+import { hostQuery, numericHostQuery } from './admin/metrics.js'
+import { metricsQuery, numericMetricsQuery } from './admin/standaloneContainers.js'
+import { listJobsQuery } from './admin/gitDeployments.js'
 import { browserRunQuickActionInput } from './admin/browserRun.js'
 import { deploySourceInput } from './admin/workerVersionSchemas.js'
 import { isValidGitHubOwner } from './gitDeploymentModel.js'
@@ -91,5 +99,71 @@ describe('Browser Run quick-action input schema', () => {
         expiresAt: 4_102_444_800,
       }).success
     ).toBe(true)
+  })
+})
+
+describe('numeric query conversion for typed read operations', () => {
+  it('accepts numeric strings exactly like coercion did', () => {
+    for (const raw of <Record<string, string>[]>[
+      { limit: '250', since: '1000', until: '2000' },
+      { limit: '0' },
+      { limit: '-5' },
+    ]) {
+      const parsed = logQuery.safeParse(numericLogQuery(raw))
+      expect(parsed.success, JSON.stringify(raw)).toBe(true)
+    }
+    expect(logQuery.parse(numericLogQuery({})).limit).toBe(100)
+  })
+
+  it('rejects non-numeric strings and NaN instead of coercing them silently', () => {
+    expect(logQuery.safeParse(numericLogQuery({ limit: 'abc' })).success).toBe(false)
+    expect(logQuery.safeParse(numericLogQuery({ since: 'soon' })).success).toBe(false)
+    expect(hostQuery.safeParse(numericHostQuery({ step: 'fast' })).success).toBe(false)
+    expect(metricsQuery.safeParse(numericMetricsQuery({ from: 'x' })).success).toBe(false)
+  })
+
+  it('rejects null numeric members instead of coercing them to zero', () => {
+    expect(logQuery.safeParse({ since: null }).success).toBe(false)
+    expect(logQuery.safeParse({ limit: null }).success).toBe(false)
+    expect(hostQuery.safeParse({ from: null }).success).toBe(false)
+    expect(hostQuery.safeParse({ to: null }).success).toBe(false)
+    expect(metricsQuery.safeParse({ step: null }).success).toBe(false)
+  })
+
+  it('keeps the window bounds authoritative after conversion', () => {
+    expect(hostQuery.safeParse(numericHostQuery({ step: '999' })).success).toBe(false)
+    expect(hostQuery.safeParse(numericHostQuery({ step: '1000' })).success).toBe(true)
+    expect(logQuery.safeParse(numericLogQuery({ since: '-1' })).success).toBe(false)
+  })
+
+  it('rejects fractional or unsafe magnitudes', () => {
+    expect(logQuery.safeParse(numericLogQuery({ limit: '1.5' })).success).toBe(false)
+    expect(logQuery.safeParse(numericLogQuery({ limit: '1e30' })).success).toBe(false)
+  })
+})
+
+describe('typed read-operation query schemas', () => {
+  it('pins the git job list filters', () => {
+    expect(listJobsQuery.safeParse({ commit: 'aaaa' }).success).toBe(true)
+    expect(listJobsQuery.safeParse({ commit: 'not-hex!' }).success).toBe(false)
+    expect(listJobsQuery.safeParse({ limit: '20' }).success).toBe(true)
+    expect(listJobsQuery.safeParse({ limit: '0' }).success).toBe(false)
+    expect(listJobsQuery.safeParse({ limit: '101' }).success).toBe(false)
+    expect(listJobsQuery.safeParse({ status: 'QUEUED' }).success).toBe(true)
+  })
+
+  it('pins the GitHub App callback query shapes', () => {
+    expect(manifestCallbackQuery.safeParse({ code: 'c', state: 's' }).success).toBe(true)
+    expect(manifestCallbackQuery.safeParse({ code: 'c' }).success).toBe(false)
+    expect(
+      installCallbackQuery.safeParse({ setup_action: 'install', state: 's', installation_id: '1' })
+        .success
+    ).toBe(true)
+    expect(installCallbackQuery.safeParse({ setup_action: 'install', state: 's' }).success).toBe(
+      true
+    )
+    expect(installCallbackQuery.safeParse({ setup_action: 'bogus', state: 's' }).success).toBe(
+      false
+    )
   })
 })

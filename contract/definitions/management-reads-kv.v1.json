@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-kv",
+  "version": 1,
+  "owner": "kv",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "fields": [
+        "ops[].createdAt",
+        "ops[].databaseId",
+        "ops[].error",
+        "ops[].expiresAt",
+        "ops[].id",
+        "ops[].kind",
+        "ops[].resourceKey",
+        "ops[].result",
+        "ops[].seq",
+        "ops[].status",
+        "ops[].workerId"
+      ],
+      "owner": "kv",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/kv.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

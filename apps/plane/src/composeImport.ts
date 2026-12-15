@@ -24,6 +24,7 @@ import {
 } from 'openflare-control'
 import { parse as parseYaml } from 'yaml'
 import type { CreateContainerInput } from './containerSpec.js'
+import { orderByDependencies } from './dependencyOrder.js'
 
 /** Host binds are only accepted below this root; everything becomes a
  * managed volume. The path itself is never mounted inside the container. */
@@ -1921,22 +1922,16 @@ export function composeServiceCreateInput(
 export function orderServices(services: readonly ServiceSpec[]): ServiceSpec[] {
   const byCompose = new Map(services.map((service) => [service.composeName, service]))
   const byName = new Map(services.map((service) => [service.name, service]))
-  const ordered: ServiceSpec[] = []
-  const done = new Set<string>()
-  const visiting = new Set<string>()
-  const visit = (service: ServiceSpec) => {
-    if (done.has(service.composeName) || visiting.has(service.composeName)) return
-    visiting.add(service.composeName)
-    for (const dependency of service.dependsOn) {
-      const target = byCompose.get(dependency.service) ?? byName.get(dependency.service)
-      if (target) visit(target)
-    }
-    visiting.delete(service.composeName)
-    done.add(service.composeName)
-    ordered.push(service)
-  }
-  for (const service of services) visit(service)
-  return ordered
+  // A dependency may name the compose key or the derived container name.
+  return orderByDependencies(
+    services,
+    (service) => service.composeName,
+    (service) =>
+      service.dependsOn.flatMap((dependency) => {
+        const target = byCompose.get(dependency.service) ?? byName.get(dependency.service)
+        return target ? [target.composeName] : []
+      })
+  )
 }
 
 /** Normalize a project name; the deploy route uses the same helper. */

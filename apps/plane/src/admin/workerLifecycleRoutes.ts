@@ -121,6 +121,10 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       throw new OfControlError(400, 'A template requires a creation key and a single source')
     if (body.template === 'kv-d1' && body.name.length > 60)
       throw new OfControlError(400, 'KV + D1 Worker names must be at most 60 characters')
+    // The R2 template derives its bucket name as `<name>-bucket`, capped at
+    // the 63-character bucket-name maximum.
+    if (body.template === 'r2' && body.name.length > 56)
+      throw new OfControlError(400, 'R2 Worker names must be at most 56 characters')
     if (body.name.startsWith('sys-'))
       throw new OfControlError(400, 'The sys- name prefix is reserved')
     if (isPreviewWorkerName(body.name))

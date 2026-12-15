@@ -1898,6 +1898,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     })
     await waitText(page, 'body', /BUILD_FAILED: pnpm build exited 1/)
     await gitSection.getByRole('button', { name: /^disconnect$/i }).click()
+    // The first click only arms the inline confirmation.
+    await gitSection.locator('[data-test="git-disconnect-confirm"]').click()
     deadline = Date.now() + 12_000
     let disconnected = ''
     while (Date.now() < deadline) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type {
   GitConnectionInfo,
   GitProviderId,
@@ -185,6 +185,47 @@ const canRedeploy = computed(
 const canDisconnect = computed(
   () => props.binding?.status === 'ACTIVE' && bindingInstallationActive.value
 )
+/* Disconnect is an inline two-step confirm (the AppSourceSettings pattern):
+ * the first click only names what would stop deploying. The armed state is
+ * keyed to the binding itself — once the parent reports a different
+ * status/repository/branch (a successful disconnect or reconnect), the
+ * confirmation must not lie in wait for the next binding. */
+const confirmDisconnect = ref(false)
+/* Arming swaps the Disconnect button for the confirm bar, destroying the
+ * focused element: move focus onto the confirm button, and back onto the
+ * re-rendered Disconnect button on Cancel or Escape. */
+const disconnectGroup = ref<HTMLElement | null>(null)
+async function armDisconnect() {
+  confirmDisconnect.value = true
+  await nextTick()
+  disconnectGroup.value?.querySelector<HTMLElement>('[data-test="git-disconnect-confirm"]')?.focus()
+}
+async function cancelDisconnect() {
+  if (!confirmDisconnect.value) return
+  confirmDisconnect.value = false
+  await nextTick()
+  disconnectGroup.value?.querySelector<HTMLElement>('[data-test="git-disconnect"]')?.focus()
+}
+watch(
+  () =>
+    [
+      props.binding?.bindingId,
+      props.binding?.status,
+      props.binding?.repository,
+      props.binding?.branch,
+    ] as const,
+  () => {
+    confirmDisconnect.value = false
+  }
+)
+/* Entering or leaving the edit form disarms too: a form Cancel/Save must
+ * not leave the confirmation armed behind it. */
+watch(
+  () => props.editing,
+  () => {
+    confirmDisconnect.value = false
+  }
+)
 const installationLifecycleBlocked = computed(
   () => Boolean(props.binding) && !bindingInstallationActive.value
 )
@@ -290,6 +331,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       style="
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 12px 16px;
         border-bottom: 1px solid var(--b1);
@@ -324,15 +366,52 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       >
         {{ t('workerGitDeploy.connectRepository') }}
       </UiButton>
-      <UiButton
+      <span
         v-if="binding?.status === 'ACTIVE'"
-        variant="secondary"
-        size="sm"
-        :disabled="pending || !canDisconnect"
-        @click="emit('disconnect')"
+        ref="disconnectGroup"
+        style="display: contents"
+        @keydown.esc.prevent="cancelDisconnect"
       >
-        {{ t('workerGitDeploy.disconnect') }}
-      </UiButton>
+        <span v-if="confirmDisconnect" class="muted" role="status" style="font-size: 12.5px">
+          {{
+            t('workerGitDeploy.disconnectConfirmText', {
+              repository: binding.repository,
+              branch: binding.branch,
+            })
+          }}
+        </span>
+        <UiButton
+          v-if="!confirmDisconnect"
+          variant="secondary"
+          size="sm"
+          data-test="git-disconnect"
+          :disabled="pending || !canDisconnect"
+          @click="armDisconnect"
+        >
+          {{ t('workerGitDeploy.disconnect') }}
+        </UiButton>
+        <template v-else>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            class="danger"
+            data-test="git-disconnect-confirm"
+            :disabled="pending || !canDisconnect"
+            @click="emit('disconnect')"
+          >
+            {{ t('workerGitDeploy.disconnectConfirm') }}
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            data-test="git-disconnect-cancel"
+            :disabled="pending"
+            @click="cancelDisconnect"
+          >
+            {{ t('common.cancel') }}
+          </UiButton>
+        </template>
+      </span>
       <UiButton
         v-if="binding?.status === 'DISABLED'"
         variant="secondary"

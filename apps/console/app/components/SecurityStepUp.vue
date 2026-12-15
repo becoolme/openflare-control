@@ -159,19 +159,30 @@ const pendingPreset = ref<Preset | null>(null)
 const pendingPresetLabel = computed(
   () => PRESETS.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
 )
+const presetConfirmText = computed(() => {
+  const losses: string[] = []
+  if (policy.value?.preset === 'custom') losses.push('your custom per-action modes')
+  if (changes.value) losses.push('your unsaved edits')
+  const loss = losses.length ? `, and discards ${losses.join(' and ')}` : ''
+  return `Apply the ${pendingPresetLabel.value} preset? This saves immediately, replaces every action mode below${loss}.`
+})
 // Once the draft is clean again there is nothing for an armed preset
-// confirmation to discard, so it must not lie in wait for the next edit.
+// confirmation to discard, so it must not lie in wait for the next edit —
+// unless the saved policy itself is custom, whose per-action modes the
+// preset would still discard.
 watch(changes, (next) => {
-  if (!next) pendingPreset.value = null
+  if (!next && policy.value?.preset !== 'custom') pendingPreset.value = null
 })
 function applyPreset(preset: Preset) {
   if (policy.value?.preset === preset) {
     pendingPreset.value = null
     return
   }
-  // A preset saves immediately and resets every action mode, so unsaved draft
-  // edits need an explicit confirmation first.
-  if (changes.value) {
+  // A preset saves immediately and resets every action mode, so unsaved
+  // draft edits — and a saved custom policy, whose draft equals the saved
+  // policy and therefore shows no unsaved edits — need an explicit
+  // confirmation first.
+  if (changes.value || policy.value?.preset === 'custom') {
     pendingPreset.value = preset
     return
   }
@@ -244,14 +255,13 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '�
         tokens and MCP clients are not asked: issuing each of them is itself protected.</p
       >
       <div
-        v-if="pendingPreset && changes"
+        v-if="pendingPreset"
         class="pnl-note"
         role="alertdialog"
         aria-label="Confirm preset"
         data-test="step-up-preset-confirm-bar"
       >
-        Apply the {{ pendingPresetLabel }} preset? This saves immediately, replaces every action
-        mode below, and discards your unsaved edits.
+        {{ presetConfirmText }}
         <UiButton
           size="sm"
           class="danger"
