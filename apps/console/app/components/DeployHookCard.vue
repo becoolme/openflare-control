@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { apiAppDeployHook, apiWorkerDeployHook, consoleApi } from '~/composables/useConsoleApi'
+import {
+  apiAppDeployHook,
+  apiCreateDeployHook,
+  apiListDeployHooks,
+  apiRevokeDeployHook,
+  apiWorkerDeployHook,
+  consoleApi,
+} from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
 import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
@@ -8,10 +15,12 @@ import {
   deployHookCurl,
   deployHookPath,
   isValidDeployHookEnv,
+  type CreatedDeployHookToken,
   type DeployHookBuild,
   type DeployHookKind,
   type DeployHookParams,
   type DeployHookResult,
+  type DeployHookTokenInfo,
 } from '~/utils/deployHook'
 
 /**
@@ -76,9 +85,8 @@ const params = computed<DeployHookParams>(() => ({
 const hookPath = computed(() =>
   deployHookPath(props.kind, props.cell, props.teamId, props.name, params.value)
 )
-const hookCurl = computed(() =>
-  deployHookCurl(hookPath.value, typeof window !== 'undefined' ? window.location.origin : null)
-)
+const origin = computed(() => (typeof window !== 'undefined' ? window.location.origin : ''))
+const hookCurl = computed(() => deployHookCurl(hookPath.value, origin.value || null))
 const scopeHint = computed(() => (props.kind === 'worker' ? 'workers:write' : 'containers:write'))
 
 const lastResult = ref<DeployHookResult | null>(null)
@@ -100,6 +108,62 @@ async function trigger() {
     lastResult.value = result
     emit('triggered', result)
   }
+}
+
+// ------------------------------------------------------ secret hook URLs
+// Managed master-token-only on the plane; in a session without that grant
+// the list read fails and the section shows the unavailable hint instead of
+// pretending there are no tokens.
+const secretHooks = ref<DeployHookTokenInfo[] | null>(null)
+const secretState = ref<'loading' | 'ready' | 'unavailable'>('loading')
+const secretLabel = ref('')
+const createdSecret = ref<CreatedDeployHookToken | null>(null)
+const revokeArmId = ref<string | null>(null)
+
+async function loadSecretHooks() {
+  try {
+    const data = await apiListDeployHooks(props.kind, props.cell, props.teamId, props.name)
+    secretHooks.value = data.hooks
+    secretState.value = 'ready'
+  } catch {
+    secretHooks.value = null
+    secretState.value = 'unavailable'
+  }
+}
+onMounted(() => void loadSecretHooks())
+
+const createdSecretUrl = computed(() =>
+  createdSecret.value ? `${origin.value}${createdSecret.value.path}` : ''
+)
+const createdSecretCurl = computed(() =>
+  createdSecret.value
+    ? deployHookCurl(createdSecret.value.path, origin.value || null, { authorization: false })
+    : ''
+)
+function fmtDate(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleString() : '—'
+}
+
+async function createSecretHook() {
+  const label = secretLabel.value.trim()
+  if (!label || action.pending.value) return
+  const result = await action.run(
+    () => apiCreateDeployHook(props.kind, props.cell, props.teamId, props.name, label),
+    { success: t('deployHook.secretCreated') }
+  )
+  if (!result) return
+  createdSecret.value = result
+  secretLabel.value = ''
+  await loadSecretHooks()
+}
+
+async function revokeSecretHook(hookId: string) {
+  if (action.pending.value) return
+  const result = await action.run(() =>
+    apiRevokeDeployHook(props.kind, props.cell, props.teamId, props.name, hookId)
+  )
+  revokeArmId.value = null
+  if (result) await loadSecretHooks()
 }
 </script>
 
@@ -193,6 +257,139 @@ async function trigger() {
         {{ t('deployHook.authHint', { scope: scopeHint }) }}
         <NuxtLink to="/api-keys">API keys</NuxtLink>
       </p>
+
+      <div
+        style="
+          border-top: 1px solid var(--b1);
+          padding-top: 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        "
+        data-deploy-hook-secret
+      >
+        <span class="sec-t" style="font-size: 13px">{{ t('deployHook.secretTitle') }}</span>
+        <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('deployHook.secretDesc') }}</p>
+        <p v-if="secretState === 'unavailable'" class="muted" style="font-size: 12.5px; margin: 0">
+          {{ t('deployHook.secretUnavailable') }}
+        </p>
+        <template v-else-if="secretState === 'ready'">
+          <div v-if="createdSecret" style="display: flex; flex-direction: column; gap: 6px">
+            <span style="font-size: 12.5px">{{ t('deployHook.secretOnce') }}</span>
+            <span style="display: flex; gap: 8px; align-items: center">
+              <input
+                :value="createdSecretUrl"
+                class="inp mono"
+                readonly
+                data-test="deploy-hook-secret-url"
+                :aria-label="t('deployHook.secretOnce')"
+                style="flex: 1"
+              />
+              <UiButton
+                variant="secondary"
+                size="sm"
+                data-test="deploy-hook-secret-copy-url"
+                @click="copy(createdSecretUrl)"
+              >
+                {{ t('deployHook.copyUrl') }}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                data-test="deploy-hook-secret-copy-curl"
+                @click="copy(createdSecretCurl)"
+              >
+                {{ t('deployHook.copyCurl') }}
+              </UiButton>
+            </span>
+            <span class="muted" style="font-size: 12.5px">{{
+              t('deployHook.secretParamsHint')
+            }}</span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <input
+              v-model="secretLabel"
+              class="inp"
+              data-test="deploy-hook-secret-label"
+              :aria-label="t('deployHook.secretLabel')"
+              :placeholder="t('deployHook.secretLabelPlaceholder')"
+              maxlength="80"
+              style="flex: 1; max-width: 240px"
+            />
+            <UiButton
+              variant="secondary"
+              size="sm"
+              data-test="deploy-hook-secret-create"
+              :disabled="!secretLabel.trim() || action.pending.value"
+              @click="createSecretHook"
+            >
+              {{ t('deployHook.secretCreate') }}
+            </UiButton>
+          </div>
+          <p v-if="!secretHooks?.length" class="muted" style="font-size: 12.5px; margin: 0">
+            {{ t('deployHook.secretListEmpty') }}
+          </p>
+          <ul
+            v-else
+            style="
+              list-style: none;
+              margin: 0;
+              padding: 0;
+              display: flex;
+              flex-direction: column;
+              gap: 6px;
+            "
+          >
+            <li
+              v-for="hook in secretHooks"
+              :key="hook.id"
+              style="display: flex; gap: 8px; align-items: center; font-size: 13px"
+            >
+              <span style="font-weight: 600">{{ hook.label }}</span>
+              <span class="muted mono" style="font-size: 12px">{{ hook.id }}</span>
+              <span class="muted" style="font-size: 12.5px">
+                {{
+                  hook.revokedAt
+                    ? t('deployHook.secretRevoked')
+                    : t('deployHook.secretLastUsed', {
+                        when: hook.lastUsedAt
+                          ? fmtDate(hook.lastUsedAt)
+                          : t('deployHook.secretNeverUsed'),
+                      })
+                }}
+              </span>
+              <UiBadge v-if="hook.revokedAt" tone="err" dot>{{
+                t('deployHook.secretRevoked')
+              }}</UiBadge>
+              <template v-else-if="revokeArmId === hook.id">
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  class="danger"
+                  data-test="deploy-hook-secret-revoke-confirm"
+                  :disabled="action.pending.value"
+                  @click="revokeSecretHook(hook.id)"
+                >
+                  {{ t('deployHook.secretRevokeConfirm') }}
+                </UiButton>
+                <UiButton variant="secondary" size="sm" @click="revokeArmId = null">
+                  {{ t('common.cancel') }}
+                </UiButton>
+              </template>
+              <UiButton
+                v-else
+                variant="secondary"
+                size="sm"
+                data-test="deploy-hook-secret-revoke"
+                :disabled="action.pending.value"
+                @click="revokeArmId = hook.id"
+              >
+                {{ t('deployHook.secretRevoke') }}
+              </UiButton>
+            </li>
+          </ul>
+        </template>
+      </div>
 
       <p
         v-if="action.error.value"

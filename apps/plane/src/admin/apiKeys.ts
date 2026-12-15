@@ -297,6 +297,9 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'token',
   'tokens',
   'api-tokens',
+  // Deploy-hook tokens are durable credentials like Worker API tokens:
+  // minting or revoking one must never be reachable by a scoped key.
+  'deploy-hooks',
   'member-api-keys',
   'certificates',
   'secrets-store',

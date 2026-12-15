@@ -44,14 +44,46 @@ export function deployHookPath(
 }
 
 /**
- * A copyable curl invocation for external callers. It deliberately carries
- * a placeholder credential: the hook is authenticated like the rest of the
- * management API, so the caller substitutes a scoped API key (or Worker
- * token) of their own — the console never embeds a real one.
+ * A copyable curl invocation for external callers. The authenticated form
+ * deliberately carries a placeholder credential: the caller substitutes a
+ * scoped API key (or Worker token) of their own — the console never embeds
+ * a real one. The secret-URL form needs no header at all: the URL itself
+ * is the credential, so `authorization: false` renders a bare POST.
  */
-export function deployHookCurl(path: string, origin?: string | null): string {
+export function deployHookCurl(
+  path: string,
+  origin?: string | null,
+  opts: { authorization?: boolean } = {}
+): string {
   const url = origin ? `${origin.replace(/\/$/, '')}${path}` : path
-  return `curl -X POST -H "Authorization: Bearer YOUR_API_KEY" "${url}"`
+  const auth = opts.authorization === false ? '' : ' -H "Authorization: Bearer YOUR_API_KEY"'
+  return `curl -X POST${auth} "${url}"`
+}
+
+/** Public secret-URL trigger path for one minted hook token. */
+export function deployHookSecretPath(kind: DeployHookKind, hookId: string, secret: string): string {
+  const segment = kind === 'worker' ? 'workers' : 'containers'
+  return `/api/v1/deploy-hooks/${segment}/${encodeURIComponent(hookId)}/${encodeURIComponent(secret)}/trigger`
+}
+
+/** Token metadata as returned by the management list endpoint. The secret
+ * itself is never returned after creation. */
+export interface DeployHookTokenInfo {
+  id: string
+  label: string
+  targetKind: 'worker' | 'app'
+  targetId: string
+  teamId: string
+  cellId: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
+export interface CreatedDeployHookToken {
+  hook: DeployHookTokenInfo
+  secret: string
+  path: string
 }
 
 /** Actions the plane returns for a triggered hook, for display mapping. */

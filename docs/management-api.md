@@ -797,10 +797,35 @@ POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hook?env=prod&bu
 | `cache`   | `1`/`true` (default), `0`/`false` | `0` records an image-build cache policy of `off` for any build the hook enqueues (including the git-to-image-build handoff for apps), instead of the default per-project policy. It has no effect when no build runs.                                                                                                                                                                                                                                                                                                                                           |
 
 Unknown or repeated parameters are a `400 OF_DEPLOY_HOOK_PARAM_INVALID`
-naming the key. Authentication is the ordinary management API
-authentication: CI should use a scoped API key (`workers:write` or
-`containers:write`), and a Worker token with the `code:deploy` scope may
-trigger only its own Worker. The response echoes the normalized
+naming the key. The same trigger is also reachable through the ordinary
+management API authentication (a scoped API key with `workers:write` or
+`containers:write`, or a Worker token with the `code:deploy` scope limited
+to its own Worker), which is what the console's in-page Trigger button
+uses.
+
+For credential-free external callers, mint a secret URL instead (master
+token only, like Worker API tokens):
+
+```http
+POST   /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hooks   {"label":"ci"}
+POST   /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hooks
+GET    .../deploy-hooks            (metadata only; never the secret)
+DELETE .../deploy-hooks/{hookId}   (revoke; the URL dies immediately)
+```
+
+Creation returns `{hook, secret, path}` once — only the secret's SHA-256
+hash is stored. Triggering needs no header or session, because the URL
+itself is the credential, scoped to the one target it was minted for:
+
+```http
+POST /api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+```
+
+Unknown, wrong, or revoked secrets are an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID`; triggers are rate-limited per hook
+(30/minute, then `429 OF_DEPLOY_HOOK_RATE_LIMITED`) and audited under the
+`deploy_hook` actor. The response echoes the normalized
 `hook: {env, build, cache}` plus an `action` (`git-redeploy`, `rebuild`,
 `image-redeploy`, `redeploy-current`, `reactivate`) and `built`, and
 returns `202` when an image build was enqueued, `201` when a deployment or

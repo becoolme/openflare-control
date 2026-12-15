@@ -1298,6 +1298,18 @@ export type DeploymentStatePointer = {
   path: string
 }
 
+export type DeployHookToken = {
+  id: string
+  label: string
+  targetKind: 'worker' | 'app'
+  targetId: string
+  teamId: string
+  cellId: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
 export type Environment = {
   environmentId: string
   name: string

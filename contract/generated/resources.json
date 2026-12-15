@@ -1342,6 +1342,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks/{hookId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1423,6 +1428,11 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1573,6 +1583,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -2954,6 +2969,13 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.env.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hooks.body.label.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.root-union.image-and-source",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.root-union.image-deploy",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.root-union.missing-image-and-source",
@@ -4581,6 +4603,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -4597,6 +4624,16 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -4805,10 +4842,41 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hook.query.env.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_hooks.body.label.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews_previewId_approve.body.headSha.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews_previewId_approve.body.headSha.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews_previewId_approve.body.headSha.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews_previewId_approve.body.headSha.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.build.invalid-choice",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.build.null",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.build.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.build.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.cache.invalid-choice",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.cache.null",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.cache.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.cache.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.env.null",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.env.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.env.pattern-negative",
+        "derived.operation.POST_api_v1_deploy_hooks_containers_hookId_secret_trigger.query.env.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.build.invalid-choice",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.build.null",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.build.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.build.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.cache.invalid-choice",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.cache.null",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.cache.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.cache.wrong-type",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.env.null",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.env.omit",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.env.pattern-negative",
+        "derived.operation.POST_api_v1_deploy_hooks_workers_hookId_secret_trigger.query.env.wrong-type",
         "derived.operation.POST_api_v1_git_deploy_connections.body.accessToken.null",
         "derived.operation.POST_api_v1_git_deploy_connections.body.accessToken.omit",
         "derived.operation.POST_api_v1_git_deploy_connections.body.accessToken.pattern-negative",
@@ -10170,6 +10238,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -10196,6 +10269,11 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },

@@ -221,4 +221,76 @@ maybe('deploy hook e2e', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(201)
     expect(ok.body.data.action).toBe('redeploy-current')
   })
+
+  it('mints Worker hook tokens master-only and triggers through the secret URL without a credential', async () => {
+    const narrower = await apiKey(['workers:write'])
+    const denied = await call(
+      'POST',
+      `${workers}/hook-worker/deploy-hooks`,
+      { label: 'ci' },
+      narrower
+    )
+    expect(denied.status).toBe(403)
+
+    const created = await call('POST', `${workers}/hook-worker/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { secret, path } = created.body.data
+    const hookId = created.body.data.hook.id as string
+    expect(secret).toMatch(/^dhk_[0-9a-f]{64}$/)
+    expect(path).toBe(`/api/v1/deploy-hooks/workers/${hookId}/${secret}/trigger`)
+
+    // The stored row holds only the hash, never the secret itself.
+    const [stored] = (
+      await pool.query('select token_hash from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(JSON.stringify(stored)).not.toContain(secret)
+
+    // Wrong secret and unknown id are the same indistinguishable 401.
+    for (const p of [
+      `/api/v1/deploy-hooks/workers/${hookId}/dhk_${'0'.repeat(64)}/trigger`,
+      `/api/v1/deploy-hooks/workers/dh_missing/${secret}/trigger`,
+    ]) {
+      const bad = await app.request(p, { method: 'POST' })
+      expect(bad.status).toBe(401)
+      expect(((await bad.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+    }
+
+    // Correct secret, no credential at all: reaches the trigger core (the
+    // test Worker has no active version, so the core answers its own 409).
+    const res = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_NO_ACTIVE_VERSION')
+
+    // Listing never returns the secret or its hash.
+    const listed = await call('GET', `${workers}/hook-worker/deploy-hooks`)
+    expect(listed.status).toBe(200)
+    expect(JSON.stringify(listed.body)).not.toContain(secret)
+    expect(JSON.stringify(listed.body)).not.toContain('token_hash')
+
+    // Revocation kills the URL immediately.
+    expect((await call('DELETE', `${workers}/hook-worker/deploy-hooks/${hookId}`)).status).toBe(200)
+    const after = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(after.status).toBe(401)
+  })
+
+  it('triggers a container through its secret URL and audits under the deploy_hook actor', async () => {
+    const created = await call('POST', `${containers}/hook-direct/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+
+    const res = await app.request(`${path}?build=current`, { method: 'POST' })
+    const body = (await res.json()) as any
+    expect(res.status, JSON.stringify(body)).toBe(201)
+    expect(body.data.action).toBe('redeploy-current')
+    expect(body.data.hook).toEqual({ env: 'production', build: 'current', cache: true })
+
+    const [audit] = (
+      await pool.query(
+        `select actor_kind, actor_id from plane_audit_events
+          where actor_kind='deploy_hook' order by id desc limit 1`
+      )
+    ).rows
+    expect(audit?.actor_kind).toBe('deploy_hook')
+    expect(audit?.actor_id).toMatch(/^dh_/)
+  })
 })

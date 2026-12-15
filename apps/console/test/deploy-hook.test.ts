@@ -4,12 +4,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Button from '~/components/ui/Button.vue'
 import Segment from '~/components/ui/Segment.vue'
 import Segmented from '~/components/ui/Segmented.vue'
-import { deployHookCurl, deployHookPath, isValidDeployHookEnv } from '~/utils/deployHook'
+import {
+  deployHookCurl,
+  deployHookPath,
+  deployHookSecretPath,
+  isValidDeployHookEnv,
+} from '~/utils/deployHook'
 
 const hookApi = vi.hoisted(() => ({
   worker: vi.fn(),
   app: vi.fn(),
   consoleApi: vi.fn(),
+  list: vi.fn(),
+  create: vi.fn(),
+  revokeSecret: vi.fn(),
 }))
 
 vi.mock('~/composables/useConsoleApi', async (importOriginal) => {
@@ -18,6 +26,9 @@ vi.mock('~/composables/useConsoleApi', async (importOriginal) => {
     ...actual,
     apiWorkerDeployHook: (...args: unknown[]) => hookApi.worker(...args),
     apiAppDeployHook: (...args: unknown[]) => hookApi.app(...args),
+    apiListDeployHooks: (...args: unknown[]) => hookApi.list(...args),
+    apiCreateDeployHook: (...args: unknown[]) => hookApi.create(...args),
+    apiRevokeDeployHook: (...args: unknown[]) => hookApi.revokeSecret(...args),
     consoleApi: (...args: unknown[]) => hookApi.consoleApi(...args),
   }
 })
@@ -72,6 +83,20 @@ describe('deployHook utils', () => {
     )
   })
 
+  it('builds secret trigger paths and credential-free curls', () => {
+    expect(deployHookSecretPath('worker', 'dh_1', 'dhk_s')).toBe(
+      '/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger'
+    )
+    expect(deployHookSecretPath('container', 'dh_2', 'dhk_s')).toBe(
+      '/api/v1/deploy-hooks/containers/dh_2/dhk_s/trigger'
+    )
+    expect(
+      deployHookCurl('/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger', null, {
+        authorization: false,
+      })
+    ).toBe('curl -X POST "/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger"')
+  })
+
   it('validates environment slugs the way the plane does', () => {
     expect(isValidDeployHookEnv('')).toBe(true)
     expect(isValidDeployHookEnv('prod-1')).toBe(true)
@@ -86,6 +111,10 @@ describe('DeployHookCard', () => {
     hookApi.worker.mockReset()
     hookApi.app.mockReset()
     hookApi.consoleApi.mockReset()
+    hookApi.list.mockReset()
+    hookApi.list.mockResolvedValue({ hooks: [] })
+    hookApi.create.mockReset()
+    hookApi.revokeSecret.mockReset()
     writeText.mockReset()
     writeText.mockResolvedValue(undefined)
   })
@@ -204,5 +233,83 @@ describe('DeployHookCard', () => {
     expect((trigger.element as HTMLButtonElement).disabled).toBe(true)
     await trigger.trigger('click')
     expect(hookApi.app).not.toHaveBeenCalled()
+  })
+
+  it('creates a secret hook URL, shows it once, and copies a credential-free curl', async () => {
+    hookApi.create.mockResolvedValue({
+      hook: { id: 'dh_1', label: 'ci' },
+      secret: 'dhk_deadbeef',
+      path: '/api/v1/deploy-hooks/workers/dh_1/dhk_deadbeef/trigger',
+    })
+    const wrapper = mountCard({
+      kind: 'worker',
+      cell: 'local',
+      teamId: 'team-1',
+      name: 'api',
+      environment: 'prod',
+    })
+    await flushPromises()
+    await wrapper.get('[data-test="deploy-hook-secret-label"]').setValue('ci')
+    await wrapper.get('[data-test="deploy-hook-secret-create"]').trigger('click')
+    await flushPromises()
+
+    expect(hookApi.create).toHaveBeenCalledWith('worker', 'local', 'team-1', 'api', 'ci')
+    const input = wrapper.get('[data-test="deploy-hook-secret-url"]')
+    expect((input.element as HTMLInputElement).value).toContain(
+      '/api/v1/deploy-hooks/workers/dh_1/dhk_deadbeef/trigger'
+    )
+
+    await wrapper.get('[data-test="deploy-hook-secret-copy-curl"]').trigger('click')
+    const copied = String(writeText.mock.calls.at(-1)![0])
+    expect(copied).toContain('dhk_deadbeef')
+    expect(copied).not.toContain('Authorization')
+  })
+
+  it('revokes a listed secret hook only after inline confirmation', async () => {
+    hookApi.list.mockResolvedValue({
+      hooks: [
+        {
+          id: 'dh_9',
+          label: 'nightly',
+          targetKind: 'app',
+          targetId: 'ctr_1',
+          teamId: 'team-1',
+          cellId: 'local',
+          createdAt: '2026-12-15T00:00:00Z',
+          lastUsedAt: null,
+          revokedAt: null,
+        },
+      ],
+    })
+    hookApi.revokeSecret.mockResolvedValue({ revoked: true })
+    const wrapper = mountCard({
+      kind: 'container',
+      cell: 'local',
+      teamId: 'team-1',
+      name: 'web',
+      environment: 'production',
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('nightly')
+
+    await wrapper.get('[data-test="deploy-hook-secret-revoke"]').trigger('click')
+    expect(hookApi.revokeSecret).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="deploy-hook-secret-revoke-confirm"]').trigger('click')
+    await flushPromises()
+    expect(hookApi.revokeSecret).toHaveBeenCalledWith('container', 'local', 'team-1', 'web', 'dh_9')
+  })
+
+  it('hides secret management in sessions without the master grant', async () => {
+    hookApi.list.mockRejectedValue(new Error('403'))
+    const wrapper = mountCard({
+      kind: 'container',
+      cell: 'local',
+      teamId: 'team-1',
+      name: 'web',
+      environment: 'production',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="deploy-hook-secret-create"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('master token')
   })
 })

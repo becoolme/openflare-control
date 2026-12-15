@@ -65,6 +65,16 @@ export interface StepUpAction {
  * remove the caller's own access. */
 export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: string }> = [
   {
+    route: 'POST /api/v1/deploy-hooks/workers/:hookId/:secret/trigger',
+    reason:
+      'Unauthenticated by design: the per-hook secret in the URL is the authorization, scoped to exactly one Worker. Minting lives behind workers.deploy_hook plus the master token.',
+  },
+  {
+    route: 'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger',
+    reason:
+      'Unauthenticated by design: the per-hook secret in the URL is the authorization, scoped to exactly one container app. Minting lives behind containers.deploy_hook plus the master token.',
+  },
+  {
     route: 'POST /api/v1/cli-auth/exchange',
     reason:
       'Authenticated by the PKCE verifier of an `of login` run, not by a console principal; the approval that precedes it is `cli_auth.approve`.',
@@ -692,7 +702,11 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'workers.deploy_hook',
       'medium',
       'Trigger a worker deploy hook',
-      [`POST ${WORKER}/deploy-hook`],
+      [
+        `POST ${WORKER}/deploy-hook`,
+        `POST ${WORKER}/deploy-hooks`,
+        `DELETE ${WORKER}/deploy-hooks/:hookId`,
+      ],
     ],
     [
       'workers.deploy_source',
@@ -932,7 +946,11 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'containers.deploy_hook',
       'medium',
       'Trigger a container deploy hook',
-      [`POST ${CONTAINER}/deploy-hook`],
+      [
+        `POST ${CONTAINER}/deploy-hook`,
+        `POST ${CONTAINER}/deploy-hooks`,
+        `DELETE ${CONTAINER}/deploy-hooks/:hookId`,
+      ],
     ],
     [
       'containers.git.preview_settings.set',

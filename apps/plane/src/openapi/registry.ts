@@ -56,6 +56,7 @@ import {
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
 import { listJobsQuery } from '../admin/gitDeployments.js'
+import { createDeployHookInput } from '../admin/deployHook.js'
 import { installCallbackQuery, manifestCallbackQuery } from '../admin/githubApps.js'
 import { alertsQuery, hostQuery } from '../admin/metrics.js'
 import { metricsQuery } from '../admin/standaloneContainers.js'
@@ -1928,6 +1929,22 @@ const deployHookQuery = z.object({
   build: z.enum(['latest', 'current']).optional(),
   cache: z.enum(['0', '1', 'true', 'false']).optional(),
 })
+
+export const DeployHookToken = named(
+  'DeployHookToken',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    targetKind: z.enum(['worker', 'app']),
+    targetId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    createdAt: timestamp,
+    lastUsedAt: timestamp,
+    revokedAt: timestamp,
+  }),
+  'One deploy-hook secret URL token (metadata only; the secret itself is returned once at creation and never stored).'
+)
 
 export const WorkerGitDeployment = named(
   'WorkerGitDeployment',
@@ -4735,7 +4752,52 @@ export const contracts: Record<string, OperationContract> = {
       're-activates the active version otherwise, while `build=current` always re-activates the active version; ' +
       '`cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 ' +
       'naming the key. Authentication is the ordinary management API authentication; a Worker token needs only ' +
-      'the `code:deploy` scope and can only trigger its own Worker.',
+      'the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead ' +
+      'mint a secret URL (POST deploy-hooks) and trigger it directly.',
+    query: deployHookQuery,
+    alsoStatus: [201],
+    response: z.looseObject({
+      workerId: z.string(),
+      env: z.string().nullable(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'reactivate']),
+      built: z.boolean(),
+      job: WorkerGitDeployment.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      versionId: z.string().optional(),
+      activated: z.boolean().optional(),
+      revision: z.number().int().nullable().optional(),
+    }),
+  },
+  [`GET ${W}/deploy-hooks`]: {
+    summary: 'List a Worker deploy-hook tokens',
+    description:
+      'Master-token-only. Returns token metadata (label, creation, last use, revocation) for this Worker; secrets and hashes are never returned.',
+    response: z.looseObject({ hooks: z.array(DeployHookToken) }),
+  },
+  [`POST ${W}/deploy-hooks`]: {
+    summary: 'Create a Worker deploy-hook token',
+    description:
+      'Master-token-only. Mints a secret URL scoped to this Worker: whoever holds it can trigger this Worker deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.',
+    body: createDeployHookInput,
+    status: 201,
+    response: z.looseObject({
+      hook: DeployHookToken,
+      secret: z.string(),
+      path: z.string(),
+    }),
+  },
+  [`DELETE ${W}/deploy-hooks/:hookId`]: {
+    summary: 'Revoke a Worker deploy-hook token',
+    description:
+      'Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.',
+    response: z.looseObject({ revoked: z.boolean() }),
+  },
+  'POST /api/v1/deploy-hooks/workers/:hookId/:secret/trigger': {
+    summary: 'Trigger a Worker deploy hook by secret URL',
+    description:
+      'Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one Worker the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated Worker deploy-hook endpoint (`env` guards the Worker environment, `build=latest|current`, `cache=0` bypasses the build cache). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.',
+    public: true,
     query: deployHookQuery,
     alsoStatus: [201],
     response: z.looseObject({
@@ -4887,7 +4949,52 @@ export const contracts: Record<string, OperationContract> = {
       'direct image reference, while `build=current` redeploys the active spec unchanged; `cache=0` records an ' +
       'image-build cache policy of `off` for any build the hook enqueues, including the git handoff. Unknown or ' +
       'repeated parameters are a 400 naming the key. Returns 202 when an image build was enqueued, 201 when a ' +
-      'deployment or git job was queued immediately.',
+      'deployment or git job was queued immediately. Credential-free external callers can instead mint a secret ' +
+      'URL (POST deploy-hooks) and trigger it directly.',
+    query: deployHookQuery,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({
+      container: Container.optional(),
+      deployment: ContainerDeploymentWithBuild.optional(),
+      build: ContainerBuildSummary.optional(),
+      job: AppGitSourceJob.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      revision: z.number().int().nullable().optional(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'rebuild', 'image-redeploy', 'redeploy-current']),
+      built: z.boolean(),
+    }),
+  },
+  [`GET ${C}/:name/deploy-hooks`]: {
+    summary: 'List a container deploy-hook tokens',
+    description:
+      'Master-token-only. Returns token metadata (label, creation, last use, revocation) for this app; secrets and hashes are never returned.',
+    response: z.looseObject({ hooks: z.array(DeployHookToken) }),
+  },
+  [`POST ${C}/:name/deploy-hooks`]: {
+    summary: 'Create a container deploy-hook token',
+    description:
+      'Master-token-only. Mints a secret URL scoped to this app: whoever holds it can trigger this app deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.',
+    body: createDeployHookInput,
+    status: 201,
+    response: z.looseObject({
+      hook: DeployHookToken,
+      secret: z.string(),
+      path: z.string(),
+    }),
+  },
+  [`DELETE ${C}/:name/deploy-hooks/:hookId`]: {
+    summary: 'Revoke a container deploy-hook token',
+    description:
+      'Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.',
+    response: z.looseObject({ revoked: z.boolean() }),
+  },
+  'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger': {
+    summary: 'Trigger a container deploy hook by secret URL',
+    description:
+      'Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one app the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated container deploy-hook endpoint (`env` guards the app environment, `build=latest|current`, `cache=0` bypasses the build cache for enqueued image builds). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.',
+    public: true,
     query: deployHookQuery,
     status: 201,
     alsoStatus: [202],

@@ -2,7 +2,10 @@ import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
 import {
   assertDeployHookEnv,
+  DeployHookRateLimiter,
   deployHookCachePolicy,
+  deployHookTriggerPath,
+  isDeployHookTriggerRoute,
   parseDeployHookParams,
   pickDeployHookTarget,
 } from './deployHook.js'
@@ -115,5 +118,43 @@ describe('assertDeployHookEnv', () => {
     )
     expect(error.errorCode).toBe('OF_DEPLOY_HOOK_ENV_MISMATCH')
     expect(error.message).toContain('"staging"')
+  })
+})
+
+describe('secret-URL trigger routing', () => {
+  it('builds per-kind trigger paths', () => {
+    expect(deployHookTriggerPath('worker', 'dh_1', 'dhk_s')).toBe(
+      '/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger'
+    )
+    expect(deployHookTriggerPath('app', 'dh_2', 'dhk_s')).toBe(
+      '/api/v1/deploy-hooks/containers/dh_2/dhk_s/trigger'
+    )
+  })
+
+  it('exempts only POST trigger paths from management auth', () => {
+    expect(
+      isDeployHookTriggerRoute('POST', '/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger')
+    ).toBe(true)
+    expect(
+      isDeployHookTriggerRoute('POST', '/api/v1/deploy-hooks/containers/dh_2/dhk_s/trigger')
+    ).toBe(true)
+    expect(isDeployHookTriggerRoute('GET', '/api/v1/deploy-hooks/workers/dh_1/dhk_s/trigger')).toBe(
+      false
+    )
+    expect(isDeployHookTriggerRoute('POST', '/api/v1/deploy-hooks/workers/dh_1/trigger')).toBe(
+      false
+    )
+    expect(
+      isDeployHookTriggerRoute('POST', '/api/v1/cells/local/teams/t/workers/w/deploy-hook')
+    ).toBe(false)
+  })
+
+  it('rate-limits per hook over a sliding window', () => {
+    const limiter = new DeployHookRateLimiter(2, 1000)
+    expect(limiter.allow('dh_1', 0)).toBe(true)
+    expect(limiter.allow('dh_1', 100)).toBe(true)
+    expect(limiter.allow('dh_1', 200)).toBe(false)
+    expect(limiter.allow('dh_2', 200)).toBe(true)
+    expect(limiter.allow('dh_1', 1001)).toBe(true)
   })
 })
