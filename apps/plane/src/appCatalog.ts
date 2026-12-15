@@ -465,14 +465,23 @@ function firstDiagnostics(template: CatalogTemplate, limit = 4) {
     }))
 }
 
+/** Every recipe a template deploys: its own, or one per stack service. */
+function catalogRecipes(template: CatalogTemplate): z.infer<typeof recipeSchema>[] {
+  return template.stack
+    ? template.stack.services.map((s) => s.recipe)
+    : template.recipe
+      ? [template.recipe]
+      : []
+}
+
 /** Public summary for the catalog list endpoint. */
 export function catalogTemplateSummary(
   template: CatalogTemplate,
   capabilities: { standaloneContainers: boolean; containerTcpPorts: boolean }
 ) {
-  const recipe = template.recipe
-  const needsTcp = recipe?.ports.some((port) => port.protocol === 'tcp') === true
-  const compatible = template.status === 'compatible-current' && !!recipe
+  const recipes = catalogRecipes(template)
+  const needsTcp = recipes.some((recipe) => recipe.ports.some((port) => port.protocol === 'tcp'))
+  const compatible = template.status === 'compatible-current' && recipes.length > 0
   const available =
     compatible && capabilities.standaloneContainers && (!needsTcp || capabilities.containerTcpPorts)
   let unavailableReason: string | undefined
@@ -519,49 +528,71 @@ function displayTokens(
   return out.replace(/openflare-required-[a-z0-9-]+/g, '')
 }
 
+/**
+ * Detail of one recipe. `sharedTokens` are the stack-level tokens (shown by
+ * label, never by value) and `lockedKeys` the settings that may not be
+ * overridden because they embed a shared or serviceHost token.
+ */
+function catalogRecipeDetail(
+  recipe: z.infer<typeof recipeSchema>,
+  sharedTokens: CatalogToken[] = [],
+  lockedKeys: ReadonlySet<string> = new Set()
+) {
+  const tokens = [...sharedTokens, ...recipe.tokens]
+  const inputPlaceholders = recipe.inputPlaceholders ?? []
+  return {
+    image: recipe.image,
+    ports: recipe.ports,
+    volumes: recipe.volumes,
+    autoDomain: recipe.autoDomain,
+    domainRequests: recipe.domainRequests.map((request) => ({
+      ...request,
+      requestedHost: displayTokens(request.requestedHost, tokens, inputPlaceholders),
+    })),
+    settings: recipe.settings.map((setting) => ({
+      key: setting.key,
+      kind: setting.kind,
+      sensitive: setting.sensitive,
+      required: setting.required,
+      inputPlaceholder: setting.inputPlaceholder === true,
+      generated: setting.generated,
+      editable:
+        !lockedKeys.has(setting.key) &&
+        !recipe.tokens.some(
+          (token) => token.helper === 'domain' && setting.value.includes(token.token)
+        ),
+      defaultValue: setting.sensitive
+        ? null
+        : displayTokens(setting.value, tokens, inputPlaceholders),
+    })),
+  }
+}
+
 /** Public detail for one template. Values are display defaults, never materialized user state. */
 export function catalogTemplateDetail(
   template: CatalogTemplate,
   capabilities: { standaloneContainers: boolean; containerTcpPorts: boolean }
 ) {
   const summary = catalogTemplateSummary(template, capabilities)
+  const stack = catalogStackOf(template)
   return {
     ...summary,
     verificationEvidence: template.verification.evidence,
     features: template.features,
     diagnostics: template.diagnostics,
-    ...(template.recipe
+    ...(template.recipe ? { recipe: catalogRecipeDetail(template.recipe) } : {}),
+    ...(stack
       ? {
-          recipe: {
-            image: template.recipe.image,
-            ports: template.recipe.ports,
-            volumes: template.recipe.volumes,
-            autoDomain: template.recipe.autoDomain,
-            domainRequests: template.recipe.domainRequests.map((request) => ({
-              ...request,
-              requestedHost: displayTokens(
-                request.requestedHost,
-                template.recipe!.tokens,
-                template.recipe!.inputPlaceholders ?? []
+          stack: {
+            services: stack.services.map((service) => ({
+              key: service.key,
+              primary: service.primary === true,
+              dependsOn: service.dependsOn,
+              recipe: catalogRecipeDetail(
+                service.recipe,
+                stack.tokens,
+                lockedCatalogKeys(stack, service.key)
               ),
-            })),
-            settings: template.recipe.settings.map((setting) => ({
-              key: setting.key,
-              kind: setting.kind,
-              sensitive: setting.sensitive,
-              required: setting.required,
-              inputPlaceholder: setting.inputPlaceholder === true,
-              generated: setting.generated,
-              editable: !template.recipe!.tokens.some(
-                (token) => token.helper === 'domain' && setting.value.includes(token.token)
-              ),
-              defaultValue: setting.sensitive
-                ? null
-                : displayTokens(
-                    setting.value,
-                    template.recipe!.tokens,
-                    template.recipe!.inputPlaceholders ?? []
-                  ),
             })),
           },
         }

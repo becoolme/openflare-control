@@ -3169,6 +3169,27 @@ maybe('standalone containers e2e', () => {
       await deleteAll(name)
     })
 
+    it('lists a stack and returns its services in the detail', async () => {
+      const catalogPath = `/api/v1/cells/${cell}/teams/${team}/app-catalog`
+      const list = await call('GET', catalogPath)
+      expect(list.status).toBe(200)
+      expect(list.body.data.templates.find((t: any) => t.id === 'acme-demo-stack')).toMatchObject({
+        multiService: true,
+        available: true,
+      })
+      const detail = await call('GET', `${catalogPath}/acme-demo-stack`)
+      expect(detail.status, JSON.stringify(detail.body)).toBe(200)
+      const template = detail.body.data.template
+      expect(template).not.toHaveProperty('recipe')
+      expect(template.stack.services).toHaveLength(3)
+      const web = template.stack.services.find((s: any) => s.key === 'web')
+      expect(web.primary).toBe(true)
+      expect(web.recipe.settings.find((s: any) => s.key === 'DATABASE_URL')).toMatchObject({
+        editable: false,
+        defaultValue: null,
+      })
+    })
+
     it('rejects a stack whose service name already exists', async () => {
       expect((await call('POST', base, createBody('myapp-db'))).status).toBe(201)
       const conflict = await call('POST', base, {

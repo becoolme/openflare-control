@@ -4,6 +4,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   catalogStackOf,
+  catalogTemplateDetail,
+  catalogTemplateSummary,
   catalogTemplateById,
   catalogServiceContainerName,
   createFromCatalogTemplateInput,
@@ -518,5 +520,53 @@ describe('catalog stack expansion', () => {
     expect(service(out, 'db').generatedSecrets).toEqual([
       { service: 'db', name: 'POSTGRES_PASSWORD', value: out.generatedSecrets[0]!.value },
     ])
+  })
+
+  describe('list and detail', () => {
+    const caps = { standaloneContainers: true, containerTcpPorts: true }
+
+    it('summary marks a stack unavailable when any service needs tcp', () => {
+      load(stackFixture)
+      const template = catalogTemplateById('acme-demo-stack')!
+      expect(catalogTemplateSummary(template, caps)).toMatchObject({
+        available: true,
+        multiService: true,
+      })
+      expect(catalogTemplateSummary(template, { ...caps, containerTcpPorts: false })).toMatchObject(
+        { available: false, unavailableReason: 'container_tcp_ports_unsupported' }
+      )
+    })
+
+    it('detail lists services and locks shared settings', () => {
+      load(stackFixture)
+      const detail: Json = catalogTemplateDetail(catalogTemplateById('acme-demo-stack')!, caps)
+      expect(detail).not.toHaveProperty('recipe')
+      expect(detail.stack.services.map((s: Json) => [s.key, s.primary, s.dependsOn])).toEqual([
+        ['db', false, []],
+        ['web', true, ['db']],
+      ])
+      const web = detail.stack.services.find((s: Json) => s.key === 'web').recipe
+      const db = detail.stack.services.find((s: Json) => s.key === 'db').recipe
+      expect(web.image).toBeTruthy()
+      expect(web.ports.length).toBeGreaterThan(0)
+      expect(web.settings.find((s: Json) => s.key === 'DATABASE_URL')).toMatchObject({
+        editable: false,
+        sensitive: true,
+        defaultValue: null,
+      })
+      expect(db.settings.find((s: Json) => s.key === 'POSTGRES_PASSWORD')).toMatchObject({
+        editable: false,
+        defaultValue: null,
+      })
+      expect(web.domainRequests[0].requestedHost).toBe('<automatic hostname>')
+      expect(JSON.stringify(detail)).not.toMatch(/__OPENFLARE_GENERATED/)
+    })
+
+    it('shows non-sensitive shared tokens by label and leaves single-service detail unchanged', () => {
+      load(plainFixture)
+      const detail: Json = catalogTemplateDetail(catalogTemplateById('acme-notes')!, caps)
+      expect(detail.recipe).toBeTruthy()
+      expect(detail).not.toHaveProperty('stack')
+    })
   })
 })

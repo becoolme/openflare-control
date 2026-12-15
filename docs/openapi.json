@@ -14169,11 +14169,40 @@
                               },
                               "value": {
                                 "type": "string"
+                              },
+                              "service": {
+                                "type": "string"
                               }
                             },
                             "required": [
                               "name",
                               "value"
+                            ]
+                          }
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "container": {
+                                "$ref": "#/components/schemas/Container"
+                              },
+                              "deployment": {
+                                "$ref": "#/components/schemas/ContainerDeployment"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "name",
+                              "container",
+                              "deployment"
                             ]
                           }
                         },
@@ -42614,6 +42643,184 @@
               "autoDomain",
               "domainRequests",
               "settings"
+            ]
+          },
+          "stack": {
+            "type": "object",
+            "properties": {
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "recipe": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string"
+                        },
+                        "ports": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "containerPort": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "protocol": {
+                                "type": "string",
+                                "enum": [
+                                  "http",
+                                  "tcp"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "containerPort"
+                            ]
+                          }
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "mountPath": {
+                                "type": "string"
+                              },
+                              "readOnly": {
+                                "type": "boolean"
+                              },
+                              "sizeGb": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "mountPath",
+                              "readOnly",
+                              "sizeGb"
+                            ]
+                          }
+                        },
+                        "autoDomain": {
+                          "type": "boolean"
+                        },
+                        "domainRequests": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "requestedHost": {
+                                "type": "string"
+                              },
+                              "portName": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "requestedHost",
+                              "portName"
+                            ]
+                          }
+                        },
+                        "settings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "env",
+                                  "secret"
+                                ]
+                              },
+                              "sensitive": {
+                                "type": "boolean"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              },
+                              "inputPlaceholder": {
+                                "type": "boolean"
+                              },
+                              "generated": {
+                                "type": "boolean"
+                              },
+                              "editable": {
+                                "type": "boolean"
+                              },
+                              "defaultValue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "kind",
+                              "sensitive",
+                              "required",
+                              "inputPlaceholder",
+                              "generated",
+                              "editable",
+                              "defaultValue"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "ports",
+                        "volumes",
+                        "autoDomain",
+                        "domainRequests",
+                        "settings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "primary",
+                    "dependsOn",
+                    "recipe"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "services"
             ]
           }
         },
