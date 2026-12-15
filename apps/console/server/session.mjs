@@ -194,12 +194,47 @@ export function memberPage(path) {
   return path === '/workspace' || path === '/workspace/'
 }
 
-/** Requests that need no session: the sign-in page itself and the static
- *  build (the SPA bundle carries no data; every API call is authorized). */
+/** Account routes the plane serves without a session: first-run setup,
+ *  invitations and password reset links, whose request body carries the
+ *  one-time token (apps/plane/src/admin/accountLinks.ts PUBLIC_ROUTES). The
+ *  console relays exactly these `METHOD path` pairs, on their canonical path,
+ *  without the browser's cookie. */
+export const PUBLIC_ACCOUNT_ROUTES = new Set([
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset',
+  'POST /api/v1/auth/password-reset/complete',
+])
+
+/** The canonical path of a public account route for this request, or null. */
+export function publicAccountRoute(method, pathname) {
+  const canonical = canonicalPath(pathname)
+  if (canonical === null) return null
+  return PUBLIC_ACCOUNT_ROUTES.has(`${String(method ?? 'GET').toUpperCase()} ${canonical}`)
+    ? canonical
+    : null
+}
+
+/** Account pages a signed-out browser opens: first-run setup, asking for a
+ *  reset link, and the pages emailed links point at (`/invite/<token>`,
+ *  `/reset-password/<token>`). They hold no data until the token is used. */
+const ACCOUNT_LINK_PAGE = /^\/(invite\/ofi_|reset-password\/ofr_)[0-9a-f]{64}\/?$/
+
+/** Requests that need no session: the sign-in and account pages and the
+ *  static build (the SPA bundle carries no data; every API call is
+ *  authorized). */
 export function publicStatic(path) {
   return (
     path === '/sign-in' ||
     path === '/sign-in/' ||
+    path === '/setup' ||
+    path === '/setup/' ||
+    path === '/forgot-password' ||
+    path === '/forgot-password/' ||
+    ACCOUNT_LINK_PAGE.test(path) ||
     path.startsWith('/_nuxt/') ||
     path === '/favicon.ico' ||
     path === '/favicon.svg' ||
