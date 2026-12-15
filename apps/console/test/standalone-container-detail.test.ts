@@ -46,6 +46,10 @@ const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
 const legacyBasicAuth = ref(false)
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
 
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
+
 /** The detail shape the plane serves, normalized as the composable does. */
 function planeContainer(over: Record<string, unknown> = {}): StandaloneContainer {
   return normalizeStandaloneContainer({
@@ -176,6 +180,7 @@ const NuxtLink = defineComponent({
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  mockHidden(false)
   api.mockReset()
   refresh.mockReset()
   refresh.mockResolvedValue(undefined)
@@ -231,6 +236,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
   vi.unstubAllGlobals()
 })
 
@@ -305,6 +311,42 @@ describe('standalone container overview', () => {
     w.unmount()
     await vi.advanceTimersByTimeAsync(20000)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses convergence polling while hidden and resumes when the tab returns', async () => {
+    current = planeContainer({
+      runtime: {
+        deploymentId: 'dep_1',
+        desiredReplicas: 1,
+        readyReplicas: 0,
+        error: null,
+        observedAt: null,
+        instances: [],
+      },
+    })
+    mockHidden(true)
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(refresh).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(3)
+    w.unmount()
   })
 
   it('stops polling after unmount while a refresh is still in flight', async () => {

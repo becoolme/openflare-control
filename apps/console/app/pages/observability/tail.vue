@@ -23,7 +23,18 @@ watch(() => route.query, () => {
 const rows = ref<TailRow[]>([])
 const dropped = ref(0)
 const pausedSkipped = ref(0)
-const connected = ref(false)
+type ConnectionState = 'connecting' | 'connected' | 'disconnected'
+const connection = ref<ConnectionState>('connecting')
+const connectionLabel = computed(() =>
+  connection.value === 'connected'
+    ? 'connected'
+    : connection.value === 'connecting'
+      ? 'connecting'
+      : 'disconnected'
+)
+const connectionTone = computed(() =>
+  connection.value === 'connected' ? 'ok' : connection.value === 'connecting' ? 'warn' : 'err'
+)
 const error = ref('')
 const paused = ref(false)
 function togglePause() {
@@ -48,28 +59,50 @@ const params = computed(() => {
 function stop() {
   source?.close()
   source = null
-  connected.value = false
+  connection.value = 'disconnected'
 }
 function start() {
   stop()
+  // A (re)start begins a new stream: rows from the previous connection or
+  // filter must not remain interleaved with post-change records.
+  rows.value = []
+  dropped.value = 0
   error.value = ''
   pausedSkipped.value = 0
+  connection.value = 'connecting'
   const es = new EventSource(`/api/v1/observability/tail?${params.value}`)
   source = es
   es.addEventListener('log', (event) => {
+    if (source !== es) return
     if (paused.value) {
       pausedSkipped.value++
       return
     }
-    const row = JSON.parse((event as MessageEvent).data) as TailRow
+    let row: TailRow
+    try {
+      row = JSON.parse((event as MessageEvent).data) as TailRow
+    } catch {
+      return
+    }
     rows.value = [row, ...rows.value].slice(0, 300)
   })
   es.addEventListener('dropped', (event) => {
-    dropped.value += Number(JSON.parse((event as MessageEvent).data).count ?? 0)
+    if (source !== es) return
+    try {
+      const count = Number(JSON.parse((event as MessageEvent).data).count ?? 0)
+      if (Number.isFinite(count)) dropped.value += count
+    } catch {
+      return
+    }
   })
-  es.onopen = () => { connected.value = true; error.value = '' }
+  es.onopen = () => {
+    if (source !== es) return
+    connection.value = 'connected'
+    error.value = ''
+  }
   es.onerror = () => {
-    connected.value = false
+    if (source !== es) return
+    connection.value = 'disconnected'
     if (!error.value) error.value = 'Connection interrupted; the browser will retry automatically.'
   }
 }
@@ -91,7 +124,7 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
     <div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div><div class="gl" style="margin-bottom:6px">Observability</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">Live tail</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">Server-filtered stream, limited to 200 records per second.</p></div>
-      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="clearRows">Clear</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? 'Resume display' : 'Pause display' }}</UiButton></div>
+      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">Reconnect</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">Clear</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? 'Resume display' : 'Pause display' }}</UiButton></div>
     </div>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
       <input v-model="form.workers" aria-label="Worker ids" placeholder="Worker ids, comma separated" style="min-width:280px;flex:1">
@@ -101,13 +134,13 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
     </form>
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">
-        <UiBadge :tone="connected ? 'ok' : 'err'">{{ connected ? 'connected' : 'disconnected' }}</UiBadge>
+        <UiBadge :tone="connectionTone">{{ connectionLabel }}</UiBadge>
         <span v-if="dropped" class="muted" style="font-size:12px">{{ dropped }} records dropped by the server rate limiter</span>
         <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ pausedSkipped }} record{{ pausedSkipped === 1 ? '' : 's' }} skipped while paused</span>
         <span v-if="error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>
-        <tr v-for="row in rows" :key="row.id"><td class="mono" style="white-space:nowrap">{{ fmt(row.tsMs) }}</td><td><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge></td><td class="mono" style="font-size:12px">{{ row.workerId }}</td><td>{{ row.message }}</td></tr>
+        <tr v-for="row in rows" :key="row.id"><td class="mono" style="white-space:nowrap">{{ fmt(row.tsMs) }}</td><td><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge></td><td class="mono" style="font-size:12px">{{ row.workerId }}</td><td :title="row.message">{{ row.message }}</td></tr>
         <tr v-if="!rows.length"><td colspan="4" class="muted" style="padding:18px">Waiting for matching log records…</td></tr>
       </tbody></table></div>
     </section>

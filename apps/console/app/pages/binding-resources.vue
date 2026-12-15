@@ -84,6 +84,7 @@ function confirmDelete(row: Resource) {
   removing.value = row
 }
 function close(force = false) {
+  if (!force && action.pending.value) return
   if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
   editing.value = false
   editingExisting.value = false
@@ -112,7 +113,7 @@ async function refreshSecretEtag(secretPath: string): Promise<'refreshed' | 'gon
 function conflictMessage(): string {
   return action.errorDetail.value?.message ?? action.error.value ?? 'Secret changed.'
 }
-watch(listKey, () => { close(); notice.value = '' })
+watch(listKey, () => { close(true); notice.value = '' })
 function chooseProduct(next: typeof products[number]) {
   if (next === product.value) return
   if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
@@ -219,7 +220,7 @@ async function remove() {
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
-    <UiDialog :open="!!editing" :label="product" width="460px" @close="close()">
+    <UiDialog :open="!!editing" :label="product" width="460px" :static="action.pending.value" @close="close()">
       <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
@@ -254,19 +255,19 @@ async function remove() {
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="close()">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
               <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && (!secret || (editingExisting && !secretEtag)))">Save</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="!!removing" alert width="420px" @close="close()">
+    <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
             <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="close()">Cancel</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
             </div>
           </div>

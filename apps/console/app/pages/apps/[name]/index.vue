@@ -20,9 +20,12 @@ const instanceTone = (state: string) => containerStatusTone(state === 'exited' ?
 const domainTone = (status: string | undefined) => (status === 'VERIFIED' || status === 'ACTIVE' ? 'ok' : status === 'PENDING' ? 'warn' : 'neu')
 
 // The runtime report trails a spec change by a few seconds; poll while the
-// cell has not converged so the page settles without a manual refresh.
+// cell has not converged so the page settles without a manual refresh. The
+// chain pauses while the tab is hidden and resumes once on visibility return.
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
+let pollInFlight = false
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 const converged = computed(() => {
   const r = runtime.value
   const ctr = c.value
@@ -30,24 +33,48 @@ const converged = computed(() => {
   if (!r) return false
   return r.deploymentId === ctr.activeDeploymentId && (r.readyReplicas ?? 0) >= ctr.replicas
 })
+function clearPollTimer() {
+  clearTimeout(timer)
+  timer = undefined
+}
+function schedulePoll(delay = 5000) {
+  clearPollTimer()
+  if (disposed || converged.value || isHidden()) return
+  timer = setTimeout(() => void runPoll(), delay)
+}
+function runPoll() {
+  if (disposed || converged.value || isHidden() || pollInFlight) return
+  pollInFlight = true
+  void refresh().finally(() => {
+    pollInFlight = false
+    // An in-flight refresh at unmount must not reschedule the chain.
+    if (!disposed && !converged.value) schedulePoll()
+  })
+}
+function onVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && !converged.value) runPoll()
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
 watch(
   converged,
   (ok) => {
-    clearTimeout(timer)
-    if (ok || disposed) return
-    timer = setTimeout(function tick() {
-      void refresh().finally(() => {
-        // An in-flight refresh at unmount must not reschedule the chain.
-        if (disposed || converged.value) return
-        timer = setTimeout(tick, 5000)
-      })
-    }, 5000)
+    if (ok) {
+      clearPollTimer()
+      return
+    }
+    schedulePoll()
   },
   { immediate: true }
 )
 onBeforeUnmount(() => {
   disposed = true
-  clearTimeout(timer)
+  clearPollTimer()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 

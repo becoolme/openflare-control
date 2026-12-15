@@ -70,7 +70,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // inventory: null capabilities fail closed (#911), so cron and resource
     // bindings need reported bits. capCell stays unreported on purpose.
     await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id = any($2)', [
-      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+      JSON.stringify({
+        cron: true,
+        assets: true,
+        kv: true,
+        d1: true,
+        r2: true,
+        queue: true,
+        analyticsEngine: true,
+      }),
       [cell, jsonCell, depCell, cronCell],
     ])
     fakeCell = await startFakeCell(h, cronCell)
@@ -247,6 +255,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ['Cron job', 'cron'],
       ['Durable Object', 'durable-object'],
       ['KV + D1', 'kv-d1'],
+      ['Analytics Engine', 'analytics-engine'],
+      ['R2 object storage', 'r2'],
     ]
     for (const [title, key] of cards) {
       await page.getByRole('button', { name: new RegExp(`^${title.replace('+', '\\+')}`) }).click()
@@ -290,6 +300,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const cron = page.getByRole('button', { name: /^Cron job/ })
     expect(await cron.isDisabled()).toBe(true)
     expect(await cron.innerText()).toContain('lacks cron')
+    const analytics = page.getByRole('button', { name: /^Analytics Engine/ })
+    expect(await analytics.isDisabled()).toBe(true)
+    expect(await analytics.innerText()).toContain('lacks analyticsEngine')
+    const r2 = page.getByRole('button', { name: /^R2 object storage/ })
+    expect(await r2.isDisabled()).toBe(true)
+    expect(await r2.innerText()).toContain('lacks r2')
     await card.click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
