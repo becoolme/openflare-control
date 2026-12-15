@@ -17,6 +17,8 @@ const streamId = z.string().regex(/^[0-9a-f]{32}$/)
 
 export const updateK2StreamInput = z.object({ name: streamName }).strict()
 
+export const createK2StreamInput = z.object({ teamId, name: streamName }).strict()
+
 export function registerK2Service(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/k2/streams'
 
@@ -35,15 +37,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
 
   app.post(base, async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: streamName,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createK2StreamInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     // Random per-incarnation ids: delete + re-create must not reopen a
     // dropped physical stream while its purge is still converging.

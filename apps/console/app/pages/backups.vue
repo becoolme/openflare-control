@@ -408,7 +408,9 @@ async function download(job: BackupJob) {
           </thead>
           <tbody>
             <tr v-for="dest in destinations" :key="dest.id" data-destination-row>
-              <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
+              <td
+                ><span class="nm">{{ dest.name }}</span></td
+              >
               <td class="sm mono">{{ dest.endpoint }}</td>
               <td class="sm mono"
                 >{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td

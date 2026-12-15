@@ -33,6 +33,14 @@ const tokenHash = (token: string) => createHash('sha256').update(token).digest('
 const publicColumns =
   'id,label,scopes,created_at as "createdAt",expires_at as "expiresAt",revoked_at as "revokedAt"'
 
+export const createWorkerApiTokenInput = z
+  .object({
+    label: z.string().trim().min(1).max(80),
+    scopes: z.array(scopes).min(1).max(3),
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+
 export async function authorizeWorkerToken(
   c: Context,
   deps: AdminDeps,
@@ -110,16 +118,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
   app.post(base + '/api-tokens', async (c) => {
     requireMasterToken(c, deps)
     const { id, cell } = await target(c)
-    const body = parse(
-      z
-        .object({
-          label: z.string().trim().min(1).max(80),
-          scopes: z.array(scopes).min(1).max(3),
-          expiresAt: z.string().datetime({ offset: true }),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createWorkerApiTokenInput, await readJson(c))
     const expiresAt = Date.parse(body.expiresAt)
     if (expiresAt <= Date.now()) throw new OfControlError(400, 'Expiry must be in the future')
     if (expiresAt > Date.now() + WORKER_TOKEN_MAX_TTL_MS + WORKER_TOKEN_TTL_SKEW_MS)

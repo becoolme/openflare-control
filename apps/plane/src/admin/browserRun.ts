@@ -48,6 +48,15 @@ const RUNNER_BUNDLE = buildRuntimeBundle({
   compatibilityFlags: [],
 })
 
+export const browserBindingInput = z
+  .object({
+    action: z.enum(['upsert', 'remove']),
+    name: key.default('BROWSER'),
+    activate: z.boolean().default(true),
+    publish: z.boolean().default(true),
+  })
+  .strict()
+
 type BrowserBindingRow = {
   name?: unknown
   type?: unknown
@@ -91,17 +100,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/browser-binding', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
-    const body = parse(
-      z
-        .object({
-          action: z.enum(['upsert', 'remove']),
-          name: key.default('BROWSER'),
-          activate: z.boolean().default(true),
-          publish: z.boolean().default(true),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(browserBindingInput, await readJson(c))
     const [worker] = await rows(
       deps,
       'select id, active_version_id, status from plane_workers where id=$1 and cluster_id=$2',
