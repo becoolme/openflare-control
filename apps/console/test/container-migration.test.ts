@@ -104,6 +104,7 @@ let currentSteps: ContainerMigrationStep[]
 let activeCellId: ReturnType<typeof ref<string>>
 let actionError: ReturnType<typeof ref<string | null>>
 let actionPending: ReturnType<typeof ref<boolean>>
+let pollTick: (() => void | Promise<unknown>) | null
 
 function actionMock() {
   return {
@@ -137,6 +138,7 @@ beforeEach(() => {
   activeCellId = ref('cell-1')
   actionError = ref(null)
   actionPending = ref(false)
+  pollTick = null
   api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
     if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
       return Promise.resolve({ migration: currentMigration, steps: currentSteps })
@@ -159,7 +161,9 @@ beforeEach(() => {
       ]),
       cellId: activeCellId,
     }),
-    useVisiblePolling: vi.fn(),
+    useVisiblePolling: (tick: () => void | Promise<unknown>) => {
+      pollTick = tick
+    },
     consoleApi: api,
   }))
     vi.stubGlobal(name, value)
@@ -321,6 +325,63 @@ describe('container migration console flow', () => {
     expect(conflict.text()).toContain('Rollback remains available')
   })
 
+  it('shows cell-operation identity and non-retryable step failure evidence', async () => {
+    currentSteps = [
+      stepFixture({
+        status: 'FAILED',
+        cellOpId: 'op_restore_1',
+        error: {
+          code: 'MIGRATION_RESTORE_APPLY_INCONCLUSIVE',
+          message: 'apply is inconclusive',
+          retryable: false,
+        },
+      }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    const row = w.get('[data-migration-steps]')
+    expect(row.text()).toContain('cell operation op_restore_1')
+    expect(row.text()).toContain('MIGRATION_RESTORE_APPLY_INCONCLUSIVE: apply is inconclusive')
+    expect(row.text()).toContain('(non-retryable)')
+  })
+
+  it('follows the migration onto the target cell when cutover moves the container', async () => {
+    currentMigration = migrationFixture({ state: 'cutover' })
+    let sourceGone = false
+    const missing = Object.assign(new Error('migration container not found'), { status: 404 })
+    const targetPath = '/api/v1/cells/cell-2/teams/team-1/containers/pg'
+    api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
+      if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
+        return sourceGone
+          ? Promise.reject(missing)
+          : Promise.resolve({ migration: currentMigration, steps: currentSteps })
+      }
+      if (!options.method && path === `${targetPath}/migrations/${MIGRATION_ID}`) {
+        return Promise.resolve({ migration: currentMigration, steps: currentSteps })
+      }
+      return Promise.reject(new Error(`unexpected ${options.method ?? 'GET'} ${path}`))
+    })
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.get('[data-migration-monitor]').attributes('data-migration-state')).toBe('cutover')
+
+    sourceGone = true
+    currentMigration = {
+      ...currentMigration,
+      state: 'done',
+      terminalAt: '2026-12-10T01:00:00Z',
+    }
+    await pollTick?.()
+    await flushPromises()
+
+    expect(
+      api.mock.calls.some(([path]) => path === `${targetPath}/migrations/${MIGRATION_ID}`)
+    ).toBe(true)
+    expect(w.get('[data-migration-monitor]').attributes('data-migration-state')).toBe('done')
+    expect(w.find('[data-migration-read-error]').exists()).toBe(false)
+    expect(w.find('[data-switch-target]').exists()).toBe(true)
+  })
+
   it('plans with an idempotency key, follows the returned migration and omits manual acknowledgement', async () => {
     routeQuery = {}
     api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
@@ -354,6 +415,39 @@ describe('container migration console flow', () => {
     expect(body).not.toHaveProperty('acknowledgeEndpointChange')
     expect(routerReplace).toHaveBeenCalledWith({ query: { migration: MIGRATION_ID } })
     expect(w.get('[data-migration-monitor]').attributes('data-migration-state')).toBe('planned')
+  })
+
+  it('sends the endpoint-change acknowledgement for automatic cutover creation', async () => {
+    routeQuery = {}
+    api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
+      if (options.method === 'POST' && path === `${PATH}/migrations`) {
+        return Promise.resolve({
+          migration: migrationFixture({ state: 'planned', cutoverMode: 'automatic' }),
+          resumed: false,
+        })
+      }
+      if (!options.method && path === `${PATH}/migrations/${MIGRATION_ID}`) {
+        return Promise.resolve({
+          migration: migrationFixture({ state: 'planned', cutoverMode: 'automatic' }),
+          steps: [],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${options.method ?? 'GET'} ${path}`))
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('select[data-cutover-mode]').setValue('automatic')
+    await w.get('[data-automatic-ack]').setValue(true)
+    await w.get('[data-plan-form]').trigger('submit')
+    await flushPromises()
+    const post = api.mock.calls.find(
+      ([path, options]) => path === `${PATH}/migrations` && options?.method === 'POST'
+    )
+    expect(post?.[1].body).toMatchObject({
+      targetCellId: 'cell-2',
+      cutoverMode: 'automatic',
+      acknowledgeEndpointChange: true,
+    })
   })
 
   it('surfaces the exact plane refusal when planning is unavailable', async () => {

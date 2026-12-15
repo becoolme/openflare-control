@@ -1160,82 +1160,6 @@ that row without creating anything. Read state and per-step evidence with
 every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
 
-#### Console operator flow
-
-The standalone-container detail page has a **Migrations** tab at
-`/apps/{name}/migrations` (the legacy `/containers/s/{name}/migrations`
-link redirects there). Use it as the operator surface; it calls only the
-container-scoped migration API described above.
-
-1. **Plan.** Choose the target cell, cutover mode and source retention
-   window. The console keeps one browser-local caller key for the unchanged
-   draft, so retrying the same interrupted submission asks the plane to
-   resume the same migration rather than creating a duplicate. If planning
-   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
-   created and the container was not frozen; do not treat the form as an
-   in-progress migration. A caller-key or active-migration conflict is a
-   refusal too: open the returned existing migration instead of changing
-   inputs until the request is accepted.
-2. **Open existing work.** There is no container-scoped migration list
-   endpoint. Paste a migration id from audit output, a plane response, or
-   the runbook evidence into the **Open migration id** form. Absence of the
-   id in the console is not evidence that no migration exists.
-3. **Monitor.** The state banner and step table are the authoritative
-   migration state machine and executor evidence. Poll while the migration
-   is non-terminal; do not infer progress from cell ops, container status,
-   target shadows or volume rows alone. A step in `CONFLICT` or non-retryable
-   `FAILED` blocks that migration until the recovery procedure below is
-   completed.
-4. **Confirm cutover.** In manual mode, confirmation is bound to the exact
-   endpoint-diff digest shown by the plane. Review the planned source and
-   target edge endpoints before submitting; the target host port is only
-   evidence after the cutover allocation. If the public edge address changes,
-   the console requires the endpoint-change acknowledgement, matching the
-   plane's 400 `OF_CONFIRMATION_REQUIRED` rule. If the target address is
-   operator-controlled DNS or an external edge mapping rather than a plane
-   edge address, repointing that DNS/configuration is an operator checklist
-   item: neither the plane nor the console performs it. Cutover is the point
-   of no return.
-5. **Finish.** After `done`, inspect the recorded endpoint changes and use
-   the target-cell switch to operate the container on its new cell. Source
-   data remains until `sourceRetainUntil`; `done` is not evidence that the
-   source copy has already been cleaned.
-
-#### Conflict and rollback recovery
-
-Use rollback as the recovery mechanism for a migration blocked before
-`cutover`. Do not edit the frozen source deployment, copy data by hand, or
-delete target volumes as a substitute for rollback.
-
-- **`MIGRATION_TARGET_VOLUME_CONFLICT`:** the target volume was pre-existing,
-  non-empty, or its emptiness was unknown. This happens before any apply
-  operation is minted, so the migration did not write that target volume.
-  Inspect the conflict details and step error in the console, decide whether
-  the target volume may be emptied outside the migration or whether another
-  target/volume layout is required, then roll the migration back. Only plan
-  a fresh migration after the conflict cause is removed. Unknown emptiness
-  is deliberately treated as a conflict; never force or overwrite it.
-- **`MIGRATION_RESTORE_APPLY_INCONCLUSIVE`:** an apply operation reached a
-  terminal failure after writing may already have started, so the target may
-  be partially written. First inspect the named target volume and the cell
-  operation/restore evidence. Clean or retire the affected target volume
-  outside the migration only after that inspection; rollback intentionally
-  retains target volume data and will not clean it. Then request rollback
-  from the console with a reason that records the evidence. Do not retry the
-  same blocked step and do not delete source data.
-- **Rollback verification:** `rolling-back` is not complete merely because
-  the target shadow disappeared. Wait for `rolled-back`, which is entered
-  only after target absence evidence and a fresh source full-cell status
-  report prove the exact frozen deployment is desired, non-stopped and
-  ready. Read the rollback step output for the publication/status revisions,
-  superseded operation identities, released backup protections and
-  `targetVolumes: retained` / `retainedTargetVolumes` evidence. If rollback
-  remains in `waiting` evidence, repair the reporting cell rather than
-  starting the source manually.
-- **After `cutover`:** rollback is unavailable by design. Use forward
-  recovery on the target cell and the recorded cutover/step evidence; do not
-  attempt to reverse the migration through the rollback API.
-
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
   cutover through the API (bound to the endpoint-diff digest) enters the
   point of no return. Creation can instead set `cutoverMode: automatic`,
@@ -1321,6 +1245,84 @@ delete target volumes as a substitute for rollback.
   moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
+
+#### Console operator flow
+
+The standalone-container detail page has a **Migration** tab at
+`/apps/{name}/migration` (the legacy `/containers/s/{name}/migration`
+link redirects there). Use it as the operator surface; it calls only the
+container-scoped migration API described above.
+
+1. **Plan.** Choose the target cell, cutover mode and source retention
+   window. The console keeps one browser-local caller key for the unchanged
+   draft, so retrying the same interrupted submission asks the plane to
+   resume the same migration rather than creating a duplicate. If planning
+   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
+   created and the container was not frozen; do not treat the form as an
+   in-progress migration. A caller-key or active-migration conflict is a
+   refusal too. Retrying the unchanged draft resumes the migration that
+   caller key originally created; for an active-migration conflict, locate
+   the existing migration id through audit output or runbook evidence and
+   open it instead of planning a duplicate.
+2. **Open existing work.** There is no container-scoped migration list
+   endpoint. Paste a migration id from audit output, a plane response, or
+   the runbook evidence into the **Open migration id** form. Absence of the
+   id in the console is not evidence that no migration exists.
+3. **Monitor.** The state banner and step table are the authoritative
+   migration state machine and executor evidence. Poll while the migration
+   is non-terminal; do not infer progress from cell ops, container status,
+   target shadows or volume rows alone. A step in `CONFLICT` or non-retryable
+   `FAILED` blocks that migration until the recovery procedure below is
+   completed.
+4. **Confirm cutover.** In manual mode, confirmation is bound to the exact
+   endpoint-diff digest shown by the plane. Review the planned source and
+   target edge endpoints before submitting; the target host port is only
+   evidence after the cutover allocation. If the public edge address changes,
+   the console requires the endpoint-change acknowledgement, matching the
+   plane's 400 `OF_CONFIRMATION_REQUIRED` rule. If the target address is
+   operator-controlled DNS or an external edge mapping rather than a plane
+   edge address, repointing that DNS/configuration is an operator checklist
+   item: neither the plane nor the console performs it. Cutover is the point
+   of no return.
+5. **Finish.** After `done`, inspect the recorded endpoint changes and use
+   the target-cell switch to operate the container on its new cell. Source
+   data remains until `sourceRetainUntil`; `done` is not evidence that the
+   source copy has already been cleaned.
+
+#### Conflict and rollback recovery
+
+Use rollback as the recovery mechanism for a migration blocked before
+`cutover`. Do not edit the frozen source deployment, copy data by hand, or
+delete target volumes as a substitute for rollback.
+
+- **`MIGRATION_TARGET_VOLUME_CONFLICT`:** the target volume was pre-existing,
+  non-empty, or its emptiness was unknown. This happens before any apply
+  operation is minted, so the migration did not write that target volume.
+  Inspect the conflict details and step error in the console, decide whether
+  the target volume may be emptied outside the migration or whether another
+  target/volume layout is required, then roll the migration back. Only plan
+  a fresh migration after the conflict cause is removed. Unknown emptiness
+  is deliberately treated as a conflict; never force or overwrite it.
+- **`MIGRATION_RESTORE_APPLY_INCONCLUSIVE`:** an apply operation reached a
+  terminal failure after writing may already have started, so the target may
+  be partially written. First inspect the named target volume and the cell
+  operation/restore evidence. Clean or retire the affected target volume
+  outside the migration only after that inspection; rollback intentionally
+  retains target volume data and will not clean it. Then request rollback
+  from the console with a reason that records the evidence. Do not retry the
+  same blocked step and do not delete source data.
+- **Rollback verification:** `rolling-back` is not complete merely because
+  the target shadow disappeared. Wait for `rolled-back`, which is entered
+  only after target absence evidence and a fresh source full-cell status
+  report prove the exact frozen deployment is desired, non-stopped and
+  ready. Read the rollback step output for the publication/status revisions,
+  superseded operation identities, released backup protections and
+  `targetVolumes: retained` / `retainedTargetVolumes` evidence. If rollback
+  remains in `waiting` evidence, repair the reporting cell rather than
+  starting the source manually.
+- **After `cutover`:** rollback is unavailable by design. Use forward
+  recovery on the target cell and the recorded cutover/step evidence; do not
+  attempt to reverse the migration through the rollback API.
 
 ## Failure modes
 

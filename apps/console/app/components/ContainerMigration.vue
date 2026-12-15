@@ -22,7 +22,7 @@ import {
   plannedMigrationEndpoints,
 } from '~/utils/containerMigration'
 import type { ContainerMigration, ContainerMigrationStep } from '~/types/generated/plane-openapi.v1'
-import type { StandaloneContainer } from '~/utils/standaloneContainers'
+import { standaloneApiPath, type StandaloneContainer } from '~/utils/standaloneContainers'
 
 interface MigrationDetail {
   migration: ContainerMigration
@@ -130,9 +130,22 @@ async function refreshMigration(force = false) {
   readError.value = null
   readNotFound.value = false
   try {
-    const found = await consoleApi<MigrationDetail>(
-      `${props.apiPath}/migrations/${encodeURIComponent(id)}`
-    )
+    let found: MigrationDetail
+    try {
+      found = await consoleApi<MigrationDetail>(
+        `${props.apiPath}/migrations/${encodeURIComponent(id)}`
+      )
+    } catch (sourceError) {
+      const current = detail.value?.migration
+      if (statusCode(sourceError) !== 404 || !current || current.targetCellId === props.cell)
+        throw sourceError
+      // Cutover moves the canonical container row to the target cell. Follow the
+      // same container-scoped migration there so monitoring does not stop at the
+      // exact moment the operator is waiting for cutover evidence.
+      found = await consoleApi<MigrationDetail>(
+        `${standaloneApiPath(current.targetCellId, current.teamId, current.containerName)}/migrations/${encodeURIComponent(id)}`
+      )
+    }
     if (seq !== readSeq) return
     detail.value = { migration: found.migration, steps: found.steps ?? [] }
   } catch (e) {
@@ -142,7 +155,6 @@ async function refreshMigration(force = false) {
     // blanking the operator's only copy of the migration state.
     readNotFound.value = statusCode(e) === 404
     readError.value = statusMessage(e)
-    if (!detail.value) detail.value = null
   } finally {
     if (seq === readSeq) readPending.value = false
   }
@@ -720,7 +732,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                     data-step-error
                   >
                     {{ step.error.code }}: {{ step.error.message }}
+                    <span v-if="step.error.retryable === false">(non-retryable)</span>
                   </div>
+                  <div v-if="step.cellOpId" class="muted mono"
+                    >cell operation {{ step.cellOpId }}</div
+                  >
                   <div v-if="step.publicationRevision != null" class="muted mono">
                     publication {{ step.publicationCellId }}#{{ step.publicationRevision }}
                   </div>
