@@ -222,6 +222,38 @@ test('rendering refuses templates it cannot place keys into', () => {
 
 // ---- compose overlay --------------------------------------------------------
 
+const BASE = 'docker-compose.all-in-one.yml'
+const OVERLAY = 'docker-compose.all-in-one.containers.yml'
+
+test('Containers platform requirements are written where developers look', () => {
+  const overlay = readFileSync(join(root, OVERLAY), 'utf8')
+  assert.match(overlay, /Linux Docker host capability/)
+  assert.match(overlay, /macOS are not supported/)
+  assert.match(overlay, /OF_CONTAINER_ALLOW_RUNC_DEV=1/)
+  assert.ok(overlay.includes(INTERCEPTOR), 'overlay header must name the exact interceptor')
+
+  const quickstart = readFileSync(
+    join(root, 'docs-site', 'src', 'content', 'docs', 'getting-started', 'quickstart.md'),
+    'utf8'
+  )
+  assert.match(quickstart, /Containers are not part of this loopback path/)
+  assert.match(quickstart, /macOS loopback\/dev path/)
+  assert.match(quickstart, /--enable-standalone-containers/)
+
+  const guide = readFileSync(
+    join(root, 'docs-site', 'src', 'content', 'docs', 'guides', 'containers.md'),
+    'utf8'
+  )
+  assert.match(guide, /## Platform constraints before enabling either feature/)
+  assert.match(guide, /### Manual Compose overlay on a Linux development host/)
+  assert.match(guide, /Linux host networking/)
+  assert.match(guide, /NET_ADMIN/)
+  assert.match(guide, /OF_CONTAINER_ALLOW_RUNC_DEV=1/)
+  assert.match(guide, /OF_STANDALONE_RUNTIME=runc/)
+  assert.match(guide, /runsc install -- --network=host/)
+  assert.ok(guide.includes(INTERCEPTOR), 'guide must name the exact interceptor')
+})
+
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
 const skipCompose = !hasCompose && 'docker compose unavailable'
 
@@ -276,9 +308,6 @@ function composeConfig(envFile, files, profiles) {
   args.push('config', '--format', 'json')
   return spawnSync('docker', args, { encoding: 'utf8' })
 }
-
-const BASE = 'docker-compose.all-in-one.yml'
-const OVERLAY = 'docker-compose.all-in-one.containers.yml'
 
 test('default compose model has no Containers services', { skip: skipCompose }, () => {
   const result = composeConfig(writeEnv(), [BASE], ['tls', 'containers'])

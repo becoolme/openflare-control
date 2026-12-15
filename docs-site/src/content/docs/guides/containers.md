@@ -23,7 +23,52 @@ A standalone container is declared as a spec, not a Worker:
 - **Instance size**: a preset (`lite`, `basic`, `standard-1` … `standard-4`) or explicit vCPU/memory/disk values within the platform bounds.
 - **Command/args** and an optional **health check** (http or tcp) round out the spec; unknown fields are rejected.
 
-Everything below this section — the cell requirements, installer flags and the `[[containers]]` worker configuration — is about Durable Object containers in Workers. Standalone containers share the same cell sandboxing, but are managed from Projects/Apps, not from a worker's Containers tab.
+The rest of this page covers the platform requirements shared by both kinds of containers, then the Durable Object container flow in Workers. Standalone containers share the same cell sandboxing and runtime constraints, but are managed from Projects/Apps, not from a worker's Containers tab.
+
+## Platform constraints before enabling either feature
+
+Container workers and standalone containers use the same container-capable cell runtime. The supported all-in-one enablement path is the one-click installer on a dedicated Linux host:
+
+| Feature | Installer flags |
+| --- | --- |
+| Container workers | `--enable-containers` |
+| Standalone containers (Projects/Apps) | `--enable-containers --enable-standalone-containers` |
+
+The installer checks that the host is Linux, verifies the Docker runtime and socket, derives the socket's group id, checks the host-network ports and firewall, writes the exact Compose settings and pre-pulls the egress interceptor. It does not install gVisor; install and register `runsc` first as described below.
+
+Do not try to add the containers overlays to the loopback quickstart on macOS, whether Docker is provided by Docker Desktop, OrbStack or another VM-backed Docker service. Those overlays expect the Docker host itself to provide Linux host networking, `NET_ADMIN` control over Docker bridge firewall rules, a Linux `/var/run/docker.sock` group id and, outside the explicit development opt-in, a `runsc` runtime registered in that same Docker host. On macOS those interfaces belong to the Docker service's Linux virtual machine rather than the macOS host, so this is not a supported configuration.
+
+Enabling either feature is a host-level trade-off: of-host, cell-controller and of-provider move into the Docker host network namespace, their control ports become host loopback listeners, and the container agent holds `NET_ADMIN` plus access to the Docker socket. Read [What changes on the host](#what-changes-on-the-host) before enabling it outside the installer.
+
+### Manual Compose overlay on a Linux development host
+
+The installer remains the supported path. For control-plane development on a dedicated Linux Docker host only, the overlay can be layered manually. Put these settings in `.env`:
+
+```bash
+OPENFLARE_ENABLE_CONTAINERS=1
+OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+OF_DOCKER_SOCKET_GID=<group id of /var/run/docker.sock on the Linux host>
+OF_CONTAINER_RUNTIME=runsc
+```
+
+The interceptor coordinate above is the exact digest-pinned default the installer writes. A mutable tag-only reference is rejected. `runsc` must already be registered with dockerd; derive the socket group id on the Linux host with `stat -c '%g' /var/run/docker.sock`. On a single-owner development host without gVisor, set `OF_CONTAINER_RUNTIME=runc` and `OF_CONTAINER_ALLOW_RUNC_DEV=1` instead. That explicit dev opt-in removes the sandbox between tenant images and the host kernel; never use it on a shared host.
+
+Start the full layered Compose project, not only `of-container-agent` or `of-ingress-loopback`. `cell-init` in the base file renders the cell configuration, and service dependencies span both files:
+
+```bash
+docker compose -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.containers.yml \
+  --profile containers up -d
+```
+
+For standalone containers, also set `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` in `.env` and layer the standalone overlay after the containers overlay. Standalone containers have their own runtime setting, `OF_STANDALONE_RUNTIME`, which also defaults to `runsc`. On a single-owner development host without gVisor, set `OF_STANDALONE_RUNTIME=runc` as well and leave `OPENFLARE_TRUST_MODE=single-owner` (the default); shared trust mode forbids `runc` and requires enforced disk quotas.
+
+```bash
+docker compose -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.containers.yml \
+  -f docker-compose.all-in-one.standalone-containers.yml \
+  --profile containers up -d
+```
 
 ## Why it is off by default
 
@@ -82,7 +127,7 @@ This is the reference list of what "enabled" means. The all-in-one installer set
    containerEgressInterceptorImage = "registry.example.com/proxy@sha256:<64 hex>"
    ```
 
-   The interceptor image must be pinned by digest. A tag is rejected.
+   The interceptor image must be pinned by digest. A mutable tag-only reference is rejected.
 2. **The container agent.** `of-container-agent-supervisor` (shipped in the runtime image) is the only process that mounts `/var/run/docker.sock`. It needs `NET_ADMIN` in the host network namespace to manage per-tenant bridge firewall rules, and the same directories as of-host. It is started with `--policy-runtime runsc` and `--platform-allowed-digest` set to the interceptor's digest.
 3. **gVisor (`runsc`)** installed as a Docker runtime on the host. `--policy-runtime runc --allow-runc-dev` is for development only.
 4. **of-host on the host network.** The bridge-network topology used by the all-in-one stack cannot run containers.
@@ -98,10 +143,12 @@ The installer does not install the sandbox runtime for you. Install `runsc` and 
 
 ```sh
 # after installing the runsc and containerd-shim-runsc-v1 binaries
-sudo runsc install
-sudo systemctl restart docker
+sudo runsc install -- --network=host
+sudo systemctl reload docker
 docker info --format '{{json .Runtimes}}'   # must list "runsc"
 ```
+
+The `--network=host` runtime option is required: tenant containers share the network namespace of their egress-interceptor sidecar, and the installer refuses a `runsc` registration without it.
 
 :::caution
 Before you continue: enabling containers puts the cell's control ports on host loopback and gives the container agent root-equivalent access to Docker (see [What changes on the host](#what-changes-on-the-host) below). Only do this on a host dedicated to OpenFlare.
@@ -122,7 +169,7 @@ sudo bash install.sh --reconfigure --enable-containers
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--enable-containers` / `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS` (`1`/`0`) | off | Turns the feature on or off. |
-| `--container-interceptor-image REF` | `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` | `cloudflare/proxy-everything@sha256:2ad982cd…` | The egress interceptor placed in front of every tenant container. Must be `name@sha256:<64 hex>`; a tag is rejected. The same digest is passed to of-host and to the agent's `--platform-allowed-digest`. |
+| `--container-interceptor-image REF` | `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` | `cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608` | The egress interceptor placed in front of every tenant container. Must be `name@sha256:<64 hex>`; a mutable tag-only reference is rejected. The same digest is passed to of-host and to the agent's `--platform-allowed-digest`. |
 | `--container-runtime RUNTIME` | `OPENFLARE_CONTAINER_RUNTIME` | `runsc` | The Docker runtime for tenant containers. `runsc` is the only production value. |
 | `--container-allow-runc-dev` | `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1` | off | **Development only.** Required together with `--container-runtime runc`, which runs tenant containers without a sandbox. Any other runtime (for example `kata`) is refused. |
 
@@ -134,7 +181,7 @@ With containers enabled, the installer stops before changing anything if one of 
 
 | Error | Cause and fix |
 | --- | --- |
-| `E_CONTAINERS_RUNTIME` | Docker is missing, or the chosen runtime is not registered. Install gVisor, run `runsc install` and restart Docker. |
+| `E_CONTAINERS_RUNTIME` | Docker is missing, or the chosen runtime is not registered. Install gVisor, run `runsc install -- --network=host` and reload Docker. |
 | `E_CONTAINERS_DOCKER_SOCKET` | `/var/run/docker.sock` is missing or its group cannot be read. The agent needs the local Docker socket. |
 | `E_PORT_BUSY` | One of tcp/9090, 9091, 9493, 9494, 9495, 19543 or 18080 is already used on the host (see below). |
 | `E_PREFLIGHT_FIREWALL` | ufw is active and does not let the Compose bridge reach the cell ingress. Run `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp`, then re-run the installer. |
@@ -160,12 +207,12 @@ Downgrading to a release that does not have the Containers overlay while the fea
 
 ## Try it locally (standalone runtime)
 
-The runtime repository has a development overlay that sets up all of the above on one Docker host, using `runc`. It runs the standalone runtime (`of deploy` straight to the cell), not the control plane and console.
+The runtime repository has a development overlay that sets up all of the above on one Docker host, using `runc`. It runs the standalone runtime (`of deploy` straight to the cell), not the control plane and console. This runtime-only path is for Container workers; it does not enable control-plane standalone containers (Projects/Apps), and the all-in-one containers overlays remain unsupported on macOS.
 
 ```sh
 git clone https://github.com/becoolme/openflare
 cd openflare
-OF_CONTAINER_INTERCEPTOR_IMAGE=registry.example.com/proxy@sha256:<64 hex> \
+OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608 \
 docker compose \
   -f deploy/standalone/docker-compose.yml \
   -f deploy/standalone/docker-compose.containers.yml \
@@ -174,7 +221,7 @@ docker compose \
 
 You should see the stack come up with the ingress listening on `OF_PORT` (default `8080`) — that is where the example worker below is served.
 
-- `OF_CONTAINER_INTERCEPTOR_IMAGE` is required and must be digest-pinned. Use a real digest from your registry, not the placeholder above.
+- `OF_CONTAINER_INTERCEPTOR_IMAGE` is required and must be digest-pinned. The value above is the same pinned default the installer uses; substitute your own digest-pinned interceptor only when you maintain one.
 - On Linux, set `OF_DOCKER_SOCKET_GID` to the group id of the host's Docker socket. The default (`0`) matches Docker Desktop and OrbStack.
 - Set `OF_CONTAINER_RUNTIME=runsc` only on a host where gVisor is installed.
 - The ingress listens directly on `OF_PORT` (default `8080`) because of-host uses host networking.

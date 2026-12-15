@@ -458,6 +458,19 @@ test('the container egress interceptor default is digest-pinned everywhere it sh
     ci.includes(reference),
     `CI interceptor pull drifted from the pin inventory: ${reference}`
   )
+  const overlay = readFileSync(join(root, 'docker-compose.all-in-one.containers.yml'), 'utf8')
+  assert.ok(
+    overlay.includes(reference),
+    `Containers overlay header no longer records the exact interceptor coordinate: ${reference}`
+  )
+  const containersGuide = readFileSync(
+    join(root, 'docs-site', 'src', 'content', 'docs', 'guides', 'containers.md'),
+    'utf8'
+  )
+  assert.ok(
+    containersGuide.includes(reference),
+    `Containers guide no longer records the exact interceptor coordinate: ${reference}`
+  )
 })
 
 test('every pinned digest is listed in the image-pinning inventory document', () => {

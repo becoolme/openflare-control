@@ -9,6 +9,10 @@ This page runs the complete platform — the control plane (the `plane` API plus
 This is the **loopback development path**. For a server reachable from the internet, with wildcard TLS certificates, use the [one-click install](/docker/one-click-install/) instead. See [Deploy with Docker](/docker/overview/) to choose between them.
 :::
 
+:::caution[Containers are not part of this loopback path]
+Container support in this all-in-one control-plane stack is an opt-in Linux capability. Use the one-click installer on a dedicated Linux host instead: `--enable-containers` for Container workers; long-running standalone containers (Projects/Apps) additionally require `--enable-standalone-containers`. The macOS loopback/dev path (Docker Desktop, OrbStack, or another VM-backed Docker service) is not a supported configuration for the containers overlays; the container runtime requires Linux host networking, Docker bridge firewall access and, outside the explicit dev opt-in, gVisor. A manual Linux development host must either register gVisor or use the explicit, unsandboxed `runc` opt-in documented in [Containers](/guides/containers/); read those constraints before attempting the Compose overlay.
+:::
+
 ## Prerequisites
 
 - A host with Docker Engine and the Compose v2.20 or newer plugin (the `docker compose` command). (Engine v23 or newer is additionally required for the public TLS profile — see [Host requirements](/docker/overview/#host-requirements).)
