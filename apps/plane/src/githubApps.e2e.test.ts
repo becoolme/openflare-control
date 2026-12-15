@@ -354,6 +354,11 @@ maybe('GitHub App console setup', () => {
     })
     expect(rotated.status).toBe(200)
     expect(rotated.body.data.app.hasPrivateKey).toBe(true)
+    await pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type)
+       values ('444444','987654','octo-org','Organization')`
+    )
 
     const payload = JSON.stringify({
       ref: 'refs/heads/main',
