@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-admin-typed",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "io": "body",
+      "fields": ["expiresAt", "label", "scopes[]"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createWorkerApiTokenInput in apps/plane/src/admin/workerTokens.ts is shared by the handler and OpenAPI registry; apps/plane/src/authz.e2e.test.ts and apps/plane/src/audit.e2e.test.ts mint, authenticate as and revoke per-worker API tokens."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+      "io": "body",
+      "fields": ["action", "activate", "name", "publish"],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "io": "body",
+      "fields": ["className", "enableSql", "transferFromWorkerId"],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "io": "body",
+      "fields": [
+        "deletedClasses[]",
+        "newClasses[]",
+        "newSqliteClasses[]",
+        "renamedClasses[].from",
+        "renamedClasses[].to",
+        "transferredClasses[].from",
+        "transferredClasses[].fromScript",
+        "transferredClasses[].to"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "io": "body",
+      "fields": [
+        "deletedClasses[]",
+        "newClasses[]",
+        "newSqliteClasses[]",
+        "renamedClasses[].from",
+        "renamedClasses[].to",
+        "transferredClasses[].from",
+        "transferredClasses[].fromScript",
+        "transferredClasses[].to"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "io": "body",
+      "fields": ["environment", "project"],
+      "owner": "projects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+      "fields": [
+        "record.createdAt",
+        "record.expiresAt",
+        "record.id",
+        "record.label",
+        "record.revokedAt",
+        "record.scopes[]"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createWorkerApiTokenInput in apps/plane/src/admin/workerTokens.ts is shared by the handler and OpenAPI registry; apps/plane/src/authz.e2e.test.ts and apps/plane/src/audit.e2e.test.ts mint, authenticate as and revoke per-worker API tokens."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}",
+      "fields": ["deleted", "revision"],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "fields": ["removed"],
+      "owner": "projects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}",
+      "fields": ["deleted", "revision"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/workflows.ts deletes the workflow declaration in the same mutation that publishes a revision; apps/plane/src/services.e2e.test.ts and apps/plane/src/workerLifecycle.e2e.test.ts exercise workflow lifecycle behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "fields": [
+        "record.createdAt",
+        "record.expiresAt",
+        "record.id",
+        "record.label",
+        "record.revokedAt",
+        "record.scopes[]",
+        "token"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createWorkerApiTokenInput in apps/plane/src/admin/workerTokens.ts is shared by the handler and OpenAPI registry; apps/plane/src/authz.e2e.test.ts and apps/plane/src/audit.e2e.test.ts mint, authenticate as and revoke per-worker API tokens."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+      "fields": [
+        "activated",
+        "browserBinding.name",
+        "browserBinding.permissionRead",
+        "browserBinding.permissionWrite",
+        "browserBinding.resourceId",
+        "browserBinding.type",
+        "changed",
+        "created",
+        "revision",
+        "version.bundleBytes",
+        "version.bundleSha256",
+        "version.compatibilityDate",
+        "version.compatibilityFlags[]",
+        "version.createdAt",
+        "version.id",
+        "version.mainModule",
+        "version.status",
+        "version.statusReason",
+        "version.versionId",
+        "version.workerId"
+      ],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "fields": ["className", "enableSql", "revision", "transferFromWorkerId", "uniqueKey"],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "fields": ["applied", "revision"],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "fields": [
+        "after[].className",
+        "after[].enableSql",
+        "after[].transferFromWorkerId",
+        "after[].uniqueKey",
+        "after[].workerId",
+        "before[].className",
+        "before[].enableSql",
+        "before[].transferFromWorkerId",
+        "before[].uniqueKey",
+        "before[].workerId",
+        "digest"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createDoClassInput/doMigrationInput in apps/plane/src/admin/doClasses.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/doTransfer.e2e.test.ts exercise class declaration, migration preview/apply, transfer and deletion behavior."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "fields": ["environment", "project"],
+      "owner": "projects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    }
+  ]
+}

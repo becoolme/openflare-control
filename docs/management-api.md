@@ -57,11 +57,14 @@ stable `/api/v1` operation. The running plane serves the same bytes at
 - **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
   that covers the cell API ([api.md](api.md)) and the git-runner queue
   (`/api/internal/git-deploy/*`), as are the forge webhook receivers under
-  `/api/integrations/*`. Two `/api/v1` routes are also left out, each
+  `/api/integrations/*`. Three `/api/v1` routes are also left out, each
   listed in `OPENAPI_EXCLUSIONS` with its reason:
-  - `/api/v1/cli-auth/*` (the `of login` handshake)
+  - `DELETE /api/v1/cli-auth/pending` (bulk revocation incident response for
+    the `of login` handshake; approve and exchange are documented)
   - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
     decrypted inputs)
+  - `GET /api/v1/cells/{cellId}/certificates` (cell-side certificate material,
+    including private keys)
 
   `apps/plane/src/openapi.unit.test.ts` fails when an `/api/v1` route is in
   neither the document nor the exclusion list.

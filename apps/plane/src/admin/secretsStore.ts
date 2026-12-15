@@ -13,6 +13,8 @@ import {
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/)
 
+export const putSecretsStoreSecretInput = z.object({ value: z.string().max(64 * 1024) }).strict()
+
 export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/secrets-store'
 
@@ -85,7 +87,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
     parse(teamId, team)
     const store = parse(identifier, c.req.param('storeId'))
     const secret = parse(identifier, c.req.param('secretName'))
-    const body = parse(z.object({ value: z.string().max(64 * 1024) }).strict(), await readJson(c))
+    const body = parse(putSecretsStoreSecretInput, await readJson(c))
     const expected = c.req.header('if-match')
     const createOnly = c.req.header('if-none-match') === '*'
     const etag = await withAdvisoryLocks(

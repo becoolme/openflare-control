@@ -4,6 +4,10 @@ import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
+import { analyticsQueryInput } from '../admin/services/analytics.js'
+import { createBackupJobInput } from '../admin/backups.js'
+import { cellEndpointsInput, cellStatusInput, createCellInput } from '../admin/cells.js'
+import { cliAuthApproveInput, cliAuthExchangeInput } from '../admin/cliAuth.js'
 import {
   acceptInviteAsUserInput,
   acceptInviteInput,
@@ -35,7 +39,7 @@ import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '..
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
-import { createContainerInput, patchContainerInput } from '../containerSpec.js'
+import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
   createContainerFromGitHubInput,
@@ -103,7 +107,7 @@ import {
   updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { updateK2StreamInput } from '../admin/services/k2.js'
+import { createK2StreamInput, updateK2StreamInput } from '../admin/services/k2.js'
 import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
@@ -113,10 +117,19 @@ import {
   queuePullInput,
   sendQueueMessagesInput,
 } from '../admin/services/queues.js'
-import { createR2BucketInput, r2OpsInput } from '../admin/services/r2.js'
-import { d1OpsInput } from '../admin/ops.js'
+import {
+  createR2BucketInput,
+  probeR2BucketInput,
+  r2OpsInput,
+  testR2BackendInput,
+} from '../admin/services/r2.js'
+import { cellOpsInput, d1OpsInput } from '../admin/ops.js'
+import { publishCellInput } from '../admin/publications.js'
 import { assetDigest } from '../admin/assets.js'
 import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
+import { createPgTenantInput, patchPgTenantInput } from '../admin/services/pg.js'
+import { createVectorizeIndexInput } from '../admin/services/vectorize.js'
+import { createR2BucketDomainInput, putR2PublicAccessInput } from '../admin/r2Public.js'
 import { cronRunInput } from '../admin/cronRun.js'
 import { cachePurgeInput } from '../admin/services/cache.js'
 import { browserRunQuickActionInput, QUICK_ACTIONS } from '../admin/browserRun.js'
@@ -140,6 +153,13 @@ import {
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
 import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
+import { putFlagshipAppInput } from '../admin/flagship.js'
+import { putSecretsStoreSecretInput } from '../admin/secretsStore.js'
+import { createWorkerApiTokenInput } from '../admin/workerTokens.js'
+import { createDoClassInput, doMigrationInput } from '../admin/doClasses.js'
+import { browserBindingInput } from '../admin/browserRun.js'
+import { workerEnvironmentInput } from '../admin/environments.js'
+import { maintenancePruneInput } from '../admin/logs.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
@@ -748,6 +768,95 @@ export const K2Stream = named(
     cluster_id: z.string(),
     name: z.string(),
     created_at: z.string(),
+  })
+)
+
+export const VectorizeIndex = named(
+  'VectorizeIndex',
+  z.looseObject({
+    index_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    dimensions: z.number().int(),
+    metric: z.enum(['cosine', 'euclidean', 'dot-product']),
+    created_at: z.string(),
+  })
+)
+
+export const PgTenant = named(
+  'PgTenant',
+  z.looseObject({
+    pg_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    endpoint: z.string(),
+    tenant_slug: z.string(),
+    read_only: z.boolean(),
+    created_at: z.string(),
+    credentialConfigured: z.boolean(),
+  }),
+  'Tenant-controlled PostgreSQL configuration. The credential token itself is write-only.'
+)
+
+export const WorkerApiToken = named(
+  'WorkerApiToken',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    scopes: z.array(z.enum(['logs:read', 'metrics:read', 'code:deploy'])),
+    createdAt: z.string(),
+    expiresAt: z.string(),
+    revokedAt: timestamp,
+  }),
+  'Per-worker API token metadata. The token plaintext and hash are never returned.'
+)
+
+const DoMigrationClass = z.looseObject({
+  workerId: z.string(),
+  className: z.string(),
+  uniqueKey: z.string().nullable(),
+  enableSql: z.boolean(),
+  transferFromWorkerId: z.string().nullable(),
+})
+
+export const RetentionReport = named(
+  'RetentionReport',
+  z.looseObject({
+    gitStageLogsDeleted: z.number().int(),
+    logsDeleted: z.number().int(),
+    d1OpsDeleted: z.number().int(),
+    cellOpsDeleted: z.number().int(),
+    expiredD1OpsDeleted: z.number().int(),
+    expiredCellOpsDeleted: z.number().int(),
+    browserRunTokensScrubbed: z.number().int(),
+    resourceHistoryDeleted: z.number().int(),
+    metricsDeleted: z.number().int(),
+    assetManifestsDeleted: z.number().int(),
+    assetObjectsDeleted: z.number().int(),
+    browserArtifactsDeleted: z.number().int(),
+    d1TransferArtifactsDeleted: z.number().int(),
+    containerUploadsDeleted: z.number().int(),
+    containerUploadObjectsDeleted: z.number().int(),
+    publicationsDeleted: z.number().int(),
+    publicationsTruncated: z.boolean(),
+    versionsDeleted: z.number().int(),
+    bundleObjectsDeleted: z.number().int(),
+    gitDeploymentsDeleted: z.number().int(),
+    gitWebhookDeliveriesDeleted: z.number().int(),
+    d1QueryBucketsDeleted: z.number().int(),
+    d1QueryShapesDeleted: z.number().int(),
+    truncated: z.boolean(),
+    truncatedTables: z.array(z.string()),
+    auditEventsDeleted: z.number().int(),
+    trafficMinuteDeleted: z.number().int(),
+    trafficDayDeleted: z.number().int(),
+    buildImagesDeleted: z.number().int(),
+    buildImagesAlreadyGone: z.number().int(),
+    buildImageDeleteFailures: z.number().int(),
+    imageBuildsDeleted: z.number().int(),
+    buildStageLogsDeleted: z.number().int(),
   })
 )
 
@@ -1999,6 +2108,13 @@ export const Preview = named(
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
 const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']) })
+const cellAsyncOp = z.looseObject({ opId: z.string(), channel: z.literal('cell') })
+const purgePendingOp = z.looseObject({
+  opId: z.string(),
+  seq: z.number().int(),
+  channel: z.literal('cell'),
+  status: z.literal('PURGE_PENDING'),
+})
 const teamQuery = z.object({
   teamId: z.string().optional().describe('Only return resources owned by this team.'),
 })
@@ -2144,6 +2260,25 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   // ------------------------------------------------------------- backups
+  'POST /api/v1/backups': {
+    summary: 'Enqueue a system backup',
+    description:
+      'Backups are serialized infrastructure work. A second trigger while one is pending or running answers 409 `OF_BACKUP_BUSY`; the returned job starts in `pending` state.',
+    body: createBackupJobInput,
+    bodyOptional: true,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      kind: z.enum(['manual', 'scheduled', 'pre-upgrade']),
+      status: z.literal('pending'),
+    }),
+  },
+  'DELETE /api/v1/backups/:id': {
+    summary: 'Delete a finished system backup',
+    description:
+      'A backup with an artifact becomes a deletion tombstone for the backup-runner, which unlinks the local and offsite copies; a pending or running job answers 409 `OF_BACKUP_ACTIVE`.',
+    response: deleted,
+  },
   'GET /api/v1/system/settings': {
     summary: 'Read system settings (admin only)',
     response: settingsResponse,
@@ -2277,6 +2412,44 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a user-defined metric alert rule',
     description: 'Open alerts of the rule resolve on the next evaluation round.',
     response: z.looseObject({ deleted: z.literal(true) }),
+  },
+  // -------------------------------------------------- system administration
+  'POST /api/v1/maintenance/prune': {
+    summary: 'Prune retention-controlled plane state now',
+    description:
+      'Runs the bounded retention sweep immediately with optional one-off limits. This is an operator maintenance hook, not a resource lifecycle operation.',
+    body: maintenancePruneInput,
+    bodyOptional: true,
+    response: RetentionReport,
+  },
+  'POST /api/v1/system/advisories/:id/dismiss': {
+    summary: 'Dismiss a system release advisory for the caller',
+    response: z.looseObject({ advisoryId: z.string(), dismissed: z.literal(true) }),
+  },
+  'DELETE /api/v1/system/advisories/:id/dismiss': {
+    summary: 'Clear a system release advisory dismissal for the caller',
+    response: z.looseObject({ advisoryId: z.string(), dismissed: z.literal(false) }),
+  },
+  'POST /api/v1/system/update/start': {
+    summary: 'Authorize the start of an installation update',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-start policy was satisfied; the actual update is performed by the console/updater path.',
+    response: z.looseObject({ authorized: z.literal(true) }),
+  },
+  'POST /api/v1/edge/tokens': {
+    summary: 'Mint an edge-router token',
+    description:
+      'Master administrator access only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.',
+    status: 201,
+    response: z.looseObject({
+      token: z.string(),
+      tokenHash: z.string(),
+      createdAt: z.string(),
+    }),
+  },
+  'DELETE /api/v1/edge/tokens/:tokenHash': {
+    summary: 'Revoke an edge-router token by hash',
+    response: deleted,
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
@@ -2503,6 +2676,34 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a worker',
     response: deletedWithRevision,
   },
+  [`PUT ${W}/environment`]: {
+    summary: 'Assign a Worker to a project environment',
+    description:
+      'Moves the Worker under a project/environment pair used by projects, previews and container grouping. The assignment is catalog-only and does not publish a cell revision.',
+    body: workerEnvironmentInput,
+    response: z.looseObject({
+      project: z.string(),
+      environment: z.string(),
+    }),
+  },
+  [`DELETE ${W}/environment`]: {
+    summary: 'Remove a Worker from its project environment',
+    response: z.looseObject({ removed: z.literal(true) }),
+  },
+  [`POST ${W}/api-tokens`]: {
+    summary: 'Create a per-worker API token',
+    description:
+      'Master administrator access only. The plaintext token is returned once; the stored record exposes only metadata, never the token hash.',
+    body: createWorkerApiTokenInput,
+    status: 201,
+    response: z.looseObject({ token: z.string(), record: WorkerApiToken }),
+  },
+  [`DELETE ${W}/api-tokens/:tokenId`]: {
+    summary: 'Revoke a per-worker API token',
+    description:
+      'Revocation is immediate for control-plane authentication; in-flight deployment transactions re-check the stored grant before committing.',
+    response: z.looseObject({ record: WorkerApiToken }),
+  },
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
     response: z.looseObject({ versions: z.array(WorkerVersion) }),
@@ -2705,6 +2906,83 @@ export const contracts: Record<string, OperationContract> = {
     body: defaultHostnameInput,
     response: z.looseObject({ hostname: z.string(), enabled: z.boolean(), revision }),
   },
+  // --------------------------------------------------------- cells/releases
+  'POST /api/v1/cells': {
+    summary: 'Register a cell',
+    body: createCellInput,
+    status: 201,
+    response: z.looseObject({ cellId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId': {
+    summary: 'Delete a cell and its cell-local resource catalog',
+    description:
+      'Refuses 409 `OF_CELL_NOT_EMPTY` while live standalone containers remain. The delete is transactional across the control-plane catalog; cell-local runtime data does not migrate.',
+    response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/endpoint': {
+    summary: 'Set the edge endpoints of a cell',
+    description:
+      'Operator-authored `host:port` entries used by the edge router. The plane validates shape only; reachability is verified by real traffic.',
+    body: cellEndpointsInput,
+    response: z.looseObject({
+      cellId: z.string(),
+      endpoints: z.array(z.string()),
+      updatedAt: z.string(),
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/endpoint': {
+    summary: 'Delete the edge endpoints of a cell',
+    response: z.looseObject({ deleted: z.boolean() }),
+  },
+  'PUT /api/v1/cells/:cellId/status': {
+    summary: 'Set the placement lifecycle status of a cell',
+    description:
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.',
+    body: cellStatusInput,
+    response: z.looseObject({
+      cellId: z.string(),
+      status: z.enum(['ACTIVE', 'DRAINING']),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/publish': {
+    summary: 'Publish a signed desired-state revision for a cell',
+    body: publishCellInput,
+    bodyOptional: true,
+    status: 201,
+    response: z.looseObject({ revision: z.number().int() }),
+  },
+  'PUT /api/v1/cells/:cellId/bundles/:digest': {
+    summary: 'Upload a verified runtime bundle object',
+    description:
+      'Raw binary body addressed by its sha256 digest. The bundle must be the canonical self-verifying runtime stored document (or the legacy raw digest form accepted for old management clients).',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description:
+        'Runtime bundle bytes; the digest path parameter is verified against the content.',
+    },
+    status: 201,
+    response: z.looseObject({ digest: z.string(), bytes: z.number().int() }),
+  },
+  'POST /api/v1/cells/:cellId/cell-ops': {
+    summary: 'Submit a generic asynchronous cell operation',
+    description:
+      'Only workflow and manual cron kinds are accepted on this generic channel. Resource-scoped kinds must use their dedicated resource endpoint, which injects tenant and resource scope server-side; payload scope keys are rejected here.',
+    body: cellOpsInput,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/analytics/query': {
+    summary: 'Submit an Analytics Engine SQL query',
+    description:
+      'Asynchronous: the plane constructs the tenant-scoped payload and the cell executes it. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: analyticsQueryInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
   // -------------------------------------------------------------- storage
   'GET /api/v1/cells/:cellId/kv/namespaces': {
     summary: 'List KV namespaces',
@@ -2741,6 +3019,65 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({ bucket: R2Bucket }),
   },
+  'POST /api/v1/cells/:cellId/r2/backend-tests': {
+    summary: 'Test an R2 proxy backend without attaching a bucket',
+    description:
+      'Creates a ten-minute temporary mount and queues a probe. The response prefix is the isolated probe namespace; remote credentials are write-only.',
+    body: testR2BackendInput,
+    status: 202,
+    response: z.looseObject({ opId: z.string(), prefix: z.string() }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/probe': {
+    summary: 'Queue a probe of an R2 proxy backend',
+    description:
+      'Optionally stages replacement credentials for the probe. Credentials are write-only; a successful probe promotes them to the mount.',
+    body: probeR2BucketInput,
+    status: 202,
+    response: z.looseObject({ queued: z.literal(true), opId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
+    summary: 'Delete an R2 bucket',
+    description:
+      'A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.',
+    status: 200,
+    alsoStatus: [202],
+    response: z.union([deleted, cellAsyncOp]),
+  },
+  'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access': {
+    summary: 'Enable or disable public access to an R2 bucket',
+    description:
+      'The plane reconciles the hidden read-only serving Worker and its hostname claims in the same transaction. Disabling keeps the worker row and claims so re-enabling does not race hostname ownership.',
+    body: putR2PublicAccessInput,
+    response: z.looseObject({ enabled: z.boolean() }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains': {
+    summary: 'Attach a public hostname to an R2 bucket',
+    description:
+      'Omitting `hostname` uses the automatic bucket name under the default Worker domain. Operator-supplied names start PENDING behind the `_openflare.<host>` TXT challenge; re-posting the same name refreshes that challenge with 200.',
+    body: createR2BucketDomainInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.enum(['PENDING', 'VERIFIED']),
+      kind: z.enum(['CUSTOM', 'MANAGED']),
+      verification: z
+        .looseObject({ name: z.string(), value: z.string(), expiresAt: z.string() })
+        .optional(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname/verify': {
+    summary: 'Verify an R2 bucket public hostname TXT challenge',
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.literal('VERIFIED'),
+      revision,
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname': {
+    summary: 'Detach a public hostname from an R2 bucket',
+    response: deleted,
+  },
   'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
     summary: 'Run an R2 data operation',
     description:
@@ -2773,6 +3110,13 @@ export const contracts: Record<string, OperationContract> = {
       'Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
     body: updateD1DatabaseInput,
     response: z.looseObject({ database: D1Database }),
+  },
+  'DELETE /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Delete a D1 database',
+    description:
+      'Asynchronous storage purge. The catalog row is retired after the cell acknowledges the drop; a referenced database or pending work answers 409.',
+    status: 202,
+    response: purgePendingOp,
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
@@ -2857,6 +3201,62 @@ export const contracts: Record<string, OperationContract> = {
     body: updateK2StreamInput,
     response: z.looseObject({ stream: K2Stream }),
   },
+  'DELETE /api/v1/cells/:cellId/queues/:queueId': {
+    summary: 'Delete a queue',
+    description:
+      'Asynchronous storage purge. Worker bindings, Worker consumers and HTTP dead-letter references must be removed first.',
+    status: 202,
+    response: purgePendingOp,
+  },
+  'POST /api/v1/cells/:cellId/k2/streams': {
+    summary: 'Create a K2 stream',
+    description: 'Idempotent on `(teamId, name)`: an existing stream returns 200.',
+    body: createK2StreamInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ stream: K2Stream }),
+  },
+  'DELETE /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Delete a K2 stream',
+    description: 'Asynchronous storage purge. A stream referenced by a Worker version answers 409.',
+    status: 202,
+    response: purgePendingOp,
+  },
+  'POST /api/v1/cells/:cellId/pg': {
+    summary: 'Create a tenant-controlled PostgreSQL configuration',
+    description:
+      'The endpoint must be a public http(s) URL without embedded credentials, query or fragment, and must resolve only to globally routable addresses. `token` is write-only and is never returned.',
+    body: createPgTenantInput,
+    status: 201,
+    response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'PATCH /api/v1/cells/:cellId/pg/:pgId': {
+    summary: 'Update a tenant-controlled PostgreSQL configuration',
+    description:
+      'At least one field is required. Changing any field bumps the credential version so cells re-resolve the configuration; the token itself is rotated only through the credential endpoint.',
+    body: patchPgTenantInput,
+    response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'DELETE /api/v1/cells/:cellId/pg/:pgId': {
+    summary: 'Delete a tenant-controlled PostgreSQL configuration',
+    response: deleted,
+  },
+  'POST /api/v1/cells/:cellId/vectorize/indexes': {
+    summary: 'Create a Vectorize index',
+    description:
+      'Idempotent on `(teamId, name)` only when dimensions and metric match; those properties are immutable. A matching existing index returns 200.',
+    body: createVectorizeIndexInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ index: VectorizeIndex }),
+  },
+  'DELETE /api/v1/cells/:cellId/vectorize/indexes/:indexId': {
+    summary: 'Delete a Vectorize index',
+    description:
+      'Asynchronous storage purge. A referenced index or a cell without Vectorize purge support answers 409.',
+    status: 202,
+    response: purgePendingOp,
+  },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
     body: sendQueueMessagesInput,
@@ -2890,6 +3290,68 @@ export const contracts: Record<string, OperationContract> = {
     status: 202,
     response: asyncOp,
   },
+  [`POST ${W}/durable-object-classes`]: {
+    summary: 'Declare a Durable Object class for a Worker',
+    description:
+      'Writes the control-plane class declaration and publishes the cell revision when signing is configured. `transferFromWorkerId` moves ownership of an existing SQLite class key.',
+    body: createDoClassInput,
+    status: 201,
+    response: z.looseObject({
+      className: z.string(),
+      uniqueKey: z.string(),
+      enableSql: z.boolean(),
+      transferFromWorkerId: z.string().nullable(),
+      revision,
+    }),
+  },
+  [`DELETE ${W}/durable-object-classes/:className`]: {
+    summary: 'Remove a Durable Object class declaration',
+    description:
+      'Only unbound classes can be removed. Deleting the declaration does not delete stored Durable Object data.',
+    response: deletedWithRevision,
+  },
+  [`POST ${W}/durable-object-classes/migrations`]: {
+    summary: 'Apply a Durable Object class migration',
+    description:
+      'The migration changes the control-plane class declaration catalog, publishes the cell when signing is configured and returns that revision. Stale active-version concurrency answers 409.',
+    body: doMigrationInput,
+    response: z.looseObject({ applied: z.literal(true), revision }),
+  },
+  [`POST ${W}/durable-object-classes/migrations/preview`]: {
+    summary: 'Preview a Durable Object migration',
+    description:
+      'Read-only validation and normalization. The digest identifies the exact before/after catalog transition; no version or publication is written.',
+    body: doMigrationInput,
+    response: z.looseObject({
+      digest: z.string(),
+      before: z.array(DoMigrationClass),
+      after: z.array(DoMigrationClass),
+    }),
+  },
+  [`POST ${W}/browser-binding`]: {
+    summary: 'Attach or remove the singleton Browser binding',
+    description:
+      'Clones the active immutable version with only the BROWSER binding changed. No-op requests return 200 with `changed: false`; a newly created clone returns 201, while an idempotent reused clone returns 200.',
+    body: browserBindingInput,
+    status: 200,
+    alsoStatus: [201],
+    response: z.looseObject({
+      version: WorkerVersion,
+      created: z.boolean(),
+      activated: z.boolean(),
+      revision,
+      changed: z.boolean(),
+      browserBinding: z
+        .looseObject({
+          name: z.string(),
+          type: z.literal('BROWSER'),
+          resourceId: z.string(),
+          permissionRead: z.boolean().optional(),
+          permissionWrite: z.boolean().optional(),
+        })
+        .nullable(),
+    }),
+  },
   [`POST ${W}/workflows`]: {
     summary: 'Declare a Workflow for a Worker',
     description:
@@ -2908,6 +3370,38 @@ export const contracts: Record<string, OperationContract> = {
     body: workflowOpsInput,
     status: 202,
     response: asyncOp,
+  },
+  [`DELETE ${W}/workflows/:workflowName`]: {
+    summary: 'Delete a Workflow declaration',
+    description:
+      'Removes the declaration and publishes a revision. The runtime retains already-created instances according to its own lifecycle rules.',
+    response: deletedWithRevision,
+  },
+  // ------------------------------------------------------- flagship/store
+  'PUT /api/v1/cells/:cellId/teams/:teamId/flagship/apps/:appId': {
+    summary: 'Store the configuration of a flagship application',
+    body: putFlagshipAppInput,
+    status: 201,
+    response: z.looseObject({ appId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/flagship/apps/:appId': {
+    summary: 'Delete the configuration of a flagship application',
+    response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/teams/:teamId/secrets-store/:storeId/:secretName': {
+    summary: 'Store a team secrets-store secret',
+    description:
+      'Secret values are encrypted at rest, write-only, and never returned. The response carries the versioned etag used for optimistic concurrency headers.',
+    body: putSecretsStoreSecretInput,
+    response: z.looseObject({
+      storeId: z.string(),
+      secretName: z.string(),
+      etag: z.string(),
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/secrets-store/:storeId/:secretName': {
+    summary: 'Delete a team secrets-store secret',
+    response: deleted,
   },
   // ---------------------------------------------------------- manual actions
   [`POST ${W}/cron/run`]: {
@@ -3146,6 +3640,22 @@ export const contracts: Record<string, OperationContract> = {
       }),
     ]),
   },
+  // ------------------------------------------------------------- CLI auth
+  'POST /api/v1/cli-auth/approve': {
+    summary: 'Approve a CLI browser-login challenge',
+    description:
+      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+    body: cliAuthApproveInput,
+    response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
+  },
+  'POST /api/v1/cli-auth/exchange': {
+    summary: 'Exchange a CLI login code for an API key',
+    description:
+      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.',
+    body: cliAuthExchangeInput,
+    response: z.looseObject({ token: z.string(), keyId: z.string(), expiresAt: z.string() }),
+    public: true,
+  },
   'GET /api/v1/auth/member-api-keys': {
     summary: 'List the calling member’s API keys',
     response: z.looseObject({
@@ -3312,6 +3822,15 @@ export const contracts: Record<string, OperationContract> = {
       passkeysRemoved: z.number().int(),
       recoveryCodesDeleted: z.number().int(),
       sessionsRevoked: z.number().int(),
+    }),
+  },
+  'DELETE /api/v1/members/:login': {
+    summary: 'Revoke a member principal',
+    description:
+      'Revokes the member credential, disables the matching member user, revokes its member API keys and ends its console sessions. Team grant rows remain as audit/history state.',
+    response: z.looseObject({
+      login: z.string(),
+      memberApiKeysRevoked: z.number().int(),
     }),
   },
   // ---------------------------------------------------------------- users
@@ -4069,6 +4588,50 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ container: Container }),
   },
 
+  [`POST ${C}/:name/restart`]: {
+    summary: 'Restart a standalone container',
+    description:
+      'Redeploys the exact current specification as a fresh desired deployment. The response container is re-read after the transaction so its state reflects the restart.',
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/domains`]: {
+    summary: 'Attach a custom domain to a standalone container port',
+    description:
+      'The named port must be an HTTP port. New claims start PENDING with a `_openflare.<host>` TXT challenge; an unverified squatted claim can produce a caller-specific preemption challenge instead.',
+    body: domainEntry,
+    status: 201,
+    response: z.looseObject({
+      hostname: z.string(),
+      portName: z.string(),
+      status: z.enum(['PENDING', 'VERIFIED']),
+      preemption: z
+        .boolean()
+        .optional()
+        .describe(
+          'True when this response is a competing challenge for a hostname still held by another unverified pending claim.'
+        ),
+      verification: z
+        .looseObject({ name: z.string(), value: z.string(), expiresAt: z.string() })
+        .optional(),
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/domains/:hostname/verify`]: {
+    summary: 'Verify a standalone container custom domain TXT challenge',
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.literal('VERIFIED'),
+      revision,
+    }),
+  },
+  [`DELETE ${C}/:name/domains/:hostname`]: {
+    summary: 'Detach a custom domain from a standalone container',
+    response: deletedWithRevision,
+  },
   [`GET ${C}/:name/postgres-tls-ca`]: {
     summary: 'Download the PostgreSQL template CA bundle',
     description:

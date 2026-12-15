@@ -4206,13 +4206,72 @@
       },
       "post": {
         "operationId": "post_backups",
-        "summary": "Create backups",
+        "summary": "Enqueue a system backup",
+        "description": "Backups are serialized infrastructure work. A second trigger while one is pending or running answers 409 `OF_BACKUP_BUSY`; the returned job starts in `pending` state.",
         "tags": [
           "backups"
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "scheduled",
+                      "pre-upgrade"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "scheduled",
+                            "pre-upgrade"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "pending"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4232,14 +4291,15 @@
           "backups:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/backups/{id}": {
       "delete": {
         "operationId": "delete_backups_by_id",
-        "summary": "Delete backups",
+        "summary": "Delete a finished system backup",
+        "description": "A backup with an artifact becomes a deletion tombstone for the backup-runner, which unlinks the local and offsite copies; a pending or running job answers 409 `OF_BACKUP_ACTIVE`.",
         "tags": [
           "backups"
         ],
@@ -4255,7 +4315,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4275,7 +4359,7 @@
           "backups:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "get": {
@@ -5659,13 +5743,56 @@
       },
       "post": {
         "operationId": "post_cells",
-        "summary": "Create cells",
+        "summary": "Register a cell",
         "tags": [
           "cells"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "cellId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cellId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cellId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -5685,13 +5812,14 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId",
-        "summary": "Delete cells",
+        "summary": "Delete a cell and its cell-local resource catalog",
+        "description": "Refuses 409 `OF_CELL_NOT_EMPTY` while live standalone containers remain. The delete is transactional across the control-plane catalog; cell-local runtime data does not migrate.",
         "tags": [
           "cells"
         ],
@@ -5707,7 +5835,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -5727,7 +5879,7 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "get": {
         "operationId": "get_cells_by_cellId",
@@ -5910,7 +6062,8 @@
     "/api/v1/cells/{cellId}/analytics/query": {
       "post": {
         "operationId": "post_cells_by_cellId_analytics_query",
-        "summary": "Create query",
+        "summary": "Submit an Analytics Engine SQL query",
+        "description": "Asynchronous: the plane constructs the tenant-scoped payload and the cell executes it. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
         "tags": [
           "cells",
           "analytics"
@@ -5925,9 +6078,75 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "dataset": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[A-Za-z0-9_]+$"
+                  },
+                  "sql": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "dataset",
+                  "sql"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -5947,7 +6166,7 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/browser-run": {
@@ -6045,7 +6264,8 @@
       },
       "put": {
         "operationId": "put_cells_by_cellId_bundles_by_digest",
-        "summary": "Put bundles",
+        "summary": "Upload a verified runtime bundle object",
+        "description": "Raw binary body addressed by its sha256 digest. The bundle must be the canonical self-verifying runtime stored document (or the legacy raw digest form accepted for old management clients).",
         "tags": [
           "cells",
           "bundles"
@@ -6068,9 +6288,50 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Runtime bundle bytes; the digest path parameter is verified against the content."
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string"
+                        },
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "bytes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6090,7 +6351,7 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/cell-ops": {
@@ -6178,7 +6439,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_cell_ops",
-        "summary": "Create cell ops",
+        "summary": "Submit a generic asynchronous cell operation",
+        "description": "Only workflow and manual cron kinds are accepted on this generic channel. Resource-scoped kinds must use their dedicated resource endpoint, which injects tenant and resource scope server-side; payload scope keys are rejected here.",
         "tags": [
           "cells"
         ],
@@ -6192,9 +6454,91 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "WF_CREATE",
+                      "WF_GET",
+                      "WF_ACTION",
+                      "WF_EVENT",
+                      "WF_DELETE",
+                      "CRON_RUN"
+                    ]
+                  },
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "resourceKey": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "payload": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "kind",
+                  "payload"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "seq",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6218,7 +6562,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "deferred",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/containers": {
@@ -6679,7 +7023,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_d1_databases_by_databaseId",
-        "summary": "Delete databases",
+        "summary": "Delete a D1 database",
+        "description": "Asynchronous storage purge. The catalog row is retired after the cell acknowledges the drop; a referenced database or pending work answers 409.",
         "tags": [
           "cells",
           "d1"
@@ -6703,8 +7048,47 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6724,7 +7108,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_d1_databases_by_databaseId",
@@ -8249,7 +8633,7 @@
     "/api/v1/cells/{cellId}/endpoint": {
       "delete": {
         "operationId": "delete_cells_by_cellId_endpoint",
-        "summary": "Delete endpoint",
+        "summary": "Delete the edge endpoints of a cell",
         "tags": [
           "cells"
         ],
@@ -8265,7 +8649,30 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8285,11 +8692,12 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_endpoint",
-        "summary": "Put endpoint",
+        "summary": "Set the edge endpoints of a cell",
+        "description": "Operator-authored `host:port` entries used by the edge router. The plane validates shape only; reachability is verified by real traffic.",
         "tags": [
           "cells"
         ],
@@ -8303,9 +8711,69 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "endpoints": {
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    }
+                  }
+                },
+                "required": [
+                  "endpoints"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cellId": {
+                          "type": "string"
+                        },
+                        "endpoints": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cellId",
+                        "endpoints",
+                        "updatedAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8325,7 +8793,7 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/git-deploy/bindings": {
@@ -9005,7 +9473,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_k2_streams",
-        "summary": "Create streams",
+        "summary": "Create a K2 stream",
+        "description": "Idempotent on `(teamId, name)`: an existing stream returns 200.",
         "tags": [
           "cells",
           "k2"
@@ -9020,9 +9489,83 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/K2Stream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/K2Stream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9042,13 +9585,14 @@
           "k2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/k2/streams/{streamId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_k2_streams_by_streamId",
-        "summary": "Delete streams",
+        "summary": "Delete a K2 stream",
+        "description": "Asynchronous storage purge. A stream referenced by a Worker version answers 409.",
         "tags": [
           "cells",
           "k2"
@@ -9072,8 +9616,47 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9093,7 +9676,7 @@
           "k2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_k2_streams_by_streamId",
@@ -9904,7 +10487,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_pg",
-        "summary": "Create pg",
+        "summary": "Create a tenant-controlled PostgreSQL configuration",
+        "description": "The endpoint must be a public http(s) URL without embedded credentials, query or fragment, and must resolve only to globally routable addresses. `token` is write-only and is never returned.",
         "tags": [
           "cells",
           "pg"
@@ -9919,9 +10503,76 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "tenantSlug": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "readOnly": {
+                    "type": "boolean"
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "name",
+                  "endpoint",
+                  "tenantSlug"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "pgTenant": {
+                          "$ref": "#/components/schemas/PgTenant"
+                        }
+                      },
+                      "required": [
+                        "pgTenant"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9941,13 +10592,13 @@
           "pg:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/pg/{pgId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_pg_by_pgId",
-        "summary": "Delete pg",
+        "summary": "Delete a tenant-controlled PostgreSQL configuration",
         "tags": [
           "cells",
           "pg"
@@ -9972,7 +10623,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9992,7 +10667,7 @@
           "pg:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_pg_by_pgId",
@@ -10045,7 +10720,8 @@
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_pg_by_pgId",
-        "summary": "Update pg",
+        "summary": "Update a tenant-controlled PostgreSQL configuration",
+        "description": "At least one field is required. Changing any field bumps the credential version so cells re-resolve the configuration; the token itself is rotated only through the credential endpoint.",
         "tags": [
           "cells",
           "pg"
@@ -10068,9 +10744,57 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "tenantSlug": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "readOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "pgTenant": {
+                          "$ref": "#/components/schemas/PgTenant"
+                        }
+                      },
+                      "required": [
+                        "pgTenant"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10090,7 +10814,7 @@
           "pg:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/pg/{pgId}/binding": {
@@ -10293,7 +11017,7 @@
     "/api/v1/cells/{cellId}/publish": {
       "post": {
         "operationId": "post_cells_by_cellId_publish",
-        "summary": "Create publish",
+        "summary": "Publish a signed desired-state revision for a cell",
         "tags": [
           "cells"
         ],
@@ -10307,9 +11031,60 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cause": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "workerId": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10329,7 +11104,7 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/queues": {
@@ -10533,7 +11308,8 @@
     "/api/v1/cells/{cellId}/queues/{queueId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_queues_by_queueId",
-        "summary": "Delete queues",
+        "summary": "Delete a queue",
+        "description": "Asynchronous storage purge. Worker bindings, Worker consumers and HTTP dead-letter references must be removed first.",
         "tags": [
           "cells",
           "queues"
@@ -10557,8 +11333,47 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10578,7 +11393,7 @@
           "queues:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_queues_by_queueId",
@@ -11247,7 +12062,8 @@
     "/api/v1/cells/{cellId}/r2/backend-tests": {
       "post": {
         "operationId": "post_cells_by_cellId_r2_backend_tests",
-        "summary": "Create backend tests",
+        "summary": "Test an R2 proxy backend without attaching a bucket",
+        "description": "Creates a ten-minute temporary mount and queues a probe. The response prefix is the isolated probe namespace; remote credentials are write-only.",
         "tags": [
           "cells",
           "r2"
@@ -11262,9 +12078,178 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "backend": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "bucket": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 63
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\/)+$"
+                          },
+                          "credentials": {
+                            "type": "object",
+                            "properties": {
+                              "accessKeyId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "secretAccessKey": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1024
+                              }
+                            },
+                            "required": [
+                              "accessKeyId",
+                              "secretAccessKey"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "cloudflare-r2"
+                          },
+                          "accountId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                          },
+                          "jurisdiction": {
+                            "default": "default",
+                            "type": "string",
+                            "enum": [
+                              "default",
+                              "eu",
+                              "fedramp",
+                              "us"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bucket",
+                          "credentials",
+                          "type",
+                          "accountId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "bucket": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 63
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\/)+$"
+                          },
+                          "credentials": {
+                            "type": "object",
+                            "properties": {
+                              "accessKeyId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "secretAccessKey": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1024
+                              }
+                            },
+                            "required": [
+                              "accessKeyId",
+                              "secretAccessKey"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "s3"
+                          },
+                          "region": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$"
+                          }
+                        },
+                        "required": [
+                          "bucket",
+                          "credentials",
+                          "type",
+                          "region"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "writeTest": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "backend"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "prefix"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11284,7 +12269,7 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets": {
@@ -11574,7 +12559,8 @@
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_r2_buckets_by_bucketName",
-        "summary": "Delete buckets",
+        "summary": "Delete an R2 bucket",
+        "description": "A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.",
         "tags": [
           "cells",
           "r2"
@@ -11599,7 +12585,98 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "opId": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            }
+                          },
+                          "required": [
+                            "opId",
+                            "channel"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "opId": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            }
+                          },
+                          "required": [
+                            "opId",
+                            "channel"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11619,13 +12696,14 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains": {
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_domains",
-        "summary": "Create domains",
+        "summary": "Attach a public hostname to an R2 bucket",
+        "description": "Omitting `hostname` uses the automatic bucket name under the default Worker domain. Operator-supplied names start PENDING behind the `_openflare.<host>` TXT challenge; re-posting the same name refreshes that challenge with 200.",
         "tags": [
           "cells",
           "r2"
@@ -11648,9 +12726,146 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "VERIFIED"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOM",
+                            "MANAGED"
+                          ]
+                        },
+                        "verification": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value",
+                            "expiresAt"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "kind"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "VERIFIED"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOM",
+                            "MANAGED"
+                          ]
+                        },
+                        "verification": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value",
+                            "expiresAt"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "kind"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11670,13 +12885,13 @@
           "domains:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_r2_buckets_by_bucketName_domains_by_hostname",
-        "summary": "Delete domains",
+        "summary": "Detach a public hostname from an R2 bucket",
         "tags": [
           "cells",
           "r2"
@@ -11709,7 +12924,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11729,13 +12968,13 @@
           "domains:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify": {
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_domains_by_hostname_verify",
-        "summary": "Create verify",
+        "summary": "Verify an R2 bucket public hostname TXT challenge",
         "tags": [
           "cells",
           "r2"
@@ -11768,7 +13007,48 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "VERIFIED"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11788,7 +13068,7 @@
           "domains:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops": {
@@ -11968,7 +13248,8 @@
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe": {
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_probe",
-        "summary": "Create probe",
+        "summary": "Queue a probe of an R2 proxy backend",
+        "description": "Optionally stages replacement credentials for the probe. Credentials are write-only; a successful probe promotes them to the mount.",
         "tags": [
           "cells",
           "r2"
@@ -11991,9 +13272,73 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credentials": {
+                    "type": "object",
+                    "properties": {
+                      "accessKeyId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "secretAccessKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      }
+                    },
+                    "required": [
+                      "accessKeyId",
+                      "secretAccessKey"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "writeTest": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "queued": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "opId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "queued",
+                        "opId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12013,13 +13358,14 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access": {
       "put": {
         "operationId": "put_cells_by_cellId_r2_buckets_by_bucketName_public_access",
-        "summary": "Put public access",
+        "summary": "Enable or disable public access to an R2 bucket",
+        "description": "The plane reconciles the hidden read-only serving Worker and its hostname claims in the same transaction. Disabling keeps the worker row and claims so re-enabling does not race hostname ownership.",
         "tags": [
           "cells",
           "r2"
@@ -12042,9 +13388,51 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "enabled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12064,7 +13452,7 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats": {
@@ -12164,7 +13552,8 @@
     "/api/v1/cells/{cellId}/status": {
       "put": {
         "operationId": "put_cells_by_cellId_status",
-        "summary": "Put status",
+        "summary": "Set the placement lifecycle status of a cell",
+        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.",
         "tags": [
           "cells"
         ],
@@ -12178,9 +13567,63 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "DRAINING"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cellId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ACTIVE",
+                            "DRAINING"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "cellId",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -12200,7 +13643,7 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog": {
@@ -15810,7 +17253,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_domains",
-        "summary": "Create domains",
+        "summary": "Attach a custom domain to a standalone container port",
+        "description": "The named port must be an HTTP port. New claims start PENDING with a `_openflare.<host>` TXT challenge; an unverified squatted claim can produce a caller-specific preemption challenge instead.",
         "tags": [
           "cells",
           "teams",
@@ -15842,9 +17286,105 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "portName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                  }
+                },
+                "required": [
+                  "hostname",
+                  "portName"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "portName": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "VERIFIED"
+                          ]
+                        },
+                        "preemption": {
+                          "type": "boolean"
+                        },
+                        "verification": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value",
+                            "expiresAt"
+                          ]
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "portName",
+                        "status",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -15864,13 +17404,13 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_domains_by_hostname",
-        "summary": "Delete domains",
+        "summary": "Detach a custom domain from a standalone container",
         "tags": [
           "cells",
           "teams",
@@ -15912,7 +17452,44 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -15932,7 +17509,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect": {
@@ -16205,7 +17782,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_domains_by_hostname_verify",
-        "summary": "Create verify",
+        "summary": "Verify a standalone container custom domain TXT challenge",
         "tags": [
           "cells",
           "teams",
@@ -16247,7 +17824,48 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "VERIFIED"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -16267,7 +17885,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec": {
@@ -19186,7 +20804,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_restart",
-        "summary": "Create restart",
+        "summary": "Restart a standalone container",
+        "description": "Redeploys the exact current specification as a fresh desired deployment. The response container is re-read after the transaction so its state reflects the restart.",
         "tags": [
           "cells",
           "teams",
@@ -19220,7 +20839,47 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeployment"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "deployment",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -19240,7 +20899,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback": {
@@ -20945,7 +22604,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_flagship_apps_by_appId",
-        "summary": "Delete apps",
+        "summary": "Delete the configuration of a flagship application",
         "tags": [
           "cells",
           "teams"
@@ -20978,7 +22637,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -20998,11 +22681,11 @@
           "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_flagship_apps_by_appId",
-        "summary": "Put apps",
+        "summary": "Store the configuration of a flagship application",
         "tags": [
           "cells",
           "teams"
@@ -21033,9 +22716,49 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "config": {}
+                },
+                "required": [
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "appId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "appId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21055,7 +22778,7 @@
           "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview": {
@@ -21224,7 +22947,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_secrets_store_by_storeId_by_secretName",
-        "summary": "Delete secrets store",
+        "summary": "Delete a team secrets-store secret",
         "tags": [
           "cells",
           "teams",
@@ -21266,7 +22989,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21280,12 +23027,13 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_secrets_store_by_storeId_by_secretName",
-        "summary": "Put secrets store",
+        "summary": "Store a team secrets-store secret",
+        "description": "Secret values are encrypted at rest, write-only, and never returned. The response carries the versioned etag used for optimistic concurrency headers.",
         "tags": [
           "cells",
           "teams",
@@ -21325,9 +23073,60 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "maxLength": 65536
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "storeId": {
+                          "type": "string"
+                        },
+                        "secretName": {
+                          "type": "string"
+                        },
+                        "etag": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "storeId",
+                        "secretName",
+                        "etag"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21341,7 +23140,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -21900,7 +23699,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_api_tokens",
-        "summary": "Create api tokens",
+        "summary": "Create a per-worker API token",
+        "description": "Master administrator access only. The plaintext token is returned once; the stored record exposes only metadata, never the token hash.",
         "tags": [
           "cells",
           "teams",
@@ -21932,9 +23732,77 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "logs:read",
+                        "metrics:read",
+                        "code:deploy"
+                      ]
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "label",
+                  "scopes",
+                  "expiresAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "record": {
+                          "$ref": "#/components/schemas/WorkerApiToken"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "record"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -21948,14 +23816,15 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_api_tokens_by_tokenId",
-        "summary": "Delete api tokens",
+        "summary": "Revoke a per-worker API token",
+        "description": "Revocation is immediate for control-plane authentication; in-flight deployment transactions re-check the stored grant before committing.",
         "tags": [
           "cells",
           "teams",
@@ -21997,7 +23866,30 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "record": {
+                          "$ref": "#/components/schemas/WorkerApiToken"
+                        }
+                      },
+                      "required": [
+                        "record"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -22011,7 +23903,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -22409,7 +24301,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_browser_binding",
-        "summary": "Create browser binding",
+        "summary": "Attach or remove the singleton Browser binding",
+        "description": "Clones the active immutable version with only the BROWSER binding changed. No-op requests return 200 with `changed: false`; a newly created clone returns 201, while an idempotent reused clone returns 200.",
         "tags": [
           "cells",
           "teams",
@@ -22441,9 +24334,212 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "upsert",
+                      "remove"
+                    ]
+                  },
+                  "name": {
+                    "default": "BROWSER",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                  },
+                  "activate": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "publish": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "$ref": "#/components/schemas/WorkerVersion"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "changed": {
+                          "type": "boolean"
+                        },
+                        "browserBinding": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "const": "BROWSER"
+                                },
+                                "resourceId": {
+                                  "type": "string"
+                                },
+                                "permissionRead": {
+                                  "type": "boolean"
+                                },
+                                "permissionWrite": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "type",
+                                "resourceId"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "created",
+                        "activated",
+                        "revision",
+                        "changed",
+                        "browserBinding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "$ref": "#/components/schemas/WorkerVersion"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "changed": {
+                          "type": "boolean"
+                        },
+                        "browserBinding": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "const": "BROWSER"
+                                },
+                                "resourceId": {
+                                  "type": "string"
+                                },
+                                "permissionRead": {
+                                  "type": "boolean"
+                                },
+                                "permissionWrite": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "type",
+                                "resourceId"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "created",
+                        "activated",
+                        "revision",
+                        "changed",
+                        "browserBinding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -22463,7 +24559,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run": {
@@ -24438,7 +26534,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes",
-        "summary": "Create durable object classes",
+        "summary": "Declare a Durable Object class for a Worker",
+        "description": "Writes the control-plane class declaration and publishes the cell revision when signing is configured. `transferFromWorkerId` moves ownership of an existing SQLite class key.",
         "tags": [
           "cells",
           "teams",
@@ -24470,9 +26567,96 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "className": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "enableSql": {
+                    "type": "boolean"
+                  },
+                  "transferFromWorkerId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "className"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "className": {
+                          "type": "string"
+                        },
+                        "uniqueKey": {
+                          "type": "string"
+                        },
+                        "enableSql": {
+                          "type": "boolean"
+                        },
+                        "transferFromWorkerId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "className",
+                        "uniqueKey",
+                        "enableSql",
+                        "transferFromWorkerId",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24492,13 +26676,14 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_by_className",
-        "summary": "Delete durable object classes",
+        "summary": "Remove a Durable Object class declaration",
+        "description": "Only unbound classes can be removed. Deleting the declaration does not delete stored Durable Object data.",
         "tags": [
           "cells",
           "teams",
@@ -24540,7 +26725,44 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24560,7 +26782,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations": {
@@ -24624,7 +26846,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_migrations",
-        "summary": "Create migrations",
+        "summary": "Apply a Durable Object class migration",
+        "description": "The migration changes the control-plane class declaration catalog, publishes the cell when signing is configured and returns that revision. Stale active-version concurrency answers 409.",
         "tags": [
           "cells",
           "teams",
@@ -24656,9 +26879,146 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "newSqliteClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "renamedClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "to": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "deletedClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "transferredClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "fromScript": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                        },
+                        "to": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "fromScript",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "applied",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24678,13 +27038,14 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_migrations_preview",
-        "summary": "Create preview",
+        "summary": "Preview a Durable Object migration",
+        "description": "Read-only validation and normalization. The digest identifies the exact before/after catalog transition; no version or publication is written.",
         "tags": [
           "cells",
           "teams",
@@ -24716,9 +27077,206 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "newSqliteClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "renamedClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "to": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "deletedClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                    }
+                  },
+                  "transferredClasses": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        },
+                        "fromScript": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                        },
+                        "to": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "fromScript",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workerId": {
+                                "type": "string"
+                              },
+                              "className": {
+                                "type": "string"
+                              },
+                              "uniqueKey": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "enableSql": {
+                                "type": "boolean"
+                              },
+                              "transferFromWorkerId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "workerId",
+                              "className",
+                              "uniqueKey",
+                              "enableSql",
+                              "transferFromWorkerId"
+                            ]
+                          }
+                        },
+                        "after": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "workerId": {
+                                "type": "string"
+                              },
+                              "className": {
+                                "type": "string"
+                              },
+                              "uniqueKey": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "enableSql": {
+                                "type": "boolean"
+                              },
+                              "transferFromWorkerId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "workerId",
+                              "className",
+                              "uniqueKey",
+                              "enableSql",
+                              "transferFromWorkerId"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "before",
+                        "after"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24738,7 +27296,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects": {
@@ -24805,7 +27363,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_environment",
-        "summary": "Delete environment",
+        "summary": "Remove a Worker from its project environment",
         "tags": [
           "cells",
           "teams",
@@ -24839,7 +27397,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "removed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24859,7 +27441,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_environment",
@@ -24921,7 +27503,8 @@
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_environment",
-        "summary": "Put environment",
+        "summary": "Assign a Worker to a project environment",
+        "description": "Moves the Worker under a project/environment pair used by projects, previews and container grouping. The assignment is catalog-only and does not publish a cell revision.",
         "tags": [
           "cells",
           "teams",
@@ -24953,9 +27536,61 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "project": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "environment": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "project",
+                  "environment"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string"
+                        },
+                        "environment": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "project",
+                        "environment"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -24975,7 +27610,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding": {
@@ -29300,7 +31935,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName",
-        "summary": "Delete workflows",
+        "summary": "Delete a Workflow declaration",
+        "description": "Removes the declaration and publishes a revision. The runtime retains already-created instances according to its own lifecycle rules.",
         "tags": [
           "cells",
           "teams",
@@ -29343,7 +31979,44 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29363,7 +32036,7 @@
           "workflows:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances": {
@@ -29847,7 +32520,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_vectorize_indexes",
-        "summary": "Create indexes",
+        "summary": "Create a Vectorize index",
+        "description": "Idempotent on `(teamId, name)` only when dimensions and metric match; those properties are immutable. A matching existing index returns 200.",
         "tags": [
           "cells",
           "vectorize"
@@ -29862,9 +32536,99 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+                  },
+                  "dimensions": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1536
+                  },
+                  "metric": {
+                    "type": "string",
+                    "enum": [
+                      "cosine",
+                      "euclidean",
+                      "dot-product"
+                    ]
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "name",
+                  "dimensions",
+                  "metric"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "index": {
+                          "$ref": "#/components/schemas/VectorizeIndex"
+                        }
+                      },
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "index": {
+                          "$ref": "#/components/schemas/VectorizeIndex"
+                        }
+                      },
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29884,13 +32648,14 @@
           "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/vectorize/indexes/{indexId}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_vectorize_indexes_by_indexId",
-        "summary": "Delete indexes",
+        "summary": "Delete a Vectorize index",
+        "description": "Asynchronous storage purge. A referenced index or a cell without Vectorize purge support answers 409.",
         "tags": [
           "cells",
           "vectorize"
@@ -29914,8 +32679,47 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -29935,7 +32739,7 @@
           "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding": {
@@ -30474,6 +33278,168 @@
         "x-mcp": true
       }
     },
+    "/api/v1/cli-auth/approve": {
+      "post": {
+        "operationId": "post_cli_auth_approve",
+        "summary": "Approve a CLI browser-login challenge",
+        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "expiresInSeconds": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "expiresInSeconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/exchange": {
+      "post": {
+        "operationId": "post_cli_auth_exchange",
+        "summary": "Exchange a CLI login code for an API key",
+        "description": "Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "verifier": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+                  }
+                },
+                "required": [
+                  "code",
+                  "verifier"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "keyId": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "keyId",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/cron/preview": {
       "get": {
         "operationId": "get_cron_preview",
@@ -30529,13 +33495,45 @@
       },
       "post": {
         "operationId": "post_edge_tokens",
-        "summary": "Create tokens",
+        "summary": "Mint an edge-router token",
+        "description": "Master administrator access only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.",
         "tags": [
           "edge"
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "tokenHash": {
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "tokenHash",
+                        "createdAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -30549,14 +33547,14 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/edge/tokens/{tokenHash}": {
       "delete": {
         "operationId": "delete_edge_tokens_by_tokenHash",
-        "summary": "Delete tokens",
+        "summary": "Revoke an edge-router token by hash",
         "tags": [
           "edge"
         ],
@@ -30572,7 +33570,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -30586,7 +33608,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -32633,13 +35655,62 @@
     "/api/v1/maintenance/prune": {
       "post": {
         "operationId": "post_maintenance_prune",
-        "summary": "Create prune",
+        "summary": "Prune retention-controlled plane state now",
+        "description": "Runs the bounded retention sweep immediately with optional one-off limits. This is an operator maintenance hook, not a resource lifecycle operation.",
         "tags": [
           "management"
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "keepPerCell": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "logRetentionDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "opsRetentionDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3650
+                  },
+                  "metricsRetentionDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RetentionReport"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -32653,7 +35724,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -32961,7 +36032,8 @@
     "/api/v1/members/{login}": {
       "delete": {
         "operationId": "delete_members_by_login",
-        "summary": "Delete members",
+        "summary": "Revoke a member principal",
+        "description": "Revokes the member credential, disables the matching member user, revokes its member API keys and ends its console sessions. Team grant rows remain as audit/history state.",
         "tags": [
           "members"
         ],
@@ -32977,7 +36049,36 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "memberApiKeysRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "memberApiKeysRevoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -32991,7 +36092,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -36578,7 +39679,7 @@
     "/api/v1/system/advisories/{id}/dismiss": {
       "delete": {
         "operationId": "delete_system_advisories_by_id_dismiss",
-        "summary": "Delete dismiss",
+        "summary": "Clear a system release advisory dismissal for the caller",
         "tags": [
           "management"
         ],
@@ -36594,7 +39695,35 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "advisoryId": {
+                          "type": "string"
+                        },
+                        "dismissed": {
+                          "type": "boolean",
+                          "const": false
+                        }
+                      },
+                      "required": [
+                        "advisoryId",
+                        "dismissed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -36608,12 +39737,12 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "post": {
         "operationId": "post_system_advisories_by_id_dismiss",
-        "summary": "Create dismiss",
+        "summary": "Dismiss a system release advisory for the caller",
         "tags": [
           "management"
         ],
@@ -36629,7 +39758,35 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "advisoryId": {
+                          "type": "string"
+                        },
+                        "dismissed": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "advisoryId",
+                        "dismissed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -36643,7 +39800,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -37028,13 +40185,38 @@
     "/api/v1/system/update/start": {
       "post": {
         "operationId": "post_system_update_start",
-        "summary": "Create start",
+        "summary": "Authorize the start of an installation update",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-start policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -37048,7 +40230,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -48499,6 +51681,50 @@
         ],
         "description": "A registered passkey. Key material and the credential id are never returned."
       },
+      "PgTenant": {
+        "type": "object",
+        "properties": {
+          "pg_id": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "tenant_slug": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "credentialConfigured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pg_id",
+          "team_id",
+          "cluster_id",
+          "name",
+          "endpoint",
+          "tenant_slug",
+          "read_only",
+          "created_at",
+          "credentialConfigured"
+        ],
+        "description": "Tenant-controlled PostgreSQL configuration. The credential token itself is write-only."
+      },
       "Preview": {
         "type": "object",
         "properties": {
@@ -48866,6 +52092,208 @@
           "cluster_id",
           "bucket_name",
           "created_at"
+        ]
+      },
+      "RetentionReport": {
+        "type": "object",
+        "properties": {
+          "gitStageLogsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "logsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "d1OpsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cellOpsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "expiredD1OpsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "expiredCellOpsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "browserRunTokensScrubbed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "resourceHistoryDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "metricsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "assetManifestsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "assetObjectsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "browserArtifactsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "d1TransferArtifactsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "containerUploadsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "containerUploadObjectsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "publicationsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "publicationsTruncated": {
+            "type": "boolean"
+          },
+          "versionsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "bundleObjectsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "gitDeploymentsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "gitWebhookDeliveriesDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "d1QueryBucketsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "d1QueryShapesDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "truncatedTables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auditEventsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "trafficMinuteDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "trafficDayDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "buildImagesDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "buildImagesAlreadyGone": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "buildImageDeleteFailures": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "imageBuildsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "buildStageLogsDeleted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "gitStageLogsDeleted",
+          "logsDeleted",
+          "d1OpsDeleted",
+          "cellOpsDeleted",
+          "expiredD1OpsDeleted",
+          "expiredCellOpsDeleted",
+          "browserRunTokensScrubbed",
+          "resourceHistoryDeleted",
+          "metricsDeleted",
+          "assetManifestsDeleted",
+          "assetObjectsDeleted",
+          "browserArtifactsDeleted",
+          "d1TransferArtifactsDeleted",
+          "containerUploadsDeleted",
+          "containerUploadObjectsDeleted",
+          "publicationsDeleted",
+          "publicationsTruncated",
+          "versionsDeleted",
+          "bundleObjectsDeleted",
+          "gitDeploymentsDeleted",
+          "gitWebhookDeliveriesDeleted",
+          "d1QueryBucketsDeleted",
+          "d1QueryShapesDeleted",
+          "truncated",
+          "truncatedTables",
+          "auditEventsDeleted",
+          "trafficMinuteDeleted",
+          "trafficDayDeleted",
+          "buildImagesDeleted",
+          "buildImagesAlreadyGone",
+          "buildImageDeleteFailures",
+          "imageBuildsDeleted",
+          "buildStageLogsDeleted"
         ]
       },
       "StepUpAction": {
@@ -49529,6 +52957,48 @@
         ],
         "description": "Per-project Top Paths opt-in. A missing row means off."
       },
+      "VectorizeIndex": {
+        "type": "object",
+        "properties": {
+          "index_id": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "dimensions": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cosine",
+              "euclidean",
+              "dot-product"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index_id",
+          "team_id",
+          "cluster_id",
+          "name",
+          "dimensions",
+          "metric",
+          "created_at"
+        ]
+      },
       "VolumeBackup": {
         "type": "object",
         "properties": {
@@ -50073,6 +53543,49 @@
           "statusReason",
           "deployedAt"
         ]
+      },
+      "WorkerApiToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "logs:read",
+                "metrics:read",
+                "code:deploy"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "revokedAt"
+        ],
+        "description": "Per-worker API token metadata. The token plaintext and hash are never returned."
       },
       "WorkerBinding": {
         "oneOf": [
