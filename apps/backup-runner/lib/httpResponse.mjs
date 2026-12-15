@@ -66,6 +66,17 @@ async function readResponseText(response, maxBytes, { strict, what }) {
     throw new HttpResponseTooLargeError(what, maxBytes)
   }
   if (!response?.body) {
+    if (strict) {
+      // A standards-compliant response with a null body has no bytes. Do not
+      // fall back to response.text() here: a nonstandard transport object
+      // without a stream cannot be capped before it has already buffered the
+      // whole body, so the strict reader fails closed instead.
+      try {
+        return ''
+      } finally {
+        clearResponseTimeout(response)
+      }
+    }
     return await readFallbackText(response, maxBytes, timeout, { strict, what })
   }
 

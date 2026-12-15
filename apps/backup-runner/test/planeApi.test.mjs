@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPlaneApi, PLANE_API_RESPONSE_MAX_BYTES } from '../lib/planeApi.mjs'
@@ -185,6 +186,31 @@ test('plane api accepts a response exactly at the cap only after the body ends',
   })
 
   assert.deepEqual(await api('GET', '/api/internal/backup/settings'), { ok: true })
+})
+
+test('plane api reports the typed deadline for a real fetch body stream', async () => {
+  const json = JSON.stringify({ data: { ok: true } })
+  const padding = PLANE_API_RESPONSE_MAX_BYTES - Buffer.byteLength(json)
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write(json + ' '.repeat(padding))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const api = createPlaneApi({
+      planeUrl: `http://127.0.0.1:${server.address().port}`,
+      backupToken: 'x'.repeat(32),
+      timeoutMs: 80,
+    })
+
+    await assert.rejects(
+      api('GET', '/api/internal/backup/settings'),
+      /plane GET \/api\/internal\/backup\/settings: timeout after 80 ms/
+    )
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
 
 test('plane api does not finish early when a body exactly at the cap never ends', async () => {
