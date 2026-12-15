@@ -8802,7 +8802,8 @@ test_ofctl_embedded_fetch_requests_are_time_bounded() {
   }
 
   # Behavioral check where the tools exist: a loopback listener that accepts
-  # and never answers must abort the request instead of hanging. The shipped
+  # and never answers — or answers headers and then stalls the body — must
+  # abort the request instead of hanging. The shipped
   # 30s deadline is shortened to 1s in the copied script under test so the
   # suite stays fast; the static assertions above pin the production value.
   # A port that is already occupied in the test environment skips only the
@@ -8820,6 +8821,7 @@ test_ofctl_embedded_fetch_requests_are_time_bounded() {
 import socket, sys, time
 port = int(sys.argv[1])
 ready = sys.argv[2]
+mode = sys.argv[3] if len(sys.argv) > 3 else "hang"
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind(("127.0.0.1", port))
@@ -8827,23 +8829,29 @@ server.listen(4)
 with open(ready, "w") as fh:
     fh.write("ready\n")
 conn, _addr = server.accept()
+if mode == "partial":
+    # Headers plus a partial body, then silence: fetch resolves but the
+    # response-body read must still be cut by the same deadline.
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
 time.sleep(20)
 EOF_FETCH_HOLDER
   printf 'test-token\n' >"$TEST_TMP/fetch-token"
 
-  local spec name port env_name ready server_pid waited script rc start elapsed
+  local spec name port env_name mode ready server_pid waited script rc start elapsed
   for spec in \
-    'plane 8787 PLANE_ADMIN_TOKEN_FILE' \
-    'updater 8790 OPENFLARE_UPDATER_TOKEN_FILE'; do
-    IFS=' ' read -r name port env_name <<<"$spec"
+    'plane 8787 PLANE_ADMIN_TOKEN_FILE hang' \
+    'plane-partial 8787 PLANE_ADMIN_TOKEN_FILE partial' \
+    'updater 8790 OPENFLARE_UPDATER_TOKEN_FILE hang' \
+    'updater-partial 8790 OPENFLARE_UPDATER_TOKEN_FILE partial'; do
+    IFS=' ' read -r name port env_name mode <<<"$spec"
     case $name in
-      plane) script=$(ofctl_plane_request_script) ;;
+      plane*) script=$(ofctl_plane_request_script) ;;
       *) script=$(ofctl_updater_request_script) ;;
     esac
     script=$(printf '%s' "$script" | sed 's/AbortSignal.timeout(30000)/AbortSignal.timeout(1000)/')
     ready="$TEST_TMP/fetch-ready.$name"
     rm -f -- "$ready"
-    python3 "$holder" "$port" "$ready" 2>"$TEST_TMP/fetch-holder.$name.err" &
+    python3 "$holder" "$port" "$ready" "$mode" 2>"$TEST_TMP/fetch-holder.$name.err" &
     server_pid=$!
     waited=0
     while [[ ! -f $ready && $waited -lt 30 ]] && kill -0 "$server_pid" 2>/dev/null; do

@@ -1009,6 +1009,8 @@ edge_curl() {
 # Perl/Python fallback contract (124 on expiry, 125 when no bounded executor
 # exists — both fail closed at the callers).
 EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS=${EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS:-10}
+[[ $EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS =~ ^[1-9][0-9]*$ ]] || \
+  EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS=10
 
 edge_openssl() {
   if [[ ${1:-} == s_client ]]; then
@@ -1016,6 +1018,8 @@ edge_openssl() {
     installer_exec_with_timeout "$EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS" openssl "$@" || rc=$?
     if ((rc == 124)); then
       printf 'openssl s_client timed out after %s seconds\n' "$EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS" >&2
+    elif ((rc == 125)); then
+      printf 'openssl s_client could not be time-bounded (no bounded executor available)\n' >&2
     fi
     return "$rc"
   fi
