@@ -158,7 +158,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     projectName: 'web',
     environmentName: 'production',
   }
-  async function mockStandalone(page: Page) {
+  async function mockStandalone(page: Page, detailOverrides: Record<string, unknown> = {}) {
     const row = { ...STANDALONE, teamId: team }
     const json = (data: unknown, status = 200) => ({
       status,
@@ -240,7 +240,6 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       environmentName: 'production',
       status: 'ACTIVE',
       activeDeploymentId: 'dep_2',
-      runsAsRoot: true,
       spec: {
         image: 'ghcr.io/acme/web:1',
         ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
@@ -262,6 +261,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
           { id: 'web-0', state: 'running', restarts: 0, startedAt: '2026-12-01T00:00:00Z' },
         ],
       },
+      ...detailOverrides,
     }
     await page.route(`${base}/web`, (route) => route.fulfill(json({ container })))
     await page.route(`${base}/web/vars`, (route) => route.fulfill(json({ vars: [] })))
@@ -371,10 +371,12 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
 
   it('app detail shows the tabs, Internal label and deployments', async () => {
     const page = await openPage('/apps')
-    await mockStandalone(page)
+    await mockStandalone(page, { runsAsRoot: true, diskEnforced: false })
     await page.goto(`/apps/web?team=${team}`, { waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
-    expect(await page.locator('[data-warn="root"]').count()).toBe(1)
+    expect(await page.locator('[data-warn="root"]').count()).toBe(0)
+    expect(await page.getByText('disk unlimited (not enforced)').count()).toBe(0)
+    expect(await page.getByText('per replica', { exact: true }).count()).toBe(0)
     await expect.poll(() => page.locator('[data-instance="web-0"]').count(), T).toBe(1)
     expect(await page.locator('[data-replicas]').innerText()).toBe('1 / 1')
     for (const tab of [
@@ -384,6 +386,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'Variables',
       'Domains',
       'Volumes',
+      'Migration',
       'Settings',
     ])
       expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)

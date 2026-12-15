@@ -365,7 +365,10 @@ export function createApp(deps: AppDeps): Hono {
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
-      teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      teardownPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        ids
+      ),
     wake: (ids: string[]) =>
       wakeAppPreviews(
         { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },

@@ -18445,7 +18445,9 @@
               "observability:read",
               "observability:write",
               "vectorize:read",
-              "vectorize:write"
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -18495,7 +18497,9 @@
             "observability:read",
             "observability:write",
             "vectorize:read",
-            "vectorize:write"
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {
@@ -18552,7 +18556,9 @@
               "observability:read",
               "observability:write",
               "vectorize:read",
-              "vectorize:write"
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -18602,7 +18608,9 @@
             "observability:read",
             "observability:write",
             "vectorize:read",
-            "vectorize:write"
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         }
       ],
@@ -21612,7 +21620,9 @@
               "observability:read",
               "observability:write",
               "vectorize:read",
-              "vectorize:write"
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -21662,7 +21672,9 @@
             "observability:read",
             "observability:write",
             "vectorize:read",
-            "vectorize:write"
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         }
       ],
@@ -21890,7 +21902,9 @@
               "observability:read",
               "observability:write",
               "vectorize:read",
-              "vectorize:write"
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -21940,7 +21954,9 @@
             "observability:read",
             "observability:write",
             "vectorize:read",
-            "vectorize:write"
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {
@@ -21997,7 +22013,9 @@
               "observability:read",
               "observability:write",
               "vectorize:read",
-              "vectorize:write"
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -22047,7 +22065,9 @@
             "observability:read",
             "observability:write",
             "vectorize:read",
-            "vectorize:write"
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {

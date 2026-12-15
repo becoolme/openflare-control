@@ -68,6 +68,7 @@ export const API_KEY_RESOURCES = [
   'notifications',
   'observability',
   'vectorize',
+  'flagship',
 ] as const
 
 export const apiKeyScopeShape = z

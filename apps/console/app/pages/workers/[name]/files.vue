@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
@@ -175,19 +176,62 @@ type DeployPhase = 'idle' | 'deploying' | 'converging' | 'live' | 'stale'
 const deployPhase = ref<DeployPhase>('idle')
 const deployRevision = ref<number | null>(null)
 
+let filesDisposed = false
+let convergenceTimer: ReturnType<typeof setTimeout> | undefined
+let convergenceWake: (() => void) | null = null
+function wakeConvergence() {
+  if (convergenceTimer !== undefined) {
+    clearTimeout(convergenceTimer)
+    convergenceTimer = undefined
+  }
+  const wake = convergenceWake
+  convergenceWake = null
+  wake?.()
+}
+function convergenceSleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    convergenceWake = resolve
+    convergenceTimer = setTimeout(() => {
+      convergenceTimer = undefined
+      convergenceWake = null
+      resolve()
+    }, ms)
+  })
+}
+onBeforeUnmount(() => {
+  filesDisposed = true
+  wakeConvergence()
+})
+
 async function awaitConvergence(revision: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  let deadline = Date.now() + timeoutMs
+  let hiddenSince: number | null = null
+  const isHidden = () => typeof document !== 'undefined' && document.hidden
+  while (!filesDisposed) {
+    if (isHidden()) {
+      // Pause while hidden: no requests are issued, and the wait does not
+      // eat into the convergence timeout.
+      hiddenSince ??= Date.now()
+      await convergenceSleep(1500)
+      continue
+    }
+    if (hiddenSince !== null) {
+      deadline += Date.now() - hiddenSince
+      hiddenSince = null
+    }
+    if (Date.now() >= deadline) return false
     try {
       const cell = await consoleApi<{
         latestPublication?: { revision: number; ack_status: string } | null
       }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}`)
+      if (filesDisposed) return false
       const pub = cell?.latestPublication
       if (pub && pub.revision >= revision && pub.ack_status === 'APPLIED') return true
     } catch {
       /* transient read failure — keep waiting */
     }
-    await new Promise((r) => setTimeout(r, 1500))
+    if (filesDisposed) return false
+    await convergenceSleep(1500)
   }
   return false
 }
@@ -227,12 +271,14 @@ async function save() {
     { silent: true }
   )
   if (done === undefined) {
+    if (filesDisposed) return
     saveError.value = action.error.value
     deployPhase.value = 'idle'
     return
   }
   loadedVersionId.value = null
   await refresh()
+  if (filesDisposed) return
   const rev = (done as { revision?: number | null }).revision ?? null
   deployRevision.value = rev
   if (rev === null) {
@@ -243,6 +289,7 @@ async function save() {
   useToasts().ok('deployed — waiting for the edge')
   deployPhase.value = 'converging'
   const applied = await awaitConvergence(rev, 60_000)
+  if (filesDisposed) return
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok('live on the edge')
 }

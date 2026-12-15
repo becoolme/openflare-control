@@ -517,6 +517,80 @@ describe('app upload panel', () => {
     w.unmount()
   })
 
+  it('surfaces a stale-status warning when build polling fails and stops silent retries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'd'.repeat(64),
+      bytes: 64,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    let deploymentsDown = true
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        return {
+          container: { name: 'api', teamId: 'team-1' },
+          deployment: {
+            deploymentId: 'dep_9',
+            status: 'BUILDING',
+            createdAt: '2026-12-10T00:00:00Z',
+          },
+        }
+      }
+      if (path.endsWith('/deployments')) {
+        if (deploymentsDown) throw new Error('deployments endpoint down')
+        return {
+          deployments: [
+            { deploymentId: 'dep_9', status: 'ACTIVE', createdAt: '2026-12-10T00:00:00Z' },
+          ],
+        }
+      }
+      throw new Error(`unexpected ${path}`)
+    })
+    const deploymentReads = () =>
+      api.mock.calls.filter(
+        ([path, o]) => String(path).endsWith('/deployments') && o?.method !== 'POST'
+      ).length
+
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'deploy',
+      appName: 'api',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(2500)
+    await flushPromises()
+    expect(deploymentReads()).toBe(1)
+    const warning = w.get('[data-upload-poll-error]')
+    expect(warning.text()).toContain('Could not refresh the build status')
+    expect(warning.text()).toContain('deployments endpoint down')
+    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.text()).toContain('This status may be out of date.')
+
+    // Automatic polling has stopped: no silent background retries.
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(deploymentReads()).toBe(1)
+
+    deploymentsDown = false
+    await w.get('[data-upload-refresh-status]').trigger('click')
+    await flushPromises()
+    expect(deploymentReads()).toBe(2)
+    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('excludes detected secret files by default and can include them', async () => {
     const w = mountPanel({
       cell: 'cell-1',
