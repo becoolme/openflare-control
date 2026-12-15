@@ -32,9 +32,11 @@ export function effectiveTeamBundleQuotaBytes(configured: number | undefined): n
 /**
  * Serialize every bundle claim for one team on the same transaction-scoped
  * advisory lock, so concurrent deploys for the team cannot both observe the
- * same unused headroom. The caller must already be inside a transaction and
- * take this lock before the global `plane-bundles` lock (bundle registration
- * and retention) — every claim site follows that order.
+ * same unused headroom. The caller must already be inside a transaction.
+ * Lock order is canonical: the global `plane-bundles` lock first (version
+ * admission already holds it through its admission keys; the standalone
+ * upload transaction takes it explicitly), then this per-team lock — the
+ * reverse order would deadlock against a concurrent admission.
  */
 export async function lockTeamBundleQuota(client: PoolClient, teamId: string): Promise<void> {
   await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [

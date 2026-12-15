@@ -64,8 +64,12 @@ export async function uploadPlaneBundle(
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Team lock before the global bundle lock registration takes, matching
-      // the deploy paths' claim order.
+      // Canonical lock order is the global bundle lock first (version
+      // admission holds it via its admission keys before claiming), then the
+      // per-team claim lock. Taking the team lock first here could deadlock
+      // against a concurrent version admission holding the global lock and
+      // waiting on the team lock.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
       await claimTeamBundle(client, options.teamId, d, bytes.byteLength, quota)
       await registerBundleInTransaction(deps, client, d, bytes.byteLength)
       await deps.bundleStore.put(bundleKeyFor(d), bytes)
