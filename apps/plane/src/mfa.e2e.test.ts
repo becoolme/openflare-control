@@ -1293,6 +1293,14 @@ maybe('TOTP second factor e2e', () => {
     const since = new Date(Date.now() - 1000)
     const legacy = { ...admin, 'x-openflare-legacy-basic': 'admin' }
     expect((await call('GET', '/api/v1/teams', legacy)).status).toBe(200)
+    // A console older than the legacy marker still sends this header on its
+    // proxied mutations; the plane must treat it as the same Basic relay.
+    const oldConsoleMutation = { ...admin, 'x-openflare-console-request': '1' }
+    const beforeEnroll = await call('POST', '/api/v1/teams', oldConsoleMutation, {
+      teamId: `mfa-skew-before-${suffix}`,
+      name: 'MFA skew before',
+    })
+    expect(beforeEnroll.status, beforeEnroll.text).toBeLessThan(300)
     const first = await signIn('admin', PASSWORD)
     const { secret } = await enroll(first.token, PASSWORD)
 
@@ -1300,8 +1308,19 @@ maybe('TOTP second factor e2e', () => {
     const refused = await call('GET', '/api/v1/teams', legacy)
     expect(refused.status).toBe(401)
     expect(refused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
+    const skewRefused = await call('POST', '/api/v1/teams', oldConsoleMutation, {
+      teamId: `mfa-skew-after-${suffix}`,
+      name: 'MFA skew after',
+    })
+    expect(skewRefused.status).toBe(401)
+    expect(skewRefused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
     // The master token itself (automation, the console's own calls) is unaffected.
     expect((await call('GET', '/api/v1/teams', admin)).status).toBe(200)
+    const directMutation = await call('POST', '/api/v1/teams', admin, {
+      teamId: `mfa-skew-direct-${suffix}`,
+      name: 'MFA skew direct',
+    })
+    expect(directMutation.status, directMutation.text).toBeLessThan(300)
 
     const pending = await signIn('admin', PASSWORD)
     expect(pending.secondFactorRequired).toBe(true)
