@@ -281,10 +281,10 @@ describe('createPinnedForgeFetch', () => {
     await expect(fetchImpl('http://forge.internal/api')).rejects.toThrow(/https/)
   })
 
-  it('resolves internal forge hostnames under the private-network policy', async () => {
+  it('does not reject an internal forge hostname before DNS resolution', async () => {
     const resolve = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }])
     const fetchImpl = createPinnedForgeFetch(resolve)
-    await expect(fetchImpl('https://git.corp.internal/api')).rejects.toThrow()
+    await expect(fetchImpl('https://git.corp.internal/api')).rejects.toThrow(/non-public/)
     expect(resolve).toHaveBeenCalledWith('git.corp.internal', { all: true, verbatim: true })
   })
 })

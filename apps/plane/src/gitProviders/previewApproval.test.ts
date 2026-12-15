@@ -309,13 +309,18 @@ describe('label-based preview approval authorization', () => {
     const fallbackCalls: FetchCall[] = []
     const fallbackFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      fallbackCalls.push({
-        url,
-        headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      const headers = Object.fromEntries(new Headers(init?.headers).entries())
+      fallbackCalls.push({ url, headers })
+      if (url.includes('/members/all')) {
+        return json(
+          headers['private-token'] === 'gitlab-token'
+            ? [{ username: 'triage-user', access_level: 50 }]
+            : []
+        )
+      }
+      return json({
+        permission: headers.authorization === 'token gitea-token' ? 'write' : 'read',
       })
-      return url.includes('/members/all')
-        ? json([{ username: 'triage-user', access_level: 50 }])
-        : json({ permission: 'write' })
     }) as typeof fetch
     vi.stubGlobal('fetch', fallbackFetch)
     try {
