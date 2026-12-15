@@ -96,6 +96,7 @@ function save() {
         align-items: center;
         color: var(--err);
         font-size: 12.5px;
+        padding: 12px 12px 0;
       "
     >
       <span>{{ loadError }}</span>

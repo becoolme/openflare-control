@@ -92,7 +92,10 @@ async function setRouting(hostname:string,enabled:boolean) {
   const cell = activeCell.value
   setHostError(hostname, null)
   const result = await action.run(() => consoleApi<{revision:number|null}>(wpath()+'/default-hostname',{method:'PUT',body:{hostname,enabled}}))
-  setHostError(hostname, action.error.value)
+  // A run blocked by an in-flight action returns immediately with pending still
+  // set and action.error still holding that other action's result — applying
+  // it here would attribute the wrong error to this hostname.
+  if (!action.pending.value) setHostError(hostname, action.error.value)
   if (result) {
     verificationPublication.value = {cell,revision:result.revision}
     await refresh()
@@ -102,7 +105,7 @@ async function verifyHostname(host: string) {
   const cell = activeCell.value
   setHostError(host, null)
   const done = await action.run(() => consoleApi<{ revision: number | null }>(`${wpath()}/hostnames/${encodeURIComponent(host)}/verify`, { method: 'POST' }))
-  setHostError(host, action.error.value)
+  if (!action.pending.value) setHostError(host, action.error.value)
   if (done) {
     verificationPublication.value = { cell, revision: done.revision }
     await refresh()
@@ -113,7 +116,7 @@ async function checkTls(host: string) {
   const done = await action.run(() =>
     consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}/tls-check`, { method: 'POST' })
   )
-  setHostError(host, action.error.value)
+  if (!action.pending.value) setHostError(host, action.error.value)
   if (done !== undefined) await refresh()
 }
 async function renew(host: string) {
@@ -132,7 +135,7 @@ async function removeHostname(host: string) {
     { success: `hostname ${host} detached` }
   )
   if (done !== undefined) await refresh()
-  else setHostError(host, action.error.value)
+  else if (!action.pending.value) setHostError(host, action.error.value)
 }
 async function copyHostname(host: string) {
   await copy(workerUrl(host))

@@ -950,7 +950,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
-            <p v-if="upgradeError" role="alert" class="switch-error">{{ upgradeError }}</p>
+            <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
@@ -981,7 +981,7 @@ onBeforeUnmount(() => {
             autofocus
           />
         </label>
-        <p v-if="channelSwitchError" role="alert" class="switch-error">{{ channelSwitchError }}</p>
+        <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
@@ -1013,7 +1013,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
-            <p v-if="scaleSwitchError" role="alert" class="switch-error">{{ scaleSwitchError }}</p>
+            <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
@@ -1051,7 +1051,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
-            <p v-if="edgeSwitchError" role="alert" class="switch-error">{{ edgeSwitchError }}</p>
+            <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
@@ -1065,7 +1065,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.switch-error {
+.settings-switch-error {
   margin: 0;
   color: var(--err);
   font-size: 12.5px;

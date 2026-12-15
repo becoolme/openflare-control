@@ -140,7 +140,7 @@ describe('settings switch dialogs keep failures inline', () => {
     await submitDialogForm(input)
 
     expect(mocks.switchChannel).toHaveBeenCalledWith('rc')
-    const alert = page.get('[role="alert"].switch-error')
+    const alert = page.get('[role="alert"].settings-switch-error')
     expect(alert.text()).toContain('channel switch denied by policy')
     // Dialog stays open with the typed confirmation retained for a retry.
     expect((page.get('input[placeholder="rc"]').element as HTMLInputElement).value).toBe('rc')
@@ -154,7 +154,7 @@ describe('settings switch dialogs keep failures inline', () => {
       .findAll('button')
       .find((b) => b.text().includes('Switch to rc'))!
       .trigger('click')
-    expect(page.find('[role="alert"].switch-error').exists()).toBe(false)
+    expect(page.find('[role="alert"].settings-switch-error').exists()).toBe(false)
   })
 
   it('shows a platform-upgrade failure inside the confirm dialog', async () => {
@@ -171,7 +171,7 @@ describe('settings switch dialogs keep failures inline', () => {
     await submitDialogForm(input)
 
     expect(mocks.startUpdate).toHaveBeenCalledWith('1.1.0')
-    expect(page.get('[role="alert"].switch-error').text()).toContain(
+    expect(page.get('[role="alert"].settings-switch-error').text()).toContain(
       'updater preflight failed: disk full'
     )
     expect((page.get('input[placeholder="1.1.0"]').element as HTMLInputElement).value).toBe('1.1.0')
@@ -191,7 +191,7 @@ describe('settings switch dialogs keep failures inline', () => {
     await submitDialogForm(input)
 
     expect(mocks.switchEdgeMode).toHaveBeenCalledWith('dns-only')
-    expect(page.get('[role="alert"].switch-error').text()).toContain('dns rewrite failed')
+    expect(page.get('[role="alert"].settings-switch-error').text()).toContain('dns rewrite failed')
     expect((page.get('input[placeholder="dns-only"]').element as HTMLInputElement).value).toBe(
       'dns-only'
     )
@@ -211,7 +211,9 @@ describe('settings switch dialogs keep failures inline', () => {
     await submitDialogForm(input)
 
     expect(mocks.switchScaleZero).toHaveBeenCalledWith(false)
-    expect(page.get('[role="alert"].switch-error').text()).toContain('host policy write failed')
+    expect(page.get('[role="alert"].settings-switch-error').text()).toContain(
+      'host policy write failed'
+    )
     expect((page.get('input[placeholder="disable"]').element as HTMLInputElement).value).toBe(
       'disable'
     )

@@ -18,13 +18,15 @@ let seq = 0
 async function load() {
   const mine = ++seq
   pending.value = true
-  error.value = null
   try {
     const res = await hostMetrics({
       ...metricWindow(range.value),
       ...(node.value ? { node: node.value } : {}),
     })
-    if (mine === seq) data.value = res
+    if (mine === seq) {
+      data.value = res
+      error.value = null
+    }
   } catch (e) {
     if (mine === seq) error.value = e instanceof Error ? e.message : String(e)
   } finally {

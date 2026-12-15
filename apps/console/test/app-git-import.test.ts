@@ -378,6 +378,51 @@ describe('GitHub app import', () => {
     ).toBe('101')
   })
 
+  it('retries the failed installations page, not page 1', async () => {
+    let failSecondPage = true
+    mockApi(dockerfilePreview())
+    const working = api.getMockImplementation()!
+    const installation = (id: string, login: string) => ({
+      installationId: id,
+      appId: '7',
+      accountLogin: login,
+      accountType: 'Organization',
+      status: 'ACTIVE',
+    })
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      const url = new URL(path, 'http://console.test')
+      if (url.pathname === INSTALLATIONS && url.searchParams.get('page') === '1') {
+        return { installations: [installation('101', 'acme')], nextPage: 2 }
+      }
+      if (url.pathname === INSTALLATIONS && url.searchParams.get('page') === '2') {
+        if (failSecondPage) throw new Error('second page unavailable')
+        return { installations: [installation('102', 'globex')], nextPage: null }
+      }
+      return working(path, options)
+    })
+    const w = mountImport()
+    await flushPromises()
+    expect(
+      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
+    ).toBe('101')
+
+    await w.get('[data-git-more-installations]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-git-installations-error]').text()).toContain('second page unavailable')
+
+    failSecondPage = false
+    await w.get('[data-git-installations-retry]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-git-installations-error]').exists()).toBe(false)
+    expect(
+      w.findAll('select[aria-label="GitHub installation"] option').map((o) => o.text())
+    ).toContain('globex · 102')
+    const pageTwoCalls = api.mock.calls.filter(([p]) =>
+      String(p).endsWith('installations?page=2')
+    ).length
+    expect(pageTwoCalls).toBe(2)
+  })
+
   it('keeps the detection result when more branches load for the same selection', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     mockApi(dockerfilePreview(), [
