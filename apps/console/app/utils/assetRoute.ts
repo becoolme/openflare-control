@@ -17,22 +17,29 @@ function matches(pattern: string, path: string) {
   return offset <= end
 }
 
+export type AssetRoutePreview =
+  | { kind: 'enterPath' }
+  | { kind: 'worker' }
+  | { kind: 'assetsRule'; rule: string }
+  | { kind: 'workerRule'; rule: string }
+  | { kind: 'checkManifest' }
+
 export function previewAssetRoute(
   routing: string,
   rules: string[],
   method: string,
   input: string,
   basePath = '/'
-) {
-  if (!input.startsWith('/')) return 'Enter a path beginning with /'
+): AssetRoutePreview {
+  if (!input.startsWith('/')) return { kind: 'enterPath' }
   // Keep even leading double slashes within the path, as at ingress.
   const path = new URL('https://preview.invalid' + input).pathname
-  if (routing !== 'ASSETS_FIRST') return 'Worker'
+  if (routing !== 'ASSETS_FIRST') return { kind: 'worker' }
   const exclusion = rules.find((rule) => rule.startsWith('!') && matches(rule.slice(1), path))
-  if (exclusion) return 'Assets · ' + exclusion
+  if (exclusion) return { kind: 'assetsRule', rule: exclusion }
   const inclusion = rules.find((rule) => !rule.startsWith('!') && matches(rule, path))
-  if (inclusion) return 'Worker · ' + inclusion
-  if (method !== 'GET' && method !== 'HEAD') return 'Worker'
+  if (inclusion) return { kind: 'workerRule', rule: inclusion }
+  if (method !== 'GET' && method !== 'HEAD') return { kind: 'worker' }
   const parts = path.split('/').map((segment) => {
     try {
       return decodeURIComponent(segment)
@@ -41,9 +48,9 @@ export function previewAssetRoute(
     }
   })
   if (parts.some((s) => s === '.' || s === '..' || s.includes('\\') || s.includes('\0')))
-    return 'Worker'
+    return { kind: 'worker' }
   const decoded = parts.join('/').replace(/\/{2,}/g, '/')
   return decoded === basePath.slice(0, -1) || decoded.startsWith(basePath)
-    ? 'Check asset manifest'
-    : 'Worker'
+    ? { kind: 'checkManifest' }
+    : { kind: 'worker' }
 }

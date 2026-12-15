@@ -52,4 +52,16 @@ describe('page crumbs', () => {
     }
     expect(offenders).toEqual([])
   })
+
+  it('marks param-derived crumb labels dynamic so resource names are not translated', () => {
+    const offenders: string[] = []
+    for (const file of vueFiles(pagesDir)) {
+      const source = readFileSync(file, 'utf8')
+      for (const match of source.matchAll(/label:\s*paramText\([^)]*\)/g)) {
+        const objectText = source.slice(match.index, match.index + 180)
+        if (!objectText.includes('dynamic: true')) offenders.push(file)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
 })

@@ -3,9 +3,15 @@ export interface EnvEntry {
   value: string
 }
 
-export function parseEnvFile(text: string): { entries: EnvEntry[]; errors: string[] } {
+export interface EnvFileError {
+  line: number
+  kind: 'invalidAssignment' | 'invalidQuotedValue' | 'duplicateKey'
+  key?: string
+}
+
+export function parseEnvFile(text: string): { entries: EnvEntry[]; errors: EnvFileError[] } {
   const entries: EnvEntry[] = []
-  const errors: string[] = []
+  const errors: EnvFileError[] = []
   const seen = new Set<string>()
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
@@ -14,7 +20,7 @@ export function parseEnvFile(text: string): { entries: EnvEntry[]; errors: strin
     const start = i + 1
     const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=\s*(.*)$/.exec(line)
     if (!match) {
-      errors.push(`Line ${start}: invalid assignment`)
+      errors.push({ line: start, kind: 'invalidAssignment' })
       continue
     }
     const key = match[1]!
@@ -49,12 +55,12 @@ export function parseEnvFile(text: string): { entries: EnvEntry[]; errors: strin
         position = 0
       }
       if (!closed || !/^\s*(?:#.*)?$/.test(value.slice(position))) {
-        errors.push(`Line ${start}: invalid quoted value for ${key}`)
+        errors.push({ line: start, kind: 'invalidQuotedValue', key })
         continue
       }
       value = decoded
     } else value = value.replace(/\s*#.*$/, '').trimEnd()
-    if (seen.has(key)) errors.push(`Line ${start}: duplicate key ${key}`)
+    if (seen.has(key)) errors.push({ line: start, kind: 'duplicateKey', key })
     else entries.push({ key, value })
     seen.add(key)
   }

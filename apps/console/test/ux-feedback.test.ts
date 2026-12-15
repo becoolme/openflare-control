@@ -104,7 +104,7 @@ describe('ux feedback: components', () => {
     expect(s).toContain('const loadingMore = ref(false)')
     expect(s).toContain('loadMoreError')
     expect(s).toContain(':disabled="loadingMore"')
-    expect(s).toContain("loadingMore ? 'Loading…' : 'Load older'")
+    expect(s).toContain("loadingMore ? t('common.loading') : t('ops.loadOlder')")
   })
 
   it('resets copy-body state per invocation and reports clipboard failure', () => {
@@ -150,7 +150,8 @@ describe('ux feedback: components', () => {
 
   it('reports copy-token failure and offers reload after an initial load failure', () => {
     const s = src('app/components/SecurityApiKeys.vue')
-    expect(s).toContain('Select the key above and copy it manually')
+    expect(s).toContain("t('apiKeys.copyFailed')")
+    expect(src('app/locales/en.ts')).toContain('Select the key above and copy it manually')
     expect(s).toContain('async function loadAll()')
     expect(s).toContain('initialLoadFailed')
     expect(s).toContain('@click="loadAll"')
@@ -226,7 +227,7 @@ describe('ux feedback: pages', () => {
   it('puts a Retry button next to the apps list error', () => {
     const s = src('app/pages/apps/index.vue')
     expect(s).toContain('{ data, pending, error, refresh }')
-    expect(s).toContain('@click="refresh()">Retry</UiButton>')
+    expect(s).toContain('@click="refresh()">{{ t(\'common.retry\') }}</UiButton>')
   })
 
   it('surfaces a team-list failure next to the registry team selector', () => {
@@ -264,7 +265,8 @@ describe('ux feedback: pages', () => {
   it('shows a retryable load error and a schema error on the D1 detail page', () => {
     const s = src('app/pages/d1/[db].vue')
     expect(s).toContain('loadError')
-    expect(s).toContain('Database could not be loaded')
+    expect(s).toContain("t('d1db.loadFailedTitle')")
+    expect(src('app/locales/en.ts')).toContain('Database could not be loaded')
     expect(s).toContain('schemaError')
     expect(s).toContain('schemaError.value = opFailure(op)')
   })
@@ -272,7 +274,8 @@ describe('ux feedback: pages', () => {
   it('marks failed per-class stats as unavailable instead of waiting forever', () => {
     const s = src('app/pages/durable-objects/index.vue')
     expect(s).toContain('failedStats')
-    expect(s).toContain("'stats unavailable'")
+    expect(s).toContain("t('doList.statsUnavailable')")
+    expect(src('app/locales/en.ts')).toContain("'stats unavailable'")
   })
 
   it('reports clipboard failure on Durable Object copy buttons', () => {

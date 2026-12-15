@@ -8,7 +8,7 @@ definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
-    { label: paramText(r.params.name) },
+    { label: paramText(r.params.name), dynamic: true },
   ],
 })
 
