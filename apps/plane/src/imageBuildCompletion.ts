@@ -9,6 +9,7 @@ import type { AdminDeps } from './admin/context.js'
 import { pruneDeploymentHistory } from './containerDeploymentHistory.js'
 import { containerLock } from './containerLocks.js'
 import { assertContainerSpec, type ContainerSpec } from './containerSpec.js'
+import { migrateTemplateSpec } from './containerTemplates.js'
 import {
   buildEnvSnapshot,
   encryptEnvSnapshot,
@@ -540,7 +541,7 @@ async function activateImageBuild(
       }
       const build = lockedBuild
       const containerRows = await client.query(
-        `select c.container_id, c.active_deployment_id, c.deleted_at,
+        `select c.container_id, c.active_deployment_id, c.deleted_at, c.template_id,
                 active.spec as active_spec,
                 pending.spec as pending_spec
            from plane_containers c
@@ -607,7 +608,7 @@ async function activateImageBuild(
       }
 
       const secrets = await secretValues(client, deps.secrets, coordinates.containerId)
-      const spec: ContainerSpec = JSON.parse(
+      const builtSpec: ContainerSpec = JSON.parse(
         JSON.stringify({
           ...baseSpec,
           image: reference.digestRef,
@@ -615,6 +616,13 @@ async function activateImageBuild(
           ...(imageCredentialRef ? { imageCredentialRef } : {}),
         })
       ) as ContainerSpec
+      // Activation is a deployment boundary like any redeploy: carry a
+      // legacy PostgreSQL template spec to the current template command.
+      const templateMigration = migrateTemplateSpec(
+        container.template_id == null ? null : text(container.template_id),
+        builtSpec
+      )
+      const spec = templateMigration.spec
       assertContainerSpec(
         spec,
         secrets.map((entry) => entry.name)
@@ -717,6 +725,9 @@ async function activateImageBuild(
           imageRef: reference.tagRef,
           ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
           ...(publicationRevision === null ? {} : { publicationRevision }),
+          ...(templateMigration.migrated
+            ? { templateSpecMigrated: 'postgres-application-role' }
+            : {}),
         },
       })
       // Success is reported only after digest verification and activation
@@ -743,6 +754,9 @@ async function activateImageBuild(
             imageRef: reference.tagRef,
             ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
             ...(publicationRevision === null ? {} : { publicationRevision }),
+            ...(templateMigration.migrated
+              ? { templateSpecMigrated: 'postgres-application-role' }
+              : {}),
           },
         },
         client

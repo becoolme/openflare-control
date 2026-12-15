@@ -118,7 +118,9 @@ command:
         pid=$!
         n=0
         until pg_isready -h "$s" -p 5432 -U postgres >/dev/null 2>&1; do
-          kill -0 "$pid" 2>/dev/null || { echo "migration server exited early" >&2; exit 1; }
+          if ! kill -0 "$pid" 2>/dev/null || ps -o stat= -p "$pid" 2>/dev/null | grep -q Z; then
+            echo "migration server exited early" >&2; exit 1
+          fi
           n=$((n + 1))
           if [ "$n" -gt 300 ]; then echo "migration server not ready" >&2; exit 1; fi
           sleep 1
