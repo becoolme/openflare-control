@@ -31,10 +31,10 @@ const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
 
 // Retain a bounded tail of the proof's output for phase classification;
 // the proof prints only a few lines, so this never truncates a marker.
-const OUTPUT_TAIL_BYTES = 256 * 1024
+const OUTPUT_TAIL_CHARS = 256 * 1024
 let output = ''
 const capture = (chunk) => {
-  output = (output + chunk).slice(-OUTPUT_TAIL_BYTES)
+  output = (output + chunk).slice(-OUTPUT_TAIL_CHARS)
 }
 child.stdout.on('data', (chunk) => {
   process.stdout.write(chunk)

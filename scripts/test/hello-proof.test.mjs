@@ -106,6 +106,7 @@ function runWrapperWithStub(script) {
     chmodSync(stub, 0o755)
     return spawnSync('node', [wrapperPath], {
       encoding: 'utf8',
+      timeout: 30_000,
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
     })
   } finally {
