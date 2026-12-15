@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
@@ -293,6 +294,11 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
+onBeforeRouteLeave(() => {
+  if ((dirty.value || anyDirty.value) && !window.confirm(t('worker.files.discardConfirm')))
+    return false
+})
+
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
     return t('worker.files.deploying')
@@ -328,7 +334,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
-            <span class="mono" style="font-size: 12.5px">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
+            <span class="mono" style="font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="selected?.name">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
             <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ t('worker.files.generatedNote') }}</span>
             <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">{{ t('worker.files.readOnly') }}</span>
           </span>

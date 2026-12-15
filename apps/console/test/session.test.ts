@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  accountLinkBearerPath,
+  accountLinkPage,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -199,5 +201,50 @@ describe('redirect targets', () => {
     expect(publicStatic('/_nuxt/entry.js')).toBe(true)
     expect(publicStatic('/settings')).toBe(false)
     expect(publicStatic('/api/v1/cells')).toBe(false)
+  })
+
+  it('recognizes account-link pages and the account-link namespace', () => {
+    const invite = 'ofi_' + 'c'.repeat(64)
+    const reset = 'ofr_' + 'd'.repeat(64)
+    expect(accountLinkPage(`/invite/${invite}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}/`)).toBe(true)
+    expect(accountLinkPage(`/reset-password/${reset}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite.toUpperCase()}`)).toBe(true)
+    expect(accountLinkPage('/invite/ofi_short')).toBe(true)
+    expect(accountLinkPage(`/%69nvite/${invite}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite.replace('c', '%63')}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}%2fextra`)).toBe(false)
+    expect(accountLinkPage(`/invite/${invite}/extra`)).toBe(false)
+    expect(publicStatic(`/invite/${invite}`)).toBe(true)
+    expect(publicStatic(`/reset-password/${reset}`)).toBe(true)
+
+    // Setup and asking for a reset link stay public; other paths do not.
+    expect(publicStatic('/setup')).toBe(true)
+    expect(publicStatic('/forgot-password')).toBe(true)
+    expect(publicStatic('/setup/x')).toBe(false)
+    expect(publicStatic(`/invite/${invite}/extra`)).toBe(false)
+
+    expect(accountLinkBearerPath(`/invite/${invite}/extra`)).toBe(true)
+    expect(accountLinkBearerPath(`/%69nvite/${invite}`)).toBe(true)
+    expect(accountLinkBearerPath(`//reset-password/${reset}`)).toBe(true)
+    expect(accountLinkBearerPath('/invites')).toBe(false)
+    expect(accountLinkBearerPath('/settings')).toBe(false)
+  })
+
+  it('never copies an account-link path into a sign-in next target', () => {
+    const invite = 'ofi_' + 'e'.repeat(64)
+    expect(signInLocation(`/invite/${invite}/extra`)).toBe('/sign-in')
+    expect(signInLocation(`/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/reset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation(`/%69nvite/${invite}`)).toBe('/sign-in')
+    expect(signInLocation(`/%2freset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/%69nvite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/%2freset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInLocation(`/a/%2e%2e/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/%2e%2e/reset-password/${invite}?x=1`)).toBe('/sign-in')
+    expect(signInLocation('/settings')).toBe('/sign-in?next=%2Fsettings')
   })
 })

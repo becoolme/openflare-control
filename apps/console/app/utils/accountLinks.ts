@@ -5,7 +5,7 @@
  * token travels in the request body, never in a query string.
  */
 
-export const PASSWORD_MIN_LENGTH = 12
+import { PASSWORD_MIN_LENGTH, passwordWeakness, type PasswordWeakness } from './passwordStrength'
 
 export interface AccountResult<T> {
   ok: boolean
@@ -57,13 +57,49 @@ export async function setupRequired(fetcher: typeof fetch = fetch): Promise<bool
   return result.ok && result.data?.required === true
 }
 
-/** A password the plane would refuse for its length, before asking it. The
- *  plane's own checks (the login inside the password, …) still apply. */
-export function passwordIssue(password: string, confirm: string, t: Translate): string | null {
-  if (password.length < PASSWORD_MIN_LENGTH)
-    return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+const WEAKNESS_MESSAGES: Record<Exclude<PasswordWeakness, 'short'>, string> = {
+  long: 'account.error.passwordLong',
+  fewCharacters: 'account.error.passwordFewCharacters',
+  common: 'account.error.passwordCommon',
+  containsLogin: 'account.error.passwordContainsLogin',
+  containsEmail: 'account.error.passwordContainsEmail',
+}
+
+/** A password the plane would refuse, before asking it: too short, too
+ *  common or predictable, or built on the account's login or email. */
+export function passwordIssue(
+  password: string,
+  confirm: string,
+  t: Translate,
+  context: { login?: string; email?: string } = {}
+): string | null {
+  const weakness = passwordWeakness(password, context)
+  if (weakness === 'short') return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (weakness) return t(WEAKNESS_MESSAGES[weakness])
   if (password !== confirm) return t('account.error.passwordMismatch')
   return null
+}
+
+/** The plane's password-policy details (apps/plane/src/auth/passwordStrength.ts
+ *  MESSAGES), lowercased. The API only has the shared OF_PASSWORD_WEAK code. */
+const PLANE_PASSWORD_DETAILS: Record<string, PasswordWeakness> = {
+  [`use at least ${PASSWORD_MIN_LENGTH} characters`]: 'short',
+  'password is too long': 'long',
+  'use more different characters': 'fewCharacters',
+  'this password is too common or predictable; use a longer phrase that is hard to guess': 'common',
+  'the password must not contain the login': 'containsLogin',
+  'the password must not contain the email address': 'containsEmail',
+}
+
+/** Localize a plane password-policy rejection. An unfamiliar detail falls
+ *  back to one generic localized message instead of echoing plane copy into
+ *  the page. Case-insensitive, so a capitalization-only upstream edit keeps
+ *  the specific reason. */
+export function passwordProblemText(message: string, t: Translate): string {
+  const weakness = PLANE_PASSWORD_DETAILS[message.trim().toLowerCase()]
+  if (weakness === 'short') return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (weakness) return t(WEAKNESS_MESSAGES[weakness])
+  return t('account.error.passwordWeak')
 }
 
 /** The message for a failed account call. */
@@ -95,9 +131,9 @@ export function accountError(result: AccountResult<unknown>, t: Translate): stri
     case 'OF_TEAM_EXISTS':
       return t('account.error.teamTaken')
     case 'OF_PASSWORD_WEAK':
-      return result.message
-        ? t('account.error.passwordWeakDetail', { detail: result.message })
-        : t('account.error.passwordWeak')
+      return passwordProblemText(result.message ?? '', t)
+    case 'OF_CONSOLE_INSECURE_ORIGIN':
+      return t('account.error.insecureOrigin')
   }
   if (result.status === 400) return t('account.error.invalid')
   if (result.status === 502 || result.status === 503) return t('signIn.error.unreachablePlane')
@@ -130,4 +166,57 @@ export async function signInAfter(
   } catch {
     return { ok: false }
   }
+}
+
+/** A console user as `GET /api/v1/users` lists it (apps/plane/src/admin/users.ts mapUser). */
+export interface ConsoleUser {
+  login: string
+  email: string | null
+  displayName: string | null
+  role: 'owner' | 'admin' | 'member'
+  disabled: boolean
+  disabledAt: string | null
+  hasPassword: boolean
+  hasSecondFactor: boolean
+  createdAt: string | null
+  createdBy: string | null
+  lastSignInAt: string | null
+  passwordUpdatedAt: string | null
+}
+
+/** An invitation as `GET /api/v1/invites` lists it (apps/plane/src/admin/invites.ts mapInvite). */
+export interface InviteInfo {
+  id: string
+  email: string
+  platformRole: 'admin' | 'member'
+  teamId: string | null
+  teamRole: 'deployer' | 'viewer' | null
+  status: 'pending' | 'accepted' | 'revoked' | 'expired' | string
+  createdBy: string
+  createdAt: string | null
+  expiresAt: string | null
+  acceptedBy: string | null
+  acceptedAt: string | null
+  revokedAt: string | null
+}
+
+/** A freshly minted invitation or admin reset link. `url` is null when the
+ *  plane has no public console origin configured; `path` is always set. */
+export interface IssuedAccountLink {
+  token?: string
+  url: string | null
+  path: string
+  expiresAt?: string | null
+  emailSent?: boolean
+}
+
+/** The link handed to an operator. Prefer the plane's configured public URL;
+ *  without one, the console origin the admin is using turns the relative
+ *  path into something that can be handed over. For one-time display only:
+ *  never persisted. */
+export function presentAccountLink(link: IssuedAccountLink, origin?: string): string {
+  if (link.url) return link.url
+  if (!link.path.startsWith('/')) return link.path
+  const base = origin ?? (typeof window !== 'undefined' ? window.location.origin : '')
+  return base ? new URL(link.path, base).toString() : link.path
 }

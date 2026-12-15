@@ -83,7 +83,28 @@ describe('account link helpers', () => {
         { ok: false, status: 400, code: 'OF_PASSWORD_WEAK', message: 'Use at least 12 characters' },
         t
       )
-    ).toBe('Choose a different password: Use at least 12 characters.')
+    ).toBe('Use at least 12 characters.')
+    expect(
+      accountError(
+        {
+          ok: false,
+          status: 400,
+          code: 'OF_PASSWORD_WEAK',
+          message: 'The password must not contain the login',
+        },
+        t
+      )
+    ).toBe('The password must not contain the login.')
+    // Unknown plane copy is never echoed into the page.
+    expect(
+      accountError(
+        { ok: false, status: 400, code: 'OF_PASSWORD_WEAK', message: 'Some new upstream rule' },
+        t
+      )
+    ).toBe('Choose a stronger password.')
+    expect(accountError({ ok: false, status: 400, code: 'OF_CONSOLE_INSECURE_ORIGIN' }, t)).toBe(
+      'Account links need HTTPS. Open the console over https://, or on localhost for development.'
+    )
     expect(accountError({ ok: false, status: 400, code: 'OF_X' }, t)).toBe(
       'Check the fields and try again.'
     )
@@ -225,7 +246,7 @@ describe('invite page', () => {
     expect(wrapper.find('[data-test="invite-invalid"]').text()).toContain('not valid')
   })
 
-  it('sends an existing user to sign in, back to this link', async () => {
+  it('sends an existing user to sign in in another tab, never copying the token', async () => {
     replies['POST /api/v1/invites/inspect'] = {
       status: 200,
       body: { data: { ...info, existingUser: true } },
@@ -233,9 +254,36 @@ describe('invite page', () => {
     replies['GET /api/v1/auth/session'] = { status: 401, body: {} }
     const wrapper = await mountPage(import('~/pages/invite/[token].vue'))
     const link = wrapper.find('[data-test="invite-existing"] a')
-    expect(link.attributes('href')).toBe(
-      `/sign-in?next=${encodeURIComponent(`/invite/${route.params.token}`)}`
-    )
+    expect(link.attributes('href')).toBe('/sign-in')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toContain('noopener')
+    expect(wrapper.html()).not.toContain(route.params.token)
+
+    // Signed in in the other tab: coming back checks the session again.
+    replies['GET /api/v1/auth/session'] = {
+      status: 200,
+      body: { data: { principal: { login: 'alice' }, secondFactorRequired: false } },
+    }
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('as alice')
+    expect(wrapper.find('[data-test="invite-recheck"]').exists()).toBe(false)
+  })
+
+  it('checks the session again on request', async () => {
+    replies['POST /api/v1/invites/inspect'] = {
+      status: 200,
+      body: { data: { ...info, existingUser: true } },
+    }
+    replies['GET /api/v1/auth/session'] = { status: 401, body: {} }
+    const wrapper = await mountPage(import('~/pages/invite/[token].vue'))
+    replies['GET /api/v1/auth/session'] = {
+      status: 200,
+      body: { data: { principal: { login: 'alice' }, secondFactorRequired: false } },
+    }
+    await wrapper.find('[data-test="invite-recheck"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('as alice')
   })
 
   it('accepts as the signed-in user', async () => {

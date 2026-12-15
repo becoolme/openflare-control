@@ -232,6 +232,17 @@ mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
   "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
   "${CONFIG_ROOT}/vectorize-data/store"
 chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
+# Same 0700 shared run dirs as the all-in-one init-cell: cell-controller
+# refuses to start on a [[pods]].dir that is not 0700 (pod-delivery), and the
+# other two carry tenant render inputs and listener state.
+chmod 700 "${CONFIG_ROOT}/run/pod-delivery" "${CONFIG_ROOT}/run/render-inputs" \
+  "${CONFIG_ROOT}/run/listeners"
+# The controller opens of-host's object store through the read-only
+# /host-data mount: create its root (and keep of-host's data private, as
+# init-cell does) before the first boot, or the controller can win the race
+# against of-host, fail on a read-only mkdir and disable AE_QUERY.
+mkdir -p "${CONFIG_ROOT}/data/objstore"
+chmod 700 "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/data/objstore"
 # The secrets directory itself must never be listable or traversable by
 # other local users, even before the first secret lands in it.
 chmod 700 "${CONFIG_ROOT}/run/secrets"

@@ -15,6 +15,8 @@ export function validString(field) {
   if (pattern === '^age1[02-9ac-hj-np-z]{58}$') return `age1${'q'.repeat(58)}`
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^[0-9a-f]{32}$') return 'a'.repeat(32)
+  if (pattern === '^[A-Za-z0-9_-]{43}$') return 'a'.repeat(43)
+  if (pattern === '^[A-Za-z0-9._~-]{43,128}$') return 'a'.repeat(43)
   if (pattern === '^ofi_[0-9a-f]{64}$') return `ofi_${'a'.repeat(64)}`
   if (pattern === '^ofr_[0-9a-f]{64}$') return `ofr_${'a'.repeat(64)}`
   if (pattern.startsWith('^ofpg:')) return 'ofpg:resource'

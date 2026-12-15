@@ -264,6 +264,7 @@ describe('new app source chooser', () => {
 
 describe('new standalone container wizard', () => {
   it('lists validation errors instead of submitting an empty form', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
     const w = mountPage(NewContainerPage)
     await flushPromises()
     await w.get('form').trigger('submit')
@@ -271,6 +272,13 @@ describe('new standalone container wizard', () => {
     const alert = w.get('ul[role="alert"]').text()
     expect(alert).toContain('Name must be a lowercase DNS label')
     expect(alert).toContain('Image is required.')
+    const name = w.get('input[aria-label="Name"]')
+    const image = w.get('input[aria-label="Image reference"]')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(image.attributes('aria-invalid')).toBe('true')
+    expect(w.text()).toContain('Name must be a lowercase DNS label')
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
     expect(api).not.toHaveBeenCalledWith(expect.stringContaining('/containers'), expect.anything())
   })
 
@@ -875,6 +883,27 @@ describe('new app from a multi-service catalog stack', () => {
     })
     expect(JSON.stringify(post[1].body)).not.toContain('BASE_URL')
     expect(JSON.stringify(post[1].body)).not.toContain('forced.example.com')
+  })
+
+  it('shows field errors inline under the stack service that owns them', async () => {
+    const w = await openPlausible()
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    const dbVolume = w.get('[data-catalog-service="db"] input[aria-label="Volume data size"]')
+    await dbVolume.setValue(0)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(dbVolume.attributes('aria-invalid')).toBe('true')
+    const errorId = dbVolume.attributes('aria-describedby')!
+    expect(errorId).toBe('catalog-volume-db-data-error')
+    expect(w.get(`[data-catalog-service="db"] #${errorId}`).text()).toBe(
+      'Enter a whole number from 1 to 100 GB.'
+    )
+    expect(
+      w
+        .get('[data-catalog-service="events-db"] input[aria-label="Volume data size"]')
+        .attributes('aria-invalid')
+    ).toBe('false')
+    expect(api.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
   })
 
   it('rejects names whose derived service container names exceed 63 characters', async () => {

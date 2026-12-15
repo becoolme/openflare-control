@@ -65,6 +65,16 @@ const SCOPE_PAYLOAD_KEYS = [
   'accountId',
 ] as const
 
+export const cellOpsInput = z
+  .object({
+    kind: z.enum(CELL_OP_KINDS),
+    workerId: z.string().min(1).max(128).optional(),
+    resourceKey: z.string().max(128).optional(),
+    payload: z.record(z.string(), z.unknown()),
+    expiresAt: expires,
+  })
+  .strict()
+
 /** Sleep, resolving immediately when the request signal aborts. */
 function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
   if (!signal || signal.aborted) return Promise.resolve()
@@ -159,18 +169,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/cell-ops', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          kind: z.enum(CELL_OP_KINDS),
-          workerId: z.string().min(1).max(128).optional(),
-          resourceKey: z.string().max(128).optional(),
-          payload: z.record(z.string(), z.unknown()),
-          expiresAt: expires,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(cellOpsInput, await readJson(c))
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     for (const key of SCOPE_PAYLOAD_KEYS) {
       if (key in body.payload) {

@@ -75,4 +75,27 @@ describe('GitHub App settings card', () => {
     expect(wrapper.text()).toContain('Personal account')
     expect(wrapper.text()).toContain('Organization')
   })
+
+  it('shows per-field connect validation errors instead of one detached failure', async () => {
+    const wrapper = mountApp({ apps: [] })
+    const connect = wrapper.findAll('button').find((button) => button.text() === 'Connect existing')
+    expect(connect).toBeTruthy()
+    await connect!.trigger('click')
+    await flushPromises()
+
+    const form = wrapper
+      .findAll('form')
+      .find((candidate) => candidate.find('input[type="file"]').exists())!
+    await form.trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('#github-connect-appid-error').text()).toContain('App ID')
+    expect(wrapper.get('#github-connect-privatekey-error').text()).toContain('private key')
+    expect(wrapper.get('#github-connect-webhook-error').text()).toContain('at least 16')
+    expect(wrapper.get('#github-connect-appId').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('#github-connect-appId').attributes('aria-describedby')).toBe(
+      'github-connect-appid-error'
+    )
+    expect(wrapper.emitted('refresh')).toBeUndefined()
+  })
 })

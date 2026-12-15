@@ -155,9 +155,12 @@ async function refresh(more = false) {
     loading.value = false
   }
 }
-watch(mode, () => {
-  source.value = ''
-  name.value = ''
+const operationDrafts: Record<string, { source: string; name: string }> = {}
+watch(mode, (next, previous) => {
+  operationDrafts[previous] = { source: source.value, name: name.value }
+  const draft = operationDrafts[next]
+  source.value = draft?.source ?? ''
+  name.value = draft?.name ?? ''
 })
 watch(changes, () => {
   preview.value = null

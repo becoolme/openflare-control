@@ -84,6 +84,29 @@ async function assertPublicPgEndpoint(value: string, resolve: OutboundDnsLookup)
   }
 }
 
+export const createPgTenantInput = z
+  .object({
+    teamId,
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+    endpoint: z.string().min(1).max(512),
+    tenantSlug: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+    readOnly: z.boolean().optional(),
+    token: z.string().min(1).max(4096).optional(),
+  })
+  .strict()
+
+export const patchPgTenantInput = z
+  .object({
+    endpoint: z.string().min(1).max(512).optional(),
+    tenantSlug: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,100}$/)
+      .optional(),
+    readOnly: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, 'at least one field is required')
+
 export function registerPgService(app: Hono, deps: AdminDeps): void {
   const resolvePgHost = deps.hyperdriveDnsLookup ?? (dnsLookup as unknown as OutboundDnsLookup)
   app.get('/api/v1/cells/:cellId/pg', async (c) => {
@@ -102,19 +125,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/pg', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-          endpoint: z.string().min(1).max(512),
-          tenantSlug: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
-          readOnly: z.boolean().optional(),
-          token: z.string().min(1).max(4096).optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createPgTenantInput, await readJson(c))
     await assertPublicPgEndpoint(body.endpoint, resolvePgHost)
     const id = generatedId(`${cell}:${body.teamId}:pg:${body.name}`)
     await requireTeam(deps, body.teamId)
@@ -181,20 +192,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
   })
 
   app.patch('/api/v1/cells/:cellId/pg/:pgId', async (c) => {
-    const body = parse(
-      z
-        .object({
-          endpoint: z.string().min(1).max(512).optional(),
-          tenantSlug: z
-            .string()
-            .regex(/^[A-Za-z0-9_-]{1,100}$/)
-            .optional(),
-          readOnly: z.boolean().optional(),
-        })
-        .strict()
-        .refine((value) => Object.keys(value).length > 0, 'at least one field is required'),
-      await readJson(c)
-    )
+    const body = parse(patchPgTenantInput, await readJson(c))
     const pgId = parse(resourceId, c.req.param('pgId'))
     if (body.endpoint !== undefined) {
       await assertPublicPgEndpoint(body.endpoint, resolvePgHost)

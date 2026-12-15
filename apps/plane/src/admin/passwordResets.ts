@@ -183,13 +183,17 @@ export function registerPasswordResets(app: Hono, deps: AdminDeps): void {
     }
     const [found] = await rows(
       deps,
-      `select r.login from plane_password_resets r join plane_users u on u.login = r.login
+      `select r.login, u.email from plane_password_resets r join plane_users u on u.login = r.login
         where r.token_hash=$1 and r.used_at is null and r.expires_at > now()
           and u.disabled_at is null`,
       [sha256(body.token)]
     )
     if (!found) throw invalid()
-    const problem = passwordProblem(body.password, String(found.login))
+    const problem = passwordProblem(
+      body.password,
+      String(found.login),
+      found.email == null ? undefined : String(found.email)
+    )
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
     const passwordHash = await hashPassword(body.password)
     const result = await withTransaction(deps, async (db) => {

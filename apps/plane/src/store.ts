@@ -457,7 +457,6 @@ export class PlaneStore {
     totalBytes?: number
     quotaBytes?: number
     legacyManifestBytes?: number
-    validateObjects?: () => Promise<void>
     persistManifest?: () => Promise<void>
   }): Promise<void> {
     const total =
@@ -482,7 +481,6 @@ export class PlaneStore {
       ) {
         throw new OfControlError(409, 'Asset quota exceeded')
       }
-      await input.validateObjects?.()
       // Re-store the manifest bytes inside the team-lock critical section.
       // The upload writes them before the lock is taken, so retention can
       // delete an expired same-digest row and its bytes in the gap; writing
@@ -504,17 +502,26 @@ export class PlaneStore {
       // bytes after the object snapshot but before this new manifest becomes
       // visible to a later sweep.
       const objectPins = [...new Set((input.objects ?? []).map((object) => object.digest))].sort()
-      for (const objectDigest of objectPins) {
+      if (objectPins.length > 0) {
+        // One batched UPDATE keeps the team-lock critical section proportional
+        // to the SQL round-trip, not to the maximum 8192-file manifest size.
         const pinned = await client.query(
-          `update plane_asset_objects
+          `update plane_asset_objects as object
               set last_referenced_at=now()
-            where team_id=$1 and digest=$2`,
-          [input.teamId, objectDigest]
+             from (select unnest($2::text[]) as digest) as wanted
+            where object.team_id=$1 and object.digest=wanted.digest`,
+          [input.teamId, objectPins]
         )
-        if ((pinned.rowCount ?? 0) !== 1) {
+        if ((pinned.rowCount ?? 0) !== objectPins.length) {
+          const registered = await client.query(
+            'select digest from plane_asset_objects where team_id=$1 and digest = any($2::text[])',
+            [input.teamId, objectPins]
+          )
+          const present = new Set(registered.rows.map((row) => String(row.digest)))
+          const missing = objectPins.find((objectDigest) => !present.has(objectDigest))
           throw new OfControlError(
             409,
-            `Asset object is not registered: ${objectDigest}`,
+            `Asset object is not registered: ${missing ?? objectPins[0]}`,
             'OF_ASSET_OBJECT_NOT_REGISTERED'
           )
         }

@@ -20,6 +20,15 @@ const indexName = z
   .max(64)
   .regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/)
 
+export const createVectorizeIndexInput = z
+  .object({
+    teamId,
+    name: indexName,
+    dimensions: z.number().int().min(1).max(1536),
+    metric,
+  })
+  .strict()
+
 export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/vectorize/indexes'
 
@@ -38,17 +47,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
 
   app.post(base, async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: indexName,
-          dimensions: z.number().int().min(1).max(1536),
-          metric,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createVectorizeIndexInput, await readJson(c))
     const [existing] = await rows(
       deps,
       `select index_id, team_id, cluster_id, name, dimensions, metric, created_at

@@ -131,6 +131,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     const volumes = await rows(
       deps,
       `select v.volume_id, v.team_id, v.cluster_id, v.container_id, v.name, v.size_gb,
+              v.used_bytes, v.used_bytes_at,
               v.deleted_at, v.purged_at, c.name as container_name, c.template_id,
               d.spec, cl.capabilities,
               p.enabled as p_enabled, p.interval_hours, p.daily_at_utc, p.stop_container,
@@ -208,6 +209,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         containerName: String(r.container_name),
         name: String(r.name),
         sizeGb: Number(r.size_gb),
+        // Last on-disk usage the cell reported (null until the first report).
+        usedBytes: r.used_bytes == null ? null : Number(r.used_bytes),
+        usedBytesAt:
+          r.used_bytes_at == null ? null : new Date(r.used_bytes_at as string).toISOString(),
         mountPath: spec?.volumes?.find((m) => m.name === r.name)?.mountPath ?? null,
         templateId: r.template_id ? String(r.template_id) : null,
         deleted: r.deleted_at != null || r.purged_at != null,
@@ -233,6 +238,8 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         containerName: String(last.container_name ?? ''),
         name: String(last.volume_name ?? ''),
         sizeGb: 0,
+        usedBytes: null,
+        usedBytesAt: null,
         mountPath: null,
         templateId: null,
         deleted: true,

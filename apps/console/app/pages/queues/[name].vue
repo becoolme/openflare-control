@@ -291,7 +291,10 @@ const dlqError = computed(() => {
   return ''
 })
 const dlqExisting = computed(() => teamQueues.value.find((q) => q.name === dlqName.value) ?? null)
-const configValid = computed(() => intInRange(maxRetries.value, 0, 100) && !dlqError.value)
+const maxRetriesError = computed(() =>
+  intInRange(maxRetries.value, 0, 100) ? '' : 'Enter whole retries from 0 to 100.'
+)
+const configValid = computed(() => !maxRetriesError.value && !dlqError.value)
 const pullBlocked = computed(() => !queue.value?.http_pull && hasWorkerConsumer.value)
 async function setPull(enabled: boolean) {
   if (enabled && (!configValid.value || pullBlocked.value)) return
@@ -354,10 +357,19 @@ function tick() {
 function leaseLeft(m: PulledMessage) {
   return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
 }
-const pullValid = computed(
-  () => intInRange(batchSize.value, 1, 100) && intInRange(visibilitySeconds.value, 1, 43200)
+const batchSizeError = computed(() =>
+  intInRange(batchSize.value, 1, 100) ? '' : 'Enter a batch size from 1 to 100.'
 )
-const retryValid = computed(() => intInRange(retryDelay.value, 0, 86400))
+const visibilityError = computed(() =>
+  intInRange(visibilitySeconds.value, 1, 43200)
+    ? ''
+    : 'Enter a visibility timeout from 1 to 43200 seconds.'
+)
+const pullValid = computed(() => !batchSizeError.value && !visibilityError.value)
+const retryDelayError = computed(() =>
+  intInRange(retryDelay.value, 0, 86400) ? '' : 'Enter a retry delay from 0 to 86400 seconds.'
+)
+const retryValid = computed(() => !retryDelayError.value)
 async function pullMessages() {
   if (pulled.value.length || !pullValid.value || !queue.value) return
   const cell = activeCell.value
@@ -710,7 +722,17 @@ watch(
               required
               style="width: 110px"
               :disabled="pullBlocked"
-          /></label>
+              :aria-invalid="!!maxRetriesError"
+              :aria-describedby="maxRetriesError ? 'queue-max-retries-error' : undefined"
+          />
+            <span
+              v-if="maxRetriesError"
+              id="queue-max-retries-error"
+              class="q-err"
+              role="alert"
+              >{{ maxRetriesError }}</span
+            >
+          </label>
           <label class="control-field"
             >Dead-letter queue
             <input
@@ -777,7 +799,17 @@ watch(
                 step="1"
                 required
                 style="width: 110px"
-            /></label>
+                :aria-invalid="!!batchSizeError"
+                :aria-describedby="batchSizeError ? 'queue-batch-size-error' : undefined"
+            />
+              <span
+                v-if="batchSizeError"
+                id="queue-batch-size-error"
+                class="q-err"
+                role="alert"
+                >{{ batchSizeError }}</span
+              >
+            </label>
             <label class="control-field"
               >Visibility timeout (seconds)
               <input
@@ -789,7 +821,17 @@ watch(
                 step="1"
                 required
                 style="width: 150px"
-            /></label>
+                :aria-invalid="!!visibilityError"
+                :aria-describedby="visibilityError ? 'queue-visibility-error' : undefined"
+            />
+              <span
+                v-if="visibilityError"
+                id="queue-visibility-error"
+                class="q-err"
+                role="alert"
+                >{{ visibilityError }}</span
+              >
+            </label>
             <UiButton
               type="submit"
               size="sm"
@@ -832,7 +874,17 @@ watch(
                 max="86400"
                 step="1"
                 style="width: 140px"
-            /></label>
+                :aria-invalid="!!retryDelayError"
+                :aria-describedby="retryDelayError ? 'queue-retry-delay-error' : undefined"
+            />
+              <span
+                v-if="retryDelayError"
+                id="queue-retry-delay-error"
+                class="q-err"
+                role="alert"
+                >{{ retryDelayError }}</span
+              >
+            </label>
             <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
               >Ack all ({{ pulled.length }})</UiButton
             >

@@ -19,6 +19,10 @@ const mocks = vi.hoisted(() => ({
   job: vi.fn(),
   check: vi.fn(),
   startUpdate: vi.fn(),
+  gitConnections: vi.fn(),
+  createGitConnection: vi.fn(),
+  gitConnection: vi.fn(),
+  patchGitConnection: vi.fn(),
   gitInstallations: vi.fn(),
   gitHubApps: vi.fn(),
   putGitInstallation: vi.fn(),
@@ -39,6 +43,10 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiUpdateJob: mocks.job,
   apiUpdateCheck: mocks.check,
   apiStartUpdate: mocks.startUpdate,
+  apiGitConnections: mocks.gitConnections,
+  apiCreateGitConnection: mocks.createGitConnection,
+  apiGitConnection: mocks.gitConnection,
+  apiPatchGitConnection: mocks.patchGitConnection,
   apiGitInstallations: mocks.gitInstallations,
   apiGitHubApps: mocks.gitHubApps,
   apiPutGitInstallation: mocks.putGitInstallation,
@@ -92,6 +100,7 @@ async function submitDialogForm(input: { element: Element }) {
 
 beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockReset()
+  mocks.gitConnections.mockResolvedValue({ connections: [] })
   mocks.gitInstallations.mockResolvedValue({ installations: [] })
   mocks.gitHubApps.mockResolvedValue({ apps: [] })
   mocks.status.mockResolvedValue(statusWithSwitches())

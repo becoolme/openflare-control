@@ -52,7 +52,8 @@ describe('OpenAPI management spec', () => {
   it('never describes internal or runner surfaces', () => {
     for (const path of Object.keys(doc.paths)) {
       expect(path.startsWith('/api/v1/')).toBe(true)
-      expect(path).not.toMatch(/^\/api\/internal|cli-auth|render-inputs/)
+      expect(path).not.toMatch(/^\/api\/internal|render-inputs/)
+      expect(path).not.toBe('/api/v1/cli-auth/pending')
     }
   })
 
@@ -155,14 +156,20 @@ describe('OpenAPI management spec', () => {
     expect(
       op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
     ).toMatchObject({ 'x-mcp': true })
-    expect(op('POST', '/api/v1/cli-auth/exchange')).toBeUndefined()
+    expect(op('POST', '/api/v1/cli-auth/exchange')).toMatchObject({
+      'x-mcp': false,
+      'x-openflare-typed': true,
+      security: [],
+    })
 
     const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
     const template = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
-    for (const path of ['/api/v1/cli-auth/exchange', '/api/v1/cells/:cellId/render-inputs']) {
+    for (const path of ['/api/v1/cli-auth/pending', '/api/v1/cells/:cellId/render-inputs']) {
       const converted = template(path)
       const operation =
-        runtimeDocument.paths[converted]?.post ?? runtimeDocument.paths[converted]?.get
+        runtimeDocument.paths[converted]?.post ??
+        runtimeDocument.paths[converted]?.get ??
+        runtimeDocument.paths[converted]?.delete
       expect(operation, path).toMatchObject({ 'x-mcp': false })
     }
   })

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
+import { buildRuntimeBundle, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
@@ -9,6 +9,7 @@ import {
   BROWSER_RUN_TOKEN_VAR,
   browserRunRunnerSource,
 } from './browserRunner.js'
+import { uploadPlaneBundle } from './bundles.js'
 import { requireApiKeyOp } from './apiKeys.js'
 import {
   browserRunArtifactRef,
@@ -46,6 +47,15 @@ const RUNNER_BUNDLE = buildRuntimeBundle({
   compatibilityDate: RUNNER_COMPATIBILITY_DATE,
   compatibilityFlags: [],
 })
+
+export const browserBindingInput = z
+  .object({
+    action: z.enum(['upsert', 'remove']),
+    name: key.default('BROWSER'),
+    activate: z.boolean().default(true),
+    publish: z.boolean().default(true),
+  })
+  .strict()
 
 type BrowserBindingRow = {
   name?: unknown
@@ -90,17 +100,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/browser-binding', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
-    const body = parse(
-      z
-        .object({
-          action: z.enum(['upsert', 'remove']),
-          name: key.default('BROWSER'),
-          activate: z.boolean().default(true),
-          publish: z.boolean().default(true),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(browserBindingInput, await readJson(c))
     const [worker] = await rows(
       deps,
       'select id, active_version_id, status from plane_workers where id=$1 and cluster_id=$2',
@@ -372,12 +372,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     const host = runnerHost(id)
     const bundle = RUNNER_BUNDLE
     const bytes = new Uint8Array(bundle.bytes)
-    await deps.store.registerBundleObject({
-      digest: bundle.digest,
-      bytes: bytes.byteLength,
-      createdById: 'plane-api',
-    })
-    await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
+    await uploadPlaneBundle(deps, bundle.digest, bytes, { requireRuntimeBundle: true })
 
     const versionInput: VersionBody = {
       versionId: `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,

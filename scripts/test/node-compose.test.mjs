@@ -187,6 +187,27 @@ test(
   }
 )
 
+test(
+  "cell-controller sees of-host's data read-only at the [objstore] fs root",
+  { skip: skipCompose },
+  () => {
+    // cell-controller.toml [objstore.fs] root = /host-data/objstore, which must be
+    // of-host's /data/objstore. Without the mount the controller cannot open
+    // the store and disables AE_QUERY on every remote node.
+    const toml = readFileSync(
+      join(root, 'deploy', 'docker', 'all-in-one', 'config', 'cell-controller.toml'),
+      'utf8'
+    )
+    assert.match(toml, /\[objstore\.fs\]\nroot = "\/host-data\/objstore"/)
+    const { model } = renderCompose(writeFixtureEnv())
+    const hostData = model.services['of-host'].volumes.find((v) => v.target === '/data')
+    const mount = model.services['cell-controller'].volumes.find((v) => v.target === '/host-data')
+    assert.ok(mount, 'cell-controller does not mount /host-data')
+    assert.equal(mount.source, hostData.source, '/host-data must be of-host /data')
+    assert.equal(mount.read_only, true, '/host-data must be read-only')
+  }
+)
+
 test('config mounts are read-only on every cell service', { skip: skipCompose }, () => {
   const { model } = renderCompose(writeFixtureEnv())
   for (const name of ['of-host', 'cell-controller', 'of-provider', 'of-sql']) {

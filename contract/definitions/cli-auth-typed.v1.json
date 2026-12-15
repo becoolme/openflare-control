@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "cli-auth-typed",
+  "version": 1,
+  "owner": "cli-auth",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cli-auth/approve",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/approve",
+      "io": "body",
+      "fields": ["challenge", "label"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/exchange",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/exchange",
+      "io": "body",
+      "fields": ["code", "verifier"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cli-auth/approve",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/approve",
+      "fields": ["code", "expiresInSeconds"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/exchange",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/exchange",
+      "fields": ["expiresAt", "keyId", "token"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    }
+  ]
+}

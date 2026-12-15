@@ -849,6 +849,21 @@ details.fsec[open] > summary,
   min-width: 0;
   font-size: 13px;
 }
+/* Label/value line: the value (ids, entrypoints, flag lists) shrinks and
+   wraps instead of pushing past the card. */
+.kv-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kv-line > :first-child {
+  flex: none;
+}
+.kv-line > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
 .csf-row {
   display: flex;
   gap: 12px;
@@ -858,6 +873,21 @@ details.fsec[open] > summary,
 /* Rows whose fields carry hints: align on the labels, not the bottoms. */
 .csf-row-top {
   align-items: flex-start;
+}
+/* A titled block inside a section (catalog Ports, Settings…): stacked rows
+ * get the same rhythm as .csf-sec without another card around them. */
+.csf-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+.csf-sec > .csf-sub,
+.csf-sub > .csf-sub {
+  margin-top: 0;
+}
+.csf-sub > .ch-h {
+  margin-bottom: 0;
 }
 .csf-link {
   color: var(--t1) !important;

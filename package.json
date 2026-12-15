@@ -19,6 +19,7 @@
     "sync:openflare-contract": "node scripts/check-openflare-contract.mjs --write",
     "check:sanitized": "node scripts/check-sanitized.mjs",
     "check:catch-audit": "pnpm --filter openflare-plane exec tsx ../../scripts/audit-catches.ts",
+    "check:audit-surface-gaps": "node scripts/check-surface-gaps.mjs",
     "update:catch-audit": "pnpm --filter openflare-plane exec tsx ../../scripts/audit-catches.ts --write",
     "check:release-security": "node scripts/release/security-static-gate.mjs",
     "test:scripts": "pnpm --filter openflare-app-build build && node --test scripts/test/*.test.mjs",

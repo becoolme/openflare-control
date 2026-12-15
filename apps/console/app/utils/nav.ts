@@ -86,6 +86,7 @@ export const NAV_FOOTER: readonly NavItem[] = [
 /** Second level under Settings: listed beneath it while Settings or one of
  *  these pages is open, folded away otherwise. */
 export const NAV_SETTINGS: readonly NavItem[] = [
+  { key: 'Users', label: 'Users', to: '/users' },
   { key: 'Cells', label: 'Cells', to: '/cells' },
   { key: 'Hosts', label: 'Hosts', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },

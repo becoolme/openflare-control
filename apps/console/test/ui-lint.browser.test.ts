@@ -104,6 +104,34 @@ describe('ui lint rules', () => {
     ).toEqual([])
   })
 
+  it('label-gap: next field label flush under the previous input', async () => {
+    const row = (k: string) =>
+      `<div><label style="display:flex;flex-direction:column;gap:6px"><span class="csf-l">${k}</span><input></label></div>`
+    // The catalog Settings bug: rows stacked in a plain block.
+    expect(await rules(`<section style="width:300px">${row('A')}${row('B')}</section>`)).toContain(
+      'label-gap'
+    )
+    // Same rows in a flex column with a gap are fine.
+    expect(
+      await rules(
+        `<section style="width:300px;display:flex;flex-direction:column;gap:12px">${row('A')}${row('B')}</section>`
+      )
+    ).toEqual([])
+    // A hint inside the same field may sit right under its input.
+    expect(
+      await rules(
+        `<label style="display:flex;flex-direction:column;width:300px"><input><span class="csf-l">hint</span></label>`
+      )
+    ).toEqual([])
+  })
+
+  it('table-cell: a flex class on a <td> breaks the row', async () => {
+    const table = (cell: string) =>
+      `<table><tr><td>a</td>${cell}<td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></table>`
+    expect(await rules(table('<td style="display:flex">b</td>'))).toContain('table-cell')
+    expect(await rules(table('<td><span style="display:flex">b</span></td>'))).toEqual([])
+  })
+
   it('contrast: unreadable button text', async () => {
     expect(
       await rules(`<button style="background:#3b82f6;color:#60a5fa">Deploy</button>`)
