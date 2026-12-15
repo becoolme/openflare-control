@@ -7,7 +7,15 @@ import { pruneRetainedArtifacts } from '../lib/retentionPrune.mjs'
 
 const JOB_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ARTIFACT = `openflare-backup-2026-01-01T00-00-00-000Z-manual-${JOB_ID}.tar.gz.age`
-const RECORDED = [{ destinationId: 'd1', key: `old-prefix/${ARTIFACT}` }]
+const RECORDED = [
+  {
+    destinationId: 'd1',
+    key: `old-prefix/${ARTIFACT}`,
+    endpoint: 'https://s3.example',
+    bucket: 'old-bucket',
+    region: 'auto',
+  },
+]
 
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), 'retention-prune-'))

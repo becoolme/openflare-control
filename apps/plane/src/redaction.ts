@@ -130,7 +130,7 @@ export function looksLikeCredential(text: string): boolean {
 }
 
 const SENSITIVE_KEY =
-  /(password|passwd|secret|token|credential|private_?key|authorization|cookie|api_?key|verifier|signature|^value$|^code$)/i
+  /(password|passwd|secret|token|credential|private_?key|access_?key|authorization|cookie|api_?key|verifier|signature|^value$|^code$)/i
 // Names that merely *refer* to a credential (tokenId, secretKeys, credentialRef…).
 const IDENTIFIER_KEY = /(id|ids|ref|refs|name|names|keys|kind|count|hash|prefix|label)$/i
 

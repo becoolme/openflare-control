@@ -2,6 +2,7 @@
 const props = defineProps<{ cell: string; revision: number | null }>()
 const status = ref('')
 const error = ref('')
+const checking = ref(false)
 const refreshKey = ref(0)
 watch(
   () => [props.cell, props.revision, refreshKey.value] as const,
@@ -14,6 +15,7 @@ watch(
     })
     status.value = ''
     error.value = ''
+    checking.value = revision !== null && !!cell
     if (revision === null || !cell) return
     async function read(attempt: number) {
       try {
@@ -21,11 +23,15 @@ watch(
           `/api/v1/cells/${encodeURIComponent(cell)}/publications/${revision}`
         )
         if (stopped) return
+        checking.value = false
         status.value = publication.ackStatus
         if (['PENDING', 'PARTIAL'].includes(status.value) && attempt < 15)
           timer = setTimeout(() => void read(attempt + 1), 2000)
       } catch (e) {
-        if (!stopped) error.value = e instanceof Error ? e.message : 'Status unavailable'
+        if (!stopped) {
+          checking.value = false
+          error.value = e instanceof Error ? e.message : 'Status unavailable'
+        }
       }
     }
     void read(0)
@@ -35,11 +41,14 @@ watch(
 </script>
 
 <template>
-  <div class="card cfgpub-bar" role="status">
+  <div class="card cfgpub-bar" role="status" :aria-busy="checking || undefined">
     <span v-if="revision === null" class="cfgpub-txt">Saved · unpublished</span>
     <template v-else>
       <span class="cfgpub-txt"
-        >Revision {{ revision }} · {{ error || status.toLowerCase() || 'published' }}</span
+        >Revision {{ revision }} ·
+        {{
+          error || (checking ? 'Checking publication…' : status.toLowerCase() || 'unknown')
+        }}</span
       >
       <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"

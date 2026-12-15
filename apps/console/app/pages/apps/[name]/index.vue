@@ -54,13 +54,12 @@ onBeforeUnmount(() => {
 <template>
   <div v-if="c" style="display: flex; flex-direction: column; gap: 16px">
     <UiBanner v-if="runtime?.error" tone="err" icon="warn" data-warn="runtime">{{ runtime.error }}</UiBanner>
-    <UiBanner v-if="c.runsAsRoot" tone="warn" icon="warn" data-warn="root">The image runs as <b>root</b>. Prefer an image with a non-root <span class="mono">USER</span>.</UiBanner>
     <UiBanner v-if="rootfsWarning" tone="warn" icon="warn" data-warn="rootfs">The root filesystem is writable. Enable read-only rootfs in Settings unless the image needs it.</UiBanner>
 
     <div class="sc-cards">
       <UiMetricCard label="Status"><template #value><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></template><UiMetricFoot>{{ c.activeDeploymentId ? `deployment ${short(c.activeDeploymentId)}` : 'no deployment yet' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Replicas"><template #value><span data-replicas>{{ c.readyReplicas ?? '—' }} / {{ c.replicas }}</span></template><UiMetricFoot>{{ runtime ? `ready / desired · reported ${fmt(runtime.observedAt)}` : 'waiting for the cell to report' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instance"><template #value><span class="mono" style="font-size: 14px">{{ containerInstanceLabel(c.instance) }}</span></template><UiMetricFoot>{{ c.diskEnforced === false ? 'disk unlimited (not enforced)' : 'per replica' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instance"><template #value><span class="mono" style="font-size: 14px">{{ containerInstanceLabel(c.instance) }}</span></template></UiMetricCard>
       <UiMetricCard label="Ports"><template #value>{{ c.ports.length }}</template><UiMetricFoot>{{ c.ports.map((p) => `${p.name}:${p.containerPort}/${p.protocol ?? 'http'}`).join(', ') || 'none' }}</UiMetricFoot></UiMetricCard>
     </div>
 

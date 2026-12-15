@@ -63,7 +63,9 @@ maybe('container migration management API e2e', () => {
   const environment2 = `mig538-env2-${suffix}`
   const source = `mig538-src-${suffix}`
   const target = `mig538-tgt-${suffix}`
+  const sameTarget = `mig538-same-${suffix}`
   const otherTarget = `mig538-other-${suffix}`
+  const tinyTarget = `mig538-tiny-${suffix}`
   const noArchive = `mig538-noarchive-${suffix}`
   const noRestore = `mig538-norestore-${suffix}`
   const destinationId = `mig538-dest-${suffix}`
@@ -293,10 +295,20 @@ maybe('container migration management API e2e', () => {
       containerExec: true,
       ...publicTcp('192.0.2.25'),
     })
+    await addCell(sameTarget, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      ...publicTcp('192.0.2.10'),
+    })
     await addCell(otherTarget, {
       standaloneContainers: true,
       containerTcpPorts: true,
       ...publicTcp('192.0.2.30'),
+    })
+    await addCell(tinyTarget, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      standaloneContainersPublicTcp: { address: '192.0.2.40', portRange: [20000, 20000] },
     })
     await addCell(noArchive, {
       standaloneContainers: true,
@@ -416,6 +428,9 @@ maybe('container migration management API e2e', () => {
       sourceAddress: '192.0.2.10',
       targetAddress: '192.0.2.20',
     })
+    expect(migration.publicTcpPlan.ports[0].targetHostPort).toBe(
+      migration.publicTcpPlan.ports[0].sourceHostPort
+    )
     expect(migration.endpointDiffDigest).toMatch(/^[0-9a-f]{64}$/)
     expect(read.body.data.steps).toEqual([])
 
@@ -832,6 +847,132 @@ maybe('container migration management API e2e', () => {
       expect(conflict.status, JSON.stringify(override)).toBe(409)
       expect(conflict.body.error.code).toBe('OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT')
     }
+  })
+
+  it('requires endpoint acknowledgement for a same-address target port change', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const portRow = await pool.query(
+      `select host_port from plane_container_public_ports
+        where container_id=$1 and released_at is null`,
+      [fixture.containerId]
+    )
+    const sourceHostPort = Number(portRow.rows[0].host_port)
+    const blockerContainer = `ctr_mig538_sameblock_${suffix}`
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [blockerContainer, team, sameTarget, environment, blockerContainer]
+    )
+    await pool.query(
+      `insert into plane_container_public_ports
+         (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
+       values ($1,$2,$3,'blocker',$4,$5::jsonb)`,
+      [sameTarget, team, blockerContainer, sourceHostPort, JSON.stringify(['203.0.113.0/24'])]
+    )
+
+    const body = {
+      targetCellId: sameTarget,
+      callerKey: 'auto-same-address-port',
+      cutoverMode: 'automatic' as const,
+    }
+    const refused = await call('POST', `${fixture.path}/migrations`, body)
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400)
+    expect(refused.body.error.code).toBe('OF_CONFIRMATION_REQUIRED')
+
+    const acknowledged = await call('POST', `${fixture.path}/migrations`, {
+      ...body,
+      acknowledgeEndpointChange: true,
+    })
+    expect(acknowledged.status, JSON.stringify(acknowledged.body)).toBe(501)
+    expect(acknowledged.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+
+    const seeded = await seedMigration(fixture, sameTarget, 'same-address-confirm')
+    await advanceTo(fixture, seeded.migrationId, [
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+    ])
+    expect(seeded.publicTcpPlan).toMatchObject({
+      sourceAddress: '192.0.2.10',
+      targetAddress: '192.0.2.10',
+    })
+    expect((seeded.publicTcpPlan.ports as any[])[0].targetHostPort).not.toBe(sourceHostPort)
+    const digest = containerMigrationInputHash({
+      targetCellId: sameTarget,
+      publicTcpPlan: seeded.publicTcpPlan,
+    })
+    const unacknowledged = await call(
+      'POST',
+      `${fixture.path}/migrations/${seeded.migrationId}/confirm-cutover`,
+      { endpointDiffDigest: digest }
+    )
+    expect(unacknowledged.status, JSON.stringify(unacknowledged.body)).toBe(400)
+    expect(unacknowledged.body.error.code).toBe('OF_CONFIRMATION_REQUIRED')
+    const confirmed = await call(
+      'POST',
+      `${fixture.path}/migrations/${seeded.migrationId}/confirm-cutover`,
+      { endpointDiffDigest: digest, acknowledgeEndpointChange: true }
+    )
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
+  })
+
+  it('refuses a plan when the target public TCP pool cannot place the exposure', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const blockerContainer = `ctr_mig538_fullblock_${suffix}`
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [blockerContainer, team, tinyTarget, environment, blockerContainer]
+    )
+    await pool.query(
+      `insert into plane_container_public_ports
+         (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
+       values ($1,$2,$3,'blocker',20000,$4::jsonb)`,
+      [tinyTarget, team, blockerContainer, JSON.stringify(['203.0.113.0/24'])]
+    )
+
+    const refused = await createMigration(fixture, tinyTarget, 'tiny-pool-full')
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+  })
+
+  it('keeps cooling-down target ports out of the planned target mapping', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const portRow = await pool.query(
+      `select host_port from plane_container_public_ports
+        where container_id=$1 and released_at is null`,
+      [fixture.containerId]
+    )
+    const sourceHostPort = Number(portRow.rows[0].host_port)
+    const blockerContainer = `ctr_mig538_coolblock_${suffix}`
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [blockerContainer, team, target, environment, blockerContainer]
+    )
+    await pool.query(
+      `insert into plane_container_public_ports
+         (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, released_at, reusable_after)
+       values ($1,$2,$3,'blocker',$4,$5::jsonb,now(),now()+interval '1 hour')`,
+      [target, team, blockerContainer, sourceHostPort, JSON.stringify(['203.0.113.0/24'])]
+    )
+
+    const seeded = await seedMigration(fixture, target, 'cooldown-plan')
+    expect(seeded.publicTcpPlan.ports).toEqual([
+      {
+        portName: 'db',
+        sourceHostPort,
+        targetHostPort: 20000,
+        allowCidrs: ['203.0.113.0/24'],
+      },
+    ])
   })
 
   it('requires endpoint acknowledgement before refusing automatic cutover creation across a changed public address', async () => {

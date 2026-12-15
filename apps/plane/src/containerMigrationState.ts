@@ -44,6 +44,11 @@ const forwardTransitions = new Map<ContainerMigrationState, ContainerMigrationSt
   ['cutover', 'done'],
 ])
 
+// The SQL guard also has one executor-internal `cutover` ->
+// `awaiting-cutover` reset for endpoint-plan invalidation. That edge is
+// deliberately not in the unconditional transition API: it is valid only
+// before placement is armed and only when the same update clears the stale
+// confirmation digest.
 const rollbackOrigins = new Set<ContainerMigrationState>([
   'planned',
   'quiescing',

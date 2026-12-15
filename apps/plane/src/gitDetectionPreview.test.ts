@@ -37,7 +37,7 @@ interface Call {
 interface FakePoolOptions {
   installation?: { app_id: string; status: string; private_key_secret_ref: string } | null
   owned?: boolean
-  /** Another team binds the installation (the first-team claim). */
+  /** Another team also binds the installation. */
   claimedByOther?: boolean
   team?: boolean
 }
@@ -300,78 +300,41 @@ describe('previewGitAppBuild', () => {
     expect(calls).toEqual([])
   })
 
-  it('previews an unclaimed installation only under the usable claim rule', async () => {
+  it('refuses an unclaimed installation before calling GitHub', async () => {
+    const calls: Call[] = []
     const installation = {
       app_id: '123',
       status: 'ACTIVE',
       private_key_secret_ref: 'file:/run/secrets/github-app.pem',
     }
-    const bound: Call[] = []
     await expect(
       previewGitAppBuild(
         fakePool({ installation, owned: false }).pool,
         'team-a',
         input,
-        fakeDeps({}, {}, bound),
-        'bound'
+        fakeDeps({}, {}, calls)
       )
-    ).rejects.toMatchObject({ status: 403, errorCode: 'OF_GIT_INSTALLATION_NOT_OWNED' })
-    expect(bound).toEqual([])
-
-    const usable: Call[] = []
-    const result = await previewGitAppBuild(
-      fakePool({ installation, owned: false }).pool,
-      'team-a',
-      input,
-      fakeDeps(
-        { [ROOT_TREE]: [blob('Dockerfile', '5'.repeat(40))] },
-        { Dockerfile: 'FROM node:22\nEXPOSE 8080' },
-        usable
-      ),
-      'usable'
-    )
-    expect(result.plan.ok).toBe(true)
-    expect(result.portHint).toBe(8080)
-    expect(result.commitSha).toBe(COMMIT)
-  })
-
-  it('refuses an installation another team claimed under the usable claim rule', async () => {
-    const calls: Call[] = []
-    const { pool } = fakePool({
-      installation: {
-        app_id: '123',
-        status: 'ACTIVE',
-        private_key_secret_ref: 'file:/run/secrets/github-app.pem',
-      },
-      owned: false,
-      claimedByOther: true,
-    })
-    await expect(
-      previewGitAppBuild(pool, 'team-a', input, fakeDeps({}, {}, calls), 'usable')
     ).rejects.toMatchObject({ status: 403, errorCode: 'OF_GIT_INSTALLATION_NOT_OWNED' })
     expect(calls).toEqual([])
   })
 
-  it('accepts a shared installation the team itself binds under both claim rules', async () => {
+  it('accepts a shared installation the team itself binds', async () => {
     const installation = {
       app_id: '123',
       status: 'ACTIVE',
       private_key_secret_ref: 'file:/run/secrets/github-app.pem',
     }
-    for (const claim of ['bound', 'usable'] as const) {
-      const result = await previewGitAppBuild(
-        fakePool({ installation, owned: true, claimedByOther: true }).pool,
-        'team-a',
-        input,
-        fakeDeps(
-          { [ROOT_TREE]: [blob('Dockerfile', '5'.repeat(40))] },
-          { Dockerfile: 'FROM node:22\nEXPOSE 8080' },
-          []
-        ),
-        claim
+    const result = await previewGitAppBuild(
+      fakePool({ installation, owned: true, claimedByOther: true }).pool,
+      'team-a',
+      input,
+      fakeDeps(
+        { [ROOT_TREE]: [blob('Dockerfile', '5'.repeat(40))] },
+        { Dockerfile: 'FROM node:22\nEXPOSE 8080' },
+        []
       )
-      expect(result.plan.ok, claim).toBe(true)
-    }
+    )
+    expect(result.plan.ok).toBe(true)
   })
 
   it('refuses an inactive installation before reading a tree', async () => {
@@ -509,10 +472,10 @@ describe('app source detection preview route', () => {
       ...extra,
     }).toString()
 
-  it('previews an installation no team has claimed yet', async () => {
+  it('previews an installation the team binds', async () => {
     const calls: Call[] = []
     const app = appFor(
-      { installation, owned: false },
+      { installation },
       fakeDeps(
         { [ROOT_TREE]: [blob('package.json', '8'.repeat(40))] },
         { 'package.json': JSON.stringify({ dependencies: { astro: '^5.0.0' } }) },
@@ -526,6 +489,15 @@ describe('app source detection preview route', () => {
     expect(body.data.plan.ok).toBe(true)
     expect(body.data.plan.plan.detection.framework).toBe('astro')
     expect(body.data.commitSha).toBe(COMMIT)
+  })
+
+  it('refuses an unclaimed installation before calling GitHub', async () => {
+    const calls: Call[] = []
+    const app = appFor({ installation, owned: false }, fakeDeps({}, {}, calls))
+    const res = await app.request(path())
+    expect(res.status).toBe(403)
+    expect(((await res.json()) as any).error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+    expect(calls).toEqual([])
   })
 
   it('refuses an installation another team claimed before calling GitHub', async () => {

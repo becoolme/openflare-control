@@ -745,6 +745,54 @@ maybe('standalone containers e2e', () => {
       env: [{ name: 'STILL', value: 'here' }],
     })
     expect(restored.status).toBe(200)
+
+    // Stopping keeps the same deployment; starting it again re-runs the
+    // retained spec and must re-prove the credential scope like rollback
+    // and retained-image patches do.
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerStoppedState":true}'::jsonb
+        where cell_id=$1`,
+      [cell2]
+    )
+    expect((await call('POST', `${base2}/credroll/stop`)).status).toBe(200)
+
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+    const blockedStart = await call('POST', `${base2}/credroll/start`)
+    expect(blockedStart.status).toBe(422)
+    expect(blockedStart.body.error?.code ?? blockedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_SCOPE'
+    )
+    const stoppedRow = (
+      await pool.query('select status from plane_containers where team_id=$1 and name=$2', [
+        team2,
+        'credroll',
+      ])
+    ).rows[0]
+    expect(stoppedRow.status).toBe('STOPPED')
+
+    // A credential deleted after admission fails the same check on start.
+    await pool.query('delete from plane_registry_credentials where credential_ref=$1', [ref])
+    const deletedStart = await call('POST', `${base2}/credroll/start`)
+    expect(deletedStart.status).toBe(422)
+    expect(deletedStart.body.error?.code ?? deletedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
+    )
+
+    // Restoring a credential that covers the image lets the container
+    // start again — the check is against the live row, not a snapshot.
+    await pool.query(
+      `insert into plane_registry_credentials
+         (credential_ref, team_id, name, registry, username, password, repository_prefix)
+       values ($1,$2,'narrow-me','ghcr.io','bot',$3,'acme/')`,
+      [ref, team2, cipher.encrypt('pat-narrow')]
+    )
+    const restarted = await call('POST', `${base2}/credroll/start`)
+    expect(restarted.status).toBe(200)
+    expect(restarted.body.data.container).toMatchObject({ status: 'ACTIVE' })
   })
 
   it('verifies a custom domain and routes it', async () => {
@@ -2447,6 +2495,43 @@ maybe('standalone containers e2e', () => {
       value: mariadbPw,
       connection: {
         internal: `mysql://root:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
+
+    // Redeploying the legacy container moves its credential to the
+    // application-user secret name and installs the current template
+    // env/start command, which remediates the existing volume in place.
+    const migrated = await call('PATCH', `${base}/tpl-mariadb`, {})
+    expect(migrated.status).toBe(200)
+    const migratedContainer = migrated.body.data.container
+    expect(migratedContainer.secrets).toEqual(['MARIADB_PASSWORD'])
+    expect(migratedContainer.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MARIADB_DATABASE', value: 'app' },
+        { name: 'MARIADB_USER', value: 'app' },
+        { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
+      ])
+    )
+    expect(migratedContainer.spec.command?.[2]).toContain('.openflare-app-user')
+    expect(migratedContainer.template).toMatchObject({
+      passwordEnv: 'MARIADB_PASSWORD',
+      connection: {
+        internal: 'mysql://app:***@tpl-mariadb.internal:3306/app',
+        public: null,
+        cli: "mariadb -h tpl-mariadb.internal -P 3306 -u app -p'***' app",
+      },
+    })
+    expect(
+      (await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`)).status
+    ).toBe(404)
+    const migratedReveal = await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)
+    expect(migratedReveal.status).toBe(200)
+    expect(migratedReveal.body.data).toMatchObject({
+      name: 'MARIADB_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://app:${mariadbPw}@tpl-mariadb.internal:3306/app`,
       },
     })
 

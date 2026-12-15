@@ -27,8 +27,8 @@ export function createHttpTimeout(timeoutMs) {
     if (settled) return
     settled = true
     clearTimeout(timer)
-    controller.abort()
     rejectPromise(error)
+    controller.abort()
   }
   const promise = new Promise((_, reject) => {
     rejectPromise = reject

@@ -460,7 +460,7 @@ export function assertBuildKitDaemonSpecIsolated(spec) {
   }
   if (spec.env) {
     for (const [key, value] of Object.entries(spec.env)) {
-      if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|PLANE)/i.test(key)) {
+      if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_?KEY|_KEY|PLANE)/i.test(key)) {
         fail('BuildKit daemon environment contains a credential-shaped key')
       }
       if (

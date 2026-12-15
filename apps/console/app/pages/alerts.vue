@@ -72,10 +72,15 @@ const teamName = (id: string | null) =>
 const ruleById = computed(() => new Map(rules.value.map((r) => [`user:${r.ruleId}`, r])))
 const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rule)?.name)
 
-/* ---------- create form ---------- */
+/* ---------- create/edit form ---------- */
 const showForm = ref(false)
 const submitted = ref(false)
-const createError = ref<string | null>(null)
+const submitError = ref<string | null>(null)
+const editingRule = ref<AlertRule | null>(null)
+// The match text the edit form opened with. The text rendering is lossy (a
+// stored value containing ',' or edge whitespace does not survive
+// parseMatch), so an untouched match field must never be re-parsed.
+const initialMatchText = ref('')
 const defaults = () => ({
   name: '',
   scope: teams.value[0]?.teamId ?? '', // '' = platform-global
@@ -99,6 +104,8 @@ const platformBuckets = ['host', 'cell', 'container', 'worker', 'tenant', 'resou
 watch(
   () => draft.value.scope,
   (scope) => {
+    // In edit mode bucket is a locked identity field: never rewrite it here.
+    if (editingRule.value) return
     if (scope && !teamBuckets.includes(draft.value.bucket)) draft.value.bucket = 'container'
   }
 )
@@ -113,75 +120,158 @@ const formErrors = computed(() => {
   if (d.denominatorMetric === d.metric && d.denominatorMetric)
     errors.push('Denominator must differ from the metric.')
   if (!Number.isFinite(d.threshold)) errors.push('Threshold must be a number.')
-  if (!Number.isInteger(d.forMinutes) || d.forMinutes < 1 || d.forMinutes > 24 * 60)
+  // Fractional minutes are allowed so an edit round-trips a rule created
+  // through the API with a forMs that is not a whole number of minutes.
+  if (!Number.isFinite(d.forMinutes) || d.forMinutes < 1 || d.forMinutes > 24 * 60)
     errors.push('Duration must be between 1 minute and 24 hours.')
   return errors
 })
 
 function openForm() {
+  editingRule.value = null
   draft.value = defaults()
   submitted.value = false
-  createError.value = null
+  submitError.value = null
   showForm.value = true
 }
 
-async function create() {
-  submitted.value = true
-  createError.value = null
-  if (formErrors.value.length) return
+function closeForm() {
+  showForm.value = false
+  editingRule.value = null
+}
+
+/** Populate the create form from an existing rule. Scope, bucket, metric and
+ *  denominator are identity fields the PATCH endpoint refuses, so the form
+ *  locks them in edit mode (see the template). */
+function openEdit(rule: AlertRule) {
+  editingRule.value = rule
+  draft.value = {
+    name: rule.name,
+    scope: rule.teamId ?? '',
+    bucket: rule.bucket,
+    metric: rule.metric,
+    denominatorMetric: rule.denominatorMetric ?? '',
+    comparison: rule.comparison,
+    threshold: rule.threshold,
+    forMinutes: rule.forMs / 60_000,
+    groupBy: rule.groupBy.join(', '),
+    match: matchText(rule),
+    rate: rule.rate,
+  }
+  initialMatchText.value = draft.value.match
+  submitted.value = false
+  submitError.value = null
+  showForm.value = true
+}
+
+function parseMatch(text: string): Record<string, string> {
   const match: Record<string, string> = {}
-  for (const pair of draft.value.match.split(',').map((x) => x.trim()).filter(Boolean)) {
-    const [k, v] = pair.split('=').map((x) => x.trim())
+  for (const pair of text.split(',').map((x) => x.trim()).filter(Boolean)) {
+    // Split on the first '=' only, so a value containing '=' round-trips.
+    const eq = pair.indexOf('=')
+    if (eq <= 0) continue
+    const k = pair.slice(0, eq).trim()
+    const v = pair.slice(eq + 1).trim()
     if (k && v) match[k] = v
   }
+  return match
+}
+
+const sameList = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i])
+const sameMatch = (a: Record<string, string>, b: Record<string, string>) => {
+  const ak = Object.keys(a)
+  return ak.length === Object.keys(b).length && ak.every((k) => a[k] === b[k])
+}
+
+async function submit() {
+  submitted.value = true
+  submitError.value = null
+  if (formErrors.value.length) return
+  const match = parseMatch(draft.value.match)
   const name = draft.value.name.trim()
-  const created = await action.run(
-    () =>
-      consoleApi('/api/v1/metrics/alert-rules', {
-        method: 'POST',
-        body: {
-          name,
-          teamId: draft.value.scope || null,
-          bucket: draft.value.bucket,
-          metric: draft.value.metric,
-          ...(draft.value.denominatorMetric
-            ? { denominatorMetric: draft.value.denominatorMetric }
-            : {}),
-          ...(Object.keys(match).length ? { match } : {}),
-          groupBy: draft.value.groupBy.split(',').map((x) => x.trim()).filter(Boolean),
-          comparison: draft.value.comparison,
-          threshold: draft.value.threshold,
-          forMs: draft.value.forMinutes * 60_000,
-          rate: draft.value.rate,
-        },
-      }),
-    { success: `Rule ${name} created` }
-  )
-  if (created === undefined) {
-    createError.value = action.error.value
-    return
+  const groupBy = draft.value.groupBy.split(',').map((x) => x.trim()).filter(Boolean)
+  const forMs = Math.round(draft.value.forMinutes * 60_000)
+  const editing = editingRule.value
+  if (editing) {
+    // Send only the fields that changed: untouched values (a match value
+    // containing ',', say) keep their stored form instead of being re-parsed
+    // from the text rendering, and the audit entry still records the update.
+    // The match field is compared as text first for that reason: re-parsing
+    // the untouched rendering would drop a ',' value and look like a change.
+    const patch: Record<string, unknown> = {}
+    // Compare trimmed names so an untouched stored name with surrounding
+    // whitespace is not silently rewritten by an unrelated edit.
+    if (name !== editing.name.trim()) patch.name = name
+    if (draft.value.match !== initialMatchText.value && !sameMatch(match, editing.match))
+      patch.match = match
+    if (!sameList(groupBy, editing.groupBy)) patch.groupBy = groupBy
+    if (draft.value.comparison !== editing.comparison) patch.comparison = draft.value.comparison
+    if (draft.value.threshold !== editing.threshold) patch.threshold = draft.value.threshold
+    if (forMs !== editing.forMs) patch.forMs = forMs
+    if (draft.value.rate !== editing.rate) patch.rate = draft.value.rate
+    if (Object.keys(patch).length === 0) {
+      submitError.value = 'No changes to save.'
+      return
+    }
+    const updated = await action.run(
+      () => consoleApi(rulePath(editing), { method: 'PATCH', body: patch }),
+      { success: `Rule ${name} updated` }
+    )
+    if (updated === undefined) {
+      submitError.value = action.error.value
+      return
+    }
+  } else {
+    const created = await action.run(
+      () =>
+        consoleApi('/api/v1/metrics/alert-rules', {
+          method: 'POST',
+          body: {
+            name,
+            teamId: draft.value.scope || null,
+            bucket: draft.value.bucket,
+            metric: draft.value.metric,
+            ...(draft.value.denominatorMetric
+              ? { denominatorMetric: draft.value.denominatorMetric }
+              : {}),
+            ...(Object.keys(match).length ? { match } : {}),
+            groupBy,
+            comparison: draft.value.comparison,
+            threshold: draft.value.threshold,
+            forMs,
+            rate: draft.value.rate,
+          },
+        }),
+      { success: `Rule ${name} created` }
+    )
+    if (created === undefined) {
+      submitError.value = action.error.value
+      return
+    }
   }
-  showForm.value = false
+  closeForm()
   await refreshRules()
 }
 
 const rulePath = (rule: AlertRule) => `/api/v1/metrics/alert-rules/${encodeURIComponent(rule.ruleId)}`
 
 async function toggle(rule: AlertRule) {
-  await action.run(
+  const done = await action.run(
     () => consoleApi(rulePath(rule), { method: 'PATCH', body: { enabled: !rule.enabled } }),
     { success: `${rule.name} ${rule.enabled ? 'disabled' : 'enabled'}` }
   )
-  await refreshRules()
+  if (done !== undefined) await refreshRules()
 }
 
 async function remove(rule: AlertRule) {
   if (!window.confirm(`Delete alert rule '${rule.name}'? Its open alerts resolve on the next round.`))
     return
-  await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
+  const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
     success: `${rule.name} deleted`,
   })
-  await refreshRules()
+  if (done !== undefined && editingRule.value?.ruleId === rule.ruleId) closeForm()
+  if (done !== undefined) await refreshRules()
 }
 
 function describe(rule: AlertRule): string {
@@ -253,28 +343,37 @@ const matchText = (rule: AlertRule) =>
     </section>
 
     <section v-if="showForm" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">New alert rule</h2></header>
-      <form class="pnl-form pnl-grid" novalidate @submit.prevent="create">
+      <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? 'Edit alert rule' : 'New alert rule' }}</h2></header>
+      <form class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
+        <p v-if="editingRule" class="csf-hint span-all">
+          Scope, bucket, metric and denominator are fixed for a rule — delete and recreate the
+          rule to change them.
+        </p>
         <label class="control-field">Name
           <input v-model="draft.name" class="inp" maxlength="80" placeholder="Container memory high" aria-label="Rule name">
         </label>
         <label class="control-field">Scope
-          <UiSelect v-model="draft.scope" aria-label="Scope">
+          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule">
             <option value="">Platform-wide (admin only)</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
+            <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
+            <option
+              v-if="editingRule && draft.scope && !teams.some((t) => t.teamId === draft.scope)"
+              :value="draft.scope"
+            >Team: {{ draft.scope }}</option>
           </UiSelect>
         </label>
         <label class="control-field">Bucket
-          <UiSelect v-model="draft.bucket" aria-label="Bucket">
-            <option v-for="b in (draft.scope ? teamBuckets : platformBuckets)" :key="b" :value="b">{{ b }}</option>
+          <UiSelect v-model="draft.bucket" aria-label="Bucket" :disabled="!!editingRule">
+            <option v-for="b in (editingRule || !draft.scope ? platformBuckets : teamBuckets)" :key="b" :value="b">{{ b }}</option>
           </UiSelect>
           <span v-if="draft.scope" class="csf-hint">Team rules read container and tenant metrics.</span>
         </label>
         <label class="control-field">Metric
-          <input v-model="draft.metric" class="inp mono" aria-label="Metric" spellcheck="false">
+          <input v-model="draft.metric" class="inp mono" aria-label="Metric" spellcheck="false" :disabled="!!editingRule">
         </label>
         <label class="control-field">Denominator (optional)
-          <input v-model="draft.denominatorMetric" class="inp mono" aria-label="Denominator metric" spellcheck="false" placeholder="memory_max_bytes">
+          <input v-model="draft.denominatorMetric" class="inp mono" aria-label="Denominator metric" spellcheck="false" placeholder="memory_max_bytes" :disabled="!!editingRule">
           <span class="csf-hint">Compares metric ÷ denominator, e.g. 0.9 = 90%.</span>
         </label>
         <label class="control-field">Comparison
@@ -305,9 +404,9 @@ const matchText = (rule: AlertRule) =>
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
         <div class="pnl-form-acts span-all">
-          <span v-if="createError" role="alert">{{ createError }}</span>
-          <UiButton size="sm" @click="showForm = false">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :loading="action.pending.value">Create rule</UiButton>
+          <span v-if="submitError" role="alert">{{ submitError }}</span>
+          <UiButton size="sm" @click="closeForm">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit">{{ editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
         </div>
       </form>
     </section>
@@ -328,7 +427,7 @@ const matchText = (rule: AlertRule) =>
           <tr v-else-if="rules.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">No custom rules yet. Built-in alerts (disk, memory, cell silence) stay active regardless.</td>
           </tr>
-          <tr v-for="r in rules" v-else :key="r.ruleId">
+          <tr v-for="r in rules" v-else :key="r.ruleId" data-rule-row>
             <td style="font-weight: 500; min-width: 160px">{{ r.name }}</td>
             <td>{{ teamName(r.teamId) }}</td>
             <td class="sm mono">
@@ -338,8 +437,9 @@ const matchText = (rule: AlertRule) =>
             <td class="sm mono">{{ r.bucket }}</td>
             <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? 'Enabled' : 'Disabled' }}</UiBadge></td>
             <td><div class="tbl-acts">
-              <UiButton size="sm" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
-              <UiButton size="sm" class="danger" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`Edit ${r.name}`" @click="openEdit(r)">Edit</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
+              <UiButton size="sm" class="danger" :disabled="action.pending.value" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
             </div></td>
           </tr>
         </tbody>

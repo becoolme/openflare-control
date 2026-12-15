@@ -98,7 +98,7 @@ async function removeDomain(hostname: string) {
           <UiIconButton
             icon="trash"
             :size="14"
-            label="Remove"
+            :label="`Remove ${d}`"
             :disabled="busy || action.pending.value"
             @click="removeDomain(d)"
           />
@@ -108,6 +108,7 @@ async function removeDomain(hostname: string) {
             v-model="newDomain"
             class="inp"
             placeholder="Automatic hostname"
+            aria-label="Domain hostname (leave blank for automatic)"
             :disabled="busy || action.pending.value"
           />
           <UiButton type="submit" variant="secondary" :disabled="busy || action.pending.value"

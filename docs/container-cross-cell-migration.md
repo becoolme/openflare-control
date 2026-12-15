@@ -16,8 +16,12 @@ compensation. Rollback supersedes active migration-owned backup/restore
 operations (so late ACKs cannot validate an abandoned generation), withdraws
 the target shadow and its render-input secrets, and completes only on fresh
 full-cell source runtime evidence for the frozen deployment. Public ports
-are allocated at cutover rather than reserved at plan time; allocations that
-differ from the source port are recorded in the cutover step output.
+are allocated at cutover rather than reserved at plan time. The operator
+plan carries the expected target host-port mapping, and cutover recomputes
+it under the target allocation lock before changing ownership; a stale
+mapping is written back for reconfirmation instead of using the old
+confirmation. Allocations that differ from the source port are recorded in
+the cutover step output.
 Quiescing stops the source desired state, waits for an APPLIED source publication and
 runner-confirmed stopped status, then mints one protected `migration` backup
 per frozen volume through the pre-deploy backup channel and records each
@@ -252,11 +256,16 @@ planned
 rolling-back → rolled-back
 ```
 
-`rolling-back` is reachable from every state before `cutover`. Entering `cutover` is the
-point of no return: if the placement transaction does not commit the migration remains in
-`awaiting-cutover` and can still roll back, but once it commits the migration only retries
-forward. Returning after cutover is a new reverse migration or an operator disaster-
-recovery procedure, not rollback of the finished move.
+`rolling-back` is reachable from every state before `cutover`. One executor-internal
+safety edge is not part of the general transition API: when endpoint-plan invalidation
+is detected before any ownership mutation in the cutover placement transaction, that
+transaction may return `cutover` to `awaiting-cutover` only when the same update clears
+the stale confirmation and source retention has not been armed. That reset exists solely
+so the refreshed endpoint can be confirmed again; it is not rollback after placement.
+
+The cutover placement commit is the point of no return: once it commits the migration only
+retries forward. Returning after cutover is a new reverse migration or an operator
+disaster-recovery procedure, not rollback of the finished move.
 
 There is no separate user-visible `failed` state. A step failure is recorded on that step
 while the migration remains in its current state. Retryable failures are retried with
@@ -673,6 +682,13 @@ defines cutover as a bounded endpoint handoff, not connection preservation:
 6. If the target advertised endpoint differs in address or port, migration creation or the
    cutover confirmation must include an explicit acknowledgement of the exact old→new
    endpoint diff. Silent endpoint changes are forbidden.
+
+The current pre-enable implementation does not yet persist target reservations. It uses the
+smaller safety interlock: the reviewed plan carries the expected target
+host-port mapping, and the cutover transaction recomputes that mapping under the target
+allocation lock before ownership changes. A mismatch refreshes the plan and requires a new
+confirmation. Reservation rows with expiry remain the preferred hardening before the full
+migration capability is enabled.
 
 If the cell capability address is an operator-controlled DNS name, an operator can keep a
 stable logical endpoint by repointing that name during the migration runbook. The plane does

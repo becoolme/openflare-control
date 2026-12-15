@@ -5,7 +5,9 @@
  * fails the job once the lease lapses, so a runner killed mid-pg_dump leaves
  * a visible `failed` row instead of a `running` one that blocks every later
  * backup. A plane that predates leases answers the claim without
- * `heartbeatIntervalMs`; then no heartbeat is sent at all.
+ * `heartbeatIntervalMs`; then no heartbeat is sent at all. The interval is
+ * peer-controlled input, so only a bounded safe integer reaches setInterval;
+ * any other value is treated like a missing interval.
  *
  * Heartbeat errors never abort the backup — the plane is the authority and a
  * transiently unreachable plane must not kill healthy local work — with one
@@ -13,6 +15,9 @@
  * completion would be refused and every further byte is wasted. Then the
  * lease-loss callback cancels the local pipeline exactly once.
  */
+const MIN_HEARTBEAT_INTERVAL_MS = 1_000
+const MAX_HEARTBEAT_INTERVAL_MS = 60 * 60_000
+
 export function startJobHeartbeat({
   api,
   job,
@@ -21,8 +26,19 @@ export function startJobHeartbeat({
   setIntervalImpl = setInterval,
   clearIntervalImpl = clearInterval,
 }) {
-  const intervalMs = Number(job?.heartbeatIntervalMs)
-  if (!Number.isFinite(intervalMs) || intervalMs <= 0) return { stop() {} }
+  const intervalMs = job?.heartbeatIntervalMs
+  if (intervalMs === undefined) return { stop() {} }
+  if (
+    typeof intervalMs !== 'number' ||
+    !Number.isSafeInteger(intervalMs) ||
+    intervalMs < MIN_HEARTBEAT_INTERVAL_MS ||
+    intervalMs > MAX_HEARTBEAT_INTERVAL_MS
+  ) {
+    log(
+      '[backup-runner] claimed job heartbeat interval is not a safe integer between 1000 and 3600000 ms; heartbeats disabled'
+    )
+    return { stop() {} }
+  }
   let lost = false
   let inFlight = false
   const beat = async () => {

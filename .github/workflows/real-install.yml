@@ -48,7 +48,7 @@ permissions:
 # One real machine, one run at a time. A queued run must not race a live
 # install or its rollback.
 concurrency:
-  group: real-machine-install-${{ inputs.release_tag }}
+  group: real-machine-install
   cancel-in-progress: false
 
 jobs:

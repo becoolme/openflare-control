@@ -26,6 +26,16 @@ export interface AlertEvent {
   state: 'firing' | 'resolved'
   startedAt: number
   detail: Record<string, unknown>
+  /**
+   * Whether this transition's notification was delivered. Persisted through
+   * `last_notified_at` (null means still pending): a transition is first
+   * saved with `notified: false`, then flipped to true only after `notify`
+   * succeeds, so a failed notify is retried on a later round with the same
+   * `startedAt` (which is what lets the downstream notification dedupe pin
+   * one notification per episode). Absent means notified, for events
+   * constructed by older callers and persisted rows from before this flag.
+   */
+  notified?: boolean
 }
 
 export interface AlertStateStore {
@@ -150,17 +160,19 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
   return {
     async load() {
       const { rows } = await pool.query(
-        `select rule, subject, team_id, state, started_at, detail from plane_metric_alerts`
+        `select rule, subject, team_id, state, started_at, last_notified_at, detail
+           from plane_metric_alerts`
       )
       const out = new Map<string, { event: AlertEvent; keyCanonical: boolean }>()
       for (const r of rows) {
-        const stored = {
+        const stored: AlertEvent = {
           rule: r.rule as AnyRuleId,
           subject: r.subject as string,
           teamId: (r.team_id as string | null) ?? null,
           state: r.state as AlertEvent['state'],
           startedAt: new Date(r.started_at as Date).getTime(),
           detail: (r.detail ?? {}) as Record<string, unknown>,
+          notified: r.last_notified_at != null,
         }
         const event = persistentAlertFields(stored)
         const key = stateKey(event.rule, event.subject)
@@ -180,10 +192,16 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
     async save(raw) {
       const e = persistentAlertFields(raw)
       const resolved = e.state === 'resolved'
+      // `notified: false` is the pending-delivery save: it must clear (not
+      // stamp) `last_notified_at` so a later round knows to retry the
+      // notification. Absent/`true` keeps the historical stamp-a-fresh-save
+      // behaviour for direct callers.
+      const notified = e.notified !== false
       await pool.query(
         `insert into plane_metric_alerts
            (rule, subject, team_id, state, started_at, resolved_at, last_notified_at, detail)
-         values ($1,$2,$3,$4,$5, case when $6 then now() end, now(), $7::jsonb)
+         values ($1,$2,$3,$4,$5, case when $6 then now() end,
+                 case when $8 then now() end, $7::jsonb)
          on conflict (rule, subject) do update set
            team_id=excluded.team_id, state=excluded.state, started_at=excluded.started_at,
            resolved_at=excluded.resolved_at, last_notified_at=excluded.last_notified_at,
@@ -196,6 +214,7 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
           new Date(e.startedAt),
           resolved,
           JSON.stringify(e.detail),
+          notified,
         ]
       )
     },
@@ -436,10 +455,27 @@ export async function evaluateAlerts(
   ].map(persistentAlertFields)
   const previous = await state.load()
   const changed: AlertEvent[] = []
+  /**
+   * Deliver one transition without ever losing its notification:
+   *
+   * 1. Save the new state as pending (`notified: false`). This pins
+   *    `startedAt`, so a retry notifies about the same episode.
+   * 2. Notify. Failure leaves the pending save in place; the next round
+   *    retries the same transition instead of seeing a steady state and
+   *    staying quiet forever.
+   * 3. Only after notify succeeds, save again as notified. If that save
+   *    fails, the pending state retries the notify next round with the same
+   *    `startedAt`, which the downstream dedupe key pins to one
+   *    notification per episode.
+   *
+   * A failure at any step is logged and the round continues with the next
+   * transition. Only a transition that reaches step 3 is reported changed:
+   * a step-2 failure is reported by the round that finally delivers it.
+   */
   const emit = async (raw: AlertEvent) => {
     const event = persistentAlertFields(raw)
     try {
-      await state.save(event)
+      await state.save({ ...event, notified: false })
     } catch (error) {
       console.error(
         `[openflare-plane] metric alert state save failed for ${event.rule} ${event.subject}; continuing round:`,
@@ -447,15 +483,26 @@ export async function evaluateAlerts(
       )
       return
     }
-    changed.push(event)
+    const delivered = { ...event, notified: true }
     try {
-      await notify(event)
+      await notify(delivered)
     } catch (error) {
       console.error(
-        `[openflare-plane] metric alert notification failed for ${event.rule} ${event.subject}; continuing round:`,
+        `[openflare-plane] metric alert notification failed for ${event.rule} ${event.subject}; will retry next round:`,
         error instanceof Error ? error.message : error
       )
+      return
     }
+    try {
+      await state.save(delivered)
+    } catch (error) {
+      console.error(
+        `[openflare-plane] metric alert notified-state save failed for ${event.rule} ${event.subject}; will retry notification next round:`,
+        error instanceof Error ? error.message : error
+      )
+      return
+    }
+    changed.push(delivered)
   }
 
   const seen = new Set<string>()
@@ -473,13 +520,25 @@ export async function evaluateAlerts(
         startedAt: now,
         detail: c.detail,
       })
+    } else if (c.firing && prev && wasFiring && prev.notified === false) {
+      // The firing episode is recorded but its notification never landed.
+      // Retry it with the original `startedAt` and the freshest detail.
+      await emit({ ...prev, detail: { ...prev.detail, ...c.detail } })
     } else if (!c.firing && prev && wasFiring) {
       await emit({ ...prev, state: 'resolved', detail: { ...prev.detail, ...c.detail } })
+    } else if (!c.firing && prev && prev.state === 'resolved' && prev.notified === false) {
+      // Same retry for a resolved transition whose notification was lost.
+      await emit({ ...prev, detail: { ...prev.detail, ...c.detail } })
     }
   }
   for (const [k, prev] of previous) {
-    if (prev.state === 'firing' && !seen.has(k) && !held(prev.rule))
+    if (seen.has(k) || held(prev.rule)) continue
+    if (prev.state === 'firing') {
       await emit({ ...prev, state: 'resolved' })
+    } else if (prev.notified === false) {
+      // A resolved transition for a vanished subject lost its notification.
+      await emit({ ...prev })
+    }
   }
   await state.prune?.(now - RESOLVED_RETENTION_MS)
   return changed

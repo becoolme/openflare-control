@@ -25,8 +25,7 @@ import {
   D1_TRANSFER_SHA256_HEADER,
   D1_TRANSFER_BYTES_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
-  DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS,
-  DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES,
+  D1TransferQuota,
   mintD1TransferArtifactId,
 } from '../../d1TransferArtifacts.js'
 import {
@@ -76,9 +75,11 @@ const isoString = (value: unknown): string | null => {
 // past commit timestamp, so anything meaningfully ahead of now is nonsense.
 const TIME_TRAVEL_FUTURE_SKEW_MS = 5 * 60 * 1000
 
-export const createD1DatabaseInput = z
-  .object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) })
-  .strict()
+const d1DatabaseName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+
+export const createD1DatabaseInput = z.object({ teamId, name: d1DatabaseName }).strict()
+
+export const updateD1DatabaseInput = z.object({ name: d1DatabaseName }).strict()
 
 export const d1QueryInput = z
   .object({
@@ -227,6 +228,56 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     )
     if (!database) throw new OfControlError(404, 'D1 database not found')
     return c.json({ data: { database } })
+  })
+
+  // Rename is a catalog-only update: Workers bind by database_id and the
+  // cell addresses storage by id, so no cell op or republication is needed.
+  // The advisory lock is the same one delete and version creation take, so
+  // a rename cannot slip between a purge enqueue and its catalog retire.
+  app.patch('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    const body = parse(updateD1DatabaseInput, await readJson(c))
+    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
+      const [database] = await rows(
+        lockClient,
+        'select * from plane_d1_databases where database_id=$1 and cluster_id=$2',
+        [id, cell]
+      )
+      if (!database) throw new OfControlError(404, 'D1 database not found')
+      const [deleting] = await rows(
+        lockClient,
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+            and payload->>'kind'='d1'
+          limit 1`,
+        [cell, id]
+      )
+      if (deleting) throw new OfControlError(409, 'D1 database deletion is pending')
+      if (database.name === body.name) return c.json({ data: { database } })
+      const [collision] = await rows(
+        lockClient,
+        `select 1 from plane_d1_databases
+          where team_id=$1 and cluster_id=$2 and name=$3 and database_id<>$4 limit 1`,
+        [database.team_id, cell, body.name, id]
+      )
+      if (collision) throw new OfControlError(409, 'D1 database name already exists in this team')
+      try {
+        const [updated] = await rows(
+          lockClient,
+          `update plane_d1_databases set name=$3
+            where database_id=$1 and cluster_id=$2 returning *`,
+          [id, cell, body.name]
+        )
+        return c.json({ data: { database: updated } })
+      } catch (error) {
+        // A concurrent create/rename can win the (team, cell, name) unique
+        // index between the check above and the update.
+        if ((error as { code?: string }).code === '23505')
+          throw new OfControlError(409, 'D1 database name already exists in this team')
+        throw error
+      }
+    })
   })
 
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
@@ -920,35 +971,12 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   // team could pile up, and unbound assets sat in the store for a week.
   // The quota counts every live artifact byte the team owns (both import
   // and export rows share the same disk) plus a reservation for each
-  // in-flight upload, so concurrent streaming cannot overrun it either:
-  // the check and the reservation are one synchronous step, and anything
-  // not yet inserted is visible in the reservation ledger.
-  const transferInflight = new Map<string, number>()
-  async function reserveTransferQuota(
-    team: string,
-    reservation: number
-  ): Promise<(() => void) | null> {
-    const byteCap = deps.d1TransferTeamQuotaBytes ?? DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES
-    const countCap = deps.d1TransferTeamMaxArtifacts ?? DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS
-    const [usage] = await rows(
-      deps,
-      `select coalesce(sum(bytes),0)::bigint as bytes, count(*)::int as n
-         from plane_d1_transfer_artifacts where team_id=$1`,
-      [team]
-    )
-    const inflight = transferInflight.get(team) ?? 0
-    if (Number(usage?.n ?? 0) >= countCap) return null
-    if (Number(usage?.bytes ?? 0) + inflight + reservation > byteCap) return null
-    transferInflight.set(team, inflight + reservation)
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const left = (transferInflight.get(team) ?? 0) - reservation
-      if (left > 0) transferInflight.set(team, left)
-      else transferInflight.delete(team)
-    }
-  }
+  // in-flight upload. createApp normally injects one ledger shared with the
+  // internal export-ingest router; the fallback keeps direct admin-router
+  // construction usable in surface-discovery and unit fixtures.
+  const transferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
 
   // Import asset upload: the script bytes stream into the artifact store
   // (never buffered wholesale — the cap is 256 MiB), the row attests the
@@ -984,7 +1012,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       Number.isFinite(declaredLength) && declaredLength > 0
         ? Math.min(declaredLength, maxBytes)
         : maxBytes
-    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), reservation)
+    const releaseQuota = await transferQuota.reserve(deps.pool, String(dbRow.team_id), reservation)
     if (!releaseQuota) {
       throw new OfControlError(
         429,
@@ -1098,7 +1126,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
 
     // CSV-generated SQL can amplify the input, so reserve the full cap:
     // the conversion stream may cost that much disk before it ends.
-    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), maxBytes)
+    const releaseQuota = await transferQuota.reserve(deps.pool, String(dbRow.team_id), maxBytes)
     if (!releaseQuota) {
       throw new OfControlError(
         429,

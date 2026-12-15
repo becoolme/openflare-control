@@ -15,7 +15,7 @@ withDefaults(
 </script>
 
 <template>
-  <NuxtLink v-if="to" :to="to" :class="{ hl: highlighted }"
+  <NuxtLink v-if="to" :to="to" role="menuitem" :class="{ hl: highlighted }"
     ><UiIcon v-if="icon" :name="icon" :size="14" /><slot /><span v-if="hint" class="r">{{
       hint
     }}</span></NuxtLink

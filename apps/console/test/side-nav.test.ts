@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 
@@ -60,6 +60,24 @@ describe('ShellSideNav', () => {
     expect(nav.find('.nv-pop').exists()).toBe(false)
     expect(mountNav('Workers').find('button[data-k="Settings"]').classes()).not.toContain('on')
     expect(nav.find('[data-k="Notifications"]').exists()).toBe(true)
+  })
+
+  it('restores focus to the Settings button when Escape closes its menu', async () => {
+    const nav = mount(SideNav, {
+      attachTo: document.body,
+      props: { active: 'Audit' },
+      global: { components: { NuxtLink } },
+    })
+    const trigger = nav.get('button[data-k="Settings"]')
+    trigger.element.focus()
+    await trigger.trigger('click')
+    const firstItem = nav.get('.nv-pop [role="menuitem"]')
+    firstItem.element.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(nav.find('.nv-pop').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+    nav.unmount()
   })
 
   it('hides opt-in sections the active cell has not enabled', () => {

@@ -230,6 +230,49 @@ insert into plane_users (login, platform_role)
 insert into plane_users (login, platform_role, disabled_at)
   select login, 'member', revoked_at from plane_members
   on conflict (login) do nothing;
+-- Logins a renamed user gave up. They are never handed out again, so a new
+-- user cannot pass for the old one in audit history or shared links.
+create table if not exists plane_retired_logins (
+  login text primary key,
+  renamed_to text not null,
+  retired_at timestamptz not null default now()
+);
+-- Invitations to become a console user (admin/invites.ts). Only the SHA-256
+-- of the `ofi_` token is stored; the link is shown once. Accepting creates
+-- the user with the invite's email and role (and, for a member, the team
+-- grant), or adds the team grant to the existing member user that owns the
+-- email. Single use; expires after seven days; an owner or admin can revoke
+-- it.
+create table if not exists plane_invites (
+  id text primary key,
+  token_hash text not null unique,
+  email text not null,
+  platform_role text not null check (platform_role in ('admin','member')),
+  team_id text references plane_teams(team_id) on delete cascade,
+  team_role text check (team_role in ('deployer','viewer')),
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  accepted_by text,
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  check ((team_id is null) = (team_role is null)),
+  check (team_id is null or platform_role = 'member')
+);
+create index if not exists plane_invites_created on plane_invites(created_at desc);
+-- Password reset links (admin/passwordResets.ts): the SHA-256 of an `ofr_`
+-- token. Self-service links (`created_by` null) last an hour, links an owner
+-- or admin generates 24 hours. Using one sets the password and ends every
+-- session of the user; it also spends the user's other open links.
+create table if not exists plane_password_resets (
+  token_hash text primary key,
+  login text not null references plane_users(login) on update cascade on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index if not exists plane_password_resets_login on plane_password_resets(login);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display
@@ -318,6 +361,11 @@ create table if not exists plane_mfa_recovery_codes (
   created_at timestamptz not null default now(),
   primary key (principal_kind, login, code_hash)
 );
+-- The principal a code's hash was computed for (the hash input includes
+-- kind and login). Null means the row's own (principal_kind, login); a
+-- rekey records the old pair here before moving the row.
+alter table plane_mfa_recovery_codes add column if not exists hash_kind text;
+alter table plane_mfa_recovery_codes add column if not exists hash_login text;
 -- Passkeys (WebAuthn credentials) registered as a second factor; a
 -- principal may hold several. `id` is the public handle used by the API;
 -- `credential_id` (base64url) and `public_key` (COSE) come from the
@@ -340,6 +388,12 @@ create table if not exists plane_mfa_passkeys (
 );
 create index if not exists plane_mfa_passkeys_principal
   on plane_mfa_passkeys(principal_kind, login, created_at);
+-- The WebAuthn user handle (base64url) the passkey was created with. It is
+-- derived from the principal at registration and stored, so renaming a user
+-- or moving it between principal kinds keeps its passkeys working. Rows from
+-- before this column carry null: their handle is still derived from the
+-- current (kind, login), and a rekey fills it in before moving them.
+alter table plane_mfa_passkeys add column if not exists user_handle text;
 -- Names identify who holds a passkey (the admin identity is shared), so
 -- they are unique per principal.
 create unique index if not exists plane_mfa_passkeys_nickname
@@ -388,6 +442,27 @@ create table if not exists plane_team_members (
   role text not null check (role in ('viewer','deployer')),
   primary key (login,team_id)
 );
+
+-- Renaming a user renames its member principal; its team grants and member
+-- API keys follow.
+do $$
+declare fk record;
+begin
+  for fk in
+    select c.conname, c.conrelid::regclass as tbl
+      from pg_constraint c
+     where c.contype = 'f'
+       and c.confrelid = 'plane_members'::regclass
+       and c.conrelid in ('plane_team_members'::regclass, 'plane_member_api_keys'::regclass)
+       and c.confupdtype <> 'c'
+  loop
+    execute format('alter table %s drop constraint %I', fk.tbl, fk.conname);
+    execute format(
+      'alter table %s add constraint %I foreign key (login) references plane_members(login) on update cascade',
+      fk.tbl, fk.conname
+    );
+  end loop;
+end $$;
 
 create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
@@ -3111,6 +3186,14 @@ begin
      or (old.state = 'deploying' and new.state = 'verifying')
      or (old.state = 'verifying' and new.state = 'awaiting-cutover')
      or (old.state = 'awaiting-cutover' and new.state = 'cutover')
+     -- Endpoint-plan invalidation happens before the point-of-no-return
+     -- placement commit. It may return cutover to awaiting confirmation only
+     -- before source retention is armed and only when the same update clears
+     -- the stale confirmation digest.
+     or (old.state = 'cutover' and new.state = 'awaiting-cutover'
+         and old.confirmation_digest is not null and new.confirmation_digest is null
+         and old.source_cleanup_state = 'pending' and new.source_cleanup_state = 'pending'
+         and old.source_retain_until is null and new.source_retain_until is null)
      or (old.state = 'cutover' and new.state = 'done')
      or (old.state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
          and new.state = 'rolling-back')
@@ -4264,6 +4347,9 @@ create table if not exists plane_volume_backups (
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
+  destination_endpoint text,
+  destination_bucket text,
+  destination_region text,
   object_key text,
   upload_id text,
   upload_completed_at timestamptz,
@@ -4278,12 +4364,20 @@ create table if not exists plane_volume_backups (
 );
 -- The cell declares bytes/sha256/part-count when it OPENS the multipart
 -- upload; complete and the op ack must agree with the declaration, and the
--- completed object is independently measured (HeadObject) before the backup
--- may finish. Without the persisted declaration the cell controlled every
--- value the plane recorded.
+-- completed object is independently measured (HeadObject size/ETag and a
+-- streamed SHA-256 over its bytes) before the backup may finish. Without
+-- the persisted declaration the cell controlled every value the plane
+-- recorded.
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
+-- Where the object was actually written (endpoint/bucket/region at upload
+-- start). Retention and failed-upload release compare it with the live
+-- destination row: a destination re-pointed after the upload must not
+-- redirect deletion to a bucket the object was never written to.
+alter table plane_volume_backups add column if not exists destination_endpoint text;
+alter table plane_volume_backups add column if not exists destination_bucket text;
+alter table plane_volume_backups add column if not exists destination_region text;
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.

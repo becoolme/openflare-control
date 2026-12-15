@@ -405,6 +405,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/flagship.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the per-team flagship advisory lock serializing caps, version admission and app delete is the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/gitCommitStatuses.e2e.test.ts",
       "owner": "plane",
       "environment": "scratch-postgres",
@@ -541,6 +547,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/metricsLifecycle.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to delete workers and teams and verify their SQLite metrics series are purged; the unit-only lane must not pretend this ran"
     },
     {
       "file": "apps/plane/src/mfa.e2e.test.ts",
@@ -793,6 +805,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because preview creation, queue handoff, hostname ownership, published deletions and sealed preview variables are SQL transaction and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/invites.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/users.e2e.test.ts",

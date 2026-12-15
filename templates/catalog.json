@@ -312,13 +312,20 @@
           "value": "localhost"
         }
       ],
+      "command": {
+        "persistent": [
+          "sh",
+          "-c",
+          "set -eu\ndatadir=/var/lib/mysql\nmarker=\"$datadir/.openflare-app-user\"\nsocket=/var/run/mysqld/mysqld.sock\nsql_escape() {\n  printf %s \"$1\" | sed -e 's/\\\\/\\\\\\\\/g' -e \"s/'/''/g\"\n}\nif [ ! -f \"$marker\" ] && [ -d \"$datadir/mysql\" ]; then\n  app_user=${MYSQL_USER:-app}\n  root_password=${MYSQL_ROOT_PASSWORD:-${MYSQL_PASSWORD:-}}\n  app_password=${MYSQL_PASSWORD:-$root_password}\n  database=${MYSQL_DATABASE:-app}\n  case \"$app_user\" in\n    ''|*[!a-z_0-9]*) echo \"MySQL application user name is invalid; refusing to start\" >&2; exit 1 ;;\n  esac\n  case \"$database\" in\n    ''|*[!a-z_0-9]*) echo \"MySQL database name is invalid; refusing to start\" >&2; exit 1 ;;\n  esac\n  if [ -z \"$root_password\" ] || [ -z \"$app_password\" ]; then\n    echo \"MySQL credentials are unavailable to remediate the existing data volume; refusing to start\" >&2\n    exit 1\n  fi\n  docker-entrypoint.sh mysqld --skip-networking &\n  child=$!\n  trap 'kill \"$child\" 2>/dev/null || true' INT TERM\n  ready=0\n  attempt=0\n  while [ \"$attempt\" -lt 60 ]; do\n    if mysql --socket=\"$socket\" -uroot -p\"$root_password\" -N -e \"SELECT 1\" >/dev/null 2>&1; then\n      ready=1\n      break\n    fi\n    kill -0 \"$child\" 2>/dev/null || break\n    attempt=$((attempt + 1))\n    sleep 2\n  done\n  if [ \"$ready\" != 1 ]; then\n    echo \"Cannot authenticate as the local MySQL root account to remediate the existing data volume; refusing to start\" >&2\n    kill \"$child\" 2>/dev/null || true\n    wait \"$child\" 2>/dev/null || true\n    exit 1\n  fi\n  remote_root_hosts=$(mysql --socket=\"$socket\" -uroot -p\"$root_password\" -N -e \"SELECT host FROM mysql.user WHERE user = 'root' AND host <> 'localhost'\")\n  sql=\"CREATE USER IF NOT EXISTS '$(sql_escape \"$app_user\")'@'%' IDENTIFIED BY '$(sql_escape \"$app_password\")';\"\n  sql=\"$sql ALTER USER '$(sql_escape \"$app_user\")'@'%' IDENTIFIED BY '$(sql_escape \"$app_password\")';\"\n  sql=\"$sql GRANT ALL PRIVILEGES ON \\`$database\\`.* TO '$(sql_escape \"$app_user\")'@'%';\"\n  for host in $remote_root_hosts; do\n    sql=\"$sql DROP USER IF EXISTS 'root'@'$(sql_escape \"$host\")';\"\n  done\n  sql=\"$sql FLUSH PRIVILEGES;\"\n  mysql --socket=\"$socket\" -uroot -p\"$root_password\" -e \"$sql\"\n  touch \"$marker\"\n  # Best effort after the marker is in place: a failed rotation leaves\n  # the local-only root account reachable only from inside the\n  # container, while a failed start would brick the database.\n  new_root_password=$(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \\n')\n  mysql --socket=\"$socket\" -uroot -p\"$root_password\" -e \"ALTER USER 'root'@'localhost' IDENTIFIED BY '$(sql_escape \"$new_root_password\")'\" || true\n  trap - INT TERM\n  kill \"$child\" 2>/dev/null || true\n  wait \"$child\" 2>/dev/null || true\nfi\nif [ ! -f \"$marker\" ]; then\n  mkdir -p /docker-entrypoint-initdb.d\n  cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'\n#!/bin/sh\ntouch /var/lib/mysql/.openflare-app-user\nOPENFLARE_INIT\n  chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh\nfi\nexec docker-entrypoint.sh mysqld\n"
+        ]
+      },
       "volume": {
         "name": "data",
         "mountPath": "/var/lib/mysql"
       },
       "smoke": {
         "health": "mysqladmin ping -h 127.0.0.1 -u\"$MYSQL_USER\" -p\"$MYSQL_PASSWORD\" --silent",
-        "check": "mysql -u\"$MYSQL_USER\" -p\"$MYSQL_PASSWORD\" -e \"SELECT 1\"",
+        "check": "test \"$(mysql -h 127.0.0.1 -u\"$MYSQL_USER\" -p\"$MYSQL_PASSWORD\" -N -e \"SELECT CURRENT_USER()\")\" = 'app@%' && mysql -h 127.0.0.1 -u\"$MYSQL_USER\" -p\"$MYSQL_PASSWORD\" ${database} -e \"CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\" >/dev/null && ! mysql -h 127.0.0.1 -uroot -p\"$MYSQL_PASSWORD\" -e \"SELECT 1\" >/dev/null 2>&1",
         "timeoutSecs": 180
       },
       "versions": [
@@ -428,13 +435,20 @@
           "value": "localhost"
         }
       ],
+      "command": {
+        "persistent": [
+          "sh",
+          "-c",
+          "set -eu\ndatadir=/var/lib/mysql\nmarker=\"$datadir/.openflare-app-user\"\nsocket=/var/run/mysqld/mysqld.sock\nsql_escape() {\n  printf %s \"$1\" | sed -e 's/\\\\/\\\\\\\\/g' -e \"s/'/''/g\"\n}\nif [ ! -f \"$marker\" ] && [ -d \"$datadir/mysql\" ]; then\n  app_user=${MARIADB_USER:-app}\n  root_password=${MARIADB_ROOT_PASSWORD:-${MARIADB_PASSWORD:-}}\n  app_password=${MARIADB_PASSWORD:-$root_password}\n  database=${MARIADB_DATABASE:-app}\n  case \"$app_user\" in\n    ''|*[!a-z_0-9]*) echo \"MariaDB application user name is invalid; refusing to start\" >&2; exit 1 ;;\n  esac\n  case \"$database\" in\n    ''|*[!a-z_0-9]*) echo \"MariaDB database name is invalid; refusing to start\" >&2; exit 1 ;;\n  esac\n  if [ -z \"$root_password\" ] || [ -z \"$app_password\" ]; then\n    echo \"MariaDB credentials are unavailable to remediate the existing data volume; refusing to start\" >&2\n    exit 1\n  fi\n  docker-entrypoint.sh mariadbd --skip-networking &\n  child=$!\n  trap 'kill \"$child\" 2>/dev/null || true' INT TERM\n  ready=0\n  attempt=0\n  while [ \"$attempt\" -lt 60 ]; do\n    if mariadb --socket=\"$socket\" -uroot -p\"$root_password\" -N -e \"SELECT 1\" >/dev/null 2>&1; then\n      ready=1\n      break\n    fi\n    kill -0 \"$child\" 2>/dev/null || break\n    attempt=$((attempt + 1))\n    sleep 2\n  done\n  if [ \"$ready\" != 1 ]; then\n    echo \"Cannot authenticate as the local MariaDB root account to remediate the existing data volume; refusing to start\" >&2\n    kill \"$child\" 2>/dev/null || true\n    wait \"$child\" 2>/dev/null || true\n    exit 1\n  fi\n  remote_root_hosts=$(mariadb --socket=\"$socket\" -uroot -p\"$root_password\" -N -e \"SELECT host FROM mysql.user WHERE user = 'root' AND host <> 'localhost'\")\n  sql=\"CREATE USER IF NOT EXISTS '$(sql_escape \"$app_user\")'@'%' IDENTIFIED BY '$(sql_escape \"$app_password\")';\"\n  sql=\"$sql ALTER USER '$(sql_escape \"$app_user\")'@'%' IDENTIFIED BY '$(sql_escape \"$app_password\")';\"\n  sql=\"$sql GRANT ALL PRIVILEGES ON \\`$database\\`.* TO '$(sql_escape \"$app_user\")'@'%';\"\n  for host in $remote_root_hosts; do\n    sql=\"$sql DROP USER IF EXISTS 'root'@'$(sql_escape \"$host\")';\"\n  done\n  sql=\"$sql FLUSH PRIVILEGES;\"\n  mariadb --socket=\"$socket\" -uroot -p\"$root_password\" -e \"$sql\"\n  touch \"$marker\"\n  # Best effort after the marker is in place: a failed rotation leaves\n  # the local-only root account reachable only from inside the\n  # container, while a failed start would brick the database.\n  new_root_password=$(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \\n')\n  mariadb --socket=\"$socket\" -uroot -p\"$root_password\" -e \"ALTER USER 'root'@'localhost' IDENTIFIED BY '$(sql_escape \"$new_root_password\")'\" || true\n  trap - INT TERM\n  kill \"$child\" 2>/dev/null || true\n  wait \"$child\" 2>/dev/null || true\nfi\nif [ ! -f \"$marker\" ]; then\n  mkdir -p /docker-entrypoint-initdb.d\n  cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'\n#!/bin/sh\ntouch /var/lib/mysql/.openflare-app-user\nOPENFLARE_INIT\n  chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh\nfi\nexec docker-entrypoint.sh mariadbd\n"
+        ]
+      },
       "volume": {
         "name": "data",
         "mountPath": "/var/lib/mysql"
       },
       "smoke": {
         "health": "mariadb-admin ping -h 127.0.0.1 -u\"$MARIADB_USER\" -p\"$MARIADB_PASSWORD\" --silent",
-        "check": "mariadb -u\"$MARIADB_USER\" -p\"$MARIADB_PASSWORD\" -e \"SELECT 1\"",
+        "check": "test \"$(mariadb -h 127.0.0.1 -u\"$MARIADB_USER\" -p\"$MARIADB_PASSWORD\" -N -e \"SELECT CURRENT_USER()\")\" = 'app@%' && mariadb -h 127.0.0.1 -u\"$MARIADB_USER\" -p\"$MARIADB_PASSWORD\" ${database} -e \"CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\" >/dev/null && ! mariadb -h 127.0.0.1 -uroot -p\"$MARIADB_PASSWORD\" -e \"SELECT 1\" >/dev/null 2>&1",
         "timeoutSecs": 180
       },
       "versions": [

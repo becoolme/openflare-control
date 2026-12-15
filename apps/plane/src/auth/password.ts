@@ -103,8 +103,10 @@ export async function verifyPassword(password: string, stored: string): Promise<
   const match = FORMAT.exec(stored)
   if (!match) return false
   const [logN, r, p] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  // Bounded so a corrupted row cannot ask for an absurd amount of memory.
-  if (logN < 10 || logN > 20 || r < 1 || r > 16 || p < 1 || p > 4) return false
+  // Bounded so a corrupted row cannot ask for an absurd amount of memory:
+  // past MAX_MEMORY scrypt would throw, so such a hash simply fails.
+  if (logN < 10 || r < 1 || r > 16 || p < 1 || p > 4) return false
+  if (128 * 2 ** logN * r >= MAX_MEMORY) return false
   const expected = Buffer.from(match[5]!, 'base64url')
   if (expected.length !== KEY_LENGTH) return false
   const actual = await derive(password, Buffer.from(match[4]!, 'base64url'), logN, r, p)

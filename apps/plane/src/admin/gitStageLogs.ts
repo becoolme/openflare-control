@@ -90,6 +90,7 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
     if (data.stdout.includes('\0') || data.stderr.includes('\0'))
       throw new OfControlError(400, 'Invalid log text')
     const client = await deps.pool.connect()
+    let broken: Error | undefined
     try {
       await client.query('begin')
       const job = await lockGitDeploymentForArtifactAccess(client, id, data.runnerId, {
@@ -113,10 +114,14 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
       await client.query('commit')
       return c.json({ data: { stage, attempt: data.attempt } })
     } catch (e) {
-      await client.query('rollback')
+      // A dropped connection can fail the rollback too; keep the original
+      // error and destroy the client instead of returning it to the pool.
+      await client.query('rollback').catch((error: unknown) => {
+        broken = error as Error
+      })
       throw e
     } finally {
-      client.release()
+      client.release(broken)
     }
   })
 }
