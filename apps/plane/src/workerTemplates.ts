@@ -79,6 +79,66 @@ const sources = {
     '}',
     '',
   ].join('\n'),
+  'analytics-engine': [
+    'export default {',
+    '  async fetch(req, env) {',
+    '    const startedAt = Date.now()',
+    '    const url = new URL(req.url)',
+    '    const status = 200',
+    '    env.ANALYTICS.writeDataPoint({',
+    '      blobs: [url.pathname, req.method],',
+    '      doubles: [status, Date.now() - startedAt],',
+    '      indexes: [url.pathname],',
+    '    })',
+    '    return new Response(`recorded ${req.method} ${url.pathname} (status ${status}); open Observability → Analytics in the console to query this dataset\\n`)',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
+  r2: [
+    'export default {',
+    '  async fetch(req, env) {',
+    '    const url = new URL(req.url)',
+    '    if (url.pathname === "/objects" && req.method === "GET") {',
+    '      const listed = await env.BUCKET.list({ limit: 50 })',
+    '      return Response.json({ objects: listed.objects.map((o) => o.key), truncated: Boolean(listed.truncated) })',
+    '    }',
+    '    if (!url.pathname.startsWith("/objects/")) {',
+    '      return Response.json({ error: "not found", routes: ["GET /objects", "PUT /objects/:key", "GET /objects/:key", "DELETE /objects/:key"] }, { status: 404 })',
+    '    }',
+    '    let key',
+    '    try {',
+    '      key = decodeURIComponent(url.pathname.slice("/objects/".length))',
+    '    } catch {',
+    '      return Response.json({ error: "invalid object key" }, { status: 400 })',
+    '    }',
+    '    if (!key) return Response.json({ error: "object key is required" }, { status: 400 })',
+    '    if (req.method === "PUT") {',
+    '      const body = await req.arrayBuffer()',
+    '      const contentType = req.headers.get("content-type")',
+    '      const object = await env.BUCKET.put(key, body, {',
+    '        httpMetadata: contentType ? { contentType } : {},',
+    '      })',
+    '      return Response.json({ key, size: object?.size ?? body.byteLength, etag: object?.etag ?? null })',
+    '    }',
+    '    if (req.method === "GET") {',
+    '      const object = await env.BUCKET.get(key)',
+    '      if (!object) return Response.json({ error: "object not found", key }, { status: 404 })',
+    '      const headers = new Headers()',
+    '      const contentType = object.httpMetadata?.contentType',
+    '      if (contentType) headers.set("content-type", contentType)',
+    '      if (object.etag) headers.set("etag", object.etag)',
+    '      return new Response(object.body, { headers })',
+    '    }',
+    '    if (req.method === "DELETE") {',
+    '      await env.BUCKET.delete(key)',
+    '      return Response.json({ deleted: true, key })',
+    '    }',
+    '    return Response.json({ error: "method not allowed" }, { status: 405, headers: { allow: "GET, PUT, DELETE" } })',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
 } as const
 export type TemplateName = keyof typeof sources
 export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
@@ -132,11 +192,29 @@ export function templateCompatibilityFlags(plan: WorkerTemplatePlan) {
   return plan.name === 'container' ? ['containers_pid_namespace'] : []
 }
 
+/** Worker-name segment of a `team:name` worker id; resource names for the
+ *  templates that derive them from the Worker name come from here. */
+function templateWorkerName(workerId: string): string {
+  return workerId.split(':').at(-1) ?? ''
+}
+
 export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
   if (plan.name === 'durable-object')
     return [{ name: 'COUNTER', type: 'DO', resourceId: `${workerId}:Counter` }]
   if (plan.name === 'container')
     return [{ name: 'SANDBOX', type: 'DO', resourceId: `${workerId}:Sandbox` }]
+  if (plan.name === 'analytics-engine')
+    // Datasets are write-created names with no `_`/`-` ambiguity: Worker
+    // names cannot contain `_`, so mapping `-` to `_` stays injective.
+    return [
+      {
+        name: 'ANALYTICS',
+        type: 'ANALYTICS_ENGINE',
+        resourceId: templateWorkerName(workerId).replace(/-/g, '_'),
+      },
+    ]
+  if (plan.name === 'r2')
+    return [{ name: 'BUCKET', type: 'R2', resourceId: `${templateWorkerName(workerId)}-bucket` }]
   if (plan.name !== 'kv-d1') return []
   return [
     { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
@@ -171,20 +249,30 @@ export async function provisionTemplateResources(
   cell: string,
   name: string
 ) {
-  for (const b of templateBindings(plan, '').filter((x) => x.type !== 'DO')) {
+  // ANALYTICS_ENGINE needs no row: the dataset is a write-created name the
+  // binding itself declares, so there is nothing to provision or conflict.
+  for (const b of templateBindings(plan, `${team}:${name}`).filter(
+    (x) => x.type !== 'DO' && x.type !== 'ANALYTICS_ENGINE'
+  )) {
     const kv = b.type === 'KV'
-    const title = name + (kv ? '-kv' : '-db')
+    const title = b.type === 'R2' ? b.resourceId : name + (kv ? '-kv' : '-db')
     const inserted = kv
       ? await client.query(
           `insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title,shared_storage)
           values($1,'ofkv_'||$1,$2,$3,$4,true) on conflict do nothing`,
           [b.resourceId, team, cell, title]
         )
-      : await client.query(
-          `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
-          values($1,$2,$3,$4) on conflict do nothing`,
-          [b.resourceId, team, cell, title]
-        )
+      : b.type === 'R2'
+        ? await client.query(
+            `insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id,shared_storage)
+            values($1,$2,$3,$4,true) on conflict do nothing`,
+            [title, 'of-' + generatedId(plan.attemptId + ':r2'), team, cell]
+          )
+        : await client.query(
+            `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
+            values($1,$2,$3,$4) on conflict do nothing`,
+            [b.resourceId, team, cell, title]
+          )
     if (!inserted.rowCount)
       throw new OfControlError(
         409,

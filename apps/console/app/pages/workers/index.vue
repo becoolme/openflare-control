@@ -123,7 +123,9 @@ interface WorkerTemplate {
   key: string
   titleKey: string
   blurbKey: string
-  provision?: 'kv-d1'
+  /** Worker-name length cap when the template derives a resource name
+   *  from the Worker name (the plane enforces the same limit). */
+  maxNameLength?: number
   /** Cell capabilities the template's first version needs. Mirrors
    * templateRequiredCapabilities in the plane, which refuses the create. */
   requires?: string[]
@@ -169,8 +171,21 @@ const allTemplates: WorkerTemplate[] = [
     key: 'kv-d1',
     titleKey: 'workers.template.kvd1.title',
     blurbKey: 'workers.template.kvd1.blurb',
-    provision: 'kv-d1',
+    maxNameLength: 60,
     requires: ['kv', 'd1'],
+  },
+  {
+    key: 'analytics-engine',
+    titleKey: 'workers.template.analytics.title',
+    blurbKey: 'workers.template.analytics.blurb',
+    requires: ['analyticsEngine'],
+  },
+  {
+    key: 'r2',
+    titleKey: 'workers.template.r2.title',
+    blurbKey: 'workers.template.r2.blurb',
+    maxNameLength: 56,
+    requires: ['r2'],
   },
 ]
 
@@ -295,7 +310,10 @@ async function submitCreate() {
   if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
-  if (tpl.provision && name.length > 60) { createError.value = t('workers.tooLong'); return }
+  if (tpl.maxNameLength && name.length > tpl.maxNameLength) {
+    createError.value = t('workers.tooLong', { max: tpl.maxNameLength, template: tpl.title })
+    return
+  }
   const importing = createTemplate.value === 'git'
   if (importing && !gitSource.value) {
     createError.value = t('workers.selectRepository')
