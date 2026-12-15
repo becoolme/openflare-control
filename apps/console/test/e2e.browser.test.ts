@@ -1035,6 +1035,13 @@ maybe('console browser e2e (real chromium clicks)', () => {
         },
       ],
     })
+    // Latency reads are clamped to the owning team's creation time, so a
+    // recycled worker id never shows a previous team's samples. The suite's
+    // team was created moments ago; date it before the backfilled samples.
+    await harness.pool.query('update plane_teams set created_at=$2 where team_id=$1', [
+      team,
+      new Date(start - hour),
+    ])
     ingestPodReport(cell, start + 100, sample(10, 0.35).pods)
     ingestPodReport(cell, start + hour + 100, sample(0, 0).pods)
     const page = await openPage('/workers/' + name + '?team=' + team)
