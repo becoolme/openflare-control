@@ -44,9 +44,17 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 异地删除按**上传时记录的对象键与目标（endpoint/bucket）**执行，而不是按目的地当前配置重算：前缀改了，旧副本仍按记录的键删除；同一 endpoint 下只改了 bucket，副本仍从记录的旧 bucket 删除。目的地被删除、被禁用，或其 endpoint 被改指后，旧副本无法再通过该目的地行管理：runner 在保留扫描时会明确告警（记录的 bucket、endpoint 与对象键），卷备份则在审计中记录 `backup.volume.orphaned_copy` 事件——这些副本不会被静默删除，必须由 operator 手动清空对应的旧 bucket。未配置 age 加密时这些归档是明文，包含全部控制面凭据。
 
-## 本地执行超时（部署配置）
+## 本地执行超时与取消（部署配置）
 
-`pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。确实需要更长时间的超大型安装可以在 `.env` 中调大；修改后必须通过 Compose 重新创建 `backup-runner` 容器才生效，普通 `restart` 不会刷新容器环境变量。
+`pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。
+
+连接与锁等待另有独立的快速失败预算，因为这两类卡住绝不等于「数据量大所以慢」：`OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS` 默认 30,000 ms（30 秒，允许范围 1 秒到 10 分钟，换算成秒传给 libpq 的 `PGCONNECT_TIMEOUT`），`OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS` 默认 300,000 ms（5 分钟，允许范围 1 秒到 24 小时，传给 pg_dump 的 `--lock-wait-timeout`）。连不上通常是网络故障，锁等待超时说明另一个事务持有 schema 锁；两者都应该尽快报错，而不是耗尽整个转储预算。
+
+整条本地备份流水线（从 pg_dump 开始到工件校验发布，不含之后的异地上传）还有一个总预算 `OPENFLARE_BACKUP_JOB_TIMEOUT_MS`，默认 28,800,000 ms（8 小时，允许范围 1 分钟到 7 天）。默认值按各阶段默认预算之和（1 小时转储 + 6 小时打包）再加余量选取，所以在默认配置下它永远不会截断健康的备份；它兜底的是自身没有预算的阶段（校验和、发布），同时也是运维者可以下调的总闸门。调大某个阶段预算超过这个总预算时，必须同步调大它。
+
+无论是超时还是 plane 确认回收租约（心跳返回 404，意味着 completion 必定被拒），runner 都会取消整条本地流水线：先 SIGTERM，宽限期内不退出的子进程再 SIGKILL，等子进程退出得到确认之后才删除暂存文件。失败原因会附带「最后一次流水线进度距今多少毫秒」——这个进度时钟只统计字节级的真实进展，与心跳时间严格分离：挂死的任务心跳完全正常，只有进度时钟能说明工作何时停止。
+
+确实需要更长时间的超大型安装可以在 `.env` 中调大；修改后必须通过 Compose 重新创建 `backup-runner` 容器才生效，普通 `restart` 不会刷新容器环境变量。
 
 ## 异地副本（可选，数据库动态配置）
 

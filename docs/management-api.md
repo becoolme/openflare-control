@@ -1562,9 +1562,20 @@ lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   structured `fields`, stores the batch in the plane-local observability
   store, and may return `fastDrain` worker ids for cells to drain quickly.
 
-Ops are returned `PENDING` + unexpired in SERIAL order. A cell may re-pull
-in-flight ops; dedup is the cell's id/seq contract, unchanged from the runtime
-side.
+Ops are returned `PENDING` + unexpired, each page sorted by `seq`. Both pull
+endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
+above 100 to the hard cap, and rejects non-integer or non-positive values
+with 400. On the generic cell-ops pull the plane also tracks delivery per
+op: never-delivered ops (first claims) reserve the majority of each page
+(three quarters at the cell's page size of 64) and are picked round-robin
+by op kind and resource, while re-checks of
+already-delivered ops rotate least-recently delivered first into the
+remaining slots, so a page of still-waiting ops (a running volume archive,
+a deferred executor, an unacked outcome) cannot hide new work for unrelated
+resources. Per-resource order is preserved: the picker never places a later
+op for a resource ahead of an earlier pending op for that resource in the
+same page. A cell may re-pull in-flight ops; dedup is the
+cell's id/seq contract, unchanged from the runtime side.
 
 ## E2E coverage
 

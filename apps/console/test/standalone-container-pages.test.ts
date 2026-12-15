@@ -945,6 +945,30 @@ describe('public TCP access card', () => {
     expect(api).toHaveBeenCalledWith(`${base}/public-ports/pg`, { method: 'DELETE' })
   })
 
+  it('shows a listener error as visible text in the port row, not only as a hover title', () => {
+    api.mockResolvedValue({})
+    const w = mountCard({
+      ...db,
+      publicPorts: [
+        {
+          portName: 'pg',
+          hostPort: 20100,
+          address: '203.0.113.10',
+          allowCidrs: ['198.51.100.0/24'],
+          openToInternet: false,
+          status: 'ACTIVE',
+          listener: { state: 'error', error: 'address already in use on the cell host' },
+        },
+      ],
+    })
+    const row = w.get('[data-public-port="pg"]')
+    const detail = row.get('[data-listener-error="pg"]')
+    expect(detail.text()).toContain('address already in use on the cell host')
+    // The badge itself no longer relies on hover for the explanation.
+    const badge = row.get('.badge')
+    expect(badge.attributes('title')).toBeUndefined()
+  })
+
   it('disables exposing when the cell offers no public TCP', () => {
     const w = mountCard(db)
     expect(w.text()).toContain('does not offer public TCP')

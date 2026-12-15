@@ -71,7 +71,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
-  OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+  OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -334,6 +335,9 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_ALLOW_PLAINTEXT
   reconfigure_load_env_key OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_JOB_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
   reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
@@ -1312,8 +1316,26 @@ render_env_content() {
     ((10#$archive_timeout_ms < 1000 || 10#$archive_timeout_ms > 86400000)); then
     die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS must be 1000..86400000, got $archive_timeout_ms"
   fi
+  local pg_connect_timeout_ms=${OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS:-30000}
+  local pg_lock_timeout_ms=${OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS:-300000}
+  if [[ ! $pg_connect_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$pg_connect_timeout_ms < 1000 || 10#$pg_connect_timeout_ms > 600000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be 1000..600000, got $pg_connect_timeout_ms"
+  fi
+  if [[ ! $pg_lock_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$pg_lock_timeout_ms < 1000 || 10#$pg_lock_timeout_ms > 86400000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS must be 1000..86400000, got $pg_lock_timeout_ms"
+  fi
+  local job_timeout_ms=${OPENFLARE_BACKUP_JOB_TIMEOUT_MS:-28800000}
+  if [[ ! $job_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$job_timeout_ms < 60000 || 10#$job_timeout_ms > 604800000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be 60000..604800000, got $job_timeout_ms"
+  fi
   content+="OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=$((10#$pg_dump_timeout_ms))"$'\n'
   content+="OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=$((10#$archive_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=$((10#$pg_connect_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=$((10#$pg_lock_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_JOB_TIMEOUT_MS=$((10#$job_timeout_ms))"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides
   # must keep exactly that policy across in-panel updates, because the
@@ -1400,6 +1422,8 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRUST_MODE
     OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+    OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS
+    OPENFLARE_BACKUP_JOB_TIMEOUT_MS
     OF_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD

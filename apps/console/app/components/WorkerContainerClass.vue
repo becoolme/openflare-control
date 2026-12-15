@@ -39,7 +39,7 @@ interface ContainerDetail {
   }[]
 }
 
-const { data, pending, error } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `worker-container:${props.cell}:${props.workerId}:${props.className}`,
   async () => {
     if (!props.cell) return { detail: null, missing: false }
@@ -100,9 +100,25 @@ const imageSummary = (d: Declaration | null) => {
     </div>
 
     <UiSkeletonPage v-if="pending && !data" label="Loading container…" />
-    <section v-else-if="error" class="card" style="padding: 16px 18px; color: var(--err)">{{
-      error.message
-    }}</section>
+    <section
+      v-else-if="error"
+      class="card"
+      style="
+        padding: 16px 18px;
+        color: var(--err);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      "
+      role="alert"
+    >
+      <span>Could not load this container class — try again.</span>
+      <span class="dim">{{ error.message }}</span>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()"
+        >Retry</UiButton
+      >
+    </section>
     <section v-else-if="missing" class="card" style="padding: 16px 18px" role="status" data-problem>
       <div style="font-weight: 600">Container not found</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px"

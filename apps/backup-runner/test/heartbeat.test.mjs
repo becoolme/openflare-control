@@ -59,10 +59,11 @@ test('a plane without leases (no heartbeatIntervalMs) gets no heartbeat traffic'
   assert.equal(called, false)
 })
 
-test('a reaped job (404) logs lease loss once and stops heartbeating; other errors are logged and retried', async () => {
+test('a reaped job (404) logs lease loss once, invokes the cancellation callback exactly once and stops heartbeating; other errors are logged and retried', async () => {
   const logs = []
   const timers = manualTimers()
   let n = 0
+  let leaseLostCalls = 0
   const hb = startJobHeartbeat({
     api: async () => {
       n += 1
@@ -72,14 +73,42 @@ test('a reaped job (404) logs lease loss once and stops heartbeating; other erro
     },
     job: { id: 'job1', heartbeatIntervalMs: 1_000 },
     log: (m) => logs.push(m),
+    onLeaseLost: () => {
+      leaseLostCalls += 1
+    },
     ...timers,
   })
-  await timers.tick() // 503: transient, retried
+  await timers.tick() // 503: transient, retried — no cancellation
+  assert.equal(leaseLostCalls, 0)
   await timers.tick() // 404: lease lost
   await timers.tick() // no further calls
   hb.stop()
   assert.equal(n, 2)
+  assert.equal(leaseLostCalls, 1, 'the lease-loss callback fires exactly once')
+  assert.equal(hb.leaseLost, true)
   assert.match(logs[0], /heartbeat failed: plane down/)
   assert.match(logs[1], /lease lost/)
   assert.equal(logs.length, 2)
+})
+
+test('a throwing lease-loss callback cannot break the heartbeat loop', async () => {
+  const logs = []
+  const timers = manualTimers()
+  const hb = startJobHeartbeat({
+    api: async () => {
+      const error = new Error('gone')
+      error.status = 404
+      throw error
+    },
+    job: { id: 'job1', heartbeatIntervalMs: 1_000 },
+    log: (m) => logs.push(m),
+    onLeaseLost: () => {
+      throw new Error('callback exploded')
+    },
+    ...timers,
+  })
+  await timers.tick()
+  hb.stop()
+  assert.equal(hb.leaseLost, true)
+  assert.match(logs.join('\n'), /lease-loss callback failed: callback exploded/)
 })

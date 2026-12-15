@@ -4,6 +4,19 @@ import { destinationStillEnabled, throttledDestinationCheck } from './retentionO
 import { startJobHeartbeat } from './heartbeat.mjs'
 import { reportBackupDone } from './completionReport.mjs'
 
+/** Typed lease-loss reason: the process machinery preserves it (rather than
+ *  wrapping it) so the plane-visible failure says exactly why the work was
+ *  cancelled. */
+export function backupLeaseLostError(jobId) {
+  const error = new Error(
+    'backup lease lost: the plane no longer considers this job running, cancelling local work'
+  )
+  error.name = 'BackupLeaseLostError'
+  error.code = 'BACKUP_LEASE_LOST'
+  error.jobId = jobId
+  return error
+}
+
 /**
  * Execute one claimed job and report its outcome. Reporting a successful
  * execution is deliberately outside the execution failure boundary: a backup
@@ -24,11 +37,24 @@ export async function executeBackupJob({
   throttledDestinationCheckImpl = throttledDestinationCheck,
   logger = console,
 }) {
-  const heartbeat = startHeartbeatImpl({ api, job })
+  // Confirmed lease loss (a heartbeat 404) aborts the local pipeline: the
+  // plane has reaped the job, so its completion would be refused and every
+  // further byte is wasted work that still holds the single backup slot.
+  const cancellation = new AbortController()
+  const heartbeat = startHeartbeatImpl({
+    api,
+    job,
+    onLeaseLost: () => cancellation.abort(backupLeaseLostError(job.id)),
+  })
   try {
     let doneReport = null
     try {
-      const artifact = await executeBackupImpl({ config, kind: job.kind, jobId: job.id })
+      const artifact = await executeBackupImpl({
+        config,
+        kind: job.kind,
+        jobId: job.id,
+        signal: cancellation.signal,
+      })
       // Offsite copies are dynamic: the destination set is pulled fresh for
       // every job, so operator changes through the console apply to the very
       // next backup without touching this service. Uploads run concurrently
