@@ -19,6 +19,7 @@ it must fail if any boundary below is widened.
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                              |
+| Registry shim    | Bearer token derived as an HMAC from the shared build-registry credential secret (the raw secret is never transmitted)            | `internal/buildRegistryRevisionRoutes.ts`           | Exactly `GET /api/internal/build-registry/credential-revisions/:teamId`, returning the team's current hidden-credential revision. No management principal is accepted, and the response carries no password or ciphertext.                                                                                                                                                                                                                                                             |
 
 ## Console sessions
 
@@ -857,6 +858,26 @@ credential is returned only by the trusted-runner `/api/internal/image-builds`
 claim, never by the management API, and is derived from the same revision.
 Pinned by `authz.e2e.test.ts`, `imageBuilds.e2e.test.ts` and
 `standaloneContainers.e2e.test.ts`.
+
+## Build-registry credential revision lookup
+
+`GET /api/internal/build-registry/credential-revisions/:teamId` is an internal
+shim endpoint, not a management operation. It accepts only a bearer token
+derived with the domain-separated HMAC context
+`openflare-build-registry-revision-lookup/v1` from the shared build-registry
+credential secret. The master token, wildcard API keys, member credentials and
+worker tokens are all refused with `401 OF_BUILD_REGISTRY_REVISION_UNAUTHORIZED`;
+the positive and negative boundary is pinned by `authz.e2e.test.ts` and
+`internal/buildRegistryRevisionRoutes.test.ts`.
+
+The endpoint exists so the registry shim can enforce revocation without holding
+a control-plane database credential. It reads only the integer `revision` of
+the team's hidden `build_registry_pull` row and returns revision 1 when that
+row does not exist yet (the first build claim precedes completion-time row
+creation). Passwords, ciphertext, credential refs and other team data are never
+returned. The shim re-checks this current revision for pull and push passwords,
+password-grant token issuance and every bearer-token use; a rotation therefore
+retires older revisions immediately while other teams keep their own revision.
 
 ## Container build cancellation
 

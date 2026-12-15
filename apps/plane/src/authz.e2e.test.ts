@@ -29,11 +29,13 @@ import { testMetricsStore } from './metrics/testing.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { clearSecondFactors } from './mfa/store.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { buildRegistryRevisionAccessToken } from './buildRegistryRevisionLookup.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'authz-admin-token-0123456789abcdef000'
 const PASSWORD = 'authz-console-password-0123456789abc'
+const BUILD_REGISTRY_SECRET = 'authz-build-registry-secret-0123456789abcdef'
 const CELL = 'authz-cell'
 const RESOURCE_NAMES = [
   'kv',
@@ -114,7 +116,13 @@ maybe('authorization negative matrix e2e', () => {
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       containerUploadStore: new MemoryContainerUploadStore(),
-      imageBuilds: { enabled: true },
+      imageBuilds: {
+        enabled: true,
+        buildRegistry: {
+          registry: 'registry.example.test',
+          credentialSecret: BUILD_REGISTRY_SECRET,
+        },
+      },
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -1948,6 +1956,29 @@ maybe('authorization negative matrix e2e', () => {
       })
       expect(viaKey.body?.error?.code).not.toBe('OF_STEP_UP_REQUIRED')
       expect(await workerExists('authz-a', 'app')).toBe(true)
+    })
+
+    it('keeps the build-registry revision lookup scoped to the shim credential', async () => {
+      const path = '/api/internal/build-registry/credential-revisions/authz-a'
+      const wildcard = await key(['*'])
+      for (const headers of [
+        { 'content-type': 'application/json' },
+        admin,
+        wildcard,
+        viewerA,
+        bearer('ofw_' + '0'.repeat(64)),
+      ]) {
+        const refused = await call('GET', path, headers)
+        expect(refused.status).toBe(401)
+        expect(refused.body.error.code).toBe('OF_BUILD_REGISTRY_REVISION_UNAUTHORIZED')
+      }
+      const valid = await call(
+        'GET',
+        path,
+        bearer(buildRegistryRevisionAccessToken(BUILD_REGISTRY_SECRET))
+      )
+      expect(valid.status).toBe(200)
+      expect(valid.body.data).toEqual({ teamId: 'authz-a', revision: 1 })
     })
 
     it('hides system build-registry credentials from members and other teams', async () => {

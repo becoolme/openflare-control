@@ -17,6 +17,13 @@ const pushA = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-a
 const pullB = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-b', revision: 1 })
 const pushB = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-b', revision: 1 })
 
+const currentRevisions = new Map<string, number | Error>()
+const currentRevisionForTeam = async (teamId: string): Promise<number> => {
+  const revision = currentRevisions.get(teamId) ?? 1
+  if (revision instanceof Error) throw revision
+  return revision
+}
+
 const basic = (credential: { username: string; password: string }): string =>
   `Basic ${Buffer.from(`${credential.username}:${credential.password}`).toString('base64')}`
 
@@ -202,6 +209,7 @@ describe('build registry auth shim', () => {
       teamStorageQuotaBytes: 150,
       tokenTtlSeconds: 600,
       tls: null,
+      currentRevisionForTeam,
     }
     shimBase = await listen(createBuildRegistryServer(config) as never)
   })
@@ -264,6 +272,118 @@ describe('build registry auth shim', () => {
       headers: { authorization: basic({ username: pullA.username, password: 'wrong-password' }) },
     })
     expect(res.status).toBe(401)
+  })
+
+  it('rejects retired pull and push revisions after a team rotation', async () => {
+    const pullA2 = buildRegistryCredential(SECRET, {
+      purpose: 'pull',
+      teamId: 'team-a',
+      revision: 2,
+    })
+    const pushA2 = buildRegistryCredential(SECRET, {
+      purpose: 'push',
+      teamId: 'team-a',
+      revision: 2,
+    })
+
+    const preRotationTokenRes = await fetch(
+      `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+      { headers: { authorization: basic(pullA) } }
+    )
+    expect(preRotationTokenRes.status).toBe(200)
+    const { token: preRotationToken } = (await preRotationTokenRes.json()) as { token: string }
+
+    currentRevisions.set('team-a', 2)
+    try {
+      for (const retired of [pullA, pushA]) {
+        const res = await fetch(
+          `${shimBase}/token?service=build-registry&scope=${encodeURIComponent('repository:team-a/api:pull,push,delete')}`,
+          { headers: { authorization: basic(retired) } }
+        )
+        expect(res.status, `retired ${retired.username}`).toBe(401)
+      }
+
+      const retiredBasic = await fetch(`${shimBase}/v2/`, {
+        headers: { authorization: basic(pushA) },
+      })
+      expect(retiredBasic.status).toBe(401)
+
+      const retiredBearer = await fetch(`${shimBase}/v2/`, {
+        headers: { authorization: `Bearer ${preRotationToken}` },
+      })
+      expect(retiredBearer.status).toBe(401)
+
+      const retiredGrant = await fetch(`${shimBase}/token`, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'password',
+          service: 'build-registry',
+          scope: 'repository:team-a/api:pull',
+          username: pullA.username,
+          password: pullA.password,
+        }),
+      })
+      expect(retiredGrant.status).toBe(401)
+
+      const futureRevision = buildRegistryCredential(SECRET, {
+        purpose: 'pull',
+        teamId: 'team-a',
+        revision: 3,
+      })
+      const future = await fetch(
+        `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+        { headers: { authorization: basic(futureRevision) } }
+      )
+      expect(future.status).toBe(401)
+
+      const currentPull = await fetch(
+        `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+        { headers: { authorization: basic(pullA2) } }
+      )
+      expect(currentPull.status).toBe(200)
+
+      const currentGrant = await fetch(`${shimBase}/token`, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'password',
+          service: 'build-registry',
+          scope: 'repository:team-a/api:pull',
+          username: pullA2.username,
+          password: pullA2.password,
+        }),
+      })
+      expect(currentGrant.status).toBe(200)
+
+      const currentPush = await fetch(
+        `${shimBase}/token?service=build-registry&scope=${encodeURIComponent('repository:team-a/api:pull,push,delete')}`,
+        { headers: { authorization: basic(pushA2) } }
+      )
+      expect(currentPush.status).toBe(200)
+
+      const otherTeam = await fetch(
+        `${shimBase}/token?service=build-registry&scope=repository:team-b/api:pull`,
+        { headers: { authorization: basic(pullB) } }
+      )
+      expect(otherTeam.status).toBe(200)
+    } finally {
+      currentRevisions.delete('team-a')
+    }
+  })
+
+  it('fails closed with a retryable error when the current revision cannot be established', async () => {
+    for (const failure of [0, new Error('plane unreachable')] as const) {
+      currentRevisions.set('team-a', failure)
+      try {
+        const res = await fetch(
+          `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+          { headers: { authorization: basic(pullA) } }
+        )
+        expect(res.status, `revision state ${String(failure)}`).toBe(503)
+        expect(res.headers.get('retry-after')).toBe('1')
+      } finally {
+        currentRevisions.delete('team-a')
+      }
+    }
   })
 
   it('pushes and pulls within the credential team', async () => {
@@ -566,6 +686,7 @@ describe('loadBuildRegistryConfig', () => {
     expect(config.serviceName).toBe('build-registry')
     expect(config.teamStorageQuotaBytes).toBe(10 * 1024 * 1024 * 1024)
     expect(config.listenPort).toBe(5000)
+    expect(config.planeUrl).toBe('http://plane:8787')
     expect(config.tls).toBeNull()
   })
 
@@ -581,10 +702,31 @@ describe('loadBuildRegistryConfig', () => {
     ).toThrow(/at least 32 characters/)
   })
 
+  it('validates the plane revision-endpoint origin', () => {
+    const config = loadBuildRegistryConfig({
+      ...baseEnv,
+      BUILD_REGISTRY_PLANE_URL: 'https://plane.example.test/',
+    })
+    expect(config.planeUrl).toBe('https://plane.example.test')
+
+    for (const [value, pattern] of [
+      ['not a url', /valid URL/],
+      ['ftp://plane.test', /http or https/],
+      ['http://user:pass@plane.test', /bare plane origin/],
+      ['http://plane.test/api', /bare plane origin/],
+    ] as const) {
+      expect(() =>
+        loadBuildRegistryConfig({ ...baseEnv, BUILD_REGISTRY_PLANE_URL: value })
+      ).toThrow(pattern)
+    }
+  })
+
   it('requires TLS material unless plain HTTP is opted into', () => {
-    expect(() => loadBuildRegistryConfig({ BUILD_REGISTRY_CREDENTIAL_SECRET: SECRET })).toThrow(
-      /TLS material is required/
-    )
+    expect(() =>
+      loadBuildRegistryConfig({
+        BUILD_REGISTRY_CREDENTIAL_SECRET: SECRET,
+      })
+    ).toThrow(/TLS material is required/)
   })
 
   it('refuses half-configured TLS material', () => {

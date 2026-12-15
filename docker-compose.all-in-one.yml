@@ -383,9 +383,15 @@ services:
     depends_on:
       build-registry-upstream:
         condition: service_started
+      plane:
+        condition: service_healthy
     environment:
       BUILD_REGISTRY_UPSTREAM_URL: http://build-registry-upstream:5000
       BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: /run/secrets/build_registry_credential_secret
+      # The shim asks the plane for each team's current credential revision
+      # through a narrow internal endpoint so rotation retires older revisions
+      # immediately. No control-plane database credential is mounted here.
+      BUILD_REGISTRY_PLANE_URL: http://plane:8787
       BUILD_REGISTRY_HOSTNAME: ${PLANE_BUILD_REGISTRY_HOST:-}
       BUILD_REGISTRY_STORAGE_DIR: /var/lib/registry
       # Per-team referenced-bytes quota (§13.1 default image storage). 0
