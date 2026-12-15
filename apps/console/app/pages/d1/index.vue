@@ -322,7 +322,7 @@ async function submitDelete() {
             </td>
             <td class="num muted">{{ db.cluster_id }}</td>
             <td class="num dim">{{ statsFailed(db.database_id) ? t('common.unavailable') : statsFor(db.database_id)?.ops == null ? '—' : t('d1.opsCount', { count: statsFor(db.database_id)!.ops! }) }}</td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, db)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: db.name })" @click.stop="openRowMenu($event, db)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

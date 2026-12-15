@@ -707,10 +707,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(d2.bucket).toBe('bk-renamed')
     expect(d2.secret_key).toBe(d1.secret_key)
 
-    await destRow.getByRole('button', { name: 'enabled' }).click()
+    await destRow.getByRole('button', { name: `Disable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toContain('disabled')
     expect((await destDb()).enabled).toBe(false)
-    await destRow.getByRole('button', { name: 'disabled' }).click()
+    await destRow.getByRole('button', { name: `Enable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toMatch(/\benabled\b/)
     expect((await destDb()).enabled).toBe(true)
 

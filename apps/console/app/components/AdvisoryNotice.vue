@@ -55,7 +55,12 @@ onMounted(() => {
         missing.</span
       >
       <UiButton size="sm" @click="retryFeed">Retry</UiButton>
-      <UiButton size="sm" @click="feedErrorDismissed = true">Dismiss</UiButton>
+      <UiButton
+        size="sm"
+        aria-label="Dismiss advisory feed error"
+        @click="feedErrorDismissed = true"
+        >Dismiss</UiButton
+      >
     </UiBanner>
   </div>
   <div v-if="banners.length" class="advisories" data-advisory-banners>
@@ -86,6 +91,8 @@ onMounted(() => {
           type="button"
           class="advisory-dismiss"
           :disabled="dismissing === advisory.id"
+          :aria-label="`Dismiss advisory ${advisory.title}`"
+          :aria-busy="dismissing === advisory.id || undefined"
           @click="acknowledge(advisory)"
         >
           {{ dismissing === advisory.id ? 'Dismissing…' : 'Dismiss' }}
@@ -127,7 +134,12 @@ onMounted(() => {
         >
       </p>
       <div class="advisory-actions">
-        <UiButton variant="primary" :disabled="dismissing === modal.id" @click="acknowledge(modal)">
+        <UiButton
+          variant="primary"
+          :disabled="dismissing === modal.id"
+          :aria-label="`Acknowledge advisory ${modal.title}`"
+          @click="acknowledge(modal)"
+        >
           {{ dismissing === modal.id ? 'Dismissing…' : 'Acknowledge' }}
         </UiButton>
       </div>

@@ -183,7 +183,7 @@ describe('workflows list delete 412 recovery', () => {
     expect(wrapper.text()).toContain('wf-one')
 
     // Open the row menu and pick Delete.
-    await wrapper.get('button[aria-label="More"]').trigger('click')
+    await wrapper.get('button[aria-label="More actions for wf-one"]').trigger('click')
     await flushPromises()
     await wrapper
       .findAll('button')
@@ -233,7 +233,7 @@ describe('workflows list delete 412 recovery', () => {
     await flushPromises()
     await nextTick()
     await flushPromises()
-    await wrapper.get('button[aria-label="More"]').trigger('click')
+    await wrapper.get('button[aria-label="More actions for wf-one"]').trigger('click')
     await flushPromises()
     await wrapper
       .findAll('button')

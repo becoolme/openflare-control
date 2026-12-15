@@ -132,6 +132,11 @@ async function complete() {
       }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
     </template>
+    <template v-else-if="step === 'checking'">
+      <p class="muted account-hint" role="status" data-test="setup-checking">
+        {{ t('common.checking') }}
+      </p>
+    </template>
     <form
       v-else-if="step === 'owner'"
       class="account-form"
@@ -262,7 +267,7 @@ async function complete() {
         {{ fieldErrors.token }}
       </p>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
-      <UiButton variant="primary" type="submit" :disabled="pending || step === 'checking'">{{
+      <UiButton variant="primary" type="submit" :disabled="pending">{{
         pending ? t('signIn.verifying') : t('setup.continue')
       }}</UiButton>
     </form>

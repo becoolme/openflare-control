@@ -14,7 +14,7 @@
  * Saving is itself the always-protected `auth.policy.update`, so the shared
  * "Confirm it's you" dialog asks for a factor first.
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 
@@ -171,11 +171,39 @@ const presetConfirmText = computed(() => {
 // unless the saved policy itself is custom, whose per-action modes the
 // preset would still discard.
 watch(changes, (next) => {
-  if (!next && policy.value?.preset !== 'custom') pendingPreset.value = null
+  if (!next && pendingPreset.value && policy.value?.preset !== 'custom') {
+    // Only take focus back when it is inside the disappearing bar; when the
+    // draft became clean through an edit elsewhere, focus stays there.
+    const bar = document.querySelector('[data-test="step-up-preset-confirm-bar"]')
+    const focusInBar = bar?.contains(document.activeElement) ?? false
+    pendingPreset.value = null
+    if (focusInBar) void restorePresetFocus()
+    else presetTrigger = null
+  }
 })
-function applyPreset(preset: Preset) {
+// The preset segment that armed the bar stays mounted, so its element can be
+// kept and refocused when the bar goes away.
+let presetTrigger: HTMLElement | null = null
+watch(pendingPreset, async (armed) => {
+  if (!armed) return
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="step-up-preset-confirm"]')?.focus()
+})
+async function restorePresetFocus() {
+  await nextTick()
+  const trigger = presetTrigger
+  presetTrigger = null
+  if (trigger?.isConnected && trigger !== document.body) trigger.focus()
+}
+function cancelPreset() {
+  if (busy.value) return
+  pendingPreset.value = null
+  void restorePresetFocus()
+}
+function applyPreset(preset: Preset, event?: MouseEvent) {
   if (policy.value?.preset === preset) {
     pendingPreset.value = null
+    presetTrigger = null
     return
   }
   // A preset saves immediately and resets every action mode, so unsaved
@@ -183,6 +211,11 @@ function applyPreset(preset: Preset) {
   // policy and therefore shows no unsaved edits â€” need an explicit
   // confirmation first.
   if (changes.value || policy.value?.preset === 'custom') {
+    presetTrigger =
+      (event?.currentTarget as HTMLElement | null) ??
+      (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null)
     pendingPreset.value = preset
     return
   }
@@ -191,20 +224,23 @@ function applyPreset(preset: Preset) {
 function presetLabel(preset: Preset) {
   return PRESETS.find((p) => p.id === preset)?.label ?? preset
 }
-function confirmPreset() {
+async function confirmPreset() {
   const preset = pendingPreset.value
   pendingPreset.value = null
   if (!preset) return
-  return run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+  await run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+  await restorePresetFocus()
 }
 function save() {
   const body = changes.value
   if (!body || !graceValid.value) return
   pendingPreset.value = null
+  presetTrigger = null
   return run(() => put(body, 'Step-up policy saved.'))
 }
 function discard() {
   pendingPreset.value = null
+  presetTrigger = null
   if (policy.value) resetDraft(policy.value)
   error.value = ''
   note.value = ''
@@ -263,7 +299,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             :disabled="busy"
             :data-test="`step-up-preset-${p.id}`"
             :title="p.hint"
-            @click="applyPreset(p.id)"
+            @click="applyPreset(p.id, $event)"
             >{{ p.label }}</UiSegment
           >
         </UiSegmented>
@@ -279,9 +315,10 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
       <div
         v-if="pendingPreset"
         class="pnl-note"
-        role="alertdialog"
+        role="group"
         aria-label="Confirm preset"
         data-test="step-up-preset-confirm-bar"
+        @keydown.esc.prevent="cancelPreset"
       >
         {{ presetConfirmText }}
         <UiButton
@@ -292,7 +329,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
           @click="confirmPreset"
           >Apply {{ pendingPresetLabel }} preset</UiButton
         >
-        <UiButton size="sm" :disabled="busy" @click="pendingPreset = null">Cancel</UiButton>
+        <UiButton size="sm" :disabled="busy" @click="cancelPreset">Cancel</UiButton>
       </div>
 
       <form class="pnl-form su-settings" @submit.prevent="save">
