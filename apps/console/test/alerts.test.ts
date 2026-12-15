@@ -1,0 +1,229 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AlertsPage from '~/pages/alerts.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import { useAction } from '~/composables/useAction'
+
+const api = vi.fn()
+const metricAlerts = vi.fn()
+const teams = ref<{ teamId: string; name: string }[]>([{ teamId: 'team-1', name: 'Team One' }])
+
+beforeEach(() => {
+  api.mockReset()
+  metricAlerts.mockReset()
+  teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    shallowRef,
+    watch,
+    reactive,
+    onMounted,
+    onUnmounted,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    consoleApi: api,
+    metricAlerts,
+    useTeamSelection: () => ({ teams, refresh: vi.fn().mockResolvedValue(undefined) }),
+    alertRuleLabel: (a: { rule: string }, name?: string) => name ?? a.rule,
+    alertValue: () => '',
+    sinceLabel: () => '1m ago',
+    useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
+      void key
+      const data = shallowRef<unknown>(null)
+      const error = ref<Error | null>(null)
+      const refresh = async () => {
+        try {
+          data.value = await fn()
+        } catch (e) {
+          error.value = e as Error
+        }
+      }
+      void refresh()
+      return { data: data as Ref<unknown>, pending: ref(false), error, refresh }
+    },
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+interface RuleFixture {
+  ruleId: string
+  teamId: string | null
+  name: string
+  bucket: string
+  metric: string
+  denominatorMetric: string | null
+  match: Record<string, string>
+  groupBy: string[]
+  comparison: string
+  threshold: number
+  forMs: number
+  rate: boolean
+  enabled: boolean
+  createdAt: string
+}
+
+const ruleFixture = (over: Partial<RuleFixture> = {}): RuleFixture => ({
+  ruleId: 'rule1',
+  teamId: 'team-1',
+  name: 'Memory high',
+  bucket: 'container',
+  metric: 'memory_bytes',
+  denominatorMetric: 'memory_max_bytes',
+  match: { instance: 'a=b', team_id: 'team-1' },
+  groupBy: ['container_id', 'instance'],
+  comparison: 'gt',
+  threshold: 0.9,
+  // 1.5 minutes: not a whole number of minutes, as an API-created rule can be.
+  forMs: 90_000,
+  rate: false,
+  enabled: true,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  ...over,
+})
+
+function mountPage(current: RuleFixture) {
+  api.mockImplementation(
+    async (path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+      if (path === '/api/v1/metrics/alert-rules' && opts?.method === 'PATCH')
+        return { rule: current }
+      if (path === '/api/v1/metrics/alert-rules' && opts?.method === 'POST') {
+        Object.assign(current, opts.body)
+        return { rule: current }
+      }
+      if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'PATCH') {
+        Object.assign(current, opts.body)
+        return { rule: current }
+      }
+      if (path === '/api/v1/metrics/alert-rules') return { rules: [current] }
+      throw new Error(`unexpected api call ${path} ${opts?.method ?? 'GET'}`)
+    }
+  )
+  metricAlerts.mockResolvedValue({ alerts: [] })
+  return mount(AlertsPage, {
+    global: { components: { UiBadge, UiButton, UiIcon }, stubs: { teleport: true } },
+  })
+}
+
+async function openEdit(w: ReturnType<typeof mount>) {
+  const row = w.get('[data-rule-row]')
+  await row
+    .findAll('button')
+    .find((b) => b.text() === 'Edit')!
+    .trigger('click')
+  await flushPromises()
+}
+
+describe('alerts page edit', () => {
+  it('populates the form from the rule, locks identity fields, and patches only the changed threshold', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    expect(w.get('[data-rule-row]').text()).toContain('Memory high')
+
+    await openEdit(w)
+    expect(w.text()).toContain('Edit alert rule')
+    expect(w.text()).toContain('Scope, bucket, metric and denominator are fixed')
+    expect((w.get('input[aria-label="Rule name"]').element as HTMLInputElement).value).toBe(
+      'Memory high'
+    )
+    expect((w.get('input[aria-label="Threshold"]').element as HTMLInputElement).value).toBe('0.9')
+    expect((w.get('input[aria-label="Duration minutes"]').element as HTMLInputElement).value).toBe(
+      '1.5'
+    )
+    expect((w.get('input[aria-label="Match"]').element as HTMLInputElement).value).toContain(
+      'instance=a=b'
+    )
+    expect(w.get('input[aria-label="Metric"]').attributes('disabled')).toBeDefined()
+    expect(w.get('input[aria-label="Denominator metric"]').attributes('disabled')).toBeDefined()
+    expect(w.get('select[aria-label="Scope"]').attributes('disabled')).toBeDefined()
+    expect(w.get('select[aria-label="Bucket"]').attributes('disabled')).toBeDefined()
+
+    await w.get('input[aria-label="Threshold"]').setValue(0.75)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
+    expect(patch[0]).toBe('/api/v1/metrics/alert-rules/rule1')
+    // Exactly the threshold: the untouched match (value contains '='), the
+    // fractional duration and the identity fields are not re-sent.
+    expect(patch[1].body).toEqual({ threshold: 0.75 })
+    expect(rule.threshold).toBe(0.75)
+    expect(rule.forMs).toBe(90_000)
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.get('[data-rule-row]').text()).toContain('0.75')
+  })
+
+  it('refuses to save with no changes and makes no PATCH call', async () => {
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await openEdit(w)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.text()).toContain('No changes to save.')
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PATCH')).toBe(false)
+    expect(w.find('form').exists()).toBe(true)
+  })
+
+  it('patches renamed and re-matched fields together, preserving a match value containing "="', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+    await w.get('input[aria-label="Rule name"]').setValue('Memory very high')
+    await w.get('input[aria-label="Match"]').setValue('instance=x=y, team_id=team-1')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
+    expect(patch[1].body).toEqual({
+      name: 'Memory very high',
+      match: { instance: 'x=y', team_id: 'team-1' },
+    })
+  })
+
+  it('cancel discards edits and the next edit starts from the stored rule', async () => {
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await openEdit(w)
+    await w.get('input[aria-label="Threshold"]').setValue(0.5)
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PATCH')).toBe(false)
+
+    await openEdit(w)
+    expect((w.get('input[aria-label="Threshold"]').element as HTMLInputElement).value).toBe('0.9')
+    expect(w.text()).toContain('Edit alert rule')
+  })
+
+  it('still creates a rule through the same form', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('New alert rule')
+    await w.get('input[aria-label="Rule name"]').setValue('Disk high')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const post = api.mock.calls.find((c) => c[1]?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/metrics/alert-rules')
+    expect(post[1].body).toMatchObject({
+      name: 'Disk high',
+      teamId: 'team-1',
+      metric: 'memory_bytes',
+      threshold: 0.9,
+      forMs: 600_000,
+    })
+  })
+})
