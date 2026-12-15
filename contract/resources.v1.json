@@ -220,6 +220,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
@@ -908,6 +909,9 @@
         "POST /api/v1/invites",
         "POST /api/v1/invites/accept",
         "POST /api/v1/invites/inspect",
+        "GET /api/v1/setup",
+        "POST /api/v1/setup/complete",
+        "POST /api/v1/setup/verify",
         "POST /api/v1/users",
         "POST /api/v1/users/{login}/password-reset-link",
         "POST /api/v1/users/{login}/rename"
@@ -1084,6 +1088,7 @@
       "container-build-quotas": ["containers", "teams"],
       "container-rollback": ["containers"],
       "container-secret-reveal": ["containers"],
+      "container-postgres-tls-ca": ["containers"],
       "app-preview-settings": ["containers", "teams"],
       "app-git-source-settings": ["containers"],
       "app-preview-lifecycle": ["containers", "teams"],
@@ -1115,7 +1120,10 @@
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
       "installation-update": ["installation"],
-      "cli-auth-pending-revoke": ["cli-auth"]
+      "cli-auth-pending-revoke": ["cli-auth"],
+      "worker-deploy-assets": ["assets", "workers"],
+      "cell-resource-ops": ["d1", "kv", "queues", "r2", "workflows"],
+      "manual-actions": ["browser", "cache", "cron", "git-deploy", "workers"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

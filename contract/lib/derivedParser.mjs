@@ -47,6 +47,7 @@ export function validString(field) {
   if (pattern === STEP_UP_ACTION_PATTERN) return 'workers.delete'
   if (pattern === '^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$')
     return '/api/v1/cells/c1/teams/t1/workers/app'
+  if (pattern.startsWith('^\\/')) return '/valid'
   if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
   return 'valid'
 }
@@ -70,6 +71,12 @@ function semanticValidValue(field) {
   if (field.path === 'volumes[].mountPath') return '/data'
   if (field.path === 'vars.*') return 'record-value'
   if (field.path === 'details.*') return 'record-value'
+  if (field.path === 'jsonVars') return {}
+  if (field.path === 'privateKeyPem')
+    return `-----BEGIN PRIVATE KEY-----\n${'a'.repeat(24)}\n-----END PRIVATE KEY-----`
+  if (field.path === 'privateKeySecretRef' || field.path === 'webhookSecretRef')
+    return 'env-file:CONTRACT_SECRET_REF'
+  if (field.path === 'input.url') return 'https://example.test/'
   if (field.path === 'templateInput.autoDomain') return false
   if (field.path === 'instance') return 'lite'
   if (field.path === 'params[]') return 'contract-param'
@@ -112,6 +119,15 @@ function boundedLengthValue(field, length) {
     return null
   }
   if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'privateKeyPem')
+    return length < 'PRIVATE KEY'.length
+      ? 'a'.repeat(length)
+      : 'PRIVATE KEY' + 'a'.repeat(length - 'PRIVATE KEY'.length)
+  if (field.path === 'input.url') {
+    if (length === 0) return ''
+    if (length < 'https://a'.length) return null
+    return 'https://' + 'a'.repeat(length - 'https://'.length)
+  }
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') {
     if (length <= 2) return '/'
@@ -316,22 +332,46 @@ function operationIdPart(key) {
 }
 
 /** Cross-field refinements the approved per-field surface cannot express:
- * exactly one member of each group must be non-null. The generated base keeps
- * the first member; cases that set another member drop the rest, and cases
- * that omit or null the kept member expect the refinement's rejection. */
+ * exactly one member of each group must be non-null. Members are field paths
+ * (top-level or nested). The generated base keeps the first member; cases
+ * that set another member drop the rest, and cases that omit or null the
+ * kept member expect the refinement's rejection. */
 export const EXACTLY_ONE_OF = {
   'PUT /api/v1/backups/volumes/policies body': ['intervalHours', 'dailyAtUtc'],
+  'POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action} body': [
+    'input.url',
+    'input.html',
+  ],
 }
 
 function exactlyOneGroup(operation, source) {
   return EXACTLY_ONE_OF[`${operation.key} ${source}`] ?? null
 }
 
+function getDeepValue(target, fieldPath) {
+  let node = target
+  for (const segment of parseFieldPath(fieldPath)) {
+    if (!node || typeof node !== 'object') return undefined
+    node = node[segment.key]
+  }
+  return node
+}
+
+function deleteDeepValue(target, fieldPath) {
+  const segments = parseFieldPath(fieldPath)
+  let node = target
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (!node || typeof node !== 'object') return
+    node = node[segments[i].key]
+  }
+  if (node && typeof node === 'object') delete node[segments.at(-1).key]
+}
+
 function applyExactlyOneOfBase(operation, source, base) {
   const group = exactlyOneGroup(operation, source)
   if (!group) return base
-  const kept = { ...base }
-  for (const member of group.slice(1)) delete kept[member]
+  const kept = structuredClone(base)
+  for (const member of group.slice(1)) deleteDeepValue(kept, member)
   return kept
 }
 
@@ -341,11 +381,11 @@ function addOperationCase(cases, operation, source, field, base, input) {
   if (group?.includes(field.path)) {
     const setsValue = input.kind !== 'omit' && input.kind !== 'null'
     if (setsValue) {
-      base = { ...base }
-      for (const member of group) if (member !== field.path) delete base[member]
+      base = structuredClone(base)
+      for (const member of group) if (member !== field.path) deleteDeepValue(base, member)
     } else if (
-      base[field.path] != null &&
-      !group.some((m) => m !== field.path && base[m] != null)
+      getDeepValue(base, field.path) != null &&
+      !group.some((m) => m !== field.path && getDeepValue(base, m) != null)
     ) {
       expect = { outcome: 'reject', reason: 'exactly-one-of' }
     }

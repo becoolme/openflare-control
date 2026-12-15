@@ -23,6 +23,12 @@ import {
   GENERATED_CONTAINER_TEMPLATES,
   type GeneratedContainerTemplateId,
 } from './containerTemplates.generated.js'
+import {
+  POSTGRES_SERVER_CERT_SECRET,
+  POSTGRES_SERVER_KEY_SECRET,
+  hasPostgresTlsSecretFiles,
+  postgresCommandUsesTlsSecretFiles,
+} from './postgresTls.js'
 
 export type ContainerTemplateId = GeneratedContainerTemplateId
 
@@ -336,7 +342,23 @@ export function expandTemplate(
     replicas: 1,
     healthCheck,
     restartPolicy: 'always' as const,
-    secrets: [{ name: t.passwordSecret, value: password }],
+    secrets: [
+      { name: t.passwordSecret, value: password },
+      ...(t.id === 'postgres'
+        ? [
+            {
+              name: POSTGRES_SERVER_CERT_SECRET,
+              value: 'issued by the control plane at create time',
+              asFile: true,
+            },
+            {
+              name: POSTGRES_SERVER_KEY_SECRET,
+              value: 'issued by the control plane at create time',
+              asFile: true,
+            },
+          ]
+        : []),
+    ],
     ...(env.length ? { env } : {}),
     ...(volumes ? { volumes } : {}),
     ...(command ? { command } : {}),
@@ -613,15 +635,23 @@ export function templateConnection(
   const internal = render(t.outputs.url.internal ?? '')
   // Templates that cannot offer a verified-TLS public path (Redis, MongoDB,
   // MariaDB) omit the public form entirely; rendering it anyway would hand out
-  // credentials over a cleartext endpoint. PostgreSQL and MySQL only carry an
+  // credentials over a cleartext endpoint. MySQL only carries an
   // `unverifiedPublic` form, rendered when the port owner opted in. Returning
   // null keeps credentials and client hints on the internal form instead of
   // rendering an empty string.
   const { url, cli: command } = t.outputs
   const legacyPlaintext = templateId === 'postgres' && !hasServerTls
+  // TLS alone is not enough for the verified form: PostgreSQL containers
+  // created before the platform CA still start with a self-signed certificate
+  // from the data volume. They keep the explicit unverified opt-in, while new
+  // containers carrying the two platform-issued secret files use verify-full.
+  const managedServerTls =
+    templateId === 'postgres' &&
+    hasPostgresTlsSecretFiles(secretNames) &&
+    postgresCommandUsesTlsSecretFiles(spec.command)
   const form = legacyPlaintext
     ? null
-    : url.public
+    : managedServerTls && url.public
       ? 'public'
       : allowUnverified
         ? 'unverifiedPublic'

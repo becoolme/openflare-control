@@ -3,13 +3,15 @@
 import type { Context } from 'hono'
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, type OfCellCapabilities } from 'openflare-control'
 import { recordAudit } from './audit.js'
 import type { AdminDeps } from './admin/context.js'
 import { pruneDeploymentHistory } from './containerDeploymentHistory.js'
 import { containerLock } from './containerLocks.js'
 import { assertContainerSpec, type ContainerSpec } from './containerSpec.js'
 import { migrateTemplateSpec } from './containerTemplates.js'
+import { postgresCommandUsesTlsSecretFiles } from './postgresTls.js'
+import { storePostgresServerCertificate } from './postgresTlsStore.js'
 import {
   buildEnvSnapshot,
   encryptEnvSnapshot,
@@ -607,7 +609,7 @@ async function activateImageBuild(
         imageCredentialRef = pull.credentialRef
       }
 
-      const secrets = await secretValues(client, deps.secrets, coordinates.containerId)
+      let secrets = await secretValues(client, deps.secrets, coordinates.containerId)
       const builtSpec: ContainerSpec = JSON.parse(
         JSON.stringify({
           ...baseSpec,
@@ -623,6 +625,25 @@ async function activateImageBuild(
         builtSpec
       )
       const spec = templateMigration.spec
+      // Moving onto the platform-CA template command also needs the server
+      // certificate files that command reads; containers created before the
+      // platform CA never had them.
+      if (
+        templateMigration.migrated &&
+        !postgresCommandUsesTlsSecretFiles(builtSpec.command) &&
+        postgresCommandUsesTlsSecretFiles(spec.command)
+      ) {
+        const cellRows = await client.query(
+          'select capabilities from plane_cells where cluster_id=$1',
+          [coordinates.cellId]
+        )
+        await storePostgresServerCertificate(client, deps.secrets, {
+          containerId: coordinates.containerId,
+          name: coordinates.containerName,
+          capabilities: (cellRows.rows[0]?.capabilities as OfCellCapabilities | null) ?? null,
+        })
+        secrets = await secretValues(client, deps.secrets, coordinates.containerId)
+      }
       assertContainerSpec(
         spec,
         secrets.map((entry) => entry.name)

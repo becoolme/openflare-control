@@ -75,6 +75,25 @@
         "kind": "status-quo"
       },
       "evidence": "Production strict zod query schema installCallbackQuery in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts verifies the App JWT lookup, registers the installation without typed secret refs and rejects a replayed state."
+    },
+    {
+      "operation": "PUT /api/v1/git-deploy/installations/{installationId}",
+      "method": "PUT",
+      "path": "/api/v1/git-deploy/installations/{installationId}",
+      "io": "body",
+      "fields": [
+        "accountLogin",
+        "accountType",
+        "appId",
+        "privateKeySecretRef",
+        "status",
+        "webhookSecretRef"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema installationBody in apps/plane/src/admin/gitDeployments.ts. apps/plane/src/gitDeployments.e2e.test.ts registers a legacy installation with secret references, rejects plaintext-shaped references, and fails activation when the credential tuple conflicts."
     }
   ],
   "responseCoverage": [
@@ -123,6 +142,75 @@
         "kind": "status-quo"
       },
       "evidence": "apps/plane/src/admin/githubApps.ts returns the GitHub installations/new URL with the nonce. apps/plane/src/githubApps.e2e.test.ts parses the returned URL and asserts the slug path and state parameter."
+    },
+    {
+      "operation": "POST /api/v1/git-deploy/github-app/connect",
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/connect",
+      "fields": [
+        "app.appId",
+        "app.clientId",
+        "app.createdAt",
+        "app.credentialSource",
+        "app.hasClientSecret",
+        "app.hasPrivateKey",
+        "app.hasWebhookSecret",
+        "app.ownerLogin",
+        "app.ownerType",
+        "app.slug",
+        "app.status",
+        "app.updatedAt"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/githubApps.ts returns {app} from mapGitHubApp in apps/plane/src/githubAppCredentials.ts, which exposes only identity and credential-presence flags. apps/plane/src/githubApps.e2e.test.ts connects an App and asserts the sealed private key, webhook secret and client secret are absent from the response."
+    },
+    {
+      "operation": "PUT /api/v1/git-deploy/github-app/{appId}/key",
+      "method": "PUT",
+      "path": "/api/v1/git-deploy/github-app/{appId}/key",
+      "fields": [
+        "app.appId",
+        "app.clientId",
+        "app.createdAt",
+        "app.credentialSource",
+        "app.hasClientSecret",
+        "app.hasPrivateKey",
+        "app.hasWebhookSecret",
+        "app.ownerLogin",
+        "app.ownerType",
+        "app.slug",
+        "app.status",
+        "app.updatedAt"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/githubApps.ts returns {app} from mapGitHubApp after rotating the sealed private key. apps/plane/src/githubApps.e2e.test.ts rotates the key of a connected App and asserts the response shape without key material."
+    },
+    {
+      "operation": "PUT /api/v1/git-deploy/installations/{installationId}",
+      "method": "PUT",
+      "path": "/api/v1/git-deploy/installations/{installationId}",
+      "fields": [
+        "installation.accountLogin",
+        "installation.accountType",
+        "installation.appId",
+        "installation.createdAt",
+        "installation.installationId",
+        "installation.privateKeySecretRef",
+        "installation.status",
+        "installation.updatedAt",
+        "installation.webhookSecretRef"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/gitDeployments.ts returns {installation} from mapGitInstallation in apps/plane/src/gitDeploymentModel.ts (secret references only, never secret material), with 201 on create and 200 on update. apps/plane/src/gitDeployments.e2e.test.ts asserts the created installation record."
     }
   ]
 }

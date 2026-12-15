@@ -51,10 +51,12 @@ outputs:
   url:
     kind: url
     internal: postgres://${user}:${password}@${host}:${port}/${database}
+    public: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem
     unverifiedPublic: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require
   cli:
     kind: command
     internal: psql "${internalUrl}"
+    public: psql "${publicUrl}"
     unverifiedPublic: psql "${publicUrl}"
   environment:
     DATABASE_URL: url
@@ -63,26 +65,34 @@ env:
     value: postgres
   - name: POSTGRES_DB
     input: database
+# Comments live outside the script: it travels as one argv entry, which is
+# capped at 4096 bytes.
+# - TLS: the platform-CA server certificate and key are mounted as
+#   per-instance secret files. They are copied into ephemeral /tmp because
+#   secret-file ownership depends on the image user; this also keeps the
+#   private key out of the persistent data volume and its backups. The old
+#   certificate is dropped before the key moves, so an interrupted start
+#   leaves a missing file (recreated next start), never a mismatched pair.
+# - Legacy volumes have no application-role marker: they are migrated once
+#   on a private socket (identity login, so an interrupted run resumes).
 command:
   persistent:
     - sh
     - -c
     - |
       set -eu
-      # Self-signed cert beside PGDATA on the volume, generated once.
-      tls_dir=/var/lib/postgresql/openflare-tls
+      tls_dir=/tmp/openflare-postgres-tls
       mkdir -p -m 700 "$tls_dir"
-      if [ ! -s "$tls_dir/server.crt" ] || [ ! -s "$tls_dir/server.key" ]; then
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-          -nodes -days 36500 -subj /CN=openflare-postgres \
-          -keyout "$tls_dir/server.key.new" -out "$tls_dir/server.crt.new" 2>/dev/null
-        rm -f "$tls_dir/server.crt"
-        mv "$tls_dir/server.key.new" "$tls_dir/server.key"
-        mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
+      cp /run/secrets/OPENFLARE_POSTGRES_SERVER_CERT "$tls_dir/server.crt.new"
+      cp /run/secrets/OPENFLARE_POSTGRES_SERVER_KEY "$tls_dir/server.key.new"
+      if [ "$(id -u)" = 0 ]; then
+        chown postgres:postgres "$tls_dir" "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
       fi
-      if [ "$(id -u)" = 0 ]; then chown -R postgres:postgres "$tls_dir"; fi
       chmod 700 "$tls_dir"
-      chmod 600 "$tls_dir/server.key"
+      chmod 600 "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
+      rm -f "$tls_dir/server.crt"
+      mv "$tls_dir/server.key.new" "$tls_dir/server.key"
+      mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
       cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'
       #!/bin/sh
       set -eu
@@ -98,8 +108,6 @@ command:
       touch "$PGDATA/.openflare-application-role"
       OPENFLARE_INIT
       chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh
-      # Legacy volumes have no marker: migrate them once on a private
-      # socket (identity login, so an interrupted run resumes).
       if [ -f "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/.openflare-application-role" ]; then
         [ -n "${POSTGRES_PASSWORD:-}" ] || { echo "POSTGRES_PASSWORD required to migrate the application role" >&2; exit 1; }
         run() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
