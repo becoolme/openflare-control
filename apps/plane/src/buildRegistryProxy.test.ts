@@ -367,6 +367,20 @@ describe('build registry auth shim', () => {
     }
   })
 
+  it('fails closed with a retryable error when the current revision cannot be established', async () => {
+    currentRevisions.set('team-a', 0)
+    try {
+      const res = await fetch(
+        `${shimBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+        { headers: { authorization: basic(pullA) } }
+      )
+      expect(res.status).toBe(503)
+      expect(res.headers.get('retry-after')).toBe('1')
+    } finally {
+      currentRevisions.delete('team-a')
+    }
+  })
+
   it('pushes and pulls within the credential team', async () => {
     const configData = Buffer.alloc(10, 1)
     const layerData = Buffer.alloc(64, 2)
@@ -691,7 +705,7 @@ describe('loadBuildRegistryConfig', () => {
     expect(config.planeUrl).toBe('https://plane.example.test')
 
     for (const [value, pattern] of [
-      ['not a url', /valid http URL/],
+      ['not a url', /valid URL/],
       ['ftp://plane.test', /http or https/],
       ['http://user:pass@plane.test', /bare plane origin/],
       ['http://plane.test/api', /bare plane origin/],

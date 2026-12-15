@@ -77,9 +77,9 @@ export interface BuildRegistryProxyConfig {
   /** TLS material contents; null serves plain HTTP. */
   tls: { cert: string; key: string } | null
   /**
-   * Plane-published per-team current credential revision. The lookup reads
-   * the hidden credential row on every verification so a rotation retires
-   * older revisions immediately; a team with no row yet is at revision 1.
+   * Plane-published per-team current credential revision. The lookup queries
+   * the plane on every verification so a rotation retires older revisions
+   * immediately; a team with no hidden credential row yet is at revision 1.
    */
   currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
 }
@@ -173,7 +173,7 @@ export function loadBuildRegistryConfig(
   try {
     parsedPlane = new URL(planeUrl)
   } catch {
-    throw new Error('BUILD_REGISTRY_PLANE_URL must be a valid http URL')
+    throw new Error('BUILD_REGISTRY_PLANE_URL must be a valid URL')
   }
   if (parsedPlane.protocol !== 'http:' && parsedPlane.protocol !== 'https:') {
     throw new Error('BUILD_REGISTRY_PLANE_URL must use http or https')
@@ -352,13 +352,27 @@ function requestHostname(req: IncomingMessage): string {
   return host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : (host.split(':')[0] ?? '')
 }
 
+class BuildRegistryRevisionLookupError extends Error {
+  constructor(cause: unknown) {
+    super('build registry current revision lookup failed', { cause })
+    this.name = 'BuildRegistryRevisionLookupError'
+  }
+}
+
 async function revisionAllowed(
   principal: BuildRegistryPrincipal,
   currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
 ): Promise<boolean> {
-  const currentRevision = await currentRevisionForTeam(principal.teamId)
+  let currentRevision: number
+  try {
+    currentRevision = await currentRevisionForTeam(principal.teamId)
+  } catch (error) {
+    throw new BuildRegistryRevisionLookupError(error)
+  }
   if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) {
-    throw new Error('build registry current revision lookup returned an invalid revision')
+    throw new BuildRegistryRevisionLookupError(
+      new Error('build registry current revision lookup returned an invalid revision')
+    )
   }
   return principal.revision === currentRevision
 }
@@ -861,9 +875,15 @@ export function createBuildRegistryServer(
   }
 
   const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
-    handler(req, res).catch(() => {
+    handler(req, res).catch((error) => {
       if (!res.headersSent) {
-        sendOciError(res, 500, 'UNSUPPORTED', 'build registry shim error')
+        if (error instanceof BuildRegistryRevisionLookupError) {
+          sendOciError(res, 503, 'UNSUPPORTED', 'build registry revision lookup unavailable', {
+            'retry-after': '1',
+          })
+        } else {
+          sendOciError(res, 500, 'UNSUPPORTED', 'build registry shim error')
+        }
       } else {
         res.destroy()
       }

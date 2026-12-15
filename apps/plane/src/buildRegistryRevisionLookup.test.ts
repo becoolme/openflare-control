@@ -1,3 +1,5 @@
+import { serve, type ServerType } from '@hono/node-server'
+import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import type { Pool } from 'pg'
 import {
@@ -6,6 +8,7 @@ import {
   readBuildRegistryCurrentRevision,
   verifyBuildRegistryRevisionAccessToken,
 } from './buildRegistryRevisionLookup.js'
+import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
 function queryRunner(rows: { revision: string | number }[]) {
   const calls: { text: string; values: unknown[] }[] = []
@@ -58,7 +61,7 @@ describe('build registry revision lookup', () => {
           url: request.url,
           authorization: request.headers.get('authorization'),
         })
-        return new Response(JSON.stringify({ data: { revision: 4 } }), {
+        return new Response(JSON.stringify({ data: { teamId: 'team-a', revision: 4 } }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         })
@@ -73,6 +76,35 @@ describe('build registry revision lookup', () => {
     ])
   })
 
+  it('round-trips the shim lookup through the real plane route', async () => {
+    const secret = 'registry-secret-at-least-32-characters'
+    const { pool } = queryRunner([{ revision: '5' }])
+    const app = new Hono()
+    registerInternalBuildRegistryRevisionRoutes(app, { pool, credentialSecret: secret })
+    let server: ServerType | undefined
+    try {
+      const info = await new Promise<{ port: number }>((resolveInfo) => {
+        server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, (address) =>
+          resolveInfo({ port: address.port })
+        )
+      })
+      const lookup = createHttpBuildRegistryCurrentRevisionLookup({
+        planeUrl: `http://127.0.0.1:${info.port}`,
+        credentialSecret: secret,
+      })
+      await expect(lookup('team-a')).resolves.toBe(5)
+    } finally {
+      if (server) {
+        const nodeServer = server as unknown as {
+          close: (cb: () => void) => void
+          closeIdleConnections?: () => void
+        }
+        nodeServer.closeIdleConnections?.()
+        await new Promise<void>((resolveClose) => nodeServer.close(() => resolveClose()))
+      }
+    }
+  })
+
   it('fails closed when the plane endpoint errors or returns malformed state', async () => {
     const makeLookup = (response: Response) =>
       createHttpBuildRegistryCurrentRevisionLookup({
@@ -83,8 +115,14 @@ describe('build registry revision lookup', () => {
     await expect(makeLookup(new Response('down', { status: 503 }))('team-a')).rejects.toThrow(
       /status 503/
     )
-    await expect(
-      makeLookup(new Response(JSON.stringify({ data: { revision: 0 } })))('team-a')
-    ).rejects.toThrow(/invalid revision/)
+    for (const body of [
+      { data: { teamId: 'team-a', revision: 0 } },
+      { data: { teamId: 'team-a', revision: '2' } },
+      { data: { teamId: 'team-b', revision: 2 } },
+    ]) {
+      await expect(makeLookup(new Response(JSON.stringify(body)))('team-a')).rejects.toThrow(
+        /invalid revision/
+      )
+    }
   })
 })

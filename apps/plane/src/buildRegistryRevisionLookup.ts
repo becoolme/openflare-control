@@ -86,11 +86,15 @@ export function createHttpBuildRegistryCurrentRevisionLookup(input: {
       response,
       RESPONSE_MAX_BYTES,
       'build registry revision lookup response'
-    )) as { data?: { revision?: unknown } }
-    const revision = Number(body.data?.revision)
-    if (!Number.isSafeInteger(revision) || revision < FIRST_REVISION) {
+    )) as { data?: { teamId?: unknown; revision?: unknown } }
+    if (
+      body.data?.teamId !== teamId ||
+      typeof body.data.revision !== 'number' ||
+      !Number.isSafeInteger(body.data.revision) ||
+      body.data.revision < FIRST_REVISION
+    ) {
       throw new Error('build registry revision lookup returned an invalid revision')
     }
-    return revision
+    return body.data.revision
   }
 }
