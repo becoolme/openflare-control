@@ -584,11 +584,17 @@ async function flagOrphanedVolumeCopy(
       reason: disposition.kind === 'missing' ? 'destination-removed' : 'destination-repointed',
     },
   })
+  // Rows written before endpoint validation may carry userinfo in the
+  // endpoint; the log line never echoes it.
+  const loggedEndpoint = disposition.snapshot.endpoint?.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi,
+    '$1***@'
+  )
   console.warn(
     `[openflare-plane] volume backup ${String(row.id)}: copy ${String(row.object_key)} ` +
       `in destination ${String(row.destination_id)} cannot be managed ` +
       `(s3://${disposition.snapshot.bucket ?? '?'}/${String(row.object_key)} at ` +
-      `${disposition.snapshot.endpoint ?? 'unknown endpoint'}); empty that bucket manually`
+      `${loggedEndpoint ?? 'unknown endpoint'}); empty that bucket manually`
   )
 }
 
@@ -605,8 +611,10 @@ export async function releaseUpload(
   row: Row,
   opts: { clear?: boolean } = {}
 ): Promise<boolean> {
-  if (!row.upload_id || !row.object_key || !row.destination_id) return true
-  const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+  if (!row.upload_id || !row.object_key) return true
+  const target = row.destination_id
+    ? await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+    : null
   const disposition = resolveRecordedDestination(row, target)
   if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
     // No managed delete is possible: flag the copy for manual cleanup, then
@@ -856,8 +864,10 @@ async function pruneVictim(
       await client.query('rollback')
       return false
     }
-    if (row.object_key && row.destination_id) {
-      const target = await loadDestination(client, deps.secrets, String(row.destination_id))
+    if (row.object_key) {
+      const target = row.destination_id
+        ? await loadDestination(client, deps.secrets, String(row.destination_id))
+        : null
       const disposition = resolveRecordedDestination(row, target)
       if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
         // The copy sits in a bucket the live destination row no longer
