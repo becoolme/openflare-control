@@ -240,10 +240,11 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   tokens (`ofw_`) are **not** asked for a second factor, at sign-in or at
   step-up; treat them as secrets that bypass it. Issuing each of them is
   itself a protected step-up action ([Step-up](#step-up)). MCP calls that
-  delegate one of those credentials inherit the same exemption. An MCP grant
-  cannot delegate an `ofp_` key, and a grant delegating a member `ofm_`
-  bearer does not bypass step-up: the bearer cannot prove a factor through
-  OAuth consent, so protected actions keep their direct REST behavior.
+  delegate the master token, an operator API key or a worker token inherit
+  the same exemption. An MCP grant cannot delegate an `ofp_` key, and a
+  grant delegating a member `ofm_` bearer does not bypass step-up: the
+  bearer cannot prove a factor through OAuth consent, so protected actions
+  keep their direct REST behavior.
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
@@ -320,9 +321,10 @@ secret and stays routine (`off` under Recommended).
     `memberBearerAllowed`. The MCP consent form refuses a member credential
     the same way.
   - The master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
-    (`ofw_`) are not enforced. MCP calls that delegate one of those
-    credentials keep the exemption; MCP calls delegating a member `ofm_`
-    bearer are enforced exactly like the direct bearer request.
+    (`ofw_`) are not enforced. MCP calls that delegate the master token, an
+    operator API key or a worker token keep the exemption; MCP calls
+    delegating a member `ofm_` bearer are enforced exactly like the direct
+    bearer request.
 - **Exempt from the middleware.** Removing a factor and regenerating
   recovery codes check a fresh proof carried in the body (above), which is
   stronger than either mode. Adding a factor next to an existing one
@@ -353,8 +355,10 @@ OF_STEP_UP_REQUIRED` to the page, so a stolen admin session cannot start an
 Pinned by `stepUp.unit.test.ts` (catalog coverage, presets, policy
 validation), `stepUp.e2e.test.ts` (policy API), `stepUpEnforce.e2e.test.ts`
 (grace, always tokens and their binding, member credentials, unenforced
-principals, enrollment gate, audit), the negatives in `authz.e2e.test.ts`
-and the console's `e2e.backend.test.ts` and `e2e.stepup.browser.test.ts`.
+principals, enrollment gate, audit), `mcp.e2e.test.ts` (member-bearer
+enforcement and policy tightening inside MCP execute), the negatives in
+`authz.e2e.test.ts` and the console's `e2e.backend.test.ts` and
+`e2e.stepup.browser.test.ts`.
 
 ## Tenancy boundary
 
