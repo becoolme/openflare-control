@@ -1732,6 +1732,15 @@ export const en = {
   'logsExplorer.whereClause': 'Where clause',
   'logsExplorer.volumeHistogram': 'Log volume histogram',
   'logsExplorer.noEventsWindow': 'No events in the selected window',
+  'logsExplorer.refreshFailedLogs':
+    "Couldn't refresh logs — showing the last loaded results, which may not match the current filters. Press Retry to try again.",
+  'logsExplorer.refreshFailedInvocations':
+    "Couldn't refresh invocations — showing the last loaded results, which may not match the current filters. Press Retry to try again.",
+  'logsExplorer.loadFailedLogs': "Couldn't load logs.",
+  'logsExplorer.loadFailedInvocations': "Couldn't load invocations.",
+  'logsExplorer.defaultWindowHint':
+    'Showing the last hour by default — set Since to widen or narrow the window.',
+  'logsExplorer.openInvocation': 'Open invocation {id}',
   'logsExplorer.ipCountry': 'IP / country',
   'logsExplorer.noLogEvents': 'No log events match these filters.',
   'logsExplorer.started': 'Started',
