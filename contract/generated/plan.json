@@ -10319,7 +10319,8 @@
             "kind": "status-quo"
           },
           "evidence": [
-            "apps/plane/src/users.e2e.test.ts"
+            "apps/plane/src/users.e2e.test.ts",
+            "apps/plane/src/profileEmail.e2e.test.ts"
           ],
           "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
         },
@@ -10572,6 +10573,7 @@
           "path": "/api/v1/auth/profile",
           "io": "body",
           "fields": [
+            "currentPassword",
             "displayName",
             "email"
           ],
@@ -10579,7 +10581,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+          "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules; src/profileEmail.e2e.test.ts covers the email change proof (current password, legacy credential, fresh step-up), its rate limit, spent reset links and the notice to the old address."
         },
         {
           "operation": "users.update",
@@ -13161,7 +13163,8 @@
         "kind": "status-quo"
       },
       "evidence": [
-        "apps/plane/src/users.e2e.test.ts"
+        "apps/plane/src/users.e2e.test.ts",
+        "apps/plane/src/profileEmail.e2e.test.ts"
       ],
       "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
     },
@@ -74909,6 +74912,299 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/auth/profile",
+      "operationPart": "body",
+      "path": "currentPassword",
+      "derivedField": {
+        "path": "currentPassword",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "currentPassword": "valid",
+        "displayName": "valid",
+        "email": "user@example.test"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PATCH_api_v1_auth_profile.body.displayName.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -74930,6 +75226,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -74973,6 +75270,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75016,6 +75314,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75058,6 +75357,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75100,6 +75400,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75140,6 +75441,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75180,6 +75482,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75224,6 +75527,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75268,6 +75572,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75311,6 +75616,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75352,6 +75658,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75393,6 +75700,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
@@ -75437,6 +75745,7 @@
         }
       },
       "base": {
+        "currentPassword": "valid",
         "displayName": "valid",
         "email": "user@example.test"
       },
