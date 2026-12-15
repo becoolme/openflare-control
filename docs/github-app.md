@@ -98,8 +98,11 @@ stored App's installations.
   it appears; it is documented here deliberately.
 
 Webhook deliveries are verified with the App's sealed webhook secret selected
-by `X-GitHub-Hook-Installation-Target-ID`. The installer-provided
-`GITHUB_WEBHOOK_SECRET` remains a fallback for one upgrade window.
+by `X-GitHub-Hook-Installation-Target-ID`. After verification, the payload's
+installation must be registered for that same App; otherwise the delivery is
+rejected with 401 before any repository binding or deployment lookup. The
+installer-provided `GITHUB_WEBHOOK_SECRET` remains a fallback for one upgrade
+window and authenticates only the installer-configured `GITHUB_APP_ID`.
 
 ## State nonce rules
 

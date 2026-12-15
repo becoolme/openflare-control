@@ -98,3 +98,46 @@ test('an execution failure still reports failed', async () => {
   )
   assert.match(posts[0].error, /pg_dump failed/)
 })
+
+test('a heartbeat lease loss aborts the executing backup with the typed reason', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [] }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let seenSignal = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: ({ signal }) => {
+      seenSignal = signal
+      // Wedged execution: settles only when the lease-loss cancellation
+      // reaches it, which is what lets this job complete at all.
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    },
+    startHeartbeatImpl: ({ onLeaseLost }) => {
+      setTimeout(onLeaseLost, 10)
+      return { stop() {} }
+    },
+    logger: silent,
+  })
+
+  assert.ok(seenSignal instanceof AbortSignal, 'execution receives the cancellation signal')
+  assert.equal(seenSignal.aborted, true)
+  assert.equal(seenSignal.reason.code, 'BACKUP_LEASE_LOST')
+  assert.deepEqual(
+    posts.map((body) => body.outcome),
+    ['failed']
+  )
+  assert.match(posts[0].error, /backup lease lost/)
+})

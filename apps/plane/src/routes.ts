@@ -107,8 +107,10 @@ export interface AppDeps {
   reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
-  /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
+  /** Optional legacy GitHub webhook secret. Undefined disables that fallback. */
   githubWebhookSecret?: string
+  /** Installer-configured App id paired with the legacy webhook secret. */
+  githubAppId?: string
   /** Public GitHub webhook URL registered in a created App's manifest. */
   githubWebhookUrl?: string
   /** GitHub API overrides for the App manifest/connect/install flow. */
@@ -359,6 +361,7 @@ export function createApp(deps: AppDeps): Hono {
   registerGitHubWebhook(app, {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+    legacyAppId: deps.githubAppId,
     secrets: deps.secrets,
     previews,
     authorizePreviewLabel,

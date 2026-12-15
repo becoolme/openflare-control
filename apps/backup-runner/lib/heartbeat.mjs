@@ -7,14 +7,17 @@
  * backup. A plane that predates leases answers the claim without
  * `heartbeatIntervalMs`; then no heartbeat is sent at all.
  *
- * Heartbeat errors never abort the backup: the plane is the authority, and a
- * reaped job's completion is refused there (404). A 404 heartbeat is logged
- * once as "lease lost" so the operator can correlate.
+ * Heartbeat errors never abort the backup — the plane is the authority and a
+ * transiently unreachable plane must not kill healthy local work — with one
+ * exception: a 404 means the plane has positively reaped this job, so its
+ * completion would be refused and every further byte is wasted. Then the
+ * lease-loss callback cancels the local pipeline exactly once.
  */
 export function startJobHeartbeat({
   api,
   job,
   log = console.error,
+  onLeaseLost,
   setIntervalImpl = setInterval,
   clearIntervalImpl = clearInterval,
 }) {
@@ -33,6 +36,18 @@ export function startJobHeartbeat({
         log(
           `[backup-runner] job ${job.id}: plane no longer considers this job running (lease lost)`
         )
+        // A reaped job's completion is refused at the plane, so every further
+        // byte of local work is wasted: let the caller cancel the pipeline.
+        // Heartbeats stop either way — renewing a lost lease is impossible.
+        try {
+          onLeaseLost?.()
+        } catch (callbackError) {
+          log(
+            `[backup-runner] job ${job.id}: lease-loss callback failed: ${
+              callbackError instanceof Error ? callbackError.message : String(callbackError)
+            }`
+          )
+        }
       } else {
         log(`[backup-runner] job ${job.id}: heartbeat failed: ${error?.message ?? String(error)}`)
       }
@@ -45,6 +60,9 @@ export function startJobHeartbeat({
   return {
     stop() {
       clearIntervalImpl(timer)
+    },
+    get leaseLost() {
+      return lost
     },
   }
 }

@@ -12,12 +12,15 @@ const times = ref<string[]>([])
 const previewed = ref(false)
 const busy = ref(false)
 const error = ref('')
+const scheduleIdError = ref('')
+const scheduleIdErrorId = `cron-schedule-id-error-${useId()}`
 let generation = 0
 function clearPreview() {
   generation++
   times.value = []
   previewed.value = false
   error.value = ''
+  scheduleIdError.value = ''
   busy.value = false
 }
 watch([expression, id], clearPreview, { flush: 'sync' })
@@ -49,7 +52,8 @@ async function preview() {
 async function save() {
   const scheduleId = id.value.trim()
   if (!/^[A-Za-z0-9_.:-]+$/.test(scheduleId) || scheduleId.length > 128) {
-    error.value = 'Invalid schedule ID'
+    scheduleIdError.value =
+      'Invalid schedule ID — use letters, digits, . _ : - only, up to 128 characters.'
     return
   }
   if (props.triggers.some((t) => t.scheduleId === scheduleId && t.scheduleId !== editing.value)) {
@@ -95,7 +99,13 @@ function remove(trigger: Trigger) {
       </div>
       <p v-if="!triggers.length" class="pnl-empty">No cron triggers yet.</p>
       <div class="pnl-form cron-form">
-        <input v-model="id" placeholder="Schedule ID" aria-label="Schedule ID" />
+        <input
+          v-model="id"
+          placeholder="Schedule ID"
+          aria-label="Schedule ID"
+          :aria-invalid="scheduleIdError ? true : undefined"
+          :aria-describedby="scheduleIdError ? scheduleIdErrorId : undefined"
+        />
         <input
           v-model="expression"
           class="mono"
@@ -117,7 +127,8 @@ function remove(trigger: Trigger) {
       <p v-if="previewed" class="pnl-note">{{
         times.length ? times.join(' · ') : 'No run in the next 8 years'
       }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="scheduleIdError" :id="scheduleIdErrorId" role="alert">{{ scheduleIdError }}</p>
+      <p v-else-if="error" role="alert">{{ error }}</p>
     </fieldset>
   </details>
 </template>

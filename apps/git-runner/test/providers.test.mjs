@@ -153,6 +153,73 @@ test('GitHub provider reports commit status with the existing API shape', async 
   ])
 })
 
+test('plane-token GitHub provider delivers commit statuses through a status-only client', async () => {
+  // Regression: a keyless runner mints tokens through the plane (client=null),
+  // but commit-status delivery only needs that token, not App signing
+  // credentials, so it must go through the injected status client.
+  /** @type {Array<{ jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }>} */
+  const tokenRequests = []
+  /** @type {Record<string, unknown>[]} */
+  const statusCalls = []
+  const provider = new GitHubProvider(null, {
+    tokenProvider: async (job) => {
+      tokenRequests.push(job)
+      return { token: testInstallationToken }
+    },
+    statusClient: {
+      /** @param {Record<string, unknown>} input */
+      async createCommitStatus(input) {
+        statusCalls.push(input)
+      },
+    },
+  })
+  const job = /** @type {never} */ ({
+    ...testJob(),
+    commitStatusId: 'cs0123456789abcdef01234567',
+  })
+  const credential = await provider.createCloneCredential(job)
+  assert.deepEqual(tokenRequests, [
+    {
+      statusId: 'cs0123456789abcdef01234567',
+      runnerId: 'runner-test',
+      installationId: '123456',
+      repositoryName: 'worker-repo',
+    },
+  ])
+  await provider.reportCommitStatus(job, credential, {
+    state: 'success',
+    description: 'deployment succeeded',
+    context: 'openflare/git-deploy',
+    targetUrl: null,
+  })
+  assert.deepEqual(statusCalls, [
+    {
+      token: testInstallationToken,
+      owner: 'octo-org',
+      repo: 'worker-repo',
+      sha: testCommitSha,
+      state: 'success',
+      context: 'openflare/git-deploy',
+      description: 'deployment succeeded',
+      targetUrl: null,
+    },
+  ])
+})
+
+test('GitHub provider refuses commit status when no status client is configured', async () => {
+  const provider = new GitHubProvider(null, {
+    tokenProvider: async () => ({ token: testInstallationToken }),
+  })
+  await assert.rejects(
+    provider.reportCommitStatus(
+      /** @type {never} */ (testJob()),
+      { token: testInstallationToken, secrets: [] },
+      { state: 'success', description: 'done', context: 'openflare/git-deploy', targetUrl: null }
+    ),
+    (error) => error instanceof RunnerError && error.code === 'GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+  )
+})
+
 test('clone remotes must be credential-free https URLs', () => {
   assert.equal(isSafeCloneRemote('https://github.com/octo-org/worker-repo.git'), true)
   assert.equal(isSafeCloneRemote('https://git.example.test:8443/group/sub/app.git'), true)

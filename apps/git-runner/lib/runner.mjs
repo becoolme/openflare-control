@@ -230,7 +230,14 @@ export class GitRunnerService {
           error: message,
           permanent: true,
         })
-        .catch(() => {})
+        .catch((reportError) => {
+          // Same bookkeeping failure as the delivery path below: log it so
+          // the row staying in 'sending' until lease reclaim is diagnosable,
+          // while still returning the handled permanent result.
+          this.logger.error(
+            `failed to record commit status delivery result: ${this.formatErrorForLog(reportError)}`
+          )
+        })
       this.logger.warn(`commit status delivery failed: ${message}`)
       return { claimed: true, delivered: false, statusId }
     }

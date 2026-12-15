@@ -132,9 +132,10 @@ function editJson() {
     edits.value = { ...edits.value, [field.value]: value }
     error.value = ''
     fieldInvalid.value = false
-  } catch {
+  } catch (e) {
     fieldInvalid.value = true
-    error.value = 'Invalid JSON'
+    const detail = e instanceof Error ? e.message : ''
+    error.value = detail ? `Invalid JSON: ${detail}` : 'Invalid JSON'
   }
 }
 const triggers = computed(() => {

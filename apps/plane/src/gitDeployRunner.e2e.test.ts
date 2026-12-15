@@ -194,6 +194,7 @@ maybe('git push to deployment: real runner against real plane', () => {
       gitRunnerToken: RUNNER_TOKEN,
       gitRunnerLeaseMs: 30_000,
       githubWebhookSecret: WEBHOOK_SECRET,
+      githubAppId: '123456',
       gitBinding: githubBinding.deps,
     })
     const info = await new Promise<{ port: number }>((resolveInfo) => {
