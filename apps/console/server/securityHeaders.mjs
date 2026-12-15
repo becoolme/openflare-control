@@ -50,11 +50,16 @@ const BASE64_SHA256 = /^[A-Za-z0-9+/]+={0,2}$/
 export function inlineScriptHashes(html) {
   const hashes = []
   const seen = new Set()
-  for (const match of String(html).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+  // Attribute text may contain a quoted `>`, so the tag scan consumes
+  // quoted strings instead of stopping at the first `>`.
+  for (const match of String(html).matchAll(
+    /<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script\s*>/gi
+  )) {
     const attrs = match[1] ?? ''
     if (/(?:^|\s)src\s*=/i.test(attrs)) continue
     const type = /type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)
-    const kind = (type?.[1] ?? type?.[2] ?? type?.[3] ?? '').trim().toLowerCase()
+    // Drop MIME parameters (`text/javascript; charset=utf-8`) before classifying.
+    const kind = (type?.[1] ?? type?.[2] ?? type?.[3] ?? '').split(';')[0].trim().toLowerCase()
     if (!EXECUTABLE_SCRIPT_TYPES.has(kind)) continue
     const body = match[2] ?? ''
     if (!body) continue

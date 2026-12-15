@@ -817,16 +817,16 @@ async function handleSessionRequest(req, res, url) {
 }
 
 const server = createServer(async (req, res) => {
-  // Set once here so every response path (sendJson, sendFile, redirects and
-  // both proxy instances) carries the same hardening headers.
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
-  // HSTS only where the browser-facing transport is TLS: exactly the
-  // secure-cookie classification (a TLS socket, a trusted proxy's
-  // `X-Forwarded-Proto: https`, or an `https:` Origin behind external TLS
-  // termination). Plain-HTTP loopback development gets no pin.
-  if (cookieMode(req, trustProxy) === 'secure')
-    res.setHeader('strict-transport-security', STRICT_TRANSPORT_SECURITY)
   try {
+    // Set once here so every response path (sendJson, sendFile, redirects and
+    // both proxy instances) carries the same hardening headers.
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+    // HSTS only where the browser-facing transport is TLS: exactly the
+    // secure-cookie classification (a TLS socket, a trusted proxy's
+    // `X-Forwarded-Proto: https`, or an `https:` Origin behind external TLS
+    // termination). Plain-HTTP loopback development gets no pin.
+    if (cookieMode(req, trustProxy) === 'secure')
+      res.setHeader('strict-transport-security', STRICT_TRANSPORT_SECURITY)
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')

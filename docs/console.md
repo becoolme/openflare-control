@@ -121,7 +121,7 @@ client can choose its own address for every attempt. The all-in-one compose file
 edge. Responses in secure-cookie mode (a TLS socket, a trusted proxy's
 `X-Forwarded-Proto: https`, or an `https:` Origin) also carry
 `Strict-Transport-Security: max-age=31536000`; plain-HTTP loopback development
-responses do not. Every console response carries a restrictive
+responses do not. Console-served responses carry a restrictive
 `Content-Security-Policy` (same-origin by default, with hashes for the built
 SPA's inline scripts); replacing the built SPA files requires restarting the
 console so the new hashes are collected.

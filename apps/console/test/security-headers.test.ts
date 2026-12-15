@@ -110,7 +110,8 @@ beforeAll(async () => {
   // the whole directory but deduplicates.
   await mkdir(join(publicDir, 'nested'))
   await writeFile(join(publicDir, 'nested', 'page.html'), `<script>${THEME_SCRIPT}</script>`)
-  await writeFile(join(publicDir, 'notes.txt'), `<script>${THEME_SCRIPT}</script>`)
+  // Not HTML: a script that appears only here must not enter the policy.
+  await writeFile(join(publicDir, 'notes.txt'), '<script>txtOnly()</script>')
   await mkdir(join(publicDir, '_nuxt'))
   await writeFile(join(publicDir, '_nuxt', 'entry.js'), 'console.log("console")')
 
@@ -361,6 +362,13 @@ describe('securityHeaders module', () => {
       hash(THEME_SCRIPT),
       hash('boot()'),
     ])
+  })
+
+  it('parses attributes with quoted `>` and MIME parameters', () => {
+    const html =
+      '<script data-note="a>b" type="text/javascript; charset=utf-8">quoted()</script>' +
+      "<script data-note='x>y'>single()</script>"
+    expect(inlineScriptHashes(html)).toEqual([hash('quoted()'), hash('single()')])
   })
 
   it('builds the pinned policy, sorting hashes and dropping non-hash tokens', () => {
