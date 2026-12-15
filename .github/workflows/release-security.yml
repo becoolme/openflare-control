@@ -45,6 +45,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-advisory-feed test

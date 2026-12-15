@@ -152,6 +152,7 @@ jobs:
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
       - run: pnpm check:catch-audit
+      - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck
       # docs/openapi.json must match the registered /api/v1 routes (typecheck

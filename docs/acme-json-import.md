@@ -52,7 +52,9 @@ curl -fsS \
   already present in `plane_hostnames` are always considered.
 - `dryRun=1` (or `true`) validates and reports without writing.
 - `GET /api/v1/certificates` lists imported metadata only — never key bytes.
-- The import and list routes are master-token-only.
+- The import and list routes are master-token-only and intentionally API-only.
+  Their intended client is operator-controlled migration automation; the console
+  is not meant to upload a file that already lives on the plane host.
 
 The response separates:
 

@@ -523,6 +523,12 @@ The approval is only as live as the principal that granted it. A code approved t
 | DELETE | `/api/v1/edge/tokens/{tokenHash}` | revoke by hash (rotation overlap: mint successor, deploy, revoke)      |
 | GET    | `/api/v1/enrollment-info`         | signing key id + public key for node bootstrap (verification material) |
 
+Token creation is consumed by the all-in-one node bootstrap. Rotation inventory
+and revocation are intentionally API-only master-token operator automation: the
+console never handles the master token, so it is not the intended client. The
+rotation sequence is mint the successor, deploy it to the router, list token
+hashes, then revoke the predecessor by hash.
+
 The data-plane read served to routers is `GET /api/internal/edge/route-index`
 (edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
 content-digest `version` so pollers skip unchanged tables. Responses carry a
@@ -936,7 +942,10 @@ parameters for names that are being configured but have no stored row yet.
 Valid entries that cover a configured hostname are stored; the response
 separates `imported`, `skipped` and `invalid` entries with safe reasons, and
 never echoes key material. `GET /api/v1/certificates` lists metadata only.
-Both routes are master-token-only. Imported private keys are sealed with
+Both routes are master-token-only and intentionally API-only. Their intended
+client is migration automation run by an operator with the master token; the
+installer uses the equivalent in-plane importer so the source file can be
+streamed without exposing the API credential. Imported private keys are sealed with
 `PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
 Traefik's file provider and removes them when they enter the renewal takeover
 window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers

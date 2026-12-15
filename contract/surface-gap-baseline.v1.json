@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Resolved surface-gap audit items. Each covered orphan route or empty resource has exactly one decision: consumer, removed, intentional, legacy-alias, or non-console-consumer. A gap decision is never accepted.",
+  "coverage": {
+    "orphanRoutes": [
+      "DELETE /api/v1/edge/tokens/{tokenHash}",
+      "GET /api/v1/certificates",
+      "GET /api/v1/edge/tokens",
+      "GET /api/v1/git-deploy/connections/{connectionId}",
+      "PATCH /api/v1/git-deploy/connections/{connectionId}",
+      "POST /api/v1/certificates/import",
+      "POST /api/v1/edge/tokens",
+      "POST /api/v1/maintenance/prune",
+      "POST /api/v1/system/update/start"
+    ],
+    "emptyResources": ["websockets"]
+  },
+  "entries": [
+    {
+      "kind": "orphan-route",
+      "operation": "POST /api/v1/edge/tokens",
+      "decision": "consumer",
+      "client": "all-in-one node bootstrap",
+      "reason": "Node bootstrap mints the router credential during provisioning; the plaintext is returned once for that provisioning flow.",
+      "evidence": [
+        {
+          "file": "deploy/docker/all-in-one/init-cell.mjs",
+          "text": "api('POST', '/api/v1/edge/tokens')"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "GET /api/v1/edge/tokens",
+      "decision": "intentional",
+      "client": "master-token operator automation",
+      "reason": "Edge token rotation inventory is master-token infrastructure automation. Console sessions never hold the master token, so the console is deliberately not a client.",
+      "evidence": [
+        {
+          "file": "docs/management-api.md",
+          "text": "and revocation are intentionally API-only master-token operator automation"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "DELETE /api/v1/edge/tokens/{tokenHash}",
+      "decision": "intentional",
+      "client": "master-token operator automation",
+      "reason": "Edge token revocation is the final step of master-token rotation automation. Console sessions never hold the master token, so the console is deliberately not a client.",
+      "evidence": [
+        {
+          "file": "docs/management-api.md",
+          "text": "and revocation are intentionally API-only master-token operator automation"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "GET /api/v1/certificates",
+      "decision": "intentional",
+      "client": "operator-controlled migration automation",
+      "reason": "Imported-certificate metadata is master-token migration evidence for automation. The console is not the intended client for a one-shot host-local migration artifact.",
+      "evidence": [
+        {
+          "file": "docs/acme-json-import.md",
+          "text": "Their intended client is operator-controlled migration automation"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "POST /api/v1/certificates/import",
+      "decision": "intentional",
+      "client": "operator-controlled migration automation",
+      "reason": "ACME import is a one-shot master-token migration action whose input already lives on the plane host. The installer uses the equivalent in-plane importer, while the API remains for operator-controlled migration automation.",
+      "evidence": [
+        {
+          "file": "docs/acme-json-import.md",
+          "text": "Their intended client is operator-controlled migration automation"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "GET /api/v1/git-deploy/connections/{connectionId}",
+      "decision": "consumer",
+      "client": "console settings GitLab/Gitea connection edit dialog",
+      "reason": "The console edit dialog re-reads the connection item before editing so it does not mutate a stale list projection.",
+      "evidence": [
+        {
+          "file": "apps/console/app/composables/useConsoleApi.ts",
+          "text": "export function apiGitConnection(connectionId: string)"
+        },
+        {
+          "file": "apps/console/app/pages/settings.vue",
+          "text": "apiGitConnection(connection.connectionId)"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "PATCH /api/v1/git-deploy/connections/{connectionId}",
+      "decision": "consumer",
+      "client": "console settings GitLab/Gitea connection edit dialog",
+      "reason": "The console edit dialog updates display name, status, token username, access-token material and webhook-secret rotation through the item mutation.",
+      "evidence": [
+        {
+          "file": "apps/console/app/composables/useConsoleApi.ts",
+          "text": "export function apiPatchGitConnection(connectionId: string, input: GitConnectionPatchInput)"
+        },
+        {
+          "file": "apps/console/app/pages/settings.vue",
+          "text": "apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "POST /api/v1/maintenance/prune",
+      "decision": "intentional",
+      "client": "operator automation performing an exceptional manual sweep",
+      "reason": "Retention normally runs in process or through the documented cron command. The destructive on-demand API remains an automation break-glass rather than a console action.",
+      "evidence": [
+        {
+          "file": "docs/operations.md",
+          "text": "run. It is intentionally API-only operator automation for an exceptional manual"
+        }
+      ]
+    },
+    {
+      "kind": "orphan-route",
+      "operation": "POST /api/v1/system/update/start",
+      "decision": "consumer",
+      "client": "console server update step-up authorization hook",
+      "reason": "The browser starts updates through the console updater proxy, and the console server calls this plane hook first to enforce the installation update step-up policy.",
+      "evidence": [
+        {
+          "file": "apps/console/server/main.mjs",
+          "text": "'/v1/update': '/api/v1/system/update/start',"
+        },
+        {
+          "file": "apps/console/server/main.mjs",
+          "text": "fetch(planeUrl + stepUpPath,"
+        }
+      ]
+    },
+    {
+      "kind": "empty-resource",
+      "resource": "websockets",
+      "decision": "removed",
+      "reason": "WebSocket support is an intrinsic Worker fetch capability, not a separate managed resource or binding. Its live smoke remains catalogued under the workers resource instead of a placeholder resource."
+    }
+  ]
+}

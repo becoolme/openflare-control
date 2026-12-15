@@ -8896,39 +8896,6 @@
       "parserCases": []
     },
     {
-      "id": "websockets",
-      "owner": "websockets",
-      "api": [],
-      "bindings": [],
-      "runtime": [],
-      "runtimeSchemas": [],
-      "inventory": [
-        {
-          "id": "websockets",
-          "source": "openflare:contract/binding-inventory.v1.json",
-          "smoke": {
-            "state": "blocked",
-            "owner": "runtime-runner",
-            "reason": "HTTP-only runner cannot drive a WebSocket client or hibernation lifecycle",
-            "unverifiedRef": 13
-          }
-        }
-      ],
-      "conformance": [],
-      "metrics": [],
-      "testDefinitions": [
-        {
-          "repo": "control",
-          "id": "extended-binding-smokes",
-          "source": "contract/definitions/extended-binding-smokes.v1.json"
-        }
-      ],
-      "bindingScenarios": [
-        "websocket-echo-close"
-      ],
-      "parserCases": []
-    },
-    {
       "id": "worker-loader",
       "owner": "worker-loader",
       "api": [],
@@ -9165,7 +9132,18 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas"
       ],
-      "inventory": [],
+      "inventory": [
+        {
+          "id": "websockets",
+          "source": "openflare:contract/binding-inventory.v1.json",
+          "smoke": {
+            "state": "blocked",
+            "owner": "runtime-runner",
+            "reason": "HTTP-only runner cannot drive a WebSocket client or hibernation lifecycle",
+            "unverifiedRef": 13
+          }
+        }
+      ],
       "conformance": [],
       "metrics": [
         {
@@ -9349,6 +9327,11 @@
         },
         {
           "repo": "control",
+          "id": "extended-binding-smokes",
+          "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "hostname-preemption",
           "source": "contract/definitions/hostname-preemption.v1.json"
         },
@@ -9393,7 +9376,9 @@
           "source": "contract/definitions/runtime-meter-sources.v1.json"
         }
       ],
-      "bindingScenarios": [],
+      "bindingScenarios": [
+        "websocket-echo-close"
+      ],
       "parserCases": [
         "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.null",
         "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.omit",
