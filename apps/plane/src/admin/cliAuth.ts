@@ -138,8 +138,16 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     // Consume the one-time code, revalidate the approval, and mint the key in
     // one transaction. A transient failure before commit rolls the consumption
     // back, so the user can retry within the code's short TTL instead of having
-    // to restart the browser approval flow.
+    // to restart the browser approval flow. A rejection driven by the request
+    // itself (wrong verifier, revoked approver) commits the consumption first:
+    // the anonymous exchange must not let one code be tried with many verifiers.
     const client = await deps.pool.connect()
+    let settled = false
+    const burn = async () => {
+      await client.query('commit')
+      settled = true
+      return fail()
+    }
     try {
       await client.query('begin')
       const {
@@ -153,7 +161,8 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       if (!row) throw fail()
       const expected = Buffer.from(String(row.challenge))
       const actual = Buffer.from(b64url(createHash('sha256').update(body.verifier).digest()))
-      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw fail()
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
+        throw await burn()
       // The approval is only as live as the principal that granted it: the
       // one-time code must not outlive the revocation that ended the grant.
       // A session-approved code dies with that exact session — revocation,
@@ -175,14 +184,15 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
               and s.expires_at>now() and s.idle_expires_at>now()`,
           [String(row.approver_session_hash)]
         )
-        if (!live || !adminSessionLive(deps, live)) throw fail()
+        if (!live || !adminSessionLive(deps, live)) throw await burn()
         createdBy = String(live.login)
       } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
         const current = Buffer.from(approverTokenFingerprint(deps))
         const granted = Buffer.from(String(row.approver_fingerprint))
-        if (current.length !== granted.length || !timingSafeEqual(current, granted)) throw fail()
+        if (current.length !== granted.length || !timingSafeEqual(current, granted))
+          throw await burn()
       } else {
-        throw fail()
+        throw await burn()
       }
       label = String(row.label)
       await client.query(
@@ -191,7 +201,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       )
       await client.query('commit')
     } catch (error) {
-      await client.query('rollback').catch(() => undefined)
+      if (!settled) await client.query('rollback').catch(() => undefined)
       throw error
     } finally {
       client.release()

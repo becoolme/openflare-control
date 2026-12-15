@@ -78,10 +78,9 @@ maybe('cli browser login e2e', () => {
       anon
     )
     expect(wrong.status).toBe(400)
-    // The failed attempt rolls back inside the exchange transaction, so the
-    // same one-time code can still be redeemed with the right verifier.
+    // a failed attempt burns the code
     const again = await call('POST', '/api/v1/cli-auth/exchange', { code, verifier }, anon)
-    expect(again.status).toBe(200)
+    expect(again.status).toBe(400)
 
     // the approval link is single-use: approving the same challenge again
     // (e.g. reopening the link) is refused
@@ -335,9 +334,8 @@ maybe('cli browser login e2e', () => {
       anon
     )
     expect(mismatch.status).toBe(400)
-    // Because the rejection happened after consuming the row but inside the
-    // exchange transaction, restoring the transient mismatch lets the same
-    // code complete instead of forcing a fresh browser approval.
+    // A revoked approval burns the code: restoring the grant afterwards does
+    // not make the same code redeemable again.
     await pool.query('update plane_cli_auth_codes set approver_fingerprint=$1 where challenge=$2', [
       storedGrant.approver_fingerprint,
       rotatedChallenge,
@@ -348,7 +346,7 @@ maybe('cli browser login e2e', () => {
       { code: approved.body.data.code, verifier: rotated },
       anon
     )
-    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+    expect(retry.status, JSON.stringify(retry.body)).toBe(400)
 
     // Rows approved before approver tracking existed carry nulls: the
     // operator reruns `of login` instead of inheriting untracked approvals.
