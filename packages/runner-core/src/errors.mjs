@@ -93,6 +93,8 @@ const SAFE_CONSTRUCTOR_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
 const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/
 const SAFE_ERRNO = /^-?\d{1,10}$/
 const SAFE_SYSCALL = /^[a-z][a-z0-9_]{0,63}$/
+const SAFE_MODULE_PATH = /^[A-Za-z0-9_.-]{1,100}(?:\/[A-Za-z0-9_.-]{1,100})*$/
+const SAFE_MODULE_PATH_MAX_CHARS = 160
 
 /**
  * @param {unknown} error
@@ -185,7 +187,11 @@ function internalFrameLocation(frame, roots) {
     if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
       continue
     }
-    return `${inside.split(sep).join('/')}:${frame.lineNumber}`
+    const modulePath = inside.split(sep).join('/')
+    if (modulePath.length > SAFE_MODULE_PATH_MAX_CHARS || !SAFE_MODULE_PATH.test(modulePath)) {
+      continue
+    }
+    return `${modulePath}:${frame.lineNumber}`
   }
   return null
 }
