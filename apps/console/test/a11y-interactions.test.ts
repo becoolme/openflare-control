@@ -396,6 +396,8 @@ describe('command palette keyboard interaction', () => {
   beforeEach(() => {
     routerPush.mockReset()
     cellRefs.cells.value = [{ cellId: 'cell-1', status: 'ACTIVE' }]
+    cellRefs.cellId.value = 'cell-1'
+    cellRefs.activeCell.value = 'cell-1'
     cellRefs.pending.value = false
     cellRefs.error.value = null
     cellRefs.refresh.mockReset()
@@ -488,6 +490,15 @@ describe('command palette keyboard interaction', () => {
     expect(w.find('[data-test="cell-load-error"]').exists()).toBe(false)
     expect(w.text()).toContain('Team 1')
     expect(w.text()).toContain('cell-1')
+    w.unmount()
+  })
+
+  it('uses the fallback active cell when no cell cookie is selected yet', () => {
+    cellRefs.cellId.value = null
+    cellRefs.activeCell.value = 'cell-1'
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(w.get('[data-test="cell-status"]').text()).toContain('active')
+    expect(w.get('[data-test="cell-status"]').classes()).toContain('ok')
     w.unmount()
   })
 

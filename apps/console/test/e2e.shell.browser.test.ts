@@ -341,6 +341,13 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
   })
 
   it('analytics shows a capability fetch failure with retry instead of a disabled state', async () => {
+    const beforeCapabilities =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellA]
+        )
+      ).rows[0]?.capabilities ?? null
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
       [JSON.stringify({ analyticsEngine: true }), cellA]
@@ -374,6 +381,10 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.getByRole('button', { name: 'Run query', exact: true }).waitFor()
     } finally {
       await page.context().close()
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeCapabilities === null ? null : JSON.stringify(beforeCapabilities),
+        cellA,
+      ])
     }
   })
 

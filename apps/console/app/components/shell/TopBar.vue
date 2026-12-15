@@ -11,7 +11,14 @@ import ThemeToggle from './ThemeToggle.vue'
 defineProps<{ crumbs: Crumb[] }>()
 const { t } = useI18n()
 const crumbLabel = (crumb: Crumb) => crumbDisplayLabel(crumb, t)
-const { cells, cellId, pending: cellsPending, error: cellsError, refresh } = useCellSelection()
+const {
+  cells,
+  cellId,
+  activeCell,
+  pending: cellsPending,
+  error: cellsError,
+  refresh,
+} = useCellSelection()
 const {
   teams,
   teamId,
@@ -41,7 +48,7 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 const navOpen = useState('nav-open', () => false)
-const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === cellId.value))
+const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
 const cellStatusTone = computed(() => {
   const status = activeCellInfo.value?.status
   if (status === 'DRAINING') return 'err'
@@ -56,7 +63,6 @@ const cellStatusText = computed(() => {
   return t('topbar.cellUnknown')
 })
 const router = useRouter()
-const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
