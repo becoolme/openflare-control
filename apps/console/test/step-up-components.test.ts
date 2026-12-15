@@ -326,6 +326,19 @@ describe('SecurityStepUp', () => {
     await flushPromises()
     expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
     expect(document.activeElement).toBe(mode.element)
+    // Confirming a re-armed bar applies the preset and returns focus to the
+    // preset segment that armed it.
+    await mode.setValue('always')
+    ;(preset.element as HTMLElement).focus()
+    await preset.trigger('click')
+    await flushPromises()
+    await panel.get('[data-test="step-up-preset-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/auth/step-up/policy', {
+      method: 'PUT',
+      body: { preset: 'strict' },
+    })
+    expect(document.activeElement).toBe(preset.element)
     panel.unmount()
     document.body.innerHTML = ''
   })

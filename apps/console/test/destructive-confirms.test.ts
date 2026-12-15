@@ -368,6 +368,15 @@ describe('destructive confirmations', () => {
     expect(wrapper.find('[data-test="member-confirm-publish"]').exists()).toBe(false)
     expect(document.activeElement).toBe(publishButton().element)
     expect(deploySource).not.toHaveBeenCalled()
+    // A failed publish keeps the edits and returns focus to Publish source.
+    deploySource.mockRejectedValueOnce(new Error('cell unreachable'))
+    ;(publishButton().element as HTMLElement).focus()
+    await publishButton().trigger('click')
+    await flushPromises()
+    await button(wrapper, 'Confirm publish').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Publish failed')
+    expect(document.activeElement).toBe(publishButton().element)
     wrapper.unmount()
   })
 
@@ -539,6 +548,7 @@ describe('destructive confirmations', () => {
       revokedAt: null,
       lastUsedAt: null,
     }
+    let failRevoke = false
     api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
       if (path === '/api/v1/auth/member-api-keys' && !options.method)
         return {
@@ -547,7 +557,10 @@ describe('destructive confirmations', () => {
           requiresPassword: false,
         }
       if (path === '/api/v1/identity/workers') return { teams: [] }
-      if (options.method === 'DELETE') return {}
+      if (options.method === 'DELETE') {
+        if (failRevoke) throw new Error('revoke refused')
+        return {}
+      }
       throw new Error('unexpected ' + path)
     })
     const wrapper = mount(SecurityApiKeys, { global, attachTo: document.body })
@@ -580,6 +593,16 @@ describe('destructive confirmations', () => {
     expect(
       api.mock.calls.some(([, o]) => (o as { method?: string } | undefined)?.method === 'DELETE')
     ).toBe(false)
+    // A failed revoke restores focus to the row's Revoke button and keeps the
+    // key listed (not revoked) for a retry.
+    failRevoke = true
+    ;(revokeButton().element as HTMLElement).focus()
+    await revokeButton().trigger('click')
+    await flushPromises()
+    await confirmButton().trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('revoke refused')
+    expect(document.activeElement).toBe(revokeButton().element)
     wrapper.unmount()
   })
 
