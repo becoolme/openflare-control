@@ -300,7 +300,7 @@ function openViewer(title: string, value: unknown) {
 }
 async function copyViewer() {
   await navigator.clipboard.writeText(viewerText.value)
-  useToasts().ok(t('copy.copied'))
+  useToasts().ok(t('common.copiedToast'))
 }
 function openRawResult() {
   if (lastRawResult.value == null) return

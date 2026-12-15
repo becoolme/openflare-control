@@ -183,9 +183,25 @@ export function canonicalPath(pathname) {
   return (collapsed.length > 1 ? collapsed.replace(/\/$/, '') : collapsed).toLowerCase()
 }
 
-/** Where a signed-out browser navigation goes. */
+/** Any path in the account-link namespace (`/invite…`, `/reset-password…`),
+ *  however it is spelled: percent-encoding and repeated slashes are decoded
+ *  for the test (`/%69nvite/<token>` is still an invite link once a browser
+ *  or router decodes it). Unlike accountLinkPage this also matches malformed
+ *  extra segments, which can still embed a one-time token. */
+export function accountLinkBearerPath(path) {
+  const raw = String(path)
+  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(canonicalPath(raw) ?? raw)
+}
+
+/** Where a signed-out browser navigation goes. An account-link path never
+ *  becomes a `next` target: copying its one-time token into a second URL
+ *  would spread the very secret the page's no-referrer policy protects. Both
+ *  the raw spelling and the target safeNext normalizes it to are tested, as
+ *  dot segments (`/x/../invite/<token>`) collapse into the namespace. */
 export function signInLocation(url) {
   const next = safeNext(url)
+  if (accountLinkBearerPath(String(url).split('?')[0]) || accountLinkBearerPath(next.split('?')[0]))
+    return '/sign-in'
   return next === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(next)}`
 }
 
@@ -218,10 +234,26 @@ export function publicAccountRoute(method, pathname) {
     : null
 }
 
-/** Account pages a signed-out browser opens: first-run setup, asking for a
- *  reset link, and the pages emailed links point at (`/invite/<token>`,
- *  `/reset-password/<token>`). They hold no data until the token is used. */
-const ACCOUNT_LINK_PAGE = /^\/(invite\/ofi_|reset-password\/ofr_)[0-9a-f]{64}\/?$/
+/** POST account routes whose body carries a password or a one-time token
+ *  (the setup token, an invitation or a reset link). Like sign-in, the
+ *  console refuses them over cleartext HTTP to a non-loopback host. */
+export const SECRET_ACCOUNT_ROUTES = new Set([
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset/complete',
+])
+
+/** The single-segment pages emailed links point at (`/invite/<token>`,
+ *  `/reset-password/<token>`). They hold no data until the token is used.
+ *  Any token spelling passes, so a malformed or truncated link renders the
+ *  page's own invalid-link message instead of bouncing through sign-in;
+ *  extra segments do not (they are not a page). */
+export function accountLinkPage(path) {
+  const raw = String(path)
+  return /^\/(?:invite|reset-password)\/[^/?#]+\/?$/.test(canonicalPath(raw) ?? raw)
+}
 
 /** Requests that need no session: the sign-in and account pages and the
  *  static build (the SPA bundle carries no data; every API call is
@@ -234,7 +266,7 @@ export function publicStatic(path) {
     path === '/setup/' ||
     path === '/forgot-password' ||
     path === '/forgot-password/' ||
-    ACCOUNT_LINK_PAGE.test(path) ||
+    accountLinkPage(path) ||
     path.startsWith('/_nuxt/') ||
     path === '/favicon.ico' ||
     path === '/favicon.svg' ||

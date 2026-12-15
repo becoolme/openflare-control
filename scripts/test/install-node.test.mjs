@@ -297,6 +297,37 @@ test('the secrets directory is locked down before any secret file is written', (
   )
 })
 
+test('shared run dirs get the same 0700 mode as the all-in-one init-cell', () => {
+  // cell-controller validates [[pods]].dir (run/pod-delivery) as 0700 at
+  // config time and exits otherwise; a bare mkdir -p leaves 0755 and the
+  // remote node's controller crash-loops right after install.
+  const initCell = readFileSync(join(root, 'deploy/docker/all-in-one/init-cell.mjs'), 'utf8')
+  const shared = initCell.match(
+    /for \(const d of \[([^\]]*)\]\) \{\n\s*await mkdir\(`\$\{RUN\}\/\$\{d\}`, \{ recursive: true, mode: 0o700 \}\)/
+  )
+  assert.ok(shared, 'init-cell shared run dir loop not found')
+  const dirs = [...shared[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
+  assert.ok(dirs.includes('pod-delivery'), `unexpected init-cell run dirs: ${dirs}`)
+  const chmods = script
+    .replace(/\\\n\s*/g, ' ')
+    .split('\n')
+    .filter((l) => l.startsWith('chmod 700 '))
+    .join(' ')
+  for (const d of dirs) {
+    assert.ok(
+      chmods.includes(`"\${CONFIG_ROOT}/run/${d}"`),
+      `install-node.sh must chmod 700 run/${d}`
+    )
+  }
+})
+
+test('the object store root exists at 0700 before the first boot, as in init-cell', () => {
+  const initCell = readFileSync(join(root, 'deploy/docker/all-in-one/init-cell.mjs'), 'utf8')
+  assert.match(initCell, /for \(const d of \['\/host-data', '\/host-data\/objstore'\]\)/)
+  assert.match(script, /^mkdir -p "\$\{CONFIG_ROOT\}\/data\/objstore"$/m)
+  assert.match(script, /^chmod 700 "\$\{CONFIG_ROOT\}\/data" "\$\{CONFIG_ROOT\}\/data\/objstore"$/m)
+})
+
 test('both node scripts are bash-clean', () => {
   for (const s of ['scripts/install-node.sh', 'scripts/enroll-node.sh']) {
     const result = spawnSync('bash', ['-n', join(root, s)], { encoding: 'utf8' })

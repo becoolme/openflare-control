@@ -202,9 +202,20 @@ describe('signed-out account routes', () => {
       expect(res.status, path).toBe(200)
       expect(await res.text()).toContain('<title>console</title>')
     }
-    for (const path of ['/invite/nope', `/reset-password/ofi_${'a'.repeat(64)}`, '/setup/x']) {
+    // A malformed or truncated link still renders its page, which reports
+    // the link invalid, instead of bouncing through sign-in.
+    for (const path of ['/invite/nope', `/reset-password/ofi_${'a'.repeat(64)}`]) {
+      const res = await fetch(at(path), { redirect: 'manual' })
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get('referrer-policy'), path).toBe('no-referrer')
+    }
+    for (const path of ['/setup/x', `/invite/ofi_${'a'.repeat(64)}/extra`]) {
       const res = await fetch(at(path), { redirect: 'manual' })
       expect(res.status, path).toBe(302)
+      // Never `next=/invite/<token>`: the token is not copied into a second URL.
+      expect(res.headers.get('location'), path).toBe(
+        path === '/setup/x' ? '/sign-in?next=%2Fsetup%2Fx' : '/sign-in'
+      )
     }
   })
 })

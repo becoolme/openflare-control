@@ -592,9 +592,12 @@ const timelineMetaOf = (row: LogRow) => {
           t('logsExplorer.invocations')
         }}</UiSegment>
       </UiSegmented>
-      <UiButton variant="secondary" size="sm" @click="load"
-        ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
-      >
+      <div style="display: flex; align-items: center; gap: 8px">
+        <slot name="actions" />
+        <UiButton variant="secondary" size="sm" @click="load"
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
+        >
+      </div>
     </div>
 
     <form
@@ -673,16 +676,35 @@ const timelineMetaOf = (row: LogRow) => {
         style="display: flex; align-items: end; gap: 3px; height: 64px"
         :aria-label="t('logsExplorer.volumeHistogram')"
       >
+        <!-- Each bucket keeps its share of the time axis, but the bar inside
+             is capped so a short window does not draw slabs. -->
         <div
           v-for="b in stats"
           :key="b.startMs"
           :title="`${fmt(b.startMs)} · ${b.total}`"
-          style="flex: 1; min-width: 3px; background: var(--accent); border-radius: 2px 2px 0 0"
-          :style="{
-            height: `${Math.max(2, (b.total / maxBucket) * 62)}px`,
-            opacity: b.levels.error ? 0.95 : 0.55,
-          }"
-        />
+          style="
+            flex: 1;
+            min-width: 3px;
+            height: 100%;
+            display: flex;
+            align-items: end;
+            justify-content: center;
+          "
+          data-hist-bucket
+        >
+          <div
+            style="
+              width: 100%;
+              max-width: 8px;
+              background: var(--accent);
+              border-radius: 2px 2px 0 0;
+            "
+            :style="{
+              height: `${Math.max(2, (b.total / maxBucket) * 62)}px`,
+              opacity: b.levels.error ? 0.95 : 0.55,
+            }"
+          />
+        </div>
         <div v-if="!stats.length" class="muted" style="font-size: 12px">{{
           t('logsExplorer.noEventsWindow')
         }}</div>

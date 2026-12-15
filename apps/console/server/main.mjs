@@ -38,7 +38,9 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   ROTATING_PATHS,
+  SECRET_ACCOUNT_ROUTES,
   VERIFY_PATH,
+  accountLinkBearerPath,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -197,6 +199,16 @@ const sendCsrfRequired = (res) => {
     })
   )
 }
+// A password or one-time token must not cross a network in cleartext: the
+// same floor as the session cookie (cookieMode null).
+const sendInsecureOrigin = (res, action) =>
+  sendJson(res, 400, {
+    data: null,
+    error: {
+      code: 'OF_CONSOLE_INSECURE_ORIGIN',
+      message: `${action} needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.`,
+    },
+  })
 
 const updateProxy =
   updaterUrl && updaterToken
@@ -355,6 +367,10 @@ async function serveUpdate(req, res, update, sessionToken) {
 }
 
 function serveSpa(req, res, url) {
+  // Account-link URLs carry a one-time token: the page must never pass it on
+  // as a Referer, to the plane or to any other origin.
+  if (accountLinkBearerPath(new URL(url, 'http://console.local').pathname))
+    res.setHeader('referrer-policy', 'no-referrer')
   const file = safePath(url)
   if (file && sendFile(req, res, file)) return
   // SPA fallback (Nuxt generate emits 200.html for client routes).
@@ -399,16 +415,7 @@ async function signIn(req, res) {
       '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
     )
   }
-  if (!mode) {
-    return sendJson(res, 400, {
-      data: null,
-      error: {
-        code: 'OF_CONSOLE_INSECURE_ORIGIN',
-        message:
-          'Console sign-in needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.',
-      },
-    })
-  }
+  if (!mode) return sendInsecureOrigin(res, 'Console sign-in')
   const body = await readSmallBody(req, 8 * 1024)
   if (!body) {
     return sendJson(res, 413, {
@@ -495,12 +502,16 @@ async function signIn(req, res) {
  *  like sign-in, with the admin token, which the plane ignores on these routes
  *  except to trust the relayed browser address for its per-address limits.
  *  The browser's cookie and credentials are not forwarded; the answer passes
- *  through with its status and Retry-After. */
+ *  through with its status and Retry-After. Routes whose body carries a
+ *  password or a one-time token (SECRET_ACCOUNT_ROUTES) get sign-in's
+ *  cleartext floor. */
 async function relayAccountRoute(req, res, path) {
   const method = (req.method ?? 'GET').toUpperCase()
   let body
   if (method !== 'GET') {
     if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+    if (SECRET_ACCOUNT_ROUTES.has(`${method} ${path}`) && !cookieMode(req, trustProxy))
+      return sendInsecureOrigin(res, 'Console account links')
     body = await readSmallBody(req, 16 * 1024)
     if (!body) {
       return sendJson(res, 413, {
@@ -772,6 +783,9 @@ async function handleSessionRequest(req, res, url) {
       .writeHead(302, {
         location,
         'cache-control': 'no-store',
+        // A malformed account-link path is not a public page but can still
+        // embed the token: the sign-in navigation must not get it as a Referer.
+        ...(accountLinkBearerPath(path) ? { 'referrer-policy': 'no-referrer' } : {}),
         ...(cookies ? { 'set-cookie': cookies } : {}),
       })
       .end()

@@ -9,14 +9,14 @@ import { useI18n } from './useI18n'
  * the screen — the value is already in the clipboard either way.
  */
 export function useCopy() {
-  const { t } = useI18n()
   const toasts = useToasts()
+  const { t } = useI18n()
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text)
-      toasts.ok(t('copy.copied'))
+      toasts.ok(t('common.copiedToast'))
     } catch {
-      toasts.err(t('copy.failed'))
+      toasts.err(t('common.copyFailed'))
     }
   }
   return { copy }
