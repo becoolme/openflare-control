@@ -60,6 +60,7 @@ function mountManager(props: Record<string, unknown> = {}) {
       loading: false,
       unavailable: false,
       error: null,
+      loadError: null,
       pending: false,
       dialogOpen: false,
       editing: false,
@@ -279,6 +280,31 @@ describe('GitInstallations', () => {
     })
     expect(coded.get('[role="alert"]').text()).toContain('database unavailable')
     expect(coded.get('[role="alert"] span.mono').text()).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
+  })
+
+  it('distinguishes a load outage from unconfigured and emits retry', async () => {
+    const failed = mountManager({
+      installations: [],
+      unavailable: true,
+      loadError: 'control plane unavailable',
+    })
+    const failure = failed.get('[data-test="git-installations-load-error"]')
+    expect(failure.text()).toContain('GitHub installations could not be loaded')
+    expect(failure.text()).toContain('control plane unavailable')
+    expect(failed.text()).not.toContain('Not configured')
+    expect(failed.text()).not.toContain('No installations')
+    const add = failed.findAll('button').find((button) => button.text() === 'Add installation')!
+    expect(add.attributes('disabled')).toBeDefined()
+
+    await failure
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    expect(failed.emitted('refresh')).toHaveLength(1)
+
+    const stale = mountManager({ loadError: 'control plane unavailable' })
+    expect(stale.text()).toContain('openflare-test')
+    expect(stale.get('[data-test="git-installations-load-error"]').exists()).toBe(true)
   })
 
   it('renders the registration form with external references only and emits input/save/cancel', async () => {

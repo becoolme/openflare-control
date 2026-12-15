@@ -1,14 +1,13 @@
 name: Release openflare-control publish
 
 # Reusable npm publication workflow. The dispatcher
-# (.github/workflows/release-npm.yml) references this file at the `main`
-# ref, so the guards and publish steps that run are always the
-# default-branch copy, regardless of which ref a dispatch started from.
-# A dispatch from another branch runs that branch's copy of the
-# dispatcher, but this copy still refuses: both jobs below require
-# `refs/heads/main`, the publish job deploys to the protected
-# `release-publish` environment (required reviewers; deployment refs
-# restricted to the `main` branch — see
+# (.github/workflows/release-npm.yml) references a full commit SHA of
+# this file, so a default-branch change does not silently replace the
+# publisher used by future dispatches. Moving that pin is a separate,
+# deliberate update. The guards below stay in force as defense in depth:
+# both jobs require `refs/heads/main`, the publish job deploys to the
+# protected `release-publish` environment (required reviewers;
+# deployment refs restricted to the `main` branch — see
 # docs/security/release-authorization.md), and NPM_TOKEN must be an
 # environment secret on that environment so it is unavailable to any run
 # that does not pass the environment's protection rules.

@@ -39,6 +39,26 @@ const buildRunnerPins = {
   BUILDKIT_IMAGE: releaseBaseImagePins.buildkit_image,
 }
 
+// The BuildKit frontend is not a base image, but it interprets every release
+// Dockerfile with builder privileges. Keep the exact external frontend in
+// one inventory entry and require every shipped control-plane Dockerfile to
+// use it as its first parser directive.
+const dockerfileFrontendPin = {
+  reference: 'docker/dockerfile:1.29.0',
+  digest: 'sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183',
+}
+const dockerfileFrontendReference = `${dockerfileFrontendPin.reference}@${dockerfileFrontendPin.digest}`
+const shippedDockerfiles = [
+  'apps/plane/Dockerfile',
+  'apps/console/Dockerfile',
+  'apps/updater/Dockerfile',
+  'apps/git-runner/Dockerfile.builder',
+  'apps/git-runner/Dockerfile',
+  'apps/cell-router/Dockerfile',
+  'apps/backup-runner/Dockerfile',
+  'apps/build-runner/Dockerfile',
+]
+
 const pins = {
   'postgres:16': 'sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a',
   'alpine/socat:1.8.0.3': 'sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e',
@@ -64,6 +84,11 @@ const pins = {
   // exactly like the compose inventory.
   'cloudflare/proxy-everything':
     'sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608',
+}
+
+const inventoryPins = {
+  ...pins,
+  [dockerfileFrontendPin.reference]: dockerfileFrontendPin.digest,
 }
 
 function imageBasename(reference) {
@@ -437,7 +462,7 @@ test('the container egress interceptor default is digest-pinned everywhere it sh
 
 test('every pinned digest is listed in the image-pinning inventory document', () => {
   const doc = readFileSync(join(root, 'docs', 'image-pinning.md'), 'utf8')
-  for (const [reference, digest] of Object.entries(pins)) {
+  for (const [reference, digest] of Object.entries(inventoryPins)) {
     assert.ok(
       doc.includes(`${reference}@${digest}`) || doc.includes(digest),
       `docs/image-pinning.md inventory is missing the pin ${reference}@${digest}`
@@ -457,6 +482,77 @@ function collectDockerfiles(directory) {
   }
   return files
 }
+
+test('shipped Dockerfile inventory matches the release image matrix', () => {
+  const workflow = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const matrixDockerfiles = new Set()
+  for (const leg of workflow.jobs?.images?.strategy?.matrix?.include ?? []) {
+    if (leg.leg === 'cells') continue
+    matrixDockerfiles.add(
+      leg.leg === 'git-builder'
+        ? 'apps/git-runner/Dockerfile.builder'
+        : `apps/${leg.leg}/Dockerfile`
+    )
+  }
+  assert.deepEqual(
+    [...matrixDockerfiles].sort(),
+    [...shippedDockerfiles].sort(),
+    'every non-cell release image leg must have exactly one Dockerfile in the frontend pin inventory'
+  )
+})
+
+test('every shipped Dockerfile uses the digest-pinned syntax frontend', () => {
+  for (const file of shippedDockerfiles) {
+    const lines = readFileSync(join(root, file), 'utf8').split('\n')
+    assert.equal(
+      lines[0],
+      `# syntax=${dockerfileFrontendReference}`,
+      `${file} must start with the exact digest-pinned BuildKit frontend directive`
+    )
+    assert.equal(
+      lines.filter((line) => line.startsWith('# syntax=')).length,
+      1,
+      `${file} must declare exactly one syntax frontend directive`
+    )
+  }
+})
+
+test('release builds force the digest-pinned syntax frontend', () => {
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  const workflowSyntaxAssignments = workflow.match(/BUILDKIT_SYNTAX\s*=/g) ?? []
+  assert.equal(
+    workflowSyntaxAssignments.length,
+    1,
+    'control-plane release image builds must not carry a second BUILDKIT_SYNTAX override'
+  )
+  const workflowSyntaxArgs = [...workflow.matchAll(/--build-arg "BUILDKIT_SYNTAX=([^"\n]+)"/g)].map(
+    (match) => match[1]
+  )
+  assert.deepEqual(
+    workflowSyntaxArgs,
+    [dockerfileFrontendReference],
+    'control-plane release image builds must force exactly one digest-pinned Dockerfile frontend'
+  )
+
+  const bake = readFileSync(join(root, 'scripts', 'of-build-images.sh'), 'utf8')
+  assert.ok(
+    bake.includes(`DOCKERFILE_FRONTEND='${dockerfileFrontendReference}'`),
+    'cell image bake must use the same digest-pinned Dockerfile frontend'
+  )
+  const bakeSyntaxAssignments = bake.match(/BUILDKIT_SYNTAX\s*:/g) ?? []
+  assert.equal(
+    bakeSyntaxAssignments.length,
+    1,
+    'cell image bake targets must pass the pinned frontend as exactly one BUILDKIT_SYNTAX build arg'
+  )
+  assert.match(
+    bake,
+    /BUILDKIT_SYNTAX:\s*dockerfileFrontend/,
+    'cell image bake targets must pass the pinned frontend as BUILDKIT_SYNTAX'
+  )
+})
 
 test('every Dockerfile base image resolves to a digest-pinned reference', () => {
   const files = collectDockerfiles(join(root, 'apps'))

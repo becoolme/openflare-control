@@ -28,9 +28,14 @@ interface AlertRule {
   createdAt: string
 }
 
-const { teams, refresh: refreshTeams } = useTeamSelection()
+const {
+  teams,
+  pending: teamsPending,
+  error: teamsError,
+  refresh: refreshTeams,
+} = useTeamSelection()
 onMounted(() => {
-  if (teams.value.length === 0) void refreshTeams().catch(() => {})
+  if (teams.value.length === 0) void refreshTeams()
 })
 
 const action = useAction()
@@ -375,6 +380,11 @@ const matchText = (rule: AlertRule) =>
           <UiIcon name="plus" />New rule
         </UiButton>
       </div>
+    </div>
+
+    <div v-if="teamsError" role="alert" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">
+      Could not load team scopes, so team alert rules may be shown by ID and new rules may default to platform scope: {{ teamsError }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="teamsPending" @click="refreshTeams()">Retry</UiButton>
     </div>
 
     <section class="card pnl-alerts" style="padding: 0">

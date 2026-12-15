@@ -51,9 +51,15 @@ interface Delivery {
   createdAt: string
 }
 
-const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const {
+  activeTeam,
+  teams,
+  pending: teamsPending,
+  error: teamsError,
+  refresh: refreshTeams,
+} = useTeamSelection()
 onMounted(() => {
-  if (teams.value.length === 0) void refreshTeams().catch(() => {})
+  if (teams.value.length === 0) void refreshTeams()
 })
 
 // '' = installation-wide (operator) channels; otherwise a team id.
@@ -297,6 +303,11 @@ async function copySecret(secret: string) {
         <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
       <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
+    </div>
+
+    <div v-if="teamsError" role="alert" data-test="notification-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">
+      {{ t('notifications.teamScopesLoadFailed', { message: teamsError }) }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="teamsPending" @click="refreshTeams()">{{ t('common.retry') }}</UiButton>
     </div>
 
     <section v-if="revealed" class="card pnl">

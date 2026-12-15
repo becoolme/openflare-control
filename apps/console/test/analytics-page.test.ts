@@ -6,11 +6,19 @@ import UiButton from '~/components/ui/Button.vue'
 
 describe('analytics engine page', () => {
   const api = vi.fn()
+  const capabilityPending = ref(false)
+  const capabilityError = ref<string | null>(null)
+  const capabilityValue = ref<Record<string, unknown> | null>({ analyticsEngine: true })
+  const refreshCapabilities = vi.fn()
   let declared: { dataset: string; workers: string[] }[] = []
   let declaredFailure: Error | null = null
   beforeEach(() => {
     declared = []
     declaredFailure = null
+    capabilityPending.value = false
+    capabilityError.value = null
+    capabilityValue.value = { analyticsEngine: true }
+    refreshCapabilities.mockReset()
     vi.useFakeTimers()
     api.mockReset()
     for (const [name, value] of Object.entries({
@@ -18,7 +26,11 @@ describe('analytics engine page', () => {
       ref,
       watch,
       // Runs the fetcher once, like Nuxt's lazy client-side fetch.
-      useLazyAsyncData: (_key: unknown, fetcher: () => Promise<unknown>) => {
+      useLazyAsyncData: (
+        _key: unknown,
+        fetcher: () => Promise<unknown>,
+        options?: { watch?: unknown }
+      ) => {
         const data = ref<unknown>(null)
         const pending = ref(true)
         const error = ref<Error | null>(null)
@@ -34,6 +46,7 @@ describe('analytics engine page', () => {
               pending.value = false
             })
         void load()
+        if (options?.watch) watch(options.watch as never, () => void load())
         return { data, pending, error, refresh: load }
       },
       definePageMeta: () => undefined,
@@ -45,7 +58,13 @@ describe('analytics engine page', () => {
           : api(url, init),
       useCellSelection: () => ({ activeCell: ref('cell-1') }),
       useTeamSelection: () => ({ activeTeam: ref('team-1') }),
-      useCellCapabilities: () => ({ has: (k: string) => k === 'analyticsEngine' }),
+      useCellCapabilities: () => ({
+        caps: capabilityValue,
+        pending: capabilityPending,
+        error: capabilityError,
+        refresh: refreshCapabilities,
+        has: (k: string) => capabilityValue.value?.[k] === true,
+      }),
     }))
       vi.stubGlobal(name, value)
   })
@@ -74,6 +93,41 @@ describe('analytics engine page', () => {
     expect(page.find('[data-testid="ae-write-example"]').text()).toContain('writeDataPoint')
     expect(page.text()).toContain('Run a query to see results.')
     expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(true)
+  })
+
+  it('shows capability loading instead of flashing the disabled state', async () => {
+    capabilityPending.value = true
+    capabilityValue.value = null
+    const page = mountPage()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-capabilities-loading"]').exists()).toBe(true)
+    expect(page.text()).not.toContain('Analytics Engine is not enabled')
+    expect(page.find('[data-testid="ae-run"]').exists()).toBe(false)
+  })
+
+  it('shows a capability fetch failure with retry and recovers', async () => {
+    declared = [{ dataset: 'jobs', workers: ['cron'] }]
+    capabilityError.value = 'cells endpoint unavailable'
+    capabilityValue.value = null
+    refreshCapabilities.mockImplementation(() => {
+      capabilityError.value = null
+      capabilityValue.value = { analyticsEngine: true }
+    })
+    const page = mountPage()
+    await flushPromises()
+    const failure = page.get('[data-testid="ae-capabilities-error"]')
+    expect(failure.text()).toContain('Could not load cell capabilities')
+    expect(failure.text()).toContain('cells endpoint unavailable')
+    expect(page.text()).not.toContain('Analytics Engine is not enabled')
+    expect(page.find('[data-testid="ae-run"]').exists()).toBe(false)
+
+    await failure.find('button').trigger('click')
+    await flushPromises()
+    expect(refreshCapabilities).toHaveBeenCalled()
+    expect(page.find('[data-testid="ae-capabilities-error"]').exists()).toBe(false)
+    expect(page.find('[data-testid="ae-run"]').exists()).toBe(true)
+    expect(page.get('[data-testid="ae-declared"]').text()).toContain('jobs')
+    expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(false)
   })
 
   it('lists datasets declared by worker bindings and switches the query to one', async () => {

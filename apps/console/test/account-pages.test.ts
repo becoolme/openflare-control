@@ -2,7 +2,12 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Button from '~/components/ui/Button.vue'
 import { translate } from '~/composables/useI18n'
-import { accountError, passwordIssue, setupRequired } from '~/utils/accountLinks'
+import {
+  accountError,
+  checkSetupRequired,
+  passwordIssue,
+  setupRequired,
+} from '~/utils/accountLinks'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('definePageMeta', () => undefined)
@@ -112,13 +117,27 @@ describe('account link helpers', () => {
     expect(accountError({ ok: false, status: 503 }, t)).toContain('unreachable')
   })
 
-  it('reads whether setup is required, false on any failure', async () => {
+  it('reads whether setup is required and preserves check failures', async () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
     expect(await setupRequired()).toBe(true)
+    expect((await checkSetupRequired()).state).toBe('required')
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
     expect(await setupRequired()).toBe(false)
+    expect((await checkSetupRequired()).state).toBe('closed')
     replies['GET /api/v1/setup'] = { status: 502, body: {} }
     expect(await setupRequired()).toBe(false)
+    expect(await checkSetupRequired()).toMatchObject({ state: 'error', status: 502 })
+    replies['GET /api/v1/setup'] = {
+      status: 429,
+      body: { error: { message: 'slow down' } },
+      headers: { 'retry-after': '30' },
+    }
+    expect(await checkSetupRequired()).toMatchObject({
+      state: 'error',
+      status: 429,
+      message: 'slow down',
+      retryAfterSeconds: 30,
+    })
   })
 })
 
@@ -142,6 +161,23 @@ describe('setup page', () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
     const wrapper = await mountPage(import('~/pages/setup.vue'))
     expect(wrapper.find('[data-test="setup-closed"]').exists()).toBe(true)
+  })
+
+  it('shows a setup-state check failure and retries it', async () => {
+    replies['GET /api/v1/setup'] = { status: 503, body: {} }
+    const wrapper = await mountPage(import('~/pages/setup.vue'))
+    const failure = wrapper.get('[data-test="setup-check-error"]')
+    expect(failure.text()).toContain('control plane is unreachable')
+    expect(wrapper.find('[data-test="setup-closed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(false)
+    const before = calls.filter((c) => c.path === '/api/v1/setup').length
+
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    await wrapper.get('[data-test="setup-check-retry"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.path === '/api/v1/setup')).toHaveLength(before + 1)
+    expect(wrapper.find('[data-test="setup-check-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(true)
   })
 
   it('verifies the token, completes setup and signs in as admin', async () => {

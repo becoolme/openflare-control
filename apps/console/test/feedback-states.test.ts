@@ -966,11 +966,17 @@ describe('kv detail clipboard failures', () => {
 
 describe('notifications event-type catalog failure', () => {
   const api = vi.fn()
+  const teamsPending = ref(false)
+  const teamsError = ref<string | null>(null)
+  const refreshTeams = vi.fn(async () => {})
   let failCatalog = true
   let failChannels = false
 
   beforeEach(() => {
     failCatalog = true
+    teamsPending.value = false
+    teamsError.value = null
+    refreshTeams.mockClear()
     failChannels = false
     api.mockReset()
     stubVueGlobals()
@@ -978,7 +984,9 @@ describe('notifications event-type catalog failure', () => {
     vi.stubGlobal('useTeamSelection', () => ({
       activeTeam: ref('team-1'),
       teams: ref([]),
-      refresh: vi.fn(async () => {}),
+      pending: teamsPending,
+      error: teamsError,
+      refresh: refreshTeams,
     }))
     vi.stubGlobal('useLazyAsyncData', asyncDataStub)
     vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
@@ -1039,6 +1047,19 @@ describe('notifications event-type catalog failure', () => {
     expect(wrapper.text()).not.toContain('event types down')
     expect(wrapper.text()).toContain('worker.failed')
     expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows a team-scope fetch failure with retry instead of silently using platform scope', async () => {
+    teamsError.value = 'teams endpoint down'
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    const failure = wrapper.get('[data-test="notification-team-scope-error"]')
+    expect(failure.text()).toContain('Could not load team scopes')
+    expect(failure.text()).toContain('teams endpoint down')
+    await failure.find('button').trigger('click')
+    expect(refreshTeams).toHaveBeenCalled()
   })
 
   it('confirms a secret rotation naming the channel before POSTing', async () => {

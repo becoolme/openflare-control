@@ -13,6 +13,7 @@ const props = defineProps<{
   loading: boolean
   unavailable: boolean
   error: string | null
+  loadError: string | null
   errorCode?: string | null
   pending: boolean
   dialogOpen: boolean
@@ -65,6 +66,7 @@ const emit = defineEmits<{
   cancel: []
   save: []
   transition: [installation: GitInstallationInfo, status: GitInstallationStatus]
+  refresh: []
   clearField: [field: GitInstallationValidationField]
 }>()
 
@@ -104,18 +106,40 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       <UiButton
         variant="primary"
         size="sm"
-        :disabled="loading || unavailable || pending"
+        :disabled="loading || unavailable || Boolean(loadError) || pending"
         @click="emit('add')"
       >
         {{ t('gitInstallations.add') }}
       </UiButton>
     </div>
 
+    <div
+      v-if="loadError"
+      role="alert"
+      data-test="git-installations-load-error"
+      style="
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--b1);
+        color: var(--err);
+        font-size: 12.5px;
+      "
+    >
+      {{ t('gitInstallations.loadFailed', { message: loadError }) }}
+      <UiButton
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        :disabled="loading"
+        @click="emit('refresh')"
+      >
+        {{ t('common.retry') }}
+      </UiButton>
+    </div>
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
-    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">
+    <div v-else-if="unavailable && !loadError" class="muted" style="padding: 14px 16px">
       {{ t('gitDeployments.notConfigured') }}
     </div>
-    <table v-else class="tbl">
+    <table v-else-if="installations.length > 0 || !loadError" class="tbl">
       <thead>
         <tr>
           <th>{{ t('gitInstallations.installation') }}</th>

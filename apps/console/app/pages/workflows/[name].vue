@@ -102,7 +102,12 @@ const eventType = ref('')
 const eventPayload = ref('{}')
 const eventPayloadError = ref('')
 const observedStatus = ref('')
-const { data: recent, refresh: refreshInstances } = useLazyAsyncData(
+const {
+  data: recent,
+  pending: instancesPending,
+  error: instancesError,
+  refresh: refreshInstances,
+} = useLazyAsyncData(
   () => `wf-instances:${wfBase.value}:${observedStatus.value}`,
   () => wfBase.value ? consoleApi<{ instances: { id: string; status: string | null; lastSeen: string }[] }>(
     wfBase.value + '/instances' + (observedStatus.value ? '?status=' + encodeURIComponent(observedStatus.value) : '')
@@ -235,6 +240,10 @@ async function confirmTerminate() {
           <UiButton variant="secondary" size="sm" @click="refreshInstances()"><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton>
         </div>
       </div>
+      <div v-if="instancesError" role="alert" style="padding: 14px 16px; color: var(--err); font-size: 13px">
+        {{ t('workflowDetail.instancesLoadFailed', { message: instancesError.message }) }}
+        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="instancesPending" @click="refreshInstances()">{{ t('common.retry') }}</UiButton>
+      </div>
       <table v-if="recent?.instances?.length" class="tbl">
         <thead><tr><th>{{ t('workflowDetail.instance') }}</th><th style="width: 140px">{{ t('common.status') }}</th><th style="width: 200px">{{ t('workflowDetail.lastSeen') }}</th></tr></thead>
         <tbody><tr v-for="instance in recent.instances" :key="instance.id">
@@ -242,7 +251,8 @@ async function confirmTerminate() {
           <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString() }}</td>
         </tr></tbody>
       </table>
-      <p v-else class="pnl-empty" style="padding: 18px 16px">{{ observedStatus ? t('workflowDetail.noInstancesFiltered', { status: statusLabel(observedStatus) }) : t('workflowDetail.noInstances') }}</p>
+      <p v-else-if="instancesPending" class="pnl-empty" style="padding: 18px 16px">{{ t('workflowDetail.loadingInstances') }}</p>
+      <p v-else-if="!instancesError" class="pnl-empty" style="padding: 18px 16px">{{ observedStatus ? t('workflowDetail.noInstancesFiltered', { status: statusLabel(observedStatus) }) : t('workflowDetail.noInstances') }}</p>
     </section>
     <section class="card" style="padding: 0">
       <div class="card-h"><span class="sec-t">{{ t('workflowDetail.inspectSection') }}</span></div>
