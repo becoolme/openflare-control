@@ -11,7 +11,8 @@
 import type { Pool } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { readSecretReference } from './secretReference.js'
-import type { SecretsCipher } from './secretsCipher.js'
+import type { SecretEncryptionContext, SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 export interface GitHubCredentialOptions {
   /** Required to decrypt sealed App credentials. */
@@ -72,12 +73,13 @@ export function mapGitHubApp(row: SqlRow): {
 
 export function decryptSealedCredential(
   value: unknown,
-  options: GitHubCredentialOptions
+  options: GitHubCredentialOptions,
+  context: SecretEncryptionContext
 ): string | null {
   if (value == null) return null
   if (!options.secrets) return null
   try {
-    return options.secrets.decrypt(String(value))
+    return options.secrets.decrypt(String(value), context)
   } catch {
     // ignore: callers convert missing App credentials into a stable 503 and never echo the value
     return null
@@ -116,7 +118,11 @@ export async function resolveInstallationPrivateKey(
     [input.installationId, input.appId]
   )
   const row = result.rows[0] as SqlRow | undefined
-  const sealed = decryptSealedCredential(row?.private_key_enc, options)
+  const sealed = decryptSealedCredential(
+    row?.private_key_enc,
+    options,
+    secretContexts.githubAppPrivateKey(input.appId)
+  )
   const key = sealed ?? readReference(row?.private_key_secret_ref, options)
   if (!key) {
     throw new OfControlError(
@@ -142,7 +148,11 @@ export async function resolveAppPrivateKey(
   options: GitHubCredentialOptions
 ): Promise<string> {
   const app = await loadGitHubApp(pool, appId)
-  const key = decryptSealedCredential(app?.private_key_enc, options)
+  const key = decryptSealedCredential(
+    app?.private_key_enc,
+    options,
+    secretContexts.githubAppPrivateKey(appId)
+  )
   if (!key) {
     throw new OfControlError(
       503,
@@ -160,7 +170,11 @@ export async function resolveAppWebhookSecret(
 ): Promise<string | null> {
   const app = await loadGitHubApp(pool, appId)
   if (app?.status !== 'ACTIVE') return null
-  return decryptSealedCredential(app.webhook_secret_enc, options)
+  return decryptSealedCredential(
+    app.webhook_secret_enc,
+    options,
+    secretContexts.githubAppWebhookSecret(appId)
+  )
 }
 
 /** Webhook secret plus the GitHub App identity it authenticates. */

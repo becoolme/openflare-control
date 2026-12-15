@@ -28,6 +28,7 @@ import {
 } from './postgresTls.js'
 import { ensurePostgresTlsCa } from './postgresTlsStore.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 export interface PostgresTlsRotationDeps {
   pool: Pool
@@ -44,10 +45,14 @@ export interface PostgresTlsRotationSummary {
 
 type RotationReason = 'missing' | 'invalid' | 'issuer' | 'key-mismatch' | 'names' | 'expiry'
 
-function decryptOrNull(cipher: SecretsCipher, stored: unknown): string | null {
+function decryptOrNull(
+  cipher: SecretsCipher,
+  stored: unknown,
+  context: Parameters<SecretsCipher['decrypt']>[1]
+): string | null {
   if (typeof stored !== 'string' || stored.length === 0) return null
   try {
-    return cipher.decrypt(stored)
+    return cipher.decrypt(stored, context)
   } catch {
     // ignore: undecryptable stored material is treated as missing and reissued
     return null
@@ -80,8 +85,17 @@ async function certificateEvaluation(
   certificatePem: string | null
   keyPem: string | null
 }> {
-  const certificatePem = decryptOrNull(cipher, row.cert_value)
-  const keyPem = decryptOrNull(cipher, row.key_value)
+  const containerId = s(row.container_id)
+  const certificatePem = decryptOrNull(
+    cipher,
+    row.cert_value,
+    secretContexts.containerSecret(containerId, POSTGRES_SERVER_CERT_SECRET)
+  )
+  const keyPem = decryptOrNull(
+    cipher,
+    row.key_value,
+    secretContexts.containerSecret(containerId, POSTGRES_SERVER_KEY_SECRET)
+  )
   if (!certificatePem || !keyPem) return { reason: 'missing', certificatePem, keyPem }
   const info = await inspectPostgresServerCertificate(certificatePem, caCertificatePem)
   const matchesPrivateKey = postgresCertificateMatchesPrivateKey(certificatePem, keyPem)
@@ -163,7 +177,11 @@ async function rotateCandidate(
            values ($1,$2,$3,true)
            on conflict (container_id, key) do update
              set value=excluded.value, as_file=true, updated_at=now()`,
-          [containerId, key, deps.secrets.encrypt(value)]
+          [
+            containerId,
+            key,
+            deps.secrets.encrypt(value, secretContexts.containerSecret(containerId, key)),
+          ]
         )
       const deployment = await insertContainerDeployment(
         client,

@@ -26,6 +26,7 @@ import {
   wakeAppPreviews,
 } from './gitPreviews.js'
 import { sealBuildEnvironment } from './gitBuildEnvironment.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -481,7 +482,13 @@ maybe('standalone app pull request preview lifecycle', () => {
     await pool.query(
       `insert into plane_container_secrets (container_id, key, value)
        values ($1,'PROD_SECRET',$2)`,
-      [containerId, CIPHER.encrypt('production-secret-value')]
+      [
+        containerId,
+        CIPHER.encrypt(
+          'production-secret-value',
+          secretContexts.containerSecret(containerId, 'PROD_SECRET')
+        ),
+      ]
     )
     await pool.query(
       `insert into plane_github_installations
@@ -504,10 +511,14 @@ maybe('standalone app pull request preview lifecycle', () => {
        values ($1,true,'PUBLIC',$2)`,
       [
         bindingId,
-        sealBuildEnvironment(CIPHER, [
-          { name: 'PREVIEW_API', secret: false, value: 'https://preview-api.test' },
-          { name: 'PREVIEW_TOKEN', secret: true, value: 'preview-only-secret' },
-        ]),
+        sealBuildEnvironment(
+          CIPHER,
+          [
+            { name: 'PREVIEW_API', secret: false, value: 'https://preview-api.test' },
+            { name: 'PREVIEW_TOKEN', secret: true, value: 'preview-only-secret' },
+          ],
+          secretContexts.gitPreviewSettingsEnvironment(bindingId)
+        ),
       ]
     )
   })
@@ -615,7 +626,7 @@ maybe('standalone app pull request preview lifecycle', () => {
       [previewContainerId]
     )
     expect(previewSecrets.rows.map((r: any) => String(r.key))).toEqual(['PREVIEW_TOKEN'])
-    expect(String(previewSecrets.rows[0].value)).toMatch(/^enc:v1:/)
+    expect(String(previewSecrets.rows[0].value)).toMatch(/^enc:v2:/)
     expect(String(previewSecrets.rows[0].value)).not.toContain('preview-only-secret')
     expect(JSON.stringify(spec)).not.toContain('preview-only-secret')
 
@@ -1068,7 +1079,12 @@ maybe('standalone app pull request preview lifecycle', () => {
         `insert into plane_registry_credentials
            (credential_ref, team_id, name, registry, username, password, repository_prefix)
          values ($1,$2,'preview-scope',$3,'bot',$4,'zzz-narrowed/')`,
-        [credentialRef, team, REGISTRY, CIPHER.encrypt('pat-preview')]
+        [
+          credentialRef,
+          team,
+          REGISTRY,
+          CIPHER.encrypt('pat-preview', secretContexts.registryCredentialPassword(credentialRef)),
+        ]
       )
       await pool.query(
         `update plane_container_deployments
@@ -1108,7 +1124,7 @@ maybe('standalone app pull request preview lifecycle', () => {
           credentialRef,
           team,
           REGISTRY,
-          CIPHER.encrypt('pat-preview'),
+          CIPHER.encrypt('pat-preview', secretContexts.registryCredentialPassword(credentialRef)),
           `${imageRepository.split('/')[0]}/`,
         ]
       )

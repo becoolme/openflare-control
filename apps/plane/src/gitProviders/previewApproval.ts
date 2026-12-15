@@ -15,6 +15,7 @@ import type { Pool } from 'pg'
 import { loadActiveGitHubInstallation } from '../gitInstallationOwnership.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import type { SecretsCipher } from '../secretsCipher.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   createPinnedForgeFetch,
   fetchGitHubInstallationToken,
@@ -170,7 +171,10 @@ async function authorizeForgeLabelActor(
   }
   let token: string
   try {
-    token = deps.secrets.decrypt(row.access_token)
+    token = deps.secrets.decrypt(
+      row.access_token,
+      secretContexts.gitConnectionAccessToken(connectionId)
+    )
   } catch {
     // ignore: an unreadable connection token denies the label
     return false

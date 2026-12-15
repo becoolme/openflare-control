@@ -27,6 +27,7 @@ import {
   validateForgeBaseUrl,
 } from '../gitProviders/index.js'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 
 type SqlRow = Record<string, unknown>
 
@@ -151,6 +152,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
       )
     }
     const secret = body.webhookSecret ?? newWebhookSecret()
+    const connectionId = newConnectionId()
     const result = await deps.pool.query(
       `insert into plane_git_connections
          (connection_id, provider, display_name, base_url, token_username,
@@ -159,13 +161,16 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
        returning connection_id, provider, display_name, base_url, token_username,
                  status, created_at, updated_at`,
       [
-        newConnectionId(),
+        connectionId,
         body.provider,
         body.displayName,
         base.baseUrl,
         body.tokenUsername ?? null,
-        deps.secrets.encrypt(body.accessToken),
-        deps.secrets.encrypt(secret),
+        deps.secrets.encrypt(
+          body.accessToken,
+          secretContexts.gitConnectionAccessToken(connectionId)
+        ),
+        deps.secrets.encrypt(secret, secretContexts.gitConnectionWebhookSecret(connectionId)),
       ]
     )
     return c.json(
@@ -199,10 +204,18 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
     }
     if (body.displayName !== undefined) set('display_name', body.displayName)
     if (body.status !== undefined) set('status', body.status)
-    if (body.accessToken !== undefined) set('access_token', deps.secrets.encrypt(body.accessToken))
+    if (body.accessToken !== undefined)
+      set(
+        'access_token',
+        deps.secrets.encrypt(body.accessToken, secretContexts.gitConnectionAccessToken(id))
+      )
     if (body.tokenUsername !== undefined) set('token_username', body.tokenUsername)
     const rotated = body.rotateWebhookSecret ? newWebhookSecret() : undefined
-    if (rotated !== undefined) set('webhook_secret', deps.secrets.encrypt(rotated))
+    if (rotated !== undefined)
+      set(
+        'webhook_secret',
+        deps.secrets.encrypt(rotated, secretContexts.gitConnectionWebhookSecret(id))
+      )
     // Return the full mapped row (as create does) so a transient follow-up
     // read cannot lose a one-time rotated secret after the commit. The binding
     // count rides a subquery instead of a second query for the same reason.

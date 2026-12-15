@@ -18,6 +18,7 @@ import {
   createGitHubBindingTestDeps,
   type GitHubBindingTestDeps,
 } from './gitProviders/githubBindingTesting.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -126,7 +127,10 @@ maybe('pull request previews', () => {
     // Production-only configuration that must never reach a preview.
     await pool.query(
       `insert into plane_secrets (worker_id, key, value) values ($1,'PROD_SECRET',$2)`,
-      [workerId, CIPHER.encrypt('prod-only-value')]
+      [
+        workerId,
+        CIPHER.encrypt('prod-only-value', secretContexts.workerSecret(workerId, 'PROD_SECRET')),
+      ]
     )
     const installation = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
       appId: '123456',
@@ -303,7 +307,12 @@ maybe('pull request previews', () => {
       [previewWorkerId]
     )
     expect(secrets.rows.map((r) => r.key)).toEqual(['PREVIEW_FLAG', 'PREVIEW_KEY'])
-    expect(CIPHER.decrypt(secrets.rows[1].value)).toBe('preview-only-secret')
+    expect(
+      CIPHER.decrypt(
+        secrets.rows[1].value,
+        secretContexts.workerSecret(previewWorkerId, secrets.rows[1].key)
+      )
+    ).toBe('preview-only-secret')
 
     // Same head SHA again (new delivery): idempotent.
     const again = await webhook(prPayload(fixture, { action: 'synchronize', number: 7, sha: sha1 }))

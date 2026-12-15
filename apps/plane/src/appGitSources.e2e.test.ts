@@ -15,6 +15,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -216,7 +217,7 @@ maybe('app GitHub source settings', () => {
     for (const [id, teamId, name] of [
       [containerId, team, container],
       [otherContainerId, otherTeam, otherContainer],
-    ]) {
+    ] as const) {
       await pool.query(
         `insert into plane_containers
            (container_id, team_id, cluster_id, environment_id, name, build_environment,
@@ -229,14 +230,21 @@ maybe('app GitHub source settings', () => {
           environmentId,
           name,
           CIPHER.encrypt(
-            JSON.stringify([{ name: 'BUILD_TOKEN', secret: true, value: SECRET_VALUE }])
+            JSON.stringify([{ name: 'BUILD_TOKEN', secret: true, value: SECRET_VALUE }]),
+            secretContexts.containerBuildEnvironment(id)
           ),
         ]
       )
       await pool.query(
         `insert into plane_container_secrets (container_id, key, value)
          values ($1,'RUNTIME_SECRET',$2)`,
-        [id, CIPHER.encrypt('runtime-secret-value')]
+        [
+          id,
+          CIPHER.encrypt(
+            'runtime-secret-value',
+            secretContexts.containerSecret(id, 'RUNTIME_SECRET')
+          ),
+        ]
       )
       await pool.query(
         `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
@@ -301,7 +309,8 @@ maybe('app GitHub source settings', () => {
       [
         fixture.containerId,
         CIPHER.encrypt(
-          JSON.stringify([{ name: 'BUILD_TOKEN', secret: true, value: SECRET_VALUE }])
+          JSON.stringify([{ name: 'BUILD_TOKEN', secret: true, value: SECRET_VALUE }]),
+          secretContexts.containerBuildEnvironment(fixture.containerId)
         ),
       ]
     )

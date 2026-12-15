@@ -193,6 +193,7 @@ import {
   specWithFrozenEnv,
   type FrozenContainerEnvSnapshot,
 } from '../containerRollbackState.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   DEFAULT_ENVIRONMENT,
   assertEnvironmentNameFree,
@@ -1091,7 +1092,14 @@ function frozenSnapshotOf(
   if (typeof target.env_snapshot_ciphertext !== 'string' || !target.env_snapshot_ciphertext)
     return { state: 'absent' }
   try {
-    return { state: 'frozen', snapshot: decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext) }
+    return {
+      state: 'frozen',
+      snapshot: decryptEnvSnapshot(
+        cipher,
+        target.env_snapshot_ciphertext,
+        s(target.env_snapshot_id)
+      ),
+    }
   } catch (error) {
     console.error(
       `[openflare-plane] container ${containerId} deployment ${s(target.deployment_id)} ` +
@@ -1200,7 +1208,12 @@ async function restoreFrozenSecrets(
        values ($1,$2,$3,$4)
        on conflict (container_id, key) do update
          set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
-      [containerId, entry.name, cipher.encrypt(entry.value), entry.asFile]
+      [
+        containerId,
+        entry.name,
+        cipher.encrypt(entry.value, secretContexts.containerSecret(containerId, entry.name)),
+        entry.asFile,
+      ]
     )
   }
 }
@@ -1423,7 +1436,15 @@ async function insertContainerForBuild(
     await client.query(
       `insert into plane_container_secrets (container_id, key, value, as_file)
        values ($1,$2,$3,$4)`,
-      [create.containerId, secret.name, deps.secrets.encrypt(secret.value), secret.asFile === true]
+      [
+        create.containerId,
+        secret.name,
+        deps.secrets.encrypt(
+          secret.value,
+          secretContexts.containerSecret(create.containerId, secret.name)
+        ),
+        secret.asFile === true,
+      ]
     )
   if (create.managed) {
     await claimHostname(client, {
@@ -1598,7 +1619,8 @@ export async function enqueueContainerBuildWithClient(
     const secretNames = secretBuildVariableNames(
       readBuildEnvironment(
         deps.secrets,
-        row.build_environment == null ? null : s(row.build_environment)
+        row.build_environment == null ? null : s(row.build_environment),
+        secretContexts.containerBuildEnvironment(s(row.container_id))
       )
     )
     const colliding = buildArgNames.find((argName) => secretNames.has(argName))
@@ -2734,7 +2756,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             await client.query(
               `insert into plane_container_secrets (container_id, key, value, as_file)
                values ($1,$2,$3,$4)`,
-              [containerId, sec.name, deps.secrets.encrypt(sec.value), sec.asFile === true]
+              [
+                containerId,
+                sec.name,
+                deps.secrets.encrypt(
+                  sec.value,
+                  secretContexts.containerSecret(containerId, sec.name)
+                ),
+                sec.asFile === true,
+              ]
             )
           const deployment = await insertContainerDeployment(
             client,
@@ -3847,9 +3877,23 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               part.includes('.openflare-app-user')
             )
             if (keepsRemediation) {
+              const renamed = await client.query(
+                `select value from plane_container_secrets
+                  where container_id=$1 and key=$2 for update`,
+                [row.container_id, migration.legacySecret]
+              )
+              const sealed = renamed.rows[0]
+                ? deps.secrets.encrypt(
+                    deps.secrets.decrypt(
+                      s(renamed.rows[0].value),
+                      secretContexts.containerSecret(s(row.container_id), migration.legacySecret)
+                    ),
+                    secretContexts.containerSecret(s(row.container_id), migration.applicationSecret)
+                  )
+                : null
               await client.query(
-                'update plane_container_secrets set key=$3, updated_at=now() where container_id=$1 and key=$2',
-                [row.container_id, migration.legacySecret, migration.applicationSecret]
+                'update plane_container_secrets set key=$3, value=$4, updated_at=now() where container_id=$1 and key=$2',
+                [row.container_id, migration.legacySecret, migration.applicationSecret, sealed]
               )
               credentialMigration = migration.templateId
               return migrated
@@ -4651,7 +4695,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     // Reveal hands the plaintext to the caller: re-prove the deploy grant
     // immediately before decrypting instead of trusting admission alone.
     await assertMemberContainerDeployGrant(deps, c, team, deps)
-    const value = deps.secrets.decrypt(s(secret.value))
+    const value = deps.secrets.decrypt(
+      s(secret.value),
+      secretContexts.containerSecret(s(row.container_id), key)
+    )
     await recordAudit(
       c,
       {
@@ -4690,7 +4737,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           `insert into plane_container_secrets (container_id, key, value, as_file) values ($1,$2,$3,$4)
            on conflict (container_id, key) do update
              set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
-          [row.container_id, k, deps.secrets.encrypt(body.value), body.asFile === true]
+          [
+            row.container_id,
+            k,
+            deps.secrets.encrypt(
+              body.value,
+              secretContexts.containerSecret(s(row.container_id), k)
+            ),
+            body.asFile === true,
+          ]
         )
         return spec
       },

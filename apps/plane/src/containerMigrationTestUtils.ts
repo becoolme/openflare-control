@@ -68,7 +68,11 @@ export async function seedExistingContainerMigrationForTest(
   if (typeof row.env_snapshot_ciphertext !== 'string')
     throw new Error(`migration test fixture snapshot missing: ${input.deploymentId}`)
   const spec = row.spec as ContainerSpec
-  const snapshot = decryptEnvSnapshot(secrets, row.env_snapshot_ciphertext)
+  const snapshot = decryptEnvSnapshot(
+    secrets,
+    row.env_snapshot_ciphertext,
+    String(row.env_snapshot_id)
+  )
   const imageDigest = bareImageDigest(row.image_digest) ?? bareImageDigest(spec.image)
   if (!imageDigest)
     throw new Error(`migration test fixture image digest missing: ${input.deploymentId}`)

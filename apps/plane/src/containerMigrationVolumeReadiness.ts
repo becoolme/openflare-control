@@ -13,7 +13,7 @@
  */
 import type { Pool } from 'pg'
 import type { OfCellCapabilities } from 'openflare-control'
-import type { SecretsCipher } from './secretsCipher.js'
+import { SecretDecryptionError, type SecretsCipher } from './secretsCipher.js'
 import {
   resolveTargetDestination,
   VOLUME_BACKUP_CAPABILITY,
@@ -120,11 +120,11 @@ export async function checkMigrationVolumeReadiness(
         await volumePolicyDestinationId(input.pool, volumeId)
       )
     } catch (error) {
-      // A destination whose stored credentials are malformed sealed values
-      // (`enc:v1:…` the cipher cannot open) can never serve the final backup;
-      // refuse before the source stops. Anything else is an infrastructure
-      // error and propagates so the caller retries instead of conflicting.
-      if (!(error instanceof Error) || !error.message.startsWith('malformed enc:v1')) throw error
+      // A destination whose stored credentials cannot be opened can never
+      // serve the final backup; refuse before the source stops. Anything else
+      // is an infrastructure error and propagates so the caller retries
+      // instead of conflicting.
+      if (!(error instanceof SecretDecryptionError)) throw error
       return {
         ok: false,
         reason: 'backup-destination-unsupported',

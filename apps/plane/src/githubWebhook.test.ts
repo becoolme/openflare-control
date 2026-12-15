@@ -5,6 +5,7 @@ import type { Pool } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import { registerGitHubWebhook } from './githubWebhook.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 const secrets = createSecretsCipher('github-webhook-route-test-key-0001')
 
@@ -55,7 +56,10 @@ describe('GitHub webhook installation/App binding', () => {
                 {
                   app_id: '777777',
                   status: 'ACTIVE',
-                  webhook_secret_enc: secrets.encrypt(attackerSecret),
+                  webhook_secret_enc: secrets.encrypt(
+                    attackerSecret,
+                    secretContexts.githubAppWebhookSecret('777777')
+                  ),
                 },
               ]
             : []
@@ -99,7 +103,10 @@ describe('GitHub webhook installation/App binding', () => {
             {
               app_id: String(params?.[0]),
               status: 'ACTIVE',
-              webhook_secret_enc: secrets.encrypt(appSecret),
+              webhook_secret_enc: secrets.encrypt(
+                appSecret,
+                secretContexts.githubAppWebhookSecret(String(params?.[0]))
+              ),
             },
           ],
           rowCount: 1,

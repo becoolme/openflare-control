@@ -11,6 +11,7 @@ import {
   type PostgresTlsCaMaterial,
 } from './postgresTls.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { rows, s } from './admin/context.js'
 
 const CA_ID = 'default'
@@ -35,7 +36,10 @@ export async function ensurePostgresTlsCa(
   if (existing) {
     return {
       certificatePem: s(existing.certificate_pem),
-      privateKeyPem: secrets.decrypt(s(existing.private_key)),
+      privateKeyPem: secrets.decrypt(
+        s(existing.private_key),
+        secretContexts.postgresTlsCaPrivateKey(CA_ID)
+      ),
       notBefore: new Date(s(existing.not_before)),
       notAfter: new Date(s(existing.not_after)),
     }
@@ -48,7 +52,7 @@ export async function ensurePostgresTlsCa(
     [
       CA_ID,
       generated.certificatePem,
-      secrets.encrypt(generated.privateKeyPem),
+      secrets.encrypt(generated.privateKeyPem, secretContexts.postgresTlsCaPrivateKey(CA_ID)),
       generated.notBefore,
       generated.notAfter,
     ]
@@ -84,7 +88,11 @@ export async function storePostgresServerCertificate(
        values ($1,$2,$3,true)
        on conflict (container_id, key) do update
          set value=excluded.value, as_file=true, updated_at=now()`,
-      [container.containerId, key, secrets.encrypt(value)]
+      [
+        container.containerId,
+        key,
+        secrets.encrypt(value, secretContexts.containerSecret(container.containerId, key)),
+      ]
     )
   return material
 }

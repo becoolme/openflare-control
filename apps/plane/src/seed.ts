@@ -11,6 +11,7 @@ import { Pool } from 'pg'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { publishCell } from './publish.js'
 import { envSecret } from './envSecret.js'
 import { claimHostname, parseReservedWorkerLabels, validateCustomHostname } from './hostnames.js'
@@ -100,7 +101,11 @@ try {
       await pool.query(
         `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
          on conflict (worker_id, key) do update set value=excluded.value`,
-        [worker!.id, key, secretsCipher.encrypt(value)]
+        [
+          worker!.id,
+          key,
+          secretsCipher.encrypt(value, secretContexts.workerSecret(worker!.id, key)),
+        ]
       )
     }
   }

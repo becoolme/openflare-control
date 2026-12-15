@@ -937,10 +937,12 @@ across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
 Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 
 The reference plane encrypts secret values in Postgres with AES-256-GCM
-(`enc:v1:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
-Values written before encryption are re-sealed on their first read. The port
-still keeps values out of `desired` and out of secret-name reads; only
-`render-inputs` reveals them.
+(`enc:v2:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
+Each ciphertext is additionally authenticated against its owning table,
+primary-key coordinates, and column. A boot-time migration reseals legacy
+`enc:v1` and pre-encryption plaintext rows; after it completes, runtime reads
+accept only `enc:v2`. The port still keeps values out of `desired` and out of
+secret-name reads; only `render-inputs` reveals them.
 
 **Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
 Traefik `acme.json` document as the raw request body, with optional

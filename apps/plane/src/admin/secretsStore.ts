@@ -10,6 +10,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/)
 
@@ -108,7 +109,12 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
          on conflict (team_id, store_id, secret_name) do update set
            value=excluded.value, updated_at=now(), config_etag=gen_random_uuid()
          returning config_etag`,
-          [team, store, secret, deps.secrets.encrypt(body.value)]
+          [
+            team,
+            store,
+            secret,
+            deps.secrets.encrypt(body.value, secretContexts.secretsStoreValue(team, store, secret)),
+          ]
         )
         return result.rows[0].config_etag as string
       }

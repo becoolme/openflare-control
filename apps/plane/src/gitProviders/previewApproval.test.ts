@@ -10,6 +10,7 @@ import {
   type PreviewLabelApprovalDeps,
 } from './previewApproval.js'
 import type { GitProviderId, GitWebhookEvent } from './types.js'
+import { secretContexts } from '../secretContexts.js'
 
 const secrets = createSecretsCipher('preview-approval-test-key-0001')
 const sha = 'a'.repeat(40)
@@ -117,7 +118,16 @@ function forgePool(
 ): Pick<Pool, 'query'> {
   return poolFor((sql, params) =>
     sql.includes('plane_git_connections') && params[1] === provider
-      ? [{ base_url: baseUrl, access_token: secrets.encrypt(token), status: 'ACTIVE' }]
+      ? [
+          {
+            base_url: baseUrl,
+            access_token: secrets.encrypt(
+              token,
+              secretContexts.gitConnectionAccessToken(String(params[0]))
+            ),
+            status: 'ACTIVE',
+          },
+        ]
       : []
   )
 }
