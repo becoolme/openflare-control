@@ -4,7 +4,9 @@ import {
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
 } from '../app/utils/passkeys'
+import { translate } from '../app/composables/useI18n'
 
 vi.mock('@simplewebauthn/browser', async (original) => ({
   ...(await original<typeof import('@simplewebauthn/browser')>()),
@@ -24,25 +26,56 @@ describe('passkeySupport', () => {
       { available: false, unavailableMessage: 'Passkeys need CONSOLE_PUBLIC_ORIGIN …' },
       secure
     )
-    expect(result).toEqual({ ok: false, message: 'Passkeys need CONSOLE_PUBLIC_ORIGIN …' })
+    expect(result).toEqual({
+      ok: false,
+      code: 'unavailable',
+      message: 'Passkeys need CONSOLE_PUBLIC_ORIGIN …',
+    })
   })
 
   it('explains an insecure page', () => {
     const result = passkeySupport(configured, { ...secure, isSecureContext: false })
-    expect(result.ok).toBe(false)
-    expect(!result.ok && result.message).toContain('https://')
+    expect(result).toEqual({ ok: false, code: 'insecure' })
+    expect(passkeySupportText(result, (key) => translate('en', key))).toContain('https://')
   })
 
   it('explains a browser without WebAuthn', () => {
     const result = passkeySupport(configured, { ...secure, webauthn: false })
-    expect(!result.ok && result.message).toBe('This browser does not support passkeys.')
+    expect(result).toEqual({ ok: false, code: 'unsupported' })
+    expect(passkeySupportText(result, (key) => translate('en', key))).toBe(
+      'This browser does not support passkeys.'
+    )
+    expect(passkeySupportText(result, (key) => translate('zh-CN', key))).not.toBe(
+      'This browser does not support passkeys.'
+    )
   })
 
   it('points at CONSOLE_PUBLIC_ORIGIN when the console is opened elsewhere', () => {
     const result = passkeySupport(configured, { ...secure, origin: 'https://10.0.0.5' })
-    expect(!result.ok && result.message).toBe(
+    expect(result).toEqual({
+      ok: false,
+      code: 'wrongOrigin',
+      origin: 'https://console.example.com',
+    })
+    expect(passkeySupportText(result, (key, params) => translate('en', key, params))).toBe(
       'Passkeys work on https://console.example.com (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.'
     )
+  })
+
+  it('renders the plane’s unavailable message verbatim and falls back to the catalog without one', () => {
+    const withMessage = passkeySupport(
+      { available: false, unavailableMessage: 'plane says no' },
+      secure
+    )
+    expect(passkeySupportText(withMessage, (key, params) => translate('en', key, params))).toBe(
+      'plane says no'
+    )
+    const withoutMessage = passkeySupport({ available: false }, secure)
+    expect(withoutMessage).toEqual({ ok: false, code: 'unavailable' })
+    expect(passkeySupportText(withoutMessage, (key) => translate('en', key))).toBe(
+      'Passkeys are not configured on this control plane.'
+    )
+    expect(passkeySupportText({ ok: true }, (key) => translate('en', key))).toBe('')
   })
 
   it('without a status, only checks the browser', () => {
@@ -94,6 +127,15 @@ describe('passkeyErrorMessage', () => {
   it('keeps any other message', () => {
     expect(passkeyErrorMessage(new Error('boom'))).toBe('boom')
     expect(passkeyErrorMessage(null)).toBe('The passkey prompt failed.')
+  })
+
+  it('localizes named errors when given a translator', () => {
+    const zh = (key: string, params?: Record<string, string | number>) =>
+      translate('zh-CN', key, params)
+    expect(passkeyErrorMessage(named('NotAllowedError'), zh)).toBe(
+      '\u901a\u884c\u5bc6\u94a5\u63d0\u793a\u5df2\u88ab\u5173\u95ed\u6216\u8d85\u65f6\u3002'
+    )
+    expect(passkeyErrorMessage(null, zh)).not.toBe('The passkey prompt failed.')
   })
 })
 

@@ -6,6 +6,7 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
+import { useI18n } from '~/composables/useI18n'
 import {
   canonicalHostname,
   domainConnectApplyUrl,
@@ -234,6 +235,19 @@ describe('custom hostname DNS table', () => {
       'Refresh challenge',
     ])
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(true)
+  })
+
+  it('renders the DNS panel in zh-CN when that locale is selected', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const wrapper = setup({ hostnames: [pending], defaultHostname: 'demo.example.com' })
+      expect(wrapper.text()).toContain('\u9a8c\u8bc1 DNS')
+      expect(wrapper.text()).toContain('\u7b49\u5f85 DNS')
+      expect(wrapper.text()).not.toContain('Verify DNS')
+      expect(wrapper.text()).not.toContain('Awaiting DNS')
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('flags an expired challenge', () => {
@@ -514,6 +528,29 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     const check = w.findAll('button').find((b) => b.text() === 'Check TLS')!
     await check.trigger('click')
     expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
+  })
+
+  it('renders the TLS hint and check age in zh-CN when that locale is selected', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = setup({
+        hostnames: [
+          {
+            ...verified,
+            tlsStatus: 'PENDING',
+            tlsErrorKind: 'dns',
+            tlsError: 'NXDOMAIN',
+            tlsCheckedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          },
+        ],
+      })
+      expect(w.text()).toContain('\u6b63\u5728\u7b49\u5f85 DNS')
+      expect(w.text()).toContain('5\u5206\u949f\u524d')
+      expect(w.text()).not.toContain('Waiting for DNS')
+      expect(w.text()).not.toContain('5m ago')
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('renders failure detail and the remediation hint', () => {
