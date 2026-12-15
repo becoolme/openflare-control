@@ -141,7 +141,7 @@ command:
         run $P -d "$db" <<'SQL'
       SELECT format('ALTER SCHEMA %I OWNER TO app', nspname) FROM pg_namespace WHERE nspowner = 'postgres'::regrole AND nspname !~ '^(pg_|information_schema)';
       \gexec
-      SELECT format('ALTER %s %I.%I OWNER TO app', CASE WHEN c.relkind = 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relowner = 'postgres'::regrole AND c.relkind IN ('r', 'v', 'm', 'S', 'p', 'f') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e');
+      SELECT format('ALTER %s %I.%I OWNER TO app', CASE WHEN c.relkind = 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relowner = 'postgres'::regrole AND c.relkind IN ('r', 'v', 'm', 'S', 'p', 'f') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND (d.deptype = 'e' OR c.relkind = 'S' AND d.deptype IN ('a', 'i')));
       \gexec
       SQL
         run $P -d postgres -c "ALTER ROLE postgres PASSWORD NULL"
