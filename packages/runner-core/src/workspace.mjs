@@ -19,17 +19,38 @@ export class WorkspaceManager {
     if (!info.isDirectory() || info.isSymbolicLink()) {
       throw new Error('workspace root must be a real directory, not a symlink')
     }
-    // A pre-existing world-/group-accessible or foreign-owned root would let a
-    // local user read cloned private source. Fail closed rather than trying to
-    // repair ownership; operators choose the root explicitly.
-    if (process.getuid && info.uid !== process.getuid()) {
-      throw new Error('workspace root must be owned by the git-runner process user')
-    }
     // Never chmod an existing operator-supplied directory into compliance:
     // mistakes such as GIT_RUNNER_WORKSPACE_ROOT=/tmp must fail closed rather
     // than alter a shared system directory.
-    if ((info.mode & 0o777) !== 0o700) {
+    const mode = info.mode & 0o777
+    if (mode !== 0o700) {
       throw new Error('workspace root must be a dedicated private directory with mode 0700')
+    }
+    // A pre-existing foreign-owned root would let a local user read cloned
+    // private source. Fail closed rather than trying to repair ownership;
+    // operators choose the root explicitly. A VM-backed Docker bind mount
+    // keeps the host owner of a shared directory and can let the container
+    // user write there anyway, so the root can be private and usable while
+    // lstat reports the host owner. Accept that mapping only when the runner
+    // can actually create entries there: on a Linux filesystem a foreign-owned
+    // 0700 directory is not writable, so it stays rejected. A root runner
+    // keeps the strict check because it could write into a foreign-owned root.
+    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+    if (uid !== undefined && info.uid !== uid) {
+      if (uid === 0) {
+        throw new Error(
+          `workspace root ${this.rootDir} is owned by uid ${info.uid}, but the runner runs as root; ` +
+            'chown it to the runner user and keep mode 0700'
+        )
+      }
+      if (!(await canCreateEntry(this.rootDir))) {
+        throw new Error(
+          `workspace root ${this.rootDir} is owned by uid ${info.uid}, not the runner user (uid ${uid}), ` +
+            'and the runner cannot create entries in it. A VM-backed Docker bind mount keeps the host owner ' +
+            'of the workspace volume; assign the root to the runner user from inside the container, or use ' +
+            'a named volume initialized by the image user, and keep mode 0700'
+        )
+      }
     }
     this.prepared = true
   }
@@ -75,6 +96,29 @@ export class WorkspaceManager {
     }
     return { rootDir, repoDir, artifactDir, homeDir, cleanup }
   }
+}
+
+/**
+ * Prove the runner can create a job directory under the root. Used only when
+ * lstat reports an owner other than the runner user: a VM-backed Docker
+ * volume is writable there even though the reported owner is the host user,
+ * while a genuinely foreign-owned private directory on a Linux filesystem is
+ * not. The probe is a private directory with a name no job or stale sweep
+ * matches, and it is removed again before any job starts.
+ *
+ * @param {string} rootDir
+ * @returns {Promise<boolean>}
+ */
+async function canCreateEntry(rootDir) {
+  /** @type {string} */
+  let probe
+  try {
+    probe = await mkdtemp(join(rootDir, '.ownership-probe-'))
+  } catch {
+    return false
+  }
+  await rm(probe, { recursive: true, force: true }).catch(() => {})
+  return true
 }
 
 /**

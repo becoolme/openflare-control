@@ -769,7 +769,13 @@ plus the lease-release request completes before SIGKILL.
   identity written to every claim mutation.
 - `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
   per-attempt workspace root. It must be a dedicated directory, never
-  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path. The root
+  must be mode `0700`. It must be owned by the runner user, except when a
+  VM-backed Docker bind mount reports the host owner instead: the runner then
+  accepts the root if it can create entries there, and otherwise refuses to
+  start with an error naming that mapping. Assign the directory to the runner
+  user from inside the container, or mount a named volume the image
+  initialized for that user.
 - `BUILD_RUNNER_DNS_SERVERS` (default a public IPv4/IPv6 resolver set):
   comma-separated resolvers used as the build network's only DNS upstreams.
   Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
@@ -880,6 +886,14 @@ validates them):
 | `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                                                                                              |
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
 | `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                                                                                |
+
+On a VM-backed Docker engine a workspace bind mount keeps the host owner
+instead of the container user. The runner accepts a foreign-owned workspace
+root when it is private (mode `0700`) and the runner can create entries there;
+otherwise it refuses to start and names that mapping, so a genuinely
+foreign-owned directory on a Linux host still fails closed. Assign the
+directory to the runner user from inside the container, or mount a named
+volume the image initialized for that user.
 
 The compose file wires `BUILD_REGISTRY_PLANE_URL` to `http://plane:8787`;
 operators do not add a new secret or database network. A custom shim deployment
