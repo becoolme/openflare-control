@@ -162,6 +162,29 @@ test('workspace watcher stops retrying a failing stop action when stopped and ke
   assert.equal(attempts, attemptsAtStop, 'no stop action runs after stop()')
 })
 
+test('workspace watcher retries the stop action after a measurement failure too', async () => {
+  const measurementFailure = new Error('measure failed')
+  let attempts = 0
+  const watcher = new WorkspaceBudgetWatcher({
+    roots: ['/unused-by-the-stub-measure'],
+    limits: { maxBytes: 2048, maxEntries: 100 },
+    intervalMs: 1,
+    measure: async () => {
+      throw measurementFailure
+    },
+    onExceeded: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('kill failed')
+    },
+  }).start()
+  await waitFor(() => attempts >= 2, 'stop action retry after measurement failure')
+  await watcher.finished
+  const stopped = await watcher.stop()
+  assert.equal(attempts, 2)
+  assert.equal(stopped.measurementError, measurementFailure)
+  assert.equal(stopped.actionError, null, 'the retried stop action eventually succeeded')
+})
+
 test('missing roots are treated as empty so cleanup races do not mask a failure', async () => {
   const usage = await measureWorkspaceUsage(['/does/not/exist/for-this-test'], generous)
   assert.deepEqual(usage, { bytes: 0, entries: 0, exceeded: null })

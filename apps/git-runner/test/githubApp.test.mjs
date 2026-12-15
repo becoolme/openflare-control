@@ -170,6 +170,11 @@ test('token-only GitHub client delivers commit statuses but cannot sign App requ
     (error) =>
       /** @type {{ code?: string }} */ (error).code === 'GITHUB_APP_CREDENTIALS_UNAVAILABLE'
   )
+  await assert.rejects(
+    client.catalog('123456', 1, null),
+    (error) =>
+      /** @type {{ code?: string }} */ (error).code === 'GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+  )
   assert.equal(calls.length, 1, 'signing paths fail before any request is sent')
 })
 
