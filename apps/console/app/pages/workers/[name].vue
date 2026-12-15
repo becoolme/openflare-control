@@ -108,6 +108,7 @@ const deployDirty = computed(
       Object.keys(configEdits.value).length > 0)
 )
 function closeDeploy() {
+  if (action.pending.value) return
   if (deployDirty.value && !window.confirm(t('worker.discardDeployChanges'))) return
   deployOpen.value = false
 }
@@ -214,6 +215,9 @@ function toggleMenu(event: MouseEvent) {
   menuOpen.value = true
 }
 const confirmDelete = ref(false)
+function closeDelete() {
+  if (!action.pending.value) confirmDelete.value = false
+}
 async function submitDelete() {
   const w = worker.value
   if (!w) return
@@ -290,7 +294,7 @@ async function submitDelete() {
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
-    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" @close="closeDeploy">
+    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" :static="action.pending.value" @close="closeDeploy">
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
@@ -319,19 +323,19 @@ async function submitDelete() {
             </div>
             <div class="dd-foot">
               <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>
-              <UiButton variant="secondary" type="button" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert @close="confirmDelete = false">
+    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert :static="action.pending.value" @close="closeDelete">
       <template #title>{{ t('worker.deleteTitle', { name: worker.name }) }}</template>
       <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('worker.delete') }}</UiButton>
             </div>
           </div>

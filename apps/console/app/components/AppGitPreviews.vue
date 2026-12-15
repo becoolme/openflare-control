@@ -31,6 +31,7 @@ const APPROVABLE = ['AWAITING_APPROVAL', 'QUOTA_BLOCKED', 'BLOCKED']
 const HOUR = 3600
 const DAY = 86400
 const MAX_TTL_SECONDS = 90 * DAY
+const PREVIEW_LIST_LIMIT = 200
 
 const base = computed(() => (props.apiPath ? `${props.apiPath}/git-deploy` : ''))
 const settings = ref<AppPreviewSettingsInfo | null>(null)
@@ -57,6 +58,7 @@ const { copy } = useCopy()
 const visible = computed(() =>
   showClosed.value ? previews.value : previews.value.filter((p) => LIVE.includes(p.status))
 )
+const previewListCapped = computed(() => previews.value.length >= PREVIEW_LIST_LIMIT)
 const liveSlots = computed(
   () => previews.value.filter((p) => LIVE.includes(p.status) && p.previewContainerId != null).length
 )
@@ -138,7 +140,9 @@ async function load() {
   try {
     const [s, list] = await Promise.all([
       consoleApi<{ settings: AppPreviewSettingsInfo }>(base.value + '/preview-settings'),
-      consoleApi<{ previews: GitPreviewInfo[] }>(base.value + '/previews?state=all&limit=100'),
+      consoleApi<{ previews: GitPreviewInfo[] }>(
+        base.value + '/previews?state=all&limit=' + PREVIEW_LIST_LIMIT
+      ),
     ])
     unbound.value = false
     fill(s.settings)
@@ -397,6 +401,13 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
       </form>
 
       <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="previews.length" class="pnl-note" data-preview-count>
+        {{ visible.length }} shown · {{ previews.length }} fetched
+        <template v-if="previewListCapped">
+          — the {{ PREVIEW_LIST_LIMIT }}-preview server limit is reached, so older previews may be
+          missing
+        </template>
+      </p>
       <label v-if="previews.length" class="pv-check pv-filter">
         <input v-model="showClosed" type="checkbox" name="showClosed" />
         Show closed and expired previews

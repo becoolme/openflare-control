@@ -13,7 +13,7 @@ import {
 import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -111,6 +111,7 @@ function retryRollback() {
   if (target.value) void openRollback(target.value)
 }
 function closeRollback() {
+  if (action.pending.value) return
   target.value = null
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
@@ -420,7 +421,7 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
   </section>
-  <UiDialog :open="!!target" label="Roll back" width="420px" @close="closeRollback">
+  <UiDialog :open="!!target" label="Roll back" width="420px" :static="action.pending.value" @close="closeRollback">
     <template #title>Roll back to {{ target?.deploymentId.slice(0, 18) }}?</template>
     <div class="dlg-body">
       <p v-if="rollbackPlanLoading" class="muted" style="font-size: 13px; margin: 0">Checking the frozen deployment…</p>
@@ -442,7 +443,7 @@ onBeforeUnmount(() => {
           @click="retryRollback"
           >Retry</UiButton
         >
-        <UiButton variant="secondary" @click="closeRollback">Cancel</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? 'Rolling back…' : 'Roll back' }}</UiButton>
       </div>
     </div>

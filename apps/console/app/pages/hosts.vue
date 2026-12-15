@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 
 definePageMeta({
@@ -7,6 +8,7 @@ definePageMeta({
   crumbs: () => [{ label: 'hosts' }],
 })
 
+const { t } = useI18n()
 const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 /** The user's pick; '' follows the first node the plane reports. */
 const node = ref('')
@@ -54,8 +56,8 @@ const lines = (metric: string, label: (s: MetricSeries) => string) =>
   of(metric).map((s) => ({ label: label(s), points: s.points }))
 
 const cpu = computed(() => lines('cpu_usage_ratio', () => 'CPU'))
-const memory = computed(() => lines('mem_used_ratio', () => 'Memory'))
-const disk = computed(() => lines('disk_used_ratio', (s) => s.labels.mount ?? 'disk'))
+const memory = computed(() => lines('mem_used_ratio', () => t('hosts.memory')))
+const disk = computed(() => lines('disk_used_ratio', (s) => s.labels.mount ?? t('hosts.disk')))
 const percent = (v: number) => `${(v * 100).toFixed(1)}%`
 </script>
 
@@ -71,11 +73,11 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       "
     >
       <div>
-        <div class="gl" style="margin-bottom: 6px">Platform · Hosts</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Hosts</h1>
+        <div class="gl" style="margin-bottom: 6px">{{ t('hosts.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('hosts.title') }}</h1>
       </div>
       <div class="pnl-acts">
-        <UiSelect v-model="nodeChoice" aria-label="Node" :disabled="!nodes.length">
+        <UiSelect v-model="nodeChoice" :aria-label="t('hosts.node')" :disabled="!nodes.length">
           <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
         </UiSelect>
         <MetricRangePicker v-model="range" />
@@ -88,34 +90,30 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       style="padding: 16px 18px; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center"
       role="alert"
     >
-      <span>{{
-        data
-          ? 'Could not refresh host metrics — showing last known data. Check the cell or plane is reachable, then retry.'
-          : 'Could not load host metrics. Check the cell or plane is reachable, then retry.'
-      }}</span>
+      <span>{{ data ? t('hosts.refreshFailed') : t('hosts.loadFailed') }}</span>
       <span class="dim">{{ error }}</span>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">Retry</UiButton>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton>
     </section>
-    <UiSkeletonPage v-if="pending && !data" label="Loading host metrics…" />
+    <UiSkeletonPage v-if="pending && !data" :label="t('hosts.loading')" />
     <p
       v-else-if="data && !nodes.length"
       class="card pnl-empty"
       style="padding: 16px 18px"
       role="status"
     >
-      No host samples yet. Cells report host metrics every minute; the plane host only when
-      <span class="mono">PLANE_HOST_METRICS=on</span>.
+      {{ t('hosts.emptyBefore') }}
+      <span class="mono">PLANE_HOST_METRICS=on</span>{{ t('hosts.emptyAfter') }}
     </p>
     <template v-else-if="data">
       <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" data-last-known>
-        Showing last known data.
+        {{ t('hosts.lastKnown') }}
       </p>
       <div class="mc-grid-wrap">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :max="1" :format="percent" />
-      <MetricChart data-chart="memory" title="Memory" :series="memory" :max="1" :format="percent" />
+      <MetricChart data-chart="memory" :title="t('hosts.memory')" :series="memory" :max="1" :format="percent" />
       <MetricChart
         data-chart="disk"
-        title="Disk (per mount)"
+        :title="t('hosts.diskPerMount')"
         :series="disk"
         :max="1"
         :format="percent"

@@ -187,6 +187,83 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).toContain('connected')
   })
 
+  it('shows connecting before the first open and reconnects manually', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('disconnected')
+
+    const first = FakeEventSource.instances.at(-1)!
+    first.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+    first.emit('log', {
+      id: '1',
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message: 'before reconnect',
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    await nextTick()
+    expect(wrapper.text()).toContain('before reconnect')
+
+    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('before reconnect')
+
+    second.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+  })
+
+  it('clears rows on a filter change and ignores the stale source', async () => {
+    const query = reactive<Record<string, string>>({})
+    vi.stubGlobal('useRoute', () => ({ path: '/observability/tail', query }))
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const row = (id: string, message: string) => ({
+      id,
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message,
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    const first = FakeEventSource.instances.at(-1)!
+    first.emit('log', row('1', 'pre-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('pre-filter row')
+
+    query.q = 'needle'
+    await nextTick()
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    expect(wrapper.text()).toContain('connecting')
+
+    first.emit('log', row('2', 'stale source row'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('stale source row')
+
+    second.emit('log', row('3', 'post-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('post-filter row')
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    const cell = wrapper.findAll('td').find((td) => td.text() === 'post-filter row')
+    expect(cell?.attributes('title')).toBe('post-filter row')
+  })
+
   it('counts records skipped while paused and keeps the note after resuming', async () => {
     const wrapper = mount(TailPage, {
       global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
@@ -850,9 +927,11 @@ describe('kv detail clipboard failures', () => {
 describe('notifications event-type catalog failure', () => {
   const api = vi.fn()
   let failCatalog = true
+  let failChannels = false
 
   beforeEach(() => {
     failCatalog = true
+    failChannels = false
     api.mockReset()
     stubVueGlobals()
     stubAction()
@@ -880,7 +959,9 @@ describe('notifications event-type catalog failure', () => {
           ],
         }
       }
+      if (url.includes('/rotate-secret')) return { secret: 'rotated-secret' }
       if (url.includes('/notifications/channels')) {
+        if (failChannels) throw new Error('channels down')
         return [
           {
             id: 'ch-1',
@@ -918,6 +999,48 @@ describe('notifications event-type catalog failure', () => {
     expect(wrapper.text()).not.toContain('event types down')
     expect(wrapper.text()).toContain('worker.failed')
     expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('confirms a secret rotation naming the channel before POSTing', async () => {
+    const confirm = vi.fn().mockReturnValue(false)
+    const originalConfirm = window.confirm
+    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
+    try {
+      const wrapper = mount(NotificationsPage, {
+        global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+      })
+      await flushPromises()
+      expect(wrapper.text()).toContain('ops-hook')
+
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith(
+        "Rotate the signing secret for 'ops-hook'? The old secret stops working immediately."
+      )
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+
+      confirm.mockReturnValue(true)
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(true)
+      expect(wrapper.text()).toContain('rotated-secret')
+    } finally {
+      Object.defineProperty(window, 'confirm', { configurable: true, value: originalConfirm })
+    }
+  })
+
+  it('retries the channel list from its error row', async () => {
+    failChannels = true
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('channels down')
+    failChannels = false
+    await buttonWith(wrapper, 'Retry')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('channels down')
+    expect(wrapper.text()).toContain('ops-hook')
   })
 })
 

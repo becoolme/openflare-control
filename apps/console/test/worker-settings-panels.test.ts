@@ -10,10 +10,14 @@ import { useAction } from '~/composables/useAction'
 const props = { cell: 'local', team: 'team', worker: 'shop' }
 const base = '/api/v1/cells/local/teams/team'
 const api = vi.fn()
+const toastOk = vi.fn()
+const toastErr = vi.fn()
 const global = { components: { UiButton }, stubs: { NuxtLink: true } }
 
 beforeEach(() => {
   api.mockReset()
+  toastOk.mockReset()
+  toastErr.mockReset()
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -21,7 +25,7 @@ beforeEach(() => {
     onMounted,
     consoleApi: api,
     useAction,
-    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useToasts: () => ({ ok: toastOk, err: toastErr }),
   }))
     vi.stubGlobal(name, value)
 })
@@ -148,5 +152,45 @@ describe('Worker settings panels', () => {
       body: { workerName: 'shop' },
     })
     expect(wait).toHaveBeenCalledWith('local', 'operation', 5000)
+    expect(toastOk).toHaveBeenCalledWith('cache purge complete')
+    expect(toastErr).not.toHaveBeenCalled()
+  })
+
+  it('reports a cache purge that is still pending as submitted rather than silent', async () => {
+    api.mockImplementation((_: string, req?: { method: string }) =>
+      Promise.resolve(req?.method === 'POST' ? { opId: 'operation' } : { purges: [] })
+    )
+    vi.stubGlobal('waitForOp', vi.fn().mockResolvedValue({ id: 'operation', status: 'PENDING' }))
+    const panel = mount(CachePurges, { props, global })
+    await flushPromises()
+    const button = (name: string) => panel.findAll('button').find((b) => b.text() === name)!
+    await button('Purge cache').trigger('click')
+    await button('Confirm purge').trigger('click')
+    await flushPromises()
+
+    expect(toastOk).toHaveBeenCalledWith(
+      'cache purge submitted — waiting for the cell (op operation)'
+    )
+    expect(toastErr).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed cache purge operation as an error', async () => {
+    api.mockImplementation((_: string, req?: { method: string }) =>
+      Promise.resolve(req?.method === 'POST' ? { opId: 'operation' } : { purges: [] })
+    )
+    vi.stubGlobal(
+      'waitForOp',
+      vi.fn().mockResolvedValue({ id: 'operation', status: 'FAILED', error: 'cell rejected it' })
+    )
+    const panel = mount(CachePurges, { props, global })
+    await flushPromises()
+    const button = (name: string) => panel.findAll('button').find((b) => b.text() === name)!
+    await button('Purge cache').trigger('click')
+    await button('Confirm purge').trigger('click')
+    await flushPromises()
+
+    expect(toastErr).toHaveBeenCalledWith('Cache purge failed: cell rejected it')
+    expect(toastOk).not.toHaveBeenCalled()
+    expect(panel.text()).toContain('Cache purge failed: cell rejected it')
   })
 })

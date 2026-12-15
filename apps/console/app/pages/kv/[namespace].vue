@@ -7,7 +7,7 @@ import { paramText } from '~/utils/routeParam'
  *  "failed". */
 definePageMeta({
   nav: 'KV',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace) }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace), dynamic: true }],
 })
 const route = useRoute()
 const router = useRouter()
@@ -345,6 +345,9 @@ function downloadValue() {
 
 /* add / edit key */
 const editorOpen = ref(false)
+function closeEditor() {
+  if (!writeAction.pending.value) editorOpen.value = false
+}
 const editMode = ref<'add' | 'edit'>('add')
 const addKey = ref('')
 const addValue = ref('')
@@ -754,7 +757,7 @@ watch([activeCell, nsId], () => {
       </div>
     </UiDialog>
 
-    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" @close="closeBulk">
+    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" :static="bulkAction.pending.value" @close="closeBulk">
       <template #title>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
         <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
@@ -781,7 +784,7 @@ watch([activeCell, nsId], () => {
             <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">Confirm delete</UiButton>
           </template>
           <template v-else>
-            <UiButton variant="secondary" type="button" @click="closeBulk">Cancel</UiButton>
+            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">Cancel</UiButton>
             <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
           </template>
         </div>
@@ -789,7 +792,7 @@ watch([activeCell, nsId], () => {
     </UiDialog>
 
     <!-- add / edit key dialog -->
-    <UiDialog :open="editorOpen" :label="editMode === 'edit' ? 'Edit key' : 'Add key'" width="480px" @close="editorOpen = false">
+    <UiDialog :open="editorOpen" :label="editMode === 'edit' ? 'Edit key' : 'Add key'" width="480px" :static="writeAction.pending.value" @close="closeEditor">
       <template #title>{{ editMode === 'edit' ? 'Edit key' : 'Add key' }}</template>
       <form class="dlg-body" @submit.prevent="submitEditor">
         <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" :readonly="editMode === 'edit'" /></label>
@@ -802,44 +805,44 @@ watch([activeCell, nsId], () => {
         <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
         <p v-if="editorError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ editorError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="editorOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="writeAction.pending.value" @click="closeEditor">Cancel</UiButton>
           <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">Write key</UiButton>
         </div>
       </form>
     </UiDialog>
 
     <!-- delete key confirm -->
-    <UiDialog :open="confirmKey" label="Delete key?" width="400px" alert @close="confirmKey = null">
+    <UiDialog :open="confirmKey" label="Delete key?" width="400px" alert :static="deleteAction.pending.value" @close="!deleteAction.pending.value && (confirmKey = null)">
       <template #title>Delete key?</template>
       <div class="dlg-body">
         <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="confirmKey = null">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">Cancel</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">Delete</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete selected confirm -->
-    <UiDialog :open="confirmSelected" width="400px" alert @close="confirmSelected = false">
+    <UiDialog :open="confirmSelected" width="400px" alert :static="bulkAction.pending.value" @close="!bulkAction.pending.value && (confirmSelected = false)">
       <template #title>Delete {{ selected.length }} keys?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">The selected keys are removed from this namespace. This cannot be undone.</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="confirmSelected = false">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">Cancel</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">Delete keys</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete namespace confirm -->
-    <UiDialog :open="confirmNsDelete" width="400px" alert @close="confirmNsDelete = false">
+    <UiDialog :open="confirmNsDelete" width="400px" alert :static="nsDeleteAction.pending.value" @close="!nsDeleteAction.pending.value && (confirmNsDelete = false)">
       <template #title>Delete {{ ns?.title ?? nsId }}?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">All keys in the namespace are lost. This cannot be undone.</p>
         <p v-if="nsDeleteAction.error.value" style="color: var(--err); font-size: 12.5px; margin: 0">{{ nsDeleteAction.error.value }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="confirmNsDelete = false">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="nsDeleteAction.pending.value" @click="!nsDeleteAction.pending.value && (confirmNsDelete = false)">Cancel</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">Delete namespace</UiButton>
         </div>
       </div>

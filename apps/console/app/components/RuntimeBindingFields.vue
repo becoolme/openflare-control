@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{ kind: string }>()
+const { t } = useI18n()
 const dataset = ref('')
 const namespace = ref('')
 const limit = ref('100')
@@ -37,9 +39,9 @@ const servicePropsError = computed(() => {
   try {
     const value: unknown = JSON.parse(text)
     if (!value || typeof value !== 'object' || Array.isArray(value))
-      return 'Service props must be a JSON object.'
+      return t('bindingFields.error.servicePropsJson')
   } catch {
-    return 'Service props must be valid JSON object syntax.'
+    return t('bindingFields.error.servicePropsSyntax')
   }
   return ''
 })
@@ -49,26 +51,28 @@ const errors = computed<Record<BindingField, string>>(() => {
   return {
     namespace: /^[0-9]{1,32}$/.test(namespace.value)
       ? ''
-      : 'Enter a numeric namespace ID of 1–32 digits.',
+      : t('bindingFields.error.numericNamespace'),
     limit:
       Number.isInteger(+limit.value) && +limit.value >= 1 && +limit.value <= 1_000_000
         ? ''
-        : 'Limit must be a whole number from 1 to 1,000,000.',
+        : t('bindingFields.error.limitRange'),
     dataset: /^[A-Za-z0-9_]{1,256}$/.test(dataset.value)
       ? ''
-      : 'Enter a dataset name using 1–256 letters, digits or underscores.',
+      : t('bindingFields.error.datasetName'),
     serviceProps: servicePropsError.value,
     recipient: !recipient.value.trim()
-      ? 'Enter a destination address.'
+      ? t('bindingFields.error.destinationRequired')
       : emailValid(recipient.value.trim())
         ? ''
-        : 'Enter a valid destination email address.',
+        : t('bindingFields.error.destinationInvalid'),
     recipients: !addresses(recipients.value).length
-      ? 'Enter at least one allowed destination.'
+      ? t('bindingFields.error.destinationsRequired')
       : badRecipients.length
-        ? `Enter valid email addresses; ${badRecipients[0]} is not valid.`
+        ? t('bindingFields.error.invalidAddress', { address: badRecipients[0]! })
         : '',
-    senders: badSenders.length ? `Enter valid email addresses; ${badSenders[0]} is not valid.` : '',
+    senders: badSenders.length
+      ? t('bindingFields.error.invalidAddress', { address: badSenders[0]! })
+      : '',
   }
 })
 function fieldError(field: BindingField): string {
@@ -126,7 +130,7 @@ defineExpose({ binding })
 <template>
   <template v-if="kind === 'RATELIMIT'">
     <label class="control-field"
-      >Namespace ID
+      >{{ t('bindingFields.namespaceId') }}
       <input
         v-model.trim="namespace"
         maxlength="32"
@@ -140,7 +144,7 @@ defineExpose({ binding })
       }}</span>
     </label>
     <label class="control-field"
-      >Limit
+      >{{ t('bindingFields.limit') }}
       <input
         v-model="limit"
         type="number"
@@ -155,14 +159,17 @@ defineExpose({ binding })
       }}</span>
     </label>
     <label class="control-field"
-      >Period
-      <UiSelect v-model="period" aria-label="Period"
-        ><option value="10">10 seconds</option><option value="60">60 seconds</option></UiSelect
+      >{{ t('bindingFields.period') }}
+      <UiSelect v-model="period" :aria-label="t('bindingFields.period')"
+        ><option value="10">{{ t('bindingFields.periodSeconds', { seconds: 10 }) }}</option
+        ><option value="60">{{
+          t('bindingFields.periodSeconds', { seconds: 60 })
+        }}</option></UiSelect
       ></label
     >
   </template>
   <label v-else-if="kind === 'ANALYTICS_ENGINE'" class="control-field"
-    >Dataset
+    >{{ t('bindingFields.dataset') }}
     <input
       v-model.trim="dataset"
       maxlength="256"
@@ -176,10 +183,14 @@ defineExpose({ binding })
   </label>
   <template v-else-if="kind === 'SERVICE'">
     <label class="control-field"
-      >Entrypoint <input v-model.trim="entrypoint" maxlength="64" placeholder="default"
+      >{{ t('bindingFields.entrypoint') }}
+      <input
+        v-model.trim="entrypoint"
+        maxlength="64"
+        :placeholder="t('bindingFields.entrypointPlaceholder')"
     /></label>
     <label class="control-field"
-      >Service props
+      >{{ t('bindingFields.serviceProps') }}
       <textarea
         v-model="serviceProps"
         rows="2"
@@ -199,14 +210,15 @@ defineExpose({ binding })
   </template>
   <template v-else-if="kind === 'SEND_EMAIL'">
     <label class="control-field"
-      >Destinations
-      <UiSelect v-model="delivery"
-        ><option value="any">Any permitted address</option><option value="fixed">One address</option
-        ><option value="list">Allowlist</option></UiSelect
+      >{{ t('bindingFields.destinations') }}
+      <UiSelect v-model="delivery" :aria-label="t('bindingFields.destinations')"
+        ><option value="any">{{ t('bindingFields.destinationAny') }}</option
+        ><option value="fixed">{{ t('bindingFields.destinationFixed') }}</option
+        ><option value="list">{{ t('bindingFields.destinationList') }}</option></UiSelect
       ></label
     >
     <label v-if="delivery === 'fixed'" class="control-field"
-      >Destination address
+      >{{ t('bindingFields.destinationAddress') }}
       <input
         v-model="recipient"
         type="email"
@@ -219,7 +231,7 @@ defineExpose({ binding })
       }}</span>
     </label>
     <label v-if="delivery === 'list'" class="control-field"
-      >Allowed destinations
+      >{{ t('bindingFields.allowedDestinations') }}
       <textarea
         v-model="recipients"
         rows="2"
@@ -236,7 +248,7 @@ defineExpose({ binding })
       >
     </label>
     <label class="control-field"
-      >Allowed senders
+      >{{ t('bindingFields.allowedSenders') }}
       <textarea
         v-model="senders"
         rows="2"

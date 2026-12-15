@@ -123,7 +123,9 @@ interface WorkerTemplate {
   key: string
   titleKey: string
   blurbKey: string
-  provision?: 'kv-d1'
+  /** Worker-name length cap when the template derives a resource name
+   *  from the Worker name (the plane enforces the same limit). */
+  maxNameLength?: number
   /** Cell capabilities the template's first version needs. Mirrors
    * templateRequiredCapabilities in the plane, which refuses the create. */
   requires?: string[]
@@ -169,8 +171,21 @@ const allTemplates: WorkerTemplate[] = [
     key: 'kv-d1',
     titleKey: 'workers.template.kvd1.title',
     blurbKey: 'workers.template.kvd1.blurb',
-    provision: 'kv-d1',
+    maxNameLength: 60,
     requires: ['kv', 'd1'],
+  },
+  {
+    key: 'analytics-engine',
+    titleKey: 'workers.template.analytics.title',
+    blurbKey: 'workers.template.analytics.blurb',
+    requires: ['analyticsEngine'],
+  },
+  {
+    key: 'r2',
+    titleKey: 'workers.template.r2.title',
+    blurbKey: 'workers.template.r2.blurb',
+    maxNameLength: 56,
+    requires: ['r2'],
   },
 ]
 
@@ -247,6 +262,12 @@ watch(createTemplate, (mode) => {
   gitSource.value = null
   if (mode === 'git') void loadInstallations()
 })
+function closeCreateDialog() {
+  if (!action.pending.value) overlays.close('create')
+}
+function closeDeleteDialog() {
+  if (!action.pending.value) overlays.close('confirmDelete')
+}
 function openCreate(templateKey?: string) {
   createName.value = ''
   gitDirectory.value = '.'
@@ -289,7 +310,10 @@ async function submitCreate() {
   if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
-  if (tpl.provision && name.length > 60) { createError.value = t('workers.tooLong'); return }
+  if (tpl.maxNameLength && name.length > tpl.maxNameLength) {
+    createError.value = t('workers.tooLong', { max: tpl.maxNameLength, template: tpl.title })
+    return
+  }
   const importing = createTemplate.value === 'git'
   if (importing && !gitSource.value) {
     createError.value = t('workers.selectRepository')
@@ -539,7 +563,7 @@ onMounted(() => {
     </section>
 
     <!-- create dialog -->
-    <UiDialog :open="overlays.isOpen('create')" :label="t('workers.createTitle')" width="440px" @close="overlays.close('create')">
+    <UiDialog :open="overlays.isOpen('create')" :label="t('workers.createTitle')" width="440px" :static="action.pending.value" @close="closeCreateDialog">
       <template #title>{{ t('workers.createTitle') }}</template>
       <form class="dlg-body" novalidate @submit.prevent="submitCreate">
             <label>
@@ -592,19 +616,19 @@ onMounted(() => {
             <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <p v-if="createError && !createServerNameError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="overlays.close('create')">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreateDialog">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>
             </div>
           </form>
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="overlays.isOpen('confirmDelete')" :label="t('workers.deleteWorker')" width="400px" alert @close="overlays.close('confirmDelete')">
+    <UiDialog :open="overlays.isOpen('confirmDelete')" :label="t('workers.deleteWorker')" width="400px" alert :static="action.pending.value" @close="closeDeleteDialog">
       <template #title>{{ t('workers.deleteTitle', { name: deleteTarget?.name ?? '' }) }}</template>
       <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ t('workers.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="overlays.close('confirmDelete')">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDeleteDialog">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('workers.deleteWorker') }}</UiButton>
             </div>
           </div>

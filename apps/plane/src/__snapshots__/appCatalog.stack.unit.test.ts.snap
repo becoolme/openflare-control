@@ -1,0 +1,249 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`single-service expansion is unchanged > bundled umami with project, environment, instance and values 1`] = `
+{
+  "body": {
+    "environment": "staging",
+    "image": "ghcr.io/umami-software/umami:3.5.1",
+    "instance": "standard",
+    "name": "stats",
+    "ports": [
+      {
+        "containerPort": 3000,
+        "name": "p3000",
+        "protocol": "http",
+      },
+    ],
+    "project": "web",
+    "replicas": 1,
+    "restartPolicy": "always",
+    "secrets": [
+      {
+        "name": "DATABASE_URL",
+        "value": "postgres://u:p@db.internal:5432/umami",
+      },
+      {
+        "name": "APP_SECRET",
+        "value": "89891c6f643fb36e47f7c89eeeef52cf6221c77dc1fdb8d20f490ab923242a70",
+      },
+    ],
+  },
+  "generatedSecrets": [
+    {
+      "name": "APP_SECRET",
+      "value": "89891c6f643fb36e47f7c89eeeef52cf6221c77dc1fdb8d20f490ab923242a70",
+    },
+  ],
+  "major": "0000000000000000000000000000000000000000",
+  "managedDomains": [
+    {
+      "hostname": "p3000-0-of-1.apps.example.test",
+      "portName": "p3000",
+    },
+  ],
+  "templateId": "catalog:umami",
+}
+`;
+
+exports[`single-service expansion is unchanged > bundled vaultwarden with an automatic domain 1`] = `
+{
+  "body": {
+    "env": [
+      {
+        "name": "DOMAIN",
+        "value": "https://p80-0-of-1.apps.example.test",
+      },
+      {
+        "name": "SIGNUPS_ALLOWED",
+        "value": "true",
+      },
+    ],
+    "image": "vaultwarden/server:1.37.5",
+    "instance": "basic",
+    "name": "vault",
+    "ports": [
+      {
+        "containerPort": 80,
+        "name": "p80",
+        "protocol": "http",
+      },
+    ],
+    "replicas": 1,
+    "restartPolicy": "always",
+    "secrets": [
+      {
+        "name": "ADMIN_TOKEN",
+        "value": "vtiraxzo5l26czqdqxjzdlwc3dcxhskm",
+      },
+    ],
+    "volumes": [
+      {
+        "mountPath": "/data",
+        "name": "data",
+        "readOnly": false,
+        "sizeGb": 1,
+      },
+    ],
+  },
+  "generatedSecrets": [
+    {
+      "name": "ADMIN_TOKEN",
+      "value": "vtiraxzo5l26czqdqxjzdlwc3dcxhskm",
+    },
+  ],
+  "major": "0000000000000000000000000000000000000000",
+  "managedDomains": [
+    {
+      "hostname": "p80-0-of-1.apps.example.test",
+      "portName": "p80",
+    },
+  ],
+  "templateId": "catalog:vaultwarden",
+}
+`;
+
+exports[`single-service expansion is unchanged > fixture acme-notes without public domains 1`] = `
+{
+  "body": {
+    "env": [
+      {
+        "name": "NOTES_HOST",
+        "value": "notes.internal",
+      },
+      {
+        "name": "PUBLIC_URL",
+        "value": "https://notes.internal/",
+      },
+      {
+        "name": "NOTES_PORT",
+        "value": "8080",
+      },
+      {
+        "name": "TIMEZONE",
+        "value": "Asia/Shanghai",
+      },
+    ],
+    "image": "docker.io/acme/notes:1.0",
+    "instance": "basic",
+    "name": "notes",
+    "ports": [
+      {
+        "containerPort": 8080,
+        "name": "p8080",
+        "protocol": "http",
+      },
+    ],
+    "replicas": 1,
+    "restartPolicy": "always",
+    "secrets": [
+      {
+        "name": "NOTES_SECRET_KEY",
+        "value": "vtiraxzo5l26czqd",
+      },
+    ],
+    "volumes": [
+      {
+        "mountPath": "/data",
+        "name": "notes-data",
+        "readOnly": false,
+        "sizeGb": 1,
+      },
+    ],
+  },
+  "generatedSecrets": [
+    {
+      "name": "NOTES_SECRET_KEY",
+      "value": "vtiraxzo5l26czqd",
+    },
+  ],
+  "major": "0123456789abcdef0123456789abcdef01234567",
+  "managedDomains": [],
+  "templateId": "catalog:acme-notes",
+}
+`;
+
+exports[`single-service expansion is unchanged > fixture acme-storage with custom domains and a volume override 1`] = `
+{
+  "body": {
+    "args": [
+      "server",
+      "/data",
+      "--console-address",
+      ":9001",
+    ],
+    "domains": [
+      {
+        "hostname": "console.example.com",
+        "portName": "p9001",
+      },
+      {
+        "hostname": "s3.example.com",
+        "portName": "p9000",
+      },
+    ],
+    "env": [
+      {
+        "name": "STORAGE_CONSOLE_URL",
+        "value": "http://console.example.com",
+      },
+      {
+        "name": "STORAGE_SERVER_URL",
+        "value": "http://s3.example.com",
+      },
+    ],
+    "image": "docker.io/acme/storage:2.1",
+    "instance": "basic",
+    "name": "store",
+    "ports": [
+      {
+        "containerPort": 9000,
+        "name": "p9000",
+        "protocol": "http",
+      },
+      {
+        "containerPort": 9001,
+        "name": "p9001",
+        "protocol": "http",
+      },
+      {
+        "containerPort": 9002,
+        "name": "p9002",
+        "protocol": "tcp",
+      },
+    ],
+    "replicas": 1,
+    "restartPolicy": "always",
+    "secrets": [
+      {
+        "name": "STORAGE_ROOT_USER",
+        "value": "user89891c6f",
+      },
+      {
+        "name": "STORAGE_ROOT_PASSWORD",
+        "value": "axzo5l26czqdqxjzdlwc3dcx",
+      },
+    ],
+    "volumes": [
+      {
+        "mountPath": "/data",
+        "name": "storage-data",
+        "readOnly": false,
+        "sizeGb": 7,
+      },
+    ],
+  },
+  "generatedSecrets": [
+    {
+      "name": "STORAGE_ROOT_USER",
+      "value": "user89891c6f",
+    },
+    {
+      "name": "STORAGE_ROOT_PASSWORD",
+      "value": "axzo5l26czqdqxjzdlwc3dcx",
+    },
+  ],
+  "major": "0123456789abcdef0123456789abcdef01234567",
+  "managedDomains": [],
+  "templateId": "catalog:acme-storage",
+}
+`;

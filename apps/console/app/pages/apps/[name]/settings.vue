@@ -4,7 +4,7 @@ import { paramText } from '~/utils/routeParam'
 import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
 })
 const route = useRoute()
 const router = useRouter()
@@ -121,6 +121,9 @@ function openDelete() {
   confirmText.value = ''
   deleteOpen.value = true
 }
+function closeDelete() {
+  if (!action.pending.value) deleteOpen.value = false
+}
 async function submitDelete() {
   const c = container.value
   if (!c || !deleteReady.value) return
@@ -216,7 +219,7 @@ async function submitDelete() {
       </div>
     </UiDialog>
 
-    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert @close="deleteOpen = false">
+    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert :static="action.pending.value" @close="closeDelete">
       <template #title>Delete {{ container.name }}?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">The app, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
@@ -225,7 +228,7 @@ async function submitDelete() {
           <input v-model="confirmText" class="inp mono" aria-label="Confirm app name" autocomplete="off" />
         </label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="deleteOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">Cancel</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete app' }}</UiButton>
         </div>
       </div>

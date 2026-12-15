@@ -557,6 +557,108 @@ test('stage log replay is cancelled promptly when the signal aborts during backo
   assert.equal(Date.now() - started < 5000, true, 'abort must not wait out the backoff')
 })
 
+test('completeJob retries a transient plane 5xx with backoff and then succeeds', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    completeRetryDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1
+      return attempts === 1
+        ? jsonResponse(503, {
+            data: null,
+            error: { code: 'OF_PLANE_UNAVAILABLE', message: 'down' },
+          })
+        : jsonResponse(200, {
+            data: { job: { deploymentId: testDeploymentId, status: 'SUCCEEDED' } },
+          })
+    },
+  })
+  const job = await client.completeJob(testDeploymentId, 'runner-test', {
+    versionId: 'version-1',
+    artifactDigest: sha256Hex(),
+    planeRevision: 42,
+  })
+  assert.equal(/** @type {{ status?: string }} */ (job).status, 'SUCCEEDED')
+  assert.equal(attempts, 2)
+})
+
+test('completeJob retries a network failure (status 0) so a lost success response settles on the replayed result', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    completeRetryDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('socket hang up')
+      return jsonResponse(200, {
+        data: { job: { deploymentId: testDeploymentId, status: 'SUCCEEDED' } },
+      })
+    },
+  })
+  const job = await client.completeJob(testDeploymentId, 'runner-test', {
+    versionId: 'version-1',
+    artifactDigest: sha256Hex(),
+    planeRevision: 42,
+  })
+  assert.equal(/** @type {{ status?: string }} */ (job).status, 'SUCCEEDED')
+  assert.equal(attempts, 2)
+})
+
+test('completeJob does not retry a deterministic 4xx fence rejection', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    completeRetryDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1
+      return jsonResponse(409, {
+        data: null,
+        error: { code: 'OF_GIT_DEPLOYMENT_RESULT_MISMATCH', message: 'mismatch' },
+      })
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.completeJob(testDeploymentId, 'runner-test', {
+        versionId: 'version-1',
+        artifactDigest: sha256Hex(),
+        planeRevision: 42,
+      }),
+    (error) => /** @type {{ status?: number }} */ (error).status === 409
+  )
+  assert.equal(attempts, 1)
+})
+
+test('completeJob gives up after the bounded attempt budget on persistent transient failures', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    completeRetryDelayMs: 1,
+    fetchImpl: async () => {
+      attempts += 1
+      return jsonResponse(503, {
+        data: null,
+        error: { code: 'OF_PLANE_UNAVAILABLE', message: 'down' },
+      })
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.completeJob(testDeploymentId, 'runner-test', {
+        versionId: 'version-1',
+        artifactDigest: sha256Hex(),
+        planeRevision: 42,
+      }),
+    (error) => /** @type {{ status?: number }} */ (error).status === 503
+  )
+  assert.equal(attempts, 3)
+})
+
 test('stage log failures that are not plane 5xx or network errors are not replayed', async () => {
   let attempts = 0
   const client = new PlaneClient({

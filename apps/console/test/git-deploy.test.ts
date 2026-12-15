@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import GitDeploymentSummary from '~/components/GitDeploymentSummary.vue'
@@ -11,7 +11,10 @@ import type {
   GitInstallationInfo,
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
+import { en } from '~/locales/en'
+import { zhCN } from '~/locales/zh-CN'
 import {
+  gitBindingValidationKey,
   gitDeploymentCancelRequested,
   gitDeploymentError,
   gitDeploymentTone,
@@ -112,8 +115,9 @@ const global = {
   },
 }
 
-function mountManager(props: Record<string, unknown> = {}) {
+function mountManager(props: Record<string, unknown> = {}, options: { attachTo?: Element } = {}) {
   return mount(WorkerGitDeploy, {
+    ...options,
     props: {
       installations: [installation],
       binding: null,
@@ -175,8 +179,30 @@ describe('git deploy validation and formatting', () => {
       installCommand: null,
       buildCommand: 'pnpm build',
     })
-    expect(validateGitBindingDraft({ ...draft, installationId: '' })).toBe('Installation required.')
-    expect(validateGitBindingDraft({ ...draft, repository: 'bad' })).toBe('Invalid repository.')
+    expect(validateGitBindingDraft({ ...draft, installationId: '' })).toBe('installationRequired')
+    expect(validateGitBindingDraft({ ...draft, repository: 'bad' })).toBe('invalidRepository')
+  })
+
+  it('maps structural binding validation errors into both locale catalogs', () => {
+    const errors = [
+      'installationRequired',
+      'connectionRequired',
+      'invalidRepository',
+      'invalidBranch',
+      'invalidRootDirectory',
+      'tooManyWatchPaths',
+      'invalidWatchPath',
+      'installCommandTooLong',
+      'buildCommandTooLong',
+    ] as const
+    for (const error of errors) {
+      const key = gitBindingValidationKey(error) as keyof typeof en
+      expect(en[key], key).toBeTruthy()
+      expect(zhCN[key], key).toBeTruthy()
+    }
+    expect(zhCN[gitBindingValidationKey('invalidRepository') as keyof typeof zhCN]).toBe(
+      '\u4ed3\u5e93\u65e0\u6548\u3002'
+    )
   })
 
   it('maps deployment status, commit and error for compact display', () => {
@@ -398,11 +424,69 @@ describe('WorkerGitDeploy', () => {
       .find((button) => button.text() === 'Edit')!
       .trigger('click')
     expect(wrapper.emitted('edit')).toHaveLength(1)
+    // The first Disconnect click only arms the inline confirmation naming
+    // the repository/branch; nothing is emitted until it is confirmed.
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    expect(wrapper.text()).toContain('Disconnect openflare-test/demo (main)?')
+    expect(wrapper.text()).toContain('Pushes will stop deploying')
+    // Cancel disarms without emitting.
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Disconnect')!
+      .find((button) => button.text() === 'Cancel')!
       .trigger('click')
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    // Re-arm and confirm: exactly one disconnect.
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    await wrapper.get('[data-test="git-disconnect-confirm"]').trigger('click')
     expect(wrapper.emitted('disconnect')).toHaveLength(1)
+  })
+
+  it('does not leave an armed disconnect confirmation behind after the binding changes', async () => {
+    const wrapper = mountManager({ binding })
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(true)
+    // A successful disconnect reports the DISABLED binding: the armed
+    // confirmation must not survive into a later reconnect.
+    await wrapper.setProps({ binding: { ...binding, status: 'DISABLED' as const } })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    await wrapper.setProps({ binding })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
+  })
+
+  it('moves focus into the disconnect confirmation and back on Cancel and Escape', async () => {
+    const wrapper = mountManager({ binding }, { attachTo: document.body })
+    const disconnect = () => wrapper.get('[data-test="git-disconnect"]')
+    const confirm = () => wrapper.get('[data-test="git-disconnect-confirm"]')
+    ;(disconnect().element as HTMLElement).focus()
+    await disconnect().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirm().element)
+    expect(wrapper.get('[role="status"]').text()).toContain(
+      'Disconnect openflare-test/demo (main)?'
+    )
+    await wrapper.get('[data-test="git-disconnect-cancel"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(disconnect().element)
+    await disconnect().trigger('click')
+    await flushPromises()
+    await confirm().trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(disconnect().element)
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('disarms an armed disconnect confirmation when editing ends', async () => {
+    const wrapper = mountManager({ binding, editing: true, repository: binding.repository })
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(true)
+    await wrapper.setProps({ editing: false })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
   })
 
   it('shows per-field repository binding errors and does not emit an invalid save', async () => {
@@ -582,7 +666,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       repository: 'platform/web/site',
     })
     expect(input).not.toHaveProperty('installationId')
-    expect(validateGitBindingDraft({ ...draft, connectionId: '' })).toBe('Connection required.')
+    expect(validateGitBindingDraft({ ...draft, connectionId: '' })).toBe('connectionRequired')
   })
 
   it('offers a provider choice and a connection select when a forge connection exists', () => {

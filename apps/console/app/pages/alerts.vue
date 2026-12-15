@@ -77,6 +77,10 @@ const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rul
 const showForm = ref(false)
 const submitted = ref(false)
 const submitError = ref<string | null>(null)
+/* True only while this form's own submit is in flight. The shared action
+ * runner's pending also covers row toggle/delete, which must not spin or
+ * relabel the submit button. */
+const submitting = ref(false)
 const editingRule = ref<AlertRule | null>(null)
 // The match text the edit form opened with. The text rendering is lossy (a
 // stored value containing ',' or edge whitespace does not survive
@@ -162,12 +166,26 @@ async function focusFirstInvalid() {
   ruleForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
 }
 
-function openForm() {
+const alertForm = ref<HTMLElement | null>(null)
+/* The form renders mid-page between the alerts table and the rules table,
+ * while the buttons that open it sit at the top and bottom of the page:
+ * bring it into view and focus its first field so the click visibly did
+ * something (the SecurityTwoFactor pattern). */
+async function focusForm() {
+  await nextTick()
+  const root = alertForm.value
+  if (!root) return
+  root.scrollIntoView?.({ block: 'nearest' })
+  root.querySelector<HTMLInputElement>('input')?.focus()
+}
+
+async function openForm() {
   editingRule.value = null
   draft.value = defaults()
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function closeForm() {
@@ -178,7 +196,7 @@ function closeForm() {
 /** Populate the create form from an existing rule. Scope, bucket, metric and
  *  denominator are identity fields the PATCH endpoint refuses, so the form
  *  locks them in edit mode (see the template). */
-function openEdit(rule: AlertRule) {
+async function openEdit(rule: AlertRule) {
   editingRule.value = rule
   draft.value = {
     name: rule.name,
@@ -197,6 +215,7 @@ function openEdit(rule: AlertRule) {
   submitted.value = false
   submitError.value = null
   showForm.value = true
+  await focusForm()
 }
 
 function parseMatch(text: string): Record<string, string> {
@@ -220,6 +239,19 @@ const sameMatch = (a: Record<string, string>, b: Record<string, string>) => {
 }
 
 async function submit() {
+  // A second submit (double-Enter in a field) while one is in flight is a
+  // no-op: resetting submitted/submitError here would wipe the in-flight
+  // run's feedback, and useAction would silently drop the duplicate anyway.
+  if (action.pending.value) return
+  submitting.value = true
+  try {
+    await runSubmit()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function runSubmit() {
   submitted.value = true
   submitError.value = null
   if (formErrors.value.length) {
@@ -380,7 +412,7 @@ const matchText = (rule: AlertRule) =>
       </footer>
     </section>
 
-    <section v-if="showForm" class="card pnl">
+    <section v-if="showForm" ref="alertForm" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? 'Edit alert rule' : 'New alert rule' }}</h2></header>
       <form ref="ruleForm" class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
         <p v-if="editingRule" class="csf-hint span-all">
@@ -528,8 +560,8 @@ const matchText = (rule: AlertRule) =>
         </ul>
         <div class="pnl-form-acts span-all">
           <span v-if="submitError" role="alert">{{ submitError }}</span>
-          <UiButton size="sm" @click="closeForm">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit">{{ editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
         </div>
       </form>
     </section>

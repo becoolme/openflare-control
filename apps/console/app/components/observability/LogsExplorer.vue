@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 interface LogRow {
   id: string
   cursor: string
@@ -54,6 +56,7 @@ interface StatsBucket {
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -140,70 +143,116 @@ const bodyCopied = ref(false)
 const bodyCopyError = ref('')
 let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
+/* Sequence guards: a slow response for an older filter (or an older drawer
+ * invocation) must never overwrite the rows for the current selection. */
+let requestSeq = 0
+let drawerSeq = 0
+const drawerPanel = ref<HTMLElement | null>(null)
+let drawerReturnFocus: HTMLElement | null = null
+
+const hasLoadedRows = computed(() =>
+  view.value === 'events' ? logs.value.length > 0 : invocations.value.length > 0
+)
+const errorBannerText = computed(() => {
+  const isEvents = view.value === 'events'
+  if (hasLoadedRows.value)
+    return t(isEvents ? 'logsExplorer.refreshFailedLogs' : 'logsExplorer.refreshFailedInvocations')
+  return t(isEvents ? 'logsExplorer.loadFailedLogs' : 'logsExplorer.loadFailedInvocations')
+})
+
 async function load() {
+  const seq = ++requestSeq
+  const snapshotParams = params.value
+  const snapshotView = view.value
   pending.value = true
-  error.value = ''
+  // A fresh load supersedes any in-flight older-page fetch.
+  loadingMore.value = false
   loadMoreError.value = ''
   try {
-    if (view.value === 'events') {
-      const p = new URLSearchParams(params.value)
+    // Fetch the page and the histogram before assigning either, so a partial
+    // failure cannot leave new rows beside the previous filter's stats (or
+    // vice versa); on any failure the previous results stay untouched.
+    let fetchedLogs: LogRow[] | null = null
+    let fetchedInvocations: InvocationRow[] | null = null
+    let fetchedCursor: string | null = null
+    if (snapshotView === 'events') {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '200')
       const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
         `/api/v1/observability/logs?${p}`
       )
-      logs.value = data.logs
-      nextCursor.value = data.nextCursor
+      if (seq !== requestSeq) return
+      fetchedLogs = data.logs
+      fetchedCursor = data.nextCursor
     } else {
-      const p = new URLSearchParams(params.value)
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '100')
       const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
         `/api/v1/observability/invocations?${p}`
       )
-      invocations.value = data.invocations
-      invocationCursor.value = data.nextCursor
+      if (seq !== requestSeq) return
+      fetchedInvocations = data.invocations
+      fetchedCursor = data.nextCursor
     }
-    const sp = new URLSearchParams(params.value)
+    const sp = new URLSearchParams(snapshotParams)
     sp.set('groupBy', 'level')
     sp.set('interval', '300000')
     const st = await consoleApi<{ buckets: StatsBucket[] }>(
       `/api/v1/observability/logs/stats?${sp}`
     )
+    if (seq !== requestSeq) return
+    if (fetchedLogs) {
+      logs.value = fetchedLogs
+      nextCursor.value = fetchedCursor
+    } else if (fetchedInvocations) {
+      invocations.value = fetchedInvocations
+      invocationCursor.value = fetchedCursor
+    }
     stats.value = st.buckets
+    error.value = ''
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    // Keep any already-loaded rows visible; the banner marks them stale.
+    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === requestSeq) pending.value = false
   }
 }
 async function loadMore() {
-  if (loadingMore.value) return
+  if (loadingMore.value || pending.value || error.value) return
+  const snapshotView = view.value
+  const cursor = snapshotView === 'events' ? nextCursor.value : invocationCursor.value
+  if (!cursor) return
+  const seq = ++requestSeq
+  const snapshotParams = params.value
   loadingMore.value = true
   loadMoreError.value = ''
   try {
-    if (view.value === 'events' && nextCursor.value) {
-      const p = new URLSearchParams(params.value)
+    if (snapshotView === 'events') {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '200')
-      p.set('before', nextCursor.value)
+      p.set('before', cursor)
       const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
         `/api/v1/observability/logs?${p}`
       )
+      if (seq !== requestSeq) return
       logs.value = [...logs.value, ...data.logs]
       nextCursor.value = data.nextCursor
-    } else if (view.value === 'invocations' && invocationCursor.value) {
-      const p = new URLSearchParams(params.value)
+    } else {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '100')
-      p.set('cursor', invocationCursor.value)
+      p.set('cursor', cursor)
       const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
         `/api/v1/observability/invocations?${p}`
       )
+      if (seq !== requestSeq) return
       invocations.value = [...invocations.value, ...data.invocations]
       invocationCursor.value = data.nextCursor
     }
   } catch (e) {
     // Keep the loaded rows; only the older-page fetch failed.
-    loadMoreError.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) loadMoreError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loadingMore.value = false
+    if (seq === requestSeq) loadingMore.value = false
   }
 }
 async function loadFields() {
@@ -242,6 +291,7 @@ async function setView(value: string) {
 async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
   bodyCopyError.value = ''
+  const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
   try {
@@ -251,10 +301,11 @@ async function loadInvocation(invocationId: string) {
     const data = await consoleApi<{ logs: LogRow[] }>(
       `/api/v1/observability/invocations/${encodeURIComponent(invocationId)}?${p}`
     )
-    if (drawer.value?.invocationId === invocationId)
+    if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
       drawer.value = { invocationId, logs: data.logs }
   } catch (e) {
-    drawerError.value = e instanceof Error ? e.message : String(e)
+    if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
+      drawerError.value = e instanceof Error ? e.message : String(e)
   }
 }
 /** Open the drawer and mirror the selection in the URL, so a copied link
@@ -266,7 +317,16 @@ async function openInvocation(invocationId: string) {
   })
   if (drawer.value?.invocationId !== invocationId) await loadInvocation(invocationId)
 }
+/** Retry keeps focus inside the drawer: the Retry button itself unmounts
+ *  when the error clears, which would otherwise drop focus to the page. */
+function retryInvocation() {
+  const invocationId = drawer.value?.invocationId
+  if (!invocationId) return
+  void loadInvocation(invocationId)
+  drawerPanel.value?.focus({ preventScroll: true })
+}
 async function closeInvocation() {
+  ++drawerSeq
   drawer.value = null
   drawerError.value = ''
   const query = { ...route.query }
@@ -278,6 +338,7 @@ watch(
   (value) => {
     const invocationId = typeof value === 'string' ? value : ''
     if (!invocationId) {
+      ++drawerSeq
       drawer.value = null
       drawerError.value = ''
     } else if (drawer.value?.invocationId !== invocationId) void loadInvocation(invocationId)
@@ -285,6 +346,62 @@ watch(
   { immediate: true }
 )
 watch([params, view], () => void load(), { immediate: true })
+
+/* The drawer is a right-hand panel, not the centered UiDialog shell, so it
+ * replicates that dialog's focus handling: remember the opener, focus the
+ * panel on open, trap Tab inside, and return focus on close. */
+const DRAWER_FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+function drawerFocusables() {
+  return Array.from(
+    drawerPanel.value?.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE) ?? []
+  ).filter((el) => !el.closest('[hidden], [aria-hidden="true"]'))
+}
+function restoreDrawerFocus() {
+  if (typeof document === 'undefined') return
+  const active = document.activeElement
+  const focusWasInside = drawerPanel.value?.contains(active) || active === document.body
+  if (focusWasInside && drawerReturnFocus?.isConnected)
+    drawerReturnFocus.focus({ preventScroll: true })
+  drawerReturnFocus = null
+}
+watch(
+  () => drawer.value,
+  (next, prev) => {
+    if (next && !prev) {
+      drawerReturnFocus =
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : null
+      drawerPanel.value?.focus({ preventScroll: true })
+    } else if (!next && prev) {
+      restoreDrawerFocus()
+    }
+  },
+  { flush: 'post' }
+)
+function onDrawerKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Tab') return
+  const all = drawerFocusables()
+  if (!all.length) {
+    event.preventDefault()
+    drawerPanel.value?.focus()
+    return
+  }
+  const index = all.indexOf(document.activeElement as HTMLElement)
+  const wrap = event.shiftKey ? index <= 0 : index === -1 || index === all.length - 1
+  if (!wrap) return
+  event.preventDefault()
+  ;(event.shiftKey ? all[all.length - 1] : all[0])?.focus()
+}
 const onKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && drawer.value) void closeInvocation()
 }
@@ -293,6 +410,9 @@ onMounted(() => {
   void loadFields().catch(() => {})
 })
 onBeforeUnmount(() => {
+  ++requestSeq
+  ++drawerSeq
+  restoreDrawerFocus()
   window.removeEventListener('keydown', onKeydown)
   if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
 })
@@ -357,19 +477,23 @@ const segmentize = (text: string): RequestBodySegment[] =>
     .filter((part) => part !== '')
     .map((part) => ({ text: part, redacted: /^\[REDACTED(?::[a-z_]+)?\]$/.test(part) }))
 
-const MASK_KIND_LABELS: Record<string, string> = {
+const MASK_KIND_KEYS: Record<string, string> = {
   jwt: 'token',
   bearer: 'token',
-  aws_key: 'AWS key',
-  github_key: 'GitHub token',
-  stripe_key: 'Stripe key',
-  slack_key: 'Slack token',
-  sk_key: 'API key',
+  aws_key: 'awsKey',
+  github_key: 'githubToken',
+  stripe_key: 'stripeKey',
+  slack_key: 'slackToken',
+  sk_key: 'apiKey',
   card: 'card',
-  pem: 'private key',
+  pem: 'privateKey',
   email: 'email',
   phone: 'phone',
   high_entropy: 'token',
+}
+const maskKindLabel = (kind: string) => {
+  const key = MASK_KIND_KEYS[kind]
+  return key ? t('logsExplorer.maskKind.' + key) : null
 }
 
 function maskedKeyNames(value: unknown, out: string[]): void {
@@ -417,8 +541,8 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
       state: 'absent',
       segments: [],
       message: instanceOff
-        ? 'Request body capture is turned off for this instance, so no bodies are recorded.'
-        : 'No request body was captured for this invocation.',
+        ? t('logsExplorer.requestBody.instanceOff')
+        : t('logsExplorer.requestBody.absent'),
       settingsUrl: instanceOff ? undefined : settingsUrl,
     }
   }
@@ -453,16 +577,24 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
           })
         : undefined
     for (const kind of Object.keys(masked)) {
-      const label = MASK_KIND_LABELS[kind]
+      const label = maskKindLabel(kind)
       if (label && !names.includes(label)) names.push(label)
     }
     const shown = names.slice(0, 4)
+    const maskedNames = shown.join(', ')
+    const more = names.length > shown.length ? names.length - shown.length : 0
+    const summaryKey =
+      maskedTotal === 1
+        ? more
+          ? 'logsExplorer.requestBody.maskedSummaryOneMore'
+          : 'logsExplorer.requestBody.maskedSummaryOne'
+        : more
+          ? 'logsExplorer.requestBody.maskedSummaryMore'
+          : 'logsExplorer.requestBody.maskedSummary'
     const summaryText =
       maskedTotal > 0
-        ? `${maskedTotal} value${maskedTotal === 1 ? '' : 's'} masked (${shown.join(', ')}${
-            names.length > shown.length ? `, +${names.length - shown.length} more` : ''
-          })`
-        : 'No values were masked'
+        ? t(summaryKey, { count: maskedTotal, names: maskedNames, more })
+        : t('logsExplorer.requestBody.noValuesMasked')
     return {
       state: 'captured',
       text: isJson ? JSON.stringify(parsed, null, 2) : body,
@@ -477,12 +609,17 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
   }
   const reason = typeof rb.reason === 'string' ? rb.reason : 'unknown'
   const messages: Record<string, string> = {
-    disabled: 'Request body capture is disabled for this worker.',
-    too_large: `Request body was too large to capture${size != null ? ` (${size} bytes)` : ''}.`,
-    unsupported_content_type: `Request body was not captured: its content type (${contentType ?? 'unknown'}) is binary or unsupported.`,
-    mask_error: 'Request body was dropped because masking failed.',
-    read_error: 'Request body could not be read for capture.',
-    read_timeout: 'Request body capture timed out while reading.',
+    disabled: t('logsExplorer.requestBody.disabled'),
+    too_large:
+      size != null
+        ? t('logsExplorer.requestBody.tooLargeSize', { size })
+        : t('logsExplorer.requestBody.tooLarge'),
+    unsupported_content_type: t('logsExplorer.requestBody.unsupportedContentType', {
+      contentType: contentType ?? t('logsExplorer.unknown'),
+    }),
+    mask_error: t('logsExplorer.requestBody.maskError'),
+    read_error: t('logsExplorer.requestBody.readError'),
+    read_timeout: t('logsExplorer.requestBody.readTimeout'),
   }
   return {
     state: 'not-captured',
@@ -490,7 +627,7 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
     size,
     contentType,
     reason,
-    message: messages[reason] ?? 'Request body was not captured.',
+    message: messages[reason] ?? t('logsExplorer.requestBody.notCaptured'),
     settingsUrl: instanceOff ? undefined : settingsUrl,
   }
 })
@@ -522,17 +659,16 @@ function requestTarget(url: string | null) {
 }
 const maxBucket = computed(() => Math.max(1, ...stats.value.map((b) => b.total)))
 const fmt = (ms: number) => new Date(ms).toLocaleString()
-const hint =
-  'IP and country require [ingress.clientIp] in the cell configuration; values may be privacy-truncated by the plane.'
+const hint = computed(() => t('logsExplorer.ipHint'))
 const metaOf = (row: LogRow | InvocationRow) =>
   [
     row.method && row.url ? `${row.method} ${row.url}` : row.url,
-    row.clientIp ? `IP ${row.clientIp}` : null,
-    row.country ? `country ${row.country}` : null,
-    row.asn ? `ASN ${row.asn}` : null,
-    row.cpuMs != null ? `CPU ${row.cpuMs} ms` : null,
-    row.wallMs != null ? `wall ${row.wallMs} ms` : null,
-    row.scriptVersion ? `version ${row.scriptVersion}` : null,
+    row.clientIp ? t('logsExplorer.meta.ip', { value: row.clientIp }) : null,
+    row.country ? t('logsExplorer.meta.country', { value: row.country }) : null,
+    row.asn ? t('logsExplorer.meta.asn', { value: row.asn }) : null,
+    row.cpuMs != null ? t('logsExplorer.meta.cpu', { value: row.cpuMs }) : null,
+    row.wallMs != null ? t('logsExplorer.meta.wall', { value: row.wallMs }) : null,
+    row.scriptVersion ? t('logsExplorer.meta.version', { value: row.scriptVersion }) : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -565,16 +701,18 @@ const timelineMetaOf = (row: LogRow) => {
         flex-wrap: wrap;
       "
     >
-      <UiSegmented aria-label="Log view">
-        <UiSegment :pressed="view === 'events'" @click="setView('events')">Events</UiSegment>
-        <UiSegment :pressed="view === 'invocations'" @click="setView('invocations')"
-          >Invocations</UiSegment
-        >
+      <UiSegmented :aria-label="t('logsExplorer.viewAria')">
+        <UiSegment :pressed="view === 'events'" @click="setView('events')">{{
+          t('logsExplorer.events')
+        }}</UiSegment>
+        <UiSegment :pressed="view === 'invocations'" @click="setView('invocations')">{{
+          t('logsExplorer.invocations')
+        }}</UiSegment>
       </UiSegmented>
       <div style="display: flex; align-items: center; gap: 8px">
         <slot name="actions" />
-        <UiButton variant="secondary" size="sm" @click="load"
-          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         >
       </div>
     </div>
@@ -593,48 +731,75 @@ const timelineMetaOf = (row: LogRow) => {
         v-model="form.q"
         class="tbar-q"
         type="search"
-        placeholder="Search messages"
-        aria-label="Search messages"
+        :placeholder="t('logsExplorer.searchMessages')"
+        :aria-label="t('logsExplorer.searchMessages')"
       />
       <input
         v-if="!lockedWorkerId"
         v-model="form.workers"
-        placeholder="Workers, comma separated"
-        aria-label="Workers"
+        :placeholder="t('logsExplorer.workersPlaceholder')"
+        :aria-label="t('logsExplorer.workersAria')"
       />
       <input
         v-if="!lockedWorkerId"
         v-model="form.apps"
-        placeholder="Apps, comma separated"
-        aria-label="Apps"
+        :placeholder="t('logsExplorer.appsPlaceholder')"
+        :aria-label="t('logsExplorer.appsAria')"
       />
-      <UiSelect v-model="form.level" aria-label="Level"
-        ><option value="">All levels</option><option>debug</option><option>info</option
-        ><option>warn</option><option>error</option></UiSelect
+      <UiSelect v-model="form.level" :aria-label="t('logsExplorer.level')"
+        ><option value="">{{ t('logsExplorer.allLevels') }}</option
+        ><option>debug</option><option>info</option><option>warn</option
+        ><option>error</option></UiSelect
       >
-      <UiSelect v-model="form.kind" aria-label="Kind"
-        ><option value="">All kinds</option><option>log</option><option>exception</option
-        ><option>outcome</option><option>cron</option></UiSelect
+      <UiSelect v-model="form.kind" :aria-label="t('ops.kind')"
+        ><option value="">{{ t('ops.allKinds') }}</option
+        ><option>log</option><option>exception</option><option>outcome</option
+        ><option>cron</option></UiSelect
       >
-      <input v-model="form.status" placeholder="Status or 5xx" aria-label="Status" />
-      <input v-model="form.trigger" placeholder="Trigger" aria-label="Trigger" />
-      <input v-model="form.version" placeholder="Version" aria-label="Version" />
-      <input v-model="form.country" placeholder="Country" aria-label="Country" :title="hint" />
-      <input v-model="form.since" type="datetime-local" aria-label="Since" />
-      <input v-model="form.until" type="datetime-local" aria-label="Until" />
+      <input
+        v-model="form.status"
+        :placeholder="t('logsExplorer.statusPlaceholder')"
+        :aria-label="t('common.status')"
+      />
+      <input
+        v-model="form.trigger"
+        :placeholder="t('logsExplorer.trigger')"
+        :aria-label="t('logsExplorer.trigger')"
+      />
+      <input
+        v-model="form.version"
+        :placeholder="t('workerContainerClass.version')"
+        :aria-label="t('workerContainerClass.version')"
+      />
+      <input
+        v-model="form.country"
+        :placeholder="t('logsExplorer.country')"
+        :aria-label="t('logsExplorer.country')"
+        :title="hint"
+      />
+      <input v-model="form.since" type="datetime-local" :aria-label="t('ops.since')" />
+      <input v-model="form.until" type="datetime-local" :aria-label="t('ops.until')" />
       <input
         v-model="form.where"
         placeholder="where: fields.cacheStatus = HIT"
-        aria-label="Where clause"
+        :aria-label="t('logsExplorer.whereClause')"
         style="grid-column: span 2"
       />
-      <UiButton type="submit" size="sm">Apply</UiButton>
+      <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
     </form>
+    <p
+      v-if="!route.query.since"
+      class="muted"
+      style="font-size: 12px; margin: 0"
+      data-testid="logs-default-since"
+    >
+      {{ t('logsExplorer.defaultWindowHint') }}
+    </p>
 
     <div class="card" style="padding: 10px 12px">
       <div
         style="display: flex; align-items: end; gap: 3px; height: 64px"
-        aria-label="Log volume histogram"
+        :aria-label="t('logsExplorer.volumeHistogram')"
       >
         <!-- Each bucket keeps its share of the time axis, but the bar inside
              is capped so a short window does not draw slabs. -->
@@ -665,9 +830,9 @@ const timelineMetaOf = (row: LogRow) => {
             }"
           />
         </div>
-        <div v-if="!stats.length" class="muted" style="font-size: 12px"
-          >No events in the selected window</div
-        >
+        <div v-if="!stats.length" class="muted" style="font-size: 12px">{{
+          t('logsExplorer.noEventsWindow')
+        }}</div>
       </div>
     </div>
 
@@ -682,24 +847,77 @@ const timelineMetaOf = (row: LogRow) => {
             align-items: center;
           "
         >
-          <span class="sec-t">{{ view === 'events' ? 'Events' : 'Invocations' }}</span>
+          <span class="sec-t">{{
+            view === 'events' ? t('logsExplorer.events') : t('logsExplorer.invocations')
+          }}</span>
           <span class="mono dim" style="font-size: 12px">{{
             view === 'events' ? logs.length : invocations.length
           }}</span>
           <UiSkeleton
-            v-if="pending && !logs.length && !invocations.length"
+            v-if="pending && !hasLoadedRows"
             width="80px"
             height="14px"
             style="margin-left: auto"
           />
+          <span
+            v-if="pending && hasLoadedRows"
+            class="muted"
+            style="margin-left: auto; font-size: 12px"
+            role="status"
+            >{{ t('common.loading') }}</span
+          >
         </div>
-        <div v-if="error" style="padding: 14px; color: var(--err)" role="alert">{{ error }}</div>
-        <div v-else-if="view === 'events'" style="overflow: auto; max-height: 680px">
+        <div
+          v-if="error && hasLoadedRows"
+          role="alert"
+          style="
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--b1);
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            font-size: 12.5px;
+          "
+        >
+          <span>{{ errorBannerText }}</span>
+          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">{{
+            t('common.retry')
+          }}</UiButton>
+        </div>
+        <div
+          v-if="error && !hasLoadedRows"
+          role="alert"
+          style="
+            padding: 14px;
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+          "
+        >
+          <span>{{ errorBannerText }}</span>
+          <span class="dim">{{ error }}</span>
+          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">{{
+            t('common.retry')
+          }}</UiButton>
+        </div>
+        <div
+          v-if="(!error || hasLoadedRows) && view === 'events'"
+          style="overflow: auto; max-height: 680px"
+          :aria-busy="pending || undefined"
+        >
           <table class="tbl" style="width: 100%; min-width: 840px"
             ><thead
               ><tr
-                ><th>Time</th><th>Level</th><th>Worker</th><th>Message</th
-                ><th :title="hint">IP / country</th><th>Status</th></tr
+                ><th>{{ t('common.time') }}</th
+                ><th>{{ t('logsExplorer.level') }}</th
+                ><th>{{ t('secretReferences.worker') }}</th
+                ><th>{{ t('common.message') }}</th
+                ><th :title="hint">{{ t('logsExplorer.ipCountry') }}</th
+                ><th>{{ t('common.status') }}</th></tr
               ></thead
             ><tbody>
               <tr
@@ -714,13 +932,16 @@ const timelineMetaOf = (row: LogRow) => {
                     row.level
                   }}</UiBadge></td
                 >
-                <td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                <td class="mono" style="font-size: 12px" :title="row.workerId">{{
+                  row.workerId.split(':').at(-1)
+                }}</td>
                 <td style="max-width: 520px">
                   <button
                     v-if="row.invocationId"
                     type="button"
                     class="log-open"
-                    :aria-label="`Open invocation ${row.invocationId}`"
+                    :aria-label="t('logsExplorer.openInvocation', { id: row.invocationId })"
+                    :title="row.message"
                     @click.stop="openInvocation(row.invocationId)"
                   >
                     <span class="log-open-msg">{{ row.message }}</span>
@@ -729,6 +950,7 @@ const timelineMetaOf = (row: LogRow) => {
                   <div
                     v-else
                     style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                    :title="row.message"
                     >{{ row.message }}</div
                   >
                 </td>
@@ -749,22 +971,31 @@ const timelineMetaOf = (row: LogRow) => {
                       flex-wrap: wrap;
                     "
                   >
-                    <span>No log events match these filters.</span>
-                    <UiButton variant="secondary" size="sm" @click="clearFilters"
-                      >Clear filters</UiButton
-                    >
+                    <span>{{ t('logsExplorer.noLogEvents') }}</span>
+                    <UiButton variant="secondary" size="sm" @click="clearFilters">{{
+                      t('common.clearFilters')
+                    }}</UiButton>
                   </div></td
                 ></tr
               >
             </tbody></table
           >
         </div>
-        <div v-else style="overflow: auto; max-height: 680px">
+        <div
+          v-else-if="!error || hasLoadedRows"
+          style="overflow: auto; max-height: 680px"
+          :aria-busy="pending || undefined"
+        >
           <table class="tbl" style="width: 100%; min-width: 820px"
             ><thead
               ><tr
-                ><th>Started</th><th>Trigger</th><th>Worker</th><th>Request</th><th>Outcome</th
-                ><th>CPU/wall</th><th>Logs</th></tr
+                ><th>{{ t('logsExplorer.started') }}</th
+                ><th>{{ t('logsExplorer.trigger') }}</th
+                ><th>{{ t('secretReferences.worker') }}</th
+                ><th>{{ t('logsExplorer.request') }}</th
+                ><th>{{ t('logsExplorer.outcome') }}</th
+                ><th>{{ t('logsExplorer.cpuWall') }}</th
+                ><th>{{ t('logsExplorer.logs') }}</th></tr
               ></thead
             ><tbody>
               <tr
@@ -774,12 +1005,17 @@ const timelineMetaOf = (row: LogRow) => {
                 @click="openInvocation(row.invocationId)"
               >
                 <td class="mono">{{ fmt(row.startedAtMs) }}</td><td>{{ row.trigger || '—' }}</td
-                ><td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                ><td class="mono" style="font-size: 12px" :title="row.workerId">{{
+                  row.workerId.split(':').at(-1)
+                }}</td>
                 <td style="max-width: 340px">
                   <button
                     type="button"
                     class="log-open log-open-request"
-                    :aria-label="`Open invocation ${row.invocationId}`"
+                    :aria-label="t('logsExplorer.openInvocation', { id: row.invocationId })"
+                    :title="
+                      row.method && row.url ? `${row.method} ${row.url}` : row.url || undefined
+                    "
                     @click.stop="openInvocation(row.invocationId)"
                     ><span v-if="row.method" class="mono">{{ row.method }} </span
                     >{{ row.url || '' }}</button
@@ -788,7 +1024,7 @@ const timelineMetaOf = (row: LogRow) => {
                 <td
                   ><UiBadge
                     :tone="row.outcome === 'exception' || (row.status ?? 0) >= 500 ? 'err' : 'neu'"
-                    >{{ row.status ?? row.outcome ?? 'running' }}</UiBadge
+                    >{{ row.status ?? row.outcome ?? t('logsExplorer.running') }}</UiBadge
                   ></td
                 >
                 <td class="mono">{{ row.cpuMs ?? '—' }} / {{ row.wallMs ?? '—' }} ms</td
@@ -805,10 +1041,10 @@ const timelineMetaOf = (row: LogRow) => {
                       flex-wrap: wrap;
                     "
                   >
-                    <span>No invocations match these filters.</span>
-                    <UiButton variant="secondary" size="sm" @click="clearFilters"
-                      >Clear filters</UiButton
-                    >
+                    <span>{{ t('logsExplorer.noInvocations') }}</span>
+                    <UiButton variant="secondary" size="sm" @click="clearFilters">{{
+                      t('common.clearFilters')
+                    }}</UiButton>
                   </div></td
                 ></tr
               >
@@ -817,24 +1053,24 @@ const timelineMetaOf = (row: LogRow) => {
         </div>
         <div style="padding: 10px 14px; border-top: 1px solid var(--b1)"
           ><UiButton
-            v-if="nextCursor || invocationCursor"
+            v-if="(view === 'events' ? nextCursor : invocationCursor) && !error"
             variant="secondary"
             size="sm"
             :disabled="loadingMore"
             :loading="loadingMore"
             @click="loadMore"
-            >{{ loadingMore ? 'Loading…' : 'Load older' }}</UiButton
+            >{{ loadingMore ? t('common.loading') : t('ops.loadOlder') }}</UiButton
           >
-          <span v-if="loadMoreError" role="alert" style="color: var(--err); margin-left: 10px"
-            >Could not load older entries: {{ loadMoreError }}</span
-          ></div
+          <span v-if="loadMoreError" role="alert" style="color: var(--err); margin-left: 10px">{{
+            t('logsExplorer.loadOlderFailed', { error: loadMoreError })
+          }}</span></div
         >
       </section>
 
       <aside class="card" style="padding: 12px">
-        <div class="sec-t" style="margin-bottom: 8px">Structured fields</div>
+        <div class="sec-t" style="margin-bottom: 8px">{{ t('logsExplorer.structuredFields') }}</div>
         <p class="muted" style="font-size: 12px; margin: 0 0 8px"
-          >Use as <span class="mono">where: fields.key = value</span>.</p
+          >{{ t('logsExplorer.useAs') }} <span class="mono">where: fields.key = value</span>.</p
         >
         <div style="display: flex; flex-wrap: wrap; gap: 6px">
           <button
@@ -851,9 +1087,9 @@ const timelineMetaOf = (row: LogRow) => {
             @click="form.where = `fields.${key} = `"
             >fields.{{ key }}</button
           >
-          <span v-if="!fieldKeys.length" class="muted" style="font-size: 12px"
-            >No structured fields seen in the last 24 hours.</span
-          >
+          <span v-if="!fieldKeys.length" class="muted" style="font-size: 12px">{{
+            t('logsExplorer.noStructuredFields')
+          }}</span>
         </div>
         <p class="muted" style="font-size: 12px; margin-top: 14px">{{ hint }}</p>
       </aside>
@@ -864,7 +1100,15 @@ const timelineMetaOf = (row: LogRow) => {
       style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50"
       @click.self="closeInvocation"
     >
-      <aside class="card inv-drawer" role="dialog" aria-modal="true" aria-label="Invocation detail">
+      <aside
+        ref="drawerPanel"
+        tabindex="-1"
+        class="card inv-drawer"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('logsExplorer.invocationDetail')"
+        @keydown="onDrawerKeydown"
+      >
         <div class="inv-head">
           <div style="min-width: 0">
             <div v-if="summary" class="inv-title">
@@ -873,56 +1117,76 @@ const timelineMetaOf = (row: LogRow) => {
                 requestTarget(summary.path)
               }}</span>
               <UiBadge :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'">{{
-                summary.status ?? 'running'
+                summary.status ?? t('logsExplorer.running')
               }}</UiBadge>
               <span v-if="summary.duration != null" class="mono dim">{{ summary.duration }}ms</span>
             </div>
-            <div v-else class="inv-title"><strong>Invocation</strong></div>
+            <div v-else class="inv-title"
+              ><strong>{{ t('logsExplorer.invocation') }}</strong></div
+            >
             <div class="mono dim" style="font-size: 11px; margin-top: 3px">{{
               drawer.invocationId
             }}</div>
           </div>
-          <UiButton size="sm" variant="secondary" @click="closeInvocation">Close</UiButton>
+          <UiButton size="sm" variant="secondary" @click="closeInvocation">{{
+            t('common.close')
+          }}</UiButton>
         </div>
 
         <dl v-if="summary" class="inv-meta">
           <div v-if="summary.trigger" class="inv-kv"
-            ><dt>trigger</dt><dd class="mono">{{ summary.trigger }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.trigger') }}</dt
+            ><dd class="mono">{{ summary.trigger }}</dd></div
           >
           <div v-if="summary.duration != null" class="inv-kv"
-            ><dt>wall</dt><dd class="mono">{{ `${summary.duration} ms` }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.wall') }}</dt
+            ><dd class="mono">{{ `${summary.duration} ms` }}</dd></div
           >
           <div v-if="summary.cpu != null" class="inv-kv"
-            ><dt>cpu</dt><dd class="mono">{{ `${summary.cpu} ms` }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.cpu') }}</dt
+            ><dd class="mono">{{ `${summary.cpu} ms` }}</dd></div
           >
           <div v-if="summary.version" class="inv-kv"
-            ><dt>version</dt><dd class="mono">{{ summary.version }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.version') }}</dt
+            ><dd class="mono">{{ summary.version }}</dd></div
           >
           <div v-if="summary.clientIp" class="inv-kv"
-            ><dt>client IP</dt><dd class="mono">{{ summary.clientIp }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.clientIp') }}</dt
+            ><dd class="mono">{{ summary.clientIp }}</dd></div
           >
           <div v-if="summary.country || summary.city || summary.asn" class="inv-kv"
-            ><dt>geo</dt><dd class="mono">{{ geoText }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.geo') }}</dt
+            ><dd class="mono">{{ geoText }}</dd></div
           >
           <div v-if="summary.userAgent" class="inv-kv"
-            ><dt>user agent</dt><dd class="mono">{{ summary.userAgent }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.userAgent') }}</dt
+            ><dd class="mono">{{ summary.userAgent }}</dd></div
           >
           <div v-if="summary.referer" class="inv-kv"
-            ><dt>referer</dt><dd class="mono">{{ summary.referer }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.referer') }}</dt
+            ><dd class="mono">{{ summary.referer }}</dd></div
           >
           <div v-if="summary.contentType" class="inv-kv"
-            ><dt>content type</dt><dd class="mono">{{ summary.contentType }}</dd></div
+            ><dt>{{ t('logsExplorer.fields.contentType') }}</dt
+            ><dd class="mono">{{ summary.contentType }}</dd></div
           >
         </dl>
 
-        <section v-if="requestBodyView" class="inv-sec" aria-label="Request body">
+        <section
+          v-if="requestBodyView"
+          class="inv-sec"
+          :aria-label="t('logsExplorer.requestBody.title')"
+        >
           <div class="rb-head">
-            <h3 class="inv-sec-t">Request body</h3>
+            <h3 class="inv-sec-t">{{ t('logsExplorer.requestBody.title') }}</h3>
             <span v-if="requestBodyView.state === 'captured'" class="mono dim rb-summary">
               {{ requestBodyView.summaryText }}
-              <template v-if="requestBodyView.truncated"> · truncated</template>
+              <template v-if="requestBodyView.truncated">
+                · {{ t('logsExplorer.requestBody.truncated') }}</template
+              >
               <template v-if="requestBodyView.size != null">
-                · {{ requestBodyView.size }} bytes</template
+                ·
+                {{ t('logsExplorer.requestBody.bytes', { count: requestBodyView.size }) }}</template
               >
             </span>
             <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
@@ -934,7 +1198,9 @@ const timelineMetaOf = (row: LogRow) => {
               size="sm"
               variant="secondary"
               @click="copyRequestBody"
-              >{{ bodyCopied ? 'Copied' : 'Copy body' }}</UiButton
+              >{{
+                bodyCopied ? t('common.copied') : t('logsExplorer.requestBody.copyBody')
+              }}</UiButton
             >
           </div>
           <div v-if="requestBodyView.state === 'captured'" class="rb-body">
@@ -963,14 +1229,34 @@ const timelineMetaOf = (row: LogRow) => {
               v-if="requestBodyView.settingsUrl"
               class="rb-link"
               :to="requestBodyView.settingsUrl"
-              >Enable request body capture →</NuxtLink
+              >{{ t('logsExplorer.requestBody.enableCapture') }}</NuxtLink
             >
           </div>
         </section>
 
-        <div v-if="drawerError" style="color: var(--err)">{{ drawerError }}</div>
-        <section v-else-if="drawer.logs.length" class="inv-sec" aria-label="Log timeline">
-          <h3 class="inv-sec-t">Log timeline</h3>
+        <div
+          v-if="drawerError"
+          role="alert"
+          style="
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            font-size: 12.5px;
+          "
+        >
+          <span>{{ drawerError }}</span>
+          <UiButton size="sm" variant="secondary" @click="retryInvocation">{{
+            t('common.retry')
+          }}</UiButton>
+        </div>
+        <section
+          v-else-if="drawer.logs.length"
+          class="inv-sec"
+          :aria-label="t('logsExplorer.logTimeline')"
+        >
+          <h3 class="inv-sec-t">{{ t('logsExplorer.logTimeline') }}</h3>
           <div class="inv-timeline">
             <div v-for="row in drawer.logs" :key="row.id" class="inv-row">
               <div class="inv-row-h"
@@ -996,11 +1282,7 @@ const timelineMetaOf = (row: LogRow) => {
           </div>
         </section>
         <UiSkeleton v-else width="100%" height="120px" />
-        <p class="muted inv-hint"
-          >URL query values are redacted and request headers are limited to a fixed allowlist before
-          storage. Request bodies are only stored when the worker enables masked capture; sensitive
-          values are replaced with [REDACTED] before storage.</p
-        >
+        <p class="muted inv-hint">{{ t('logsExplorer.privacyHint') }}</p>
       </aside>
     </div>
   </div>

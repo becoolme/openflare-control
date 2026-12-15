@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { computed, defineComponent, reactive, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, reactive, ref, watch } from 'vue'
 import RuntimeBindingFields from '~/components/RuntimeBindingFields.vue'
+import TeamMonthlyUsage from '~/components/TeamMonthlyUsage.vue'
 import InputBox from '~/components/ui/InputBox.vue'
 import UiButton from '~/components/ui/Button.vue'
 import WorkerJsonVariables from '~/components/WorkerJsonVariables.vue'
@@ -17,18 +18,40 @@ import {
   userinfoEncodingProblem,
 } from '~/utils/hyperdriveOrigin'
 
+const toastOk = vi.fn()
+const toastErr = vi.fn()
+const consoleApiMock = vi.fn()
+
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('reactive', reactive)
 vi.stubGlobal('ref', ref)
 vi.stubGlobal('useAction', useAction)
-vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+vi.stubGlobal('useToasts', () => ({ ok: toastOk, err: toastErr }))
 vi.stubGlobal('buildHyperdriveOrigin', buildHyperdriveOrigin)
 vi.stubGlobal('parseHyperdriveOrigin', parseHyperdriveOrigin)
 vi.stubGlobal('SSLMODE_OPTIONS', SSLMODE_OPTIONS)
 vi.stubGlobal('summarizeHyperdriveOrigin', summarizeHyperdriveOrigin)
 vi.stubGlobal('userinfoEncodingProblem', userinfoEncodingProblem)
 vi.stubGlobal('watch', watch)
-vi.stubGlobal('consoleApi', vi.fn())
+vi.stubGlobal('consoleApi', consoleApiMock)
+vi.stubGlobal('useLazyAsyncData', (_key: unknown, fetcher: () => Promise<unknown>) => {
+  const data = ref<unknown>(null)
+  const status = ref('pending')
+  const error = ref<Error | null>(null)
+  const refresh = async () => {
+    status.value = 'pending'
+    try {
+      data.value = await fetcher()
+      status.value = 'success'
+      error.value = null
+    } catch (e) {
+      error.value = e as Error
+      status.value = 'error'
+    }
+  }
+  void refresh()
+  return { data, status, error, refresh }
+})
 
 interface BindingExposed {
   binding: (name: string) => Record<string, unknown>
@@ -123,6 +146,139 @@ describe('validation interaction regressions', () => {
     await reload.trigger('click')
     expect(wrapper.emitted('reload')).toHaveLength(1)
   })
+  it('toasts and notes the revision beside the button when JSON variables deploy', async () => {
+    consoleApiMock.mockReset()
+    toastOk.mockClear()
+    consoleApiMock.mockResolvedValue({ versionId: 'version-2', revision: 7 })
+    const editor = defineComponent({
+      emits: ['change', 'editing'],
+      template:
+        '<button type="button" data-change @click="$emit(\'change\', { FEATURES: false })">change</button>',
+    })
+    const wrapper = mount(WorkerJsonVariables, {
+      props: { path: '/worker', supported: true, version: 'version-1', values: {} },
+      global: { components: { JsonVariableEditor: editor, UiButton } },
+    })
+    await wrapper.get('[data-change]').trigger('click')
+    const deploy = wrapper.findAll('button').find((b) => b.text() === 'Deploy changes')!
+    await deploy.trigger('click')
+    await flushPromises()
+
+    expect(consoleApiMock).toHaveBeenCalledWith('/worker/json-vars', {
+      method: 'POST',
+      body: { baseVersionId: 'version-1', jsonVars: { FEATURES: false }, activate: true },
+    })
+    expect(wrapper.emitted('saved')).toEqual([[7]])
+    expect(toastOk).toHaveBeenCalledWith('JSON variables deployed — revision 7')
+    expect(wrapper.text()).toContain('JSON variables deployed')
+    expect(wrapper.text()).toContain('revision 7')
+
+    // The parent refresh after the deploy must not clear the inline note.
+    await wrapper.setProps({ version: 'version-2', values: { FEATURES: false } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('revision 7')
+  })
+
+  it('reports quota saves and no-op saves instead of closing silently', async () => {
+    consoleApiMock.mockReset()
+    const limits: Record<string, string | null> = {
+      requestsMonth: '100',
+      cpuMsMonth: null,
+      workersMax: '5',
+    }
+    const usage = () => ({
+      teamId: 'team-1',
+      month: '2026-12',
+      requests: { used: '10', limit: limits.requestsMonth, status: 'below' },
+      cpuMs: { used: null, limit: limits.cpuMsMonth, status: null },
+      currentWorkers: { used: '1', limit: limits.workersMax, status: 'below' },
+      workers: [],
+      subrequests: {},
+    })
+    let patchGate: Promise<void> | null = null
+    let releasePatch: (() => void) | null = null
+    consoleApiMock.mockImplementation(
+      async (
+        path: string,
+        opts?: { method?: string; body?: { quotas?: Record<string, number> } }
+      ) => {
+        if (path.includes('/usage?month=')) return usage()
+        if (opts?.method === 'PATCH') {
+          const apply = () => {
+            for (const [key, value] of Object.entries(opts.body?.quotas ?? {}))
+              limits[key] = String(value)
+            return {}
+          }
+          if (!patchGate) return apply()
+          const gate = patchGate
+          patchGate = null
+          await gate
+          return apply()
+        }
+        throw new Error('unexpected ' + path)
+      }
+    )
+    const NumStub = defineComponent({
+      props: { value: { type: String, default: undefined }, kind: { type: String, default: '' } },
+      setup(props) {
+        return () => h('span', {}, String(props.value ?? '—'))
+      },
+    })
+    const BadgeStub = defineComponent({
+      setup(_, { slots }) {
+        return () => h('span', {}, slots.default?.())
+      },
+    })
+    const wrapper = mount(TeamMonthlyUsage, {
+      props: { team: 'team-1', canEdit: true },
+      global: {
+        components: { UiButton, UiNum: NumStub, UiBadge: BadgeStub },
+        stubs: { UiSkeleton: true },
+      },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Edit thresholds')!
+      .trigger('click')
+
+    // Saving with nothing changed says so, sends no PATCH, and stays open.
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('No changes to save.')
+    expect(consoleApiMock.mock.calls.some(([, opts]) => opts?.method === 'PATCH')).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(true)
+
+    // An invalid value replaces that outcome with the field error instead
+    // of leaving the stale "No changes" note on screen.
+    await wrapper.get('#tmu-requestsMonth').setValue('abc')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Enter a valid whole number for Requests')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(consoleApiMock.mock.calls.some(([, opts]) => opts?.method === 'PATCH')).toBe(false)
+
+    // A real change PATCHes; while it is in flight the button says so.
+    patchGate = new Promise<void>((resolve) => {
+      releasePatch = resolve
+    })
+    await wrapper.get('#tmu-requestsMonth').setValue('200')
+    const submitting = wrapper.get('form').trigger('submit')
+    await nextTick()
+    await flushPromises()
+    const savingButton = wrapper.findAll('button').find((b) => b.text().includes('Saving'))!
+    expect(savingButton).toBeDefined()
+    expect(savingButton.attributes('disabled')).toBeDefined()
+
+    releasePatch!()
+    await submitting
+    await flushPromises()
+    const patch = consoleApiMock.mock.calls.find(([, opts]) => opts?.method === 'PATCH')!
+    expect(patch[1].body).toEqual({ quotas: { requestsMonth: 200 } })
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe('Thresholds saved.')
+  })
+
   it('attaches hyperdrive connection validation to the invalid fields', async () => {
     const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
     const wrapper = mount(HyperdriveConnectionDialog, {
