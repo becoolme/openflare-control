@@ -240,6 +240,13 @@ test('Containers platform requirements are written where developers look', () =>
   assert.match(quickstart, /macOS loopback\/dev path/)
   assert.match(quickstart, /--enable-standalone-containers/)
 
+  const manualCompose = readFileSync(
+    join(root, 'docs-site', 'src', 'content', 'docs', 'docker', 'manual-compose.md'),
+    'utf8'
+  )
+  assert.match(manualCompose, /Containers overlays are Linux-only/)
+  assert.match(manualCompose, /not supported on macOS Docker services/)
+
   const guide = readFileSync(
     join(root, 'docs-site', 'src', 'content', 'docs', 'guides', 'containers.md'),
     'utf8'

@@ -6,11 +6,12 @@
 # `--enable-standalone-containers` for long-running Apps/Projects). Docker
 # Desktop/OrbStack on macOS are not supported: the overlay needs Linux host
 # networking, Docker bridge firewall access and a host-registered gVisor
-# runtime. A manual Linux development run may instead opt into runc with
-# OF_CONTAINER_ALLOW_RUNC_DEV=1 on a dedicated single-owner host.
+# runtime. On a manual Linux development run without gVisor, runc may be used
+# only with OF_CONTAINER_ALLOW_RUNC_DEV=1 on a dedicated single-owner host.
 #
 # Start the full layered Compose project (the base file plus this overlay),
-# not individual overlay services; their dependencies span both files:
+# not individual overlay services; of-host and its sidecars must be recreated
+# in the host network namespace, and dependencies span both files:
 #
 #   docker compose -f docker-compose.all-in-one.yml \
 #     -f docker-compose.all-in-one.containers.yml --profile containers up -d

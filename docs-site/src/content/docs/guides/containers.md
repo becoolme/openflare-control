@@ -47,13 +47,13 @@ The installer remains the supported path. For control-plane development on a ded
 ```bash
 OPENFLARE_ENABLE_CONTAINERS=1
 OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
-OF_DOCKER_SOCKET_GID=<group id of /var/run/docker.sock on the Linux host>
+OF_DOCKER_SOCKET_GID=<linux-docker-socket-gid>
 OF_CONTAINER_RUNTIME=runsc
 ```
 
 The interceptor coordinate above is the exact digest-pinned default the installer writes. A mutable tag-only reference is rejected. `runsc` must already be registered with dockerd; derive the socket group id on the Linux host with `stat -c '%g' /var/run/docker.sock`. On a single-owner development host without gVisor, set `OF_CONTAINER_RUNTIME=runc` and `OF_CONTAINER_ALLOW_RUNC_DEV=1` instead. That explicit dev opt-in removes the sandbox between tenant images and the host kernel; never use it on a shared host.
 
-Start the full layered Compose project, not only `of-container-agent` or `of-ingress-loopback`. `cell-init` in the base file renders the cell configuration, and service dependencies span both files:
+Start the full layered Compose project, not only `of-container-agent` or `of-ingress-loopback`. `cell-init` in the base file renders the cell configuration, of-host and its sidecars must be recreated in the host network namespace, and service dependencies span both files:
 
 ```bash
 docker compose -f docker-compose.all-in-one.yml \

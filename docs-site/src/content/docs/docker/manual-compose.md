@@ -99,6 +99,10 @@ docker compose -f docker-compose.all-in-one.yml --profile update up -d
 
 The compose file also defines a `failover` profile (a second SQL service used by the project's own CI). It is not intended for self-hosters; leave it off.
 
+:::caution[Containers overlays are Linux-only]
+`docker-compose.all-in-one.containers.yml` and `docker-compose.all-in-one.standalone-containers.yml` are extra Compose overlays, not optional services included in the base loopback file. They are Linux-only opt-in overlays that move cell services into the host network namespace and require Docker bridge firewall control plus gVisor (or the explicit, unsandboxed `runc` development opt-in). They are not supported on macOS Docker services. Use the Linux installer, or read [Containers](/guides/containers/#manual-compose-overlay-on-a-linux-development-host) before layering them on a dedicated Linux development host.
+:::
+
 ## Step 4: start the stack
 
 Run from the repository root:
