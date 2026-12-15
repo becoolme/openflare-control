@@ -5,6 +5,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import {
   BACKUP_HEARTBEAT_LEASE_MS,
+  BACKUP_LATE_COMPLETE_GRACE_MS,
+  BACKUP_LEASE_EXPIRED_ERROR,
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from '../backupLeases.js'
@@ -42,6 +44,9 @@ const backupUploadReport = z
     bucket: z.string().min(1).max(120).optional(),
     region: z.string().min(1).max(60).optional(),
     error: z.string().max(1000).optional(),
+    // Reports accepted after the lease lapsed are stored with late=true by
+    // the plane; accept (and overwrite) the flag if a runner sends it.
+    late: z.boolean().optional(),
   })
   .strict()
 const backupJobCompleteSchema = z
@@ -134,15 +139,17 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     const leaseMs = body.data.heartbeat ? BACKUP_HEARTBEAT_LEASE_MS : BACKUP_LEGACY_LEASE_MS
     const claimed = await deps.pool.query(
       `update plane_backup_jobs set status='running', started_at=now(), heartbeat_at=now(),
+              requeued_at=null, attempt_count=attempt_count+1,
               lease_expires_at=now() + make_interval(secs => $1::double precision / 1000)
         where id = (
           select id from plane_backup_jobs where status='pending'
           order by requested_at limit 1 for update skip locked
         )
-        returning id, kind, lease_expires_at`,
+        returning id, kind, lease_expires_at, attempt_count`,
       [leaseMs]
     )
-    const job = claimed.rows[0] as { id: string; kind: string; lease_expires_at: Date } | undefined
+    const job = claimed.rows[0] as
+      { id: string; kind: string; lease_expires_at: Date; attempt_count: number } | undefined
     return c.json({
       data: {
         job: job
@@ -151,6 +158,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
               kind: job.kind,
               leaseExpiresAt: new Date(job.lease_expires_at).toISOString(),
               heartbeatIntervalMs: Math.floor(BACKUP_HEARTBEAT_LEASE_MS / 5),
+              attemptCount: Number(job.attempt_count),
             }
           : null,
       },
@@ -245,8 +253,8 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     const uploads = (report.uploads ?? []).map((u) =>
       u.error === undefined ? u : { ...u, error: scrub(u.error) }
     )
-    // Fence: a report from a runner whose lease already lapsed is refused
-    // even if no sweep has reaped the row yet — reap it first.
+    // Reap first: a report from a runner whose lease already lapsed must
+    // reconcile against the requeued/reaped row, not a stale `running`.
     await expireStaleBackupJobs(deps.pool)
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
@@ -262,14 +270,58 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
         JSON.stringify(uploads),
       ]
     )
-    if ((updated.rowCount ?? 0) === 0) {
+    // Late done-report (#1773): a runner partitioned from the plane longer
+    // than its lease kept working (heartbeat network failures are log-only),
+    // finished the artifact and uploaded every copy, and only then reached
+    // a plane that had already requeued or reaped the row. Inside the grace
+    // window, record that genuine artifact flagged late instead of fencing
+    // it out and orphaning the copies. The window is fenced by the states
+    // only lease expiry produces — requeued `pending`, or `failed` with the
+    // lease-expired error and no artifact recorded — so a runner-reported
+    // failure, a never-claimed job, or a re-claimed attempt in flight can
+    // never be overwritten by a stale report. Only `done` qualifies: a late
+    // failure report has nothing to reconcile and stays a 404.
+    let late = false
+    let recordedUploads = uploads
+    if (
+      (updated.rowCount ?? 0) === 0 &&
+      report.outcome === 'done' &&
+      report.artifact !== undefined
+    ) {
+      const lateUploads = uploads.map((u) => ({ ...u, late: true }))
+      const lateUpdated = await deps.pool.query(
+        `update plane_backup_jobs set status='done', finished_at=now(),
+           artifact_file=$2, artifact_bytes=$3, artifact_sha256=$4, error=null,
+           uploads=$5, late=true
+          where id=$1 and artifact_file is null and (
+            (status='failed' and error=$6
+             and finished_at > now() - make_interval(secs => $7::double precision / 1000))
+            or (status='pending' and requeued_at is not null
+             and requeued_at > now() - make_interval(secs => $7::double precision / 1000))
+          )`,
+        [
+          c.req.param('id'),
+          report.artifact.file,
+          report.artifact.bytes,
+          report.artifact.sha256,
+          JSON.stringify(lateUploads),
+          BACKUP_LEASE_EXPIRED_ERROR,
+          BACKUP_LATE_COMPLETE_GRACE_MS,
+        ]
+      )
+      if ((lateUpdated.rowCount ?? 0) > 0) {
+        late = true
+        recordedUploads = lateUploads
+      }
+    }
+    if ((updated.rowCount ?? 0) === 0 && !late) {
       throw new OfControlError(
         404,
         'Backup job not found or not running',
         'OF_BACKUP_JOB_NOT_RUNNING'
       )
     }
-    const failedUploads = uploads.filter((u) => u.error !== undefined)
+    const failedUploads = recordedUploads.filter((u) => u.error !== undefined)
     if (report.outcome !== 'done' || failedUploads.length > 0) {
       const jobId = c.req.param('id')
       const error = report.error === undefined ? null : scrub(report.error)
@@ -278,7 +330,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
         teamId: null,
         title:
           report.outcome === 'done'
-            ? `Backup ${jobId} completed but ${failedUploads.length} upload(s) failed`
+            ? `Backup ${jobId} completed ${late ? 'late ' : ''}but ${failedUploads.length} upload(s) failed`
             : `Backup ${jobId} failed`,
         summary:
           error ||
@@ -289,13 +341,16 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
           outcome: report.outcome,
           error,
           failedUploads: failedUploads.slice(0, 10),
+          ...(late ? { late: true } : {}),
         },
         // Destination credentials are scrubbed again by the outbox redactor.
         secrets,
-        dedupeKey: `backup:${jobId}`,
+        // A late acceptance after a terminal reap also needs its own
+        // announcement: the reap already spent the plain dedupe key.
+        dedupeKey: late ? `backup:${jobId}:late` : `backup:${jobId}`,
       })
     }
-    return c.json({ data: { completed: true } })
+    return c.json({ data: { completed: true, ...(late ? { late: true } : {}) } })
   })
 
   // Operator-deleted backups waiting for artifact propagation. The runner

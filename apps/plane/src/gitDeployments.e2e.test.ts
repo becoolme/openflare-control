@@ -2066,7 +2066,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(staleOwner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
   })
 
-  it('fails expired externally visible attempts instead of re-executing them', async () => {
+  it('reconciles an expired VERIFYING attempt from its activation coordinates instead of failing it', async () => {
     await subscribeDeployNotifications()
     const fixture = await createFixture()
     const enqueued = await webhook(payloadFor(fixture, commitSha()))
@@ -2079,15 +2079,16 @@ maybe('GitHub git-deploy plane foundation', () => {
       })
       expect(updated.status).toBe(200)
     }
+    const fencedDigest = artifactDigest()
     await simulateDeployFence(deploymentId, {
       versionId: 'version-expiry',
-      artifactDigest: artifactDigest(),
+      artifactDigest: fencedDigest,
       planeRevision: 1,
     })
     await expireLease(deploymentId)
 
-    // Even a well-formed completion is fenced off after ownership expires:
-    // the plane never turns an uncertain runner outcome into success.
+    // A completion presenting fabricated coordinates is still refused: lease
+    // expiry does not loosen the coordinate match against the fence commit.
     const lateComplete = await api(
       'POST',
       `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
@@ -2099,8 +2100,11 @@ maybe('GitHub git-deploy plane foundation', () => {
       }
     )
     expect(lateComplete.status).toBe(409)
-    expect(lateComplete.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(lateComplete.body.error.code).toBe('OF_GIT_DEPLOYMENT_RESULT_MISMATCH')
 
+    // The next claim sweeps the expired lease: activation already committed,
+    // so the job reconciles to SUCCEEDED from the stored coordinates —
+    // never FAILED while the new version is live.
     const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
       runnerId: 'runner-b',
     })
@@ -2109,17 +2113,42 @@ maybe('GitHub git-deploy plane foundation', () => {
     const [row] = await jobsFor(fixture.workerId)
     expect(row).toMatchObject({
       deployment_id: deploymentId,
-      status: 'FAILED',
-      error_code: 'RUNNER_LEASE_EXPIRED',
+      status: 'SUCCEEDED',
+      version_id: 'version-expiry',
+      artifact_digest: fencedDigest,
+      error_code: null,
+      error_message: null,
       runner_id: 'runner-a',
     })
-    expect(row.error_message).toContain('externally visible')
     expect(row.finished_at).not.toBeNull()
     const events = await eventsFor(deploymentId)
-    expect(events.at(-1)).toMatchObject({ state: 'FAILED', step: 'lease-expired' })
+    expect(events.at(-1)).toMatchObject({ state: 'SUCCEEDED', step: 'lease-expired' })
+    expect(events.at(-1).metadata).toMatchObject({
+      previousStatus: 'VERIFYING',
+      leaseExpiredAfterActivation: true,
+      versionId: 'version-expiry',
+    })
     const notified = await notificationsFor(deploymentId)
-    expect(notified.map((n) => n.event_type)).toEqual(['deploy.failed'])
-    expect(notified[0].payload.data.errorCode).toBe('RUNNER_LEASE_EXPIRED')
+    expect(notified.map((n) => n.event_type)).toEqual(['deploy.succeeded'])
+    expect(notified[0].payload.data).toMatchObject({
+      deploymentId,
+      versionId: 'version-expiry',
+    })
+
+    // And the owning runner's own late completion with the true coordinates
+    // now settles idempotently on that same SUCCEEDED.
+    const trueComplete = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      {
+        runnerId: 'runner-a',
+        versionId: 'version-expiry',
+        artifactDigest: fencedDigest,
+        planeRevision: 1,
+      }
+    )
+    expect(trueComplete.status).toBe(200)
+    expect(trueComplete.body.data.job.status).toBe('SUCCEEDED')
   })
 
   it('stops reclaiming local-phase attempts at the bounded retry count', async () => {
