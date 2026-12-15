@@ -16,20 +16,18 @@ definePageMeta({
   crumbs: () => [{ label: 'apps', to: '/apps' }, { label: 'registry credentials' }],
 })
 
-const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const {
+  activeTeam,
+  teams,
+  error: teamsError,
+  refresh: refreshTeams,
+} = useTeamSelection()
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
   if (!team.value) team.value = t
 })
-const teamsError = ref<string | null>(null)
 async function loadTeams() {
-  if (teams.value.length) return
-  teamsError.value = null
-  try {
-    await refreshTeams()
-  } catch (e) {
-    teamsError.value = e instanceof Error ? e.message : String(e)
-  }
+  if (!teams.value.length || teamsError.value) await refreshTeams()
 }
 onMounted(() => void loadTeams())
 

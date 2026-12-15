@@ -44,6 +44,14 @@ const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
   login: 'admin',
 })
 const legacyBasicAuth = ref(false)
+const buildSettingsData = ref<unknown>({
+  enabled: true,
+  maxUploadBytes: 104_857_600,
+  uploadTtlMs: 86_400_000,
+})
+const buildSettingsPending = ref(false)
+const buildSettingsError = ref<Error | null>(null)
+const refreshBuildSettings = vi.fn()
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
 
 function mockHidden(hidden: boolean) {
@@ -191,6 +199,14 @@ beforeEach(() => {
   toastErr.mockReset()
   principal.value = { kind: 'admin', login: 'admin' }
   legacyBasicAuth.value = false
+  buildSettingsData.value = {
+    enabled: true,
+    maxUploadBytes: 104_857_600,
+    uploadTtlMs: 86_400_000,
+  }
+  buildSettingsPending.value = false
+  buildSettingsError.value = null
+  refreshBuildSettings.mockReset()
   current = planeContainer()
   for (const [name, value] of Object.entries({
     computed,
@@ -220,16 +236,20 @@ beforeEach(() => {
       refresh,
     }),
     useCellSelection: () => ({ activeCell: ref('cell-1') }),
-    useLazyAsyncData: (key: () => string) => ({
-      data: ref(
-        key().startsWith('image-build-settings')
-          ? { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
-          : null
-      ),
-      pending: ref(false),
-      error: ref(null),
-      refresh: vi.fn(),
-    }),
+    useLazyAsyncData: (key: () => string) =>
+      key().startsWith('image-build-settings')
+        ? {
+            data: buildSettingsData,
+            pending: buildSettingsPending,
+            error: buildSettingsError,
+            refresh: refreshBuildSettings,
+          }
+        : {
+            data: ref(null),
+            pending: ref(false),
+            error: ref(null),
+            refresh: vi.fn(),
+          },
     consoleApi: api,
   }))
     vi.stubGlobal(name, value)
@@ -766,6 +786,63 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(viewer.find('[data-upload-deploy]').exists()).toBe(false)
     viewer.unmount()
+  })
+
+  it('shows image-build settings failure as an error and recovers on retry', async () => {
+    buildSettingsData.value = null
+    buildSettingsError.value = new Error('image build settings unavailable')
+    refreshBuildSettings.mockImplementation(() => {
+      buildSettingsError.value = null
+      buildSettingsData.value = {
+        enabled: true,
+        maxUploadBytes: 104_857_600,
+        uploadTtlMs: 86_400_000,
+      }
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const failure = w.get('[data-upload-deploy-error]')
+    expect(failure.text()).toContain('Could not load image build settings')
+    expect(failure.text()).toContain('image build settings unavailable')
+    expect(w.find('[data-upload-deploy-disabled]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(false)
+
+    await failure.get('button').trigger('click')
+    await flushPromises()
+    expect(refreshBuildSettings).toHaveBeenCalled()
+    expect(w.find('[data-upload-deploy-error]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(true)
+  })
+
+  it('shows member-role failure in the upload section and recovers on retry', async () => {
+    principal.value = { kind: 'member', login: 'deployer1' }
+    let failIdentity = true
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/identity/workers') {
+        if (failIdentity) throw new Error('identity temporarily unavailable')
+        return { teams: [{ teamId: 'team-1', role: 'deployer' }] }
+      }
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const failure = w.get('[data-member-role-error]')
+    expect(failure.text()).toContain('Could not verify write access')
+    expect(failure.text()).toContain('identity temporarily unavailable')
+    expect(w.find('[data-upload-drop]').exists()).toBe(false)
+
+    failIdentity = false
+    await failure.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-member-role-error]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(true)
   })
 
   it('shows generated-build strategy, template and evidence and downloads the Dockerfile', async () => {

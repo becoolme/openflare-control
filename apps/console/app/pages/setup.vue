@@ -10,9 +10,10 @@ import { useI18n } from '~/composables/useI18n'
 import {
   accountCall,
   accountError,
+  checkSetupRequired,
   passwordFieldIssue,
-  setupRequired,
   signInAfter,
+  type SetupRequiredCheck,
 } from '~/utils/accountLinks'
 import { focusFirstInvalidControl } from '~/utils/formValidation'
 import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
@@ -20,9 +21,10 @@ import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 definePageMeta({ layout: false })
 
 const { t } = useI18n()
-const step = ref<'checking' | 'token' | 'owner' | 'closed' | 'done'>('checking')
+const step = ref<'checking' | 'token' | 'owner' | 'closed' | 'done' | 'error'>('checking')
 const pending = ref(false)
 const error = ref<string | null>(null)
+const checkError = ref<string | null>(null)
 const token = ref('')
 const email = ref('')
 const displayName = ref('')
@@ -55,9 +57,29 @@ async function focusInvalid() {
   await focusFirstInvalidControl()
 }
 
-onMounted(async () => {
-  step.value = (await setupRequired()) ? 'token' : 'closed'
-})
+function setupCheckError(result: SetupRequiredCheck) {
+  if (result.retryAfterSeconds) {
+    return t('setup.errorCheckRetryAfter', { seconds: result.retryAfterSeconds })
+  }
+  if (result.status === 0 || result.status === 502 || result.status === 503) {
+    return t('setup.errorPlaneUnreachable')
+  }
+  return t('setup.errorCheckFailed')
+}
+
+async function loadSetupState() {
+  step.value = 'checking'
+  checkError.value = null
+  const result = await checkSetupRequired()
+  if (result.state === 'required') step.value = 'token'
+  else if (result.state === 'closed') step.value = 'closed'
+  else {
+    checkError.value = setupCheckError(result)
+    step.value = 'error'
+  }
+}
+
+onMounted(() => void loadSetupState())
 
 async function verify() {
   if (pending.value) return
@@ -122,7 +144,13 @@ async function complete() {
 
 <template>
   <AccountCard :title="t('setup.title')" :busy="step === 'checking'">
-    <template v-if="step === 'closed'">
+    <template v-if="step === 'error'">
+      <p class="account-error" role="alert" data-test="setup-check-error">{{ checkError }}</p>
+      <UiButton variant="primary" type="button" data-test="setup-check-retry" @click="loadSetupState()">
+        {{ t('common.retry') }}
+      </UiButton>
+    </template>
+    <template v-else-if="step === 'closed'">
       <p class="muted account-hint" data-test="setup-closed">{{ t('setup.closed') }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
     </template>

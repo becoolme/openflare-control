@@ -101,11 +101,13 @@ const {
   error: buildSettingsError,
   refresh: refreshBuildSettings,
 } = useLazyAsyncData(
-  () => 'image-build-settings',
+  () => 'image-build-settings:new',
   () => consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
-const buildsKnown = computed(() => buildSettings.value != null)
+const buildsKnown = computed(
+  () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
+)
 
 function requestErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === 'object' && error !== null && 'message' in error) {

@@ -396,19 +396,33 @@ describe('R2PublicAccessDialog accessible names', () => {
 
 describe('command palette keyboard interaction', () => {
   const cellRefs = {
-    cells: ref([{ cellId: 'cell-1' }]),
+    cells: ref([{ cellId: 'cell-1', status: 'ACTIVE' }]),
     cellId: ref('cell-1'),
     activeCell: ref('cell-1'),
+    pending: ref(false),
+    error: ref<string | null>(null),
     refresh: vi.fn(),
   }
   const teamRefs = {
     teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
     teamId: ref('team-1'),
+    pending: ref(false),
+    error: ref<string | null>(null),
     refresh: vi.fn(),
   }
 
   beforeEach(() => {
     routerPush.mockReset()
+    cellRefs.cells.value = [{ cellId: 'cell-1', status: 'ACTIVE' }]
+    cellRefs.cellId.value = 'cell-1'
+    cellRefs.activeCell.value = 'cell-1'
+    cellRefs.pending.value = false
+    cellRefs.error.value = null
+    cellRefs.refresh.mockReset()
+    teamRefs.teams.value = [{ teamId: 'team-1', name: 'Team 1' }]
+    teamRefs.pending.value = false
+    teamRefs.error.value = null
+    teamRefs.refresh.mockReset()
     vi.stubGlobal('useCellSelection', () => cellRefs)
     vi.stubGlobal('useTeamSelection', () => teamRefs)
     vi.stubGlobal('useConsoleAuth', () => ({
@@ -452,6 +466,77 @@ describe('command palette keyboard interaction', () => {
     expect(document.body.querySelector('.dlg')).toBeNull()
     expect(document.activeElement).toBe(search.element)
     w.unmount()
+  })
+
+  it('shows team and cell fetch failures with retry instead of empty pickers', async () => {
+    cellRefs.cells.value = []
+    teamRefs.teams.value = []
+    cellRefs.error.value = 'cells endpoint down'
+    teamRefs.error.value = 'teams endpoint down'
+    const w = mount(TopBar, {
+      attachTo: document.body,
+      props: { crumbs: [] },
+      global: {
+        components: { UiButton: { template: '<button v-bind="$attrs"><slot /></button>' } },
+      },
+    })
+    await flushPromises()
+
+    const teamError = w.get('[data-test="team-load-error"]')
+    const cellError = w.get('[data-test="cell-load-error"]')
+    expect(teamError.text()).toContain('teams failed to load')
+    expect(teamError.attributes('title')).toBe('teams endpoint down')
+    expect(cellError.text()).toContain('cells failed to load')
+    expect(cellError.attributes('title')).toBe('cells endpoint down')
+    expect(w.text()).not.toContain('no team')
+    expect(w.text()).not.toContain('no cell')
+
+    teamRefs.refresh.mockImplementation(() => {
+      teamRefs.error.value = null
+      teamRefs.teams.value = [{ teamId: 'team-1', name: 'Team 1' }]
+    })
+    cellRefs.refresh.mockImplementation(() => {
+      cellRefs.error.value = null
+      cellRefs.cells.value = [{ cellId: 'cell-1', status: 'ACTIVE' }]
+    })
+    const retryIn = (error: typeof teamError) =>
+      w.findAll('button').find((button) => error.element.parentElement?.contains(button.element))!
+    await retryIn(teamError).trigger('click')
+    await retryIn(cellError).trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="team-load-error"]').exists()).toBe(false)
+    expect(w.find('[data-test="cell-load-error"]').exists()).toBe(false)
+    expect(w.text()).toContain('Team 1')
+    expect(w.text()).toContain('cell-1')
+    w.unmount()
+  })
+
+  it('uses the fallback active cell when no cell cookie is selected yet', () => {
+    cellRefs.cellId.value = null
+    cellRefs.activeCell.value = 'cell-1'
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(w.get('[data-test="cell-status"]').text()).toContain('active')
+    expect(w.get('[data-test="cell-status"]').classes()).toContain('ok')
+    w.unmount()
+  })
+
+  it('renders the active cell status as text instead of an always-healthy dot', async () => {
+    const active = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(active.get('[data-test="cell-status"]').text()).toContain('active')
+    expect(active.get('[data-test="cell-status"]').classes()).toContain('ok')
+    active.unmount()
+
+    cellRefs.cells.value = [{ cellId: 'cell-1', status: 'DRAINING' }]
+    const draining = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(draining.get('[data-test="cell-status"]').text()).toContain('draining')
+    expect(draining.get('[data-test="cell-status"]').classes()).toContain('err')
+    draining.unmount()
+
+    cellRefs.cells.value = [{ cellId: 'cell-1' }]
+    const unknown = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(unknown.get('[data-test="cell-status"]').text()).toContain('status unknown')
+    expect(unknown.get('[data-test="cell-status"]').classes()).toContain('neu')
+    unknown.unmount()
   })
 })
 
