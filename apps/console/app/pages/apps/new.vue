@@ -1068,7 +1068,7 @@ async function focusFirstInvalid() {
               </UiBanner>
             </div>
 
-            <section v-if="selectedCatalogTemplate.recipe?.ports.length" style="margin-top: 14px" data-catalog-ports>
+            <section v-if="selectedCatalogTemplate.recipe?.ports.length" class="csf-sub" data-catalog-ports>
               <div class="ch-h"><span class="t">Ports</span></div>
               <div class="nc-kv">
                 <div v-for="port in selectedCatalogTemplate.recipe.ports" :key="port.name">
@@ -1115,7 +1115,7 @@ async function focusFirstInvalid() {
                 </label>
               </div>
 
-              <section style="margin-top: 14px" data-catalog-domains>
+              <section class="csf-sub" data-catalog-domains>
                 <div class="ch-h"><span class="t">Domains</span></div>
                 <template v-if="selectedCatalogTemplate.recipe.domainRequests.length">
                   <UiSelect v-model="ddraft.domainMode" aria-label="Catalog domain mode">
@@ -1129,7 +1129,7 @@ async function focusFirstInvalid() {
                   <p v-else-if="ddraft.domainMode === 'internal'" class="csf-hint">
                     Reachable only inside its environment. Host-dependent settings use <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.
                   </p>
-                  <div v-else>
+                  <div v-else class="csf-sub">
                     <div v-for="request in selectedCatalogTemplate.recipe.domainRequests" :key="request.portName" class="csf-row" :data-catalog-domain="request.portName">
                       <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
                         <input
@@ -1155,7 +1155,7 @@ async function focusFirstInvalid() {
                 <p v-else class="csf-hint">This template does not declare a public HTTP domain.</p>
               </section>
 
-              <section v-if="selectedCatalogTemplate.recipe.volumes.length" style="margin-top: 14px" data-catalog-volumes>
+              <section v-if="selectedCatalogTemplate.recipe.volumes.length" class="csf-sub" data-catalog-volumes>
                 <div class="ch-h"><span class="t">Volumes</span></div>
                 <div v-for="volume in selectedCatalogTemplate.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
                   <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
@@ -1180,7 +1180,7 @@ async function focusFirstInvalid() {
                 </div>
               </section>
 
-              <section style="margin-top: 14px" data-catalog-settings>
+              <section class="csf-sub" data-catalog-settings>
                 <div class="ch-h"><span class="t">Settings</span><span class="muted" style="font-size: 12px">blank keeps the template default or generated value</span></div>
                 <p v-if="!catalogVisibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
                 <div v-for="setting in catalogVisibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
@@ -1212,7 +1212,7 @@ async function focusFirstInvalid() {
                     >{{ shown(catalogSettingError(setting.key)) }}</span>
                   </label>
                 </div>
-                <div v-if="catalogAdvancedSettings.length" style="margin-top: 8px">
+                <div v-if="catalogAdvancedSettings.length">
                   <UiButton variant="secondary" size="sm" type="button" @click="catalogShowAdvanced = !catalogShowAdvanced">
                     {{ catalogShowAdvanced ? 'Hide' : 'Show' }} advanced settings ({{ catalogAdvancedSettings.length }})
                   </UiButton>
