@@ -525,10 +525,12 @@ rule to one installation and refuses another team's claimed installation
 with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
 inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
-applies the same rule before any GitHub call, so a first app import can
-preview an installation the picker offered before the create claims it; it
-otherwise runs the operator detection preview's no-clone logic (see Git
-detection preview below) and returns the same result shape.
+is deliberately stricter because it reads repository content metadata and
+detector inputs: the team must already bind the installation. An unclaimed
+installation is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED` before any
+GitHub call, exactly like an installation another team has claimed; the
+preview otherwise runs the operator detection preview's no-clone logic (see
+Git detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
@@ -542,10 +544,11 @@ Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
 tokens and read/non-container keys get 403; a deployer without the team
 flag gets 403 and with it lists only usable installations; a
 `containers:write` key is admitted and claim-filtered; the detection preview
-admits a deployer on an unclaimed installation and refuses another team's
-claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
-no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
-(the preview's claim rule, with no GitHub call for a foreign installation).
+admits a deployer only on an installation the team binds and refuses
+unclaimed and foreign-claimed installations), `gitCatalog.test.ts` (claim
+filter, pagination, secret stripping, and no runner call for a foreign
+installation) and `gitDetectionPreview.test.ts` (the preview's binding rule,
+with no GitHub call for an unclaimed or foreign installation).
 
 ## Standalone app GitHub source settings
 

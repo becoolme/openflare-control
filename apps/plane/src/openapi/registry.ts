@@ -3213,14 +3213,14 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
-    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    summary: 'Preview app build detection for a team-bound GitHub App installation',
     description:
       'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
       'the installation, with no clone, checkout or build job, and returns the same result as the ' +
       'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
-      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
-      'one this team already binds, is accepted; one another team has claimed is ' +
-      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+      'discovery authorization and requires the team to bind the installation already; an unclaimed ' +
+      'installation or one another team has claimed is `403 OF_GIT_INSTALLATION_NOT_OWNED` before ' +
+      'GitHub is called.',
     query: appGitDetectionPreviewQuery,
     response: GitDetectionPreview,
   },

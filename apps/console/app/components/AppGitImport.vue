@@ -5,10 +5,11 @@
  * The picker uses the team-scoped installation discovery endpoints: an
  * installation another team has claimed is never offered. Once a branch is
  * selected, the plane's no-clone detection preview (under the same discovery
- * scope and authorization, so a first import of an unclaimed installation and
- * a member deployer can both preview) inspects the selected root and the
- * exact commit it reports is the commit passed to create. The create
- * therefore builds the same tree the operator reviewed.
+ * scope and authorization) inspects the selected root when the team already
+ * binds the installation; an unclaimed installation is deliberately not
+ * readable before it is claimed. The exact commit a successful preview
+ * reports is the commit passed to create, so the create builds the same tree
+ * the operator reviewed.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
