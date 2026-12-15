@@ -985,7 +985,9 @@ curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
 An op that passes its
 `expiresAt` before the cell ever received it reads `EXPIRED` (the job sweeper
 writes the same transition); an op the cell did receive stays `PENDING` so a
-late ack can still land.
+late ack can still land. The per-resource `GET .../ops` routes stay collection
+reads (recent ops for that resource); there is no per-resource GET-by-id alias
+— poll the returned `statusUrl` for one operation.
 
 | Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

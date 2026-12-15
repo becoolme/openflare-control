@@ -298,6 +298,27 @@ describe('queue-send validation names the expected shape', () => {
     expect(res.body.error.message).toContain('{"messages"')
   })
 
+  it('an unexpected top-level field is named alongside the expected envelope', async () => {
+    const app = harness()
+    const res = await call(app, 'POST', path, {
+      messages: [{ body: 'hello' }],
+      message: 'stray',
+    })
+    expect(res.status).toBe(400)
+    const message = res.body.error.message as string
+    expect(message).toContain('unexpected field(s): message')
+    expect(message).toContain('{"messages"')
+  })
+
+  it('an unexpected field inside a message names that field', async () => {
+    const app = harness()
+    const res = await call(app, 'POST', path, { messages: [{ body: 'hello', bogus: 1 }] })
+    expect(res.status).toBe(400)
+    const message = res.body.error.message as string
+    expect(message).toContain('messages.0')
+    expect(message).toContain('unexpected field(s): bogus')
+  })
+
   it('an unrelated field failure keeps the plain field-path error', async () => {
     const app = harness()
     const res = await call(app, 'POST', path, {

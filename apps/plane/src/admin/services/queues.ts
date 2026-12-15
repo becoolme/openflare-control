@@ -74,17 +74,24 @@ export const sendQueueMessagesInput = z
 export function parseSendQueueMessagesInput(raw: unknown): z.output<typeof sendQueueMessagesInput> {
   const result = sendQueueMessagesInput.safeParse(raw)
   if (result.success) return result.data
-  const path = result.error.issues[0]?.path.join('.') ?? ''
-  if (path === '' || path === 'messages' || path.startsWith('messages.')) {
+  const issue = result.error.issues[0]
+  const path = issue?.path.join('.') ?? ''
+  const expected =
+    `expected a body of the form ` +
+    `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}. ` +
+    `"messages" must be a non-empty array (1-100) of ` +
+    `{body: string, contentType?: "text"|"json"|"bytes", encoding?: "utf8"|"base64", ` +
+    `delaySecs?: integer 0-86400}; "idempotencyKey" is optional (1-256 chars, or send the ` +
+    `Idempotency-Key header) and makes a retried POST replay the original op`
+  if (issue?.code === 'unrecognized_keys') {
+    const keys = Array.isArray(issue.keys) && issue.keys.length ? issue.keys.join(', ') : 'unknown'
     throw new OfControlError(
       400,
-      `Invalid request: ${path || 'messages'} — expected a body of the form ` +
-        `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}. ` +
-        `"messages" must be a non-empty array (1-100) of ` +
-        `{body: string, contentType?: "text"|"json"|"bytes", encoding?: "utf8"|"base64", ` +
-        `delaySecs?: integer 0-86400}; "idempotencyKey" is optional (1-256 chars, or send the ` +
-        `Idempotency-Key header) and makes a retried POST replay the original op`
+      `Invalid request: ${path || 'body'} — unexpected field(s): ${keys}; ${expected}`
     )
+  }
+  if (path === '' || path === 'messages' || path.startsWith('messages.')) {
+    throw new OfControlError(400, `Invalid request: ${path || 'messages'} — ${expected}`)
   }
   throw new OfControlError(400, `Invalid request: ${path}`)
 }
