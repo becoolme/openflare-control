@@ -57437,7 +57437,7 @@
           "path": "revision",
           "type": "number",
           "optional": false,
-          "nullable": true,
+          "nullable": false,
           "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",

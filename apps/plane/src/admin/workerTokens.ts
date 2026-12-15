@@ -111,7 +111,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       deps,
       `select revision, envelope, ack_tenant_failures as failures
          from plane_publications
-        where cell_id=$1 and ack_status='APPLIED'
+        where cell_id=$1 and ack_status in ('APPLIED','ACKED')
         order by revision desc limit 1`,
       [cell]
     )

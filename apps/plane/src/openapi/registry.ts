@@ -3093,7 +3093,7 @@ export const contracts: Record<string, OperationContract> = {
     alsoStatus: [200],
     response: z.looseObject({
       versionId: z.string(),
-      revision,
+      revision: z.number().int(),
       deploymentState: DeploymentStatePointer,
     }),
   },

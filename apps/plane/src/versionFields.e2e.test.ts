@@ -1204,6 +1204,14 @@ maybe('version-scoped fields', () => {
       (await create({ name: 'legacy', creationKey: legacyKey, template: 'hello' })).body.data.worker
         .pendingTemplate.name
     ).toBe('hello')
+    const patched = await call('PATCH', path + 'legacy', { compatibilityDate: '2025-01-01' })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(patched.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'legacy/template-deployment',
+      body: { attemptId: patched.body.data.worker.pendingTemplate.attemptId },
+    })
     // Fences remain effective when the logical name is reused after deletion.
     const old = await create({ name: 'recreated', creationKey: randomUUID(), template: 'hello' })
     await call('DELETE', path + 'recreated')

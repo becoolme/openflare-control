@@ -228,6 +228,21 @@ maybe('worker lifecycle e2e', () => {
       "update plane_publications set ack_tenant_failures='[]'::jsonb where cell_id=$1 and revision=$2",
       [cell, revision]
     )
+    await pool.query(
+      "update plane_publications set ack_status='ACKED' where cell_id=$1 and revision=$2",
+      [cell, revision]
+    )
+    const legacyAck = await call('GET', statePath)
+    expect(legacyAck.body.data.readiness).toMatchObject({
+      publicationRevision: revision,
+      versionId: `v1-${suffix}`,
+      routeCount: 1,
+      hostnameReady: true,
+    })
+    await pool.query(
+      "update plane_publications set ack_status='APPLIED' where cell_id=$1 and revision=$2",
+      [cell, revision]
+    )
 
     // Metadata update is visible, and status is honored by the desired builder
     // (a suspended worker must not be served).
