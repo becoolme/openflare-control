@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateSurfaceGapBaseline } from '../lib/surface-gaps.mjs'
+import { surfaceGapContext, validateSurfaceGapBaseline } from '../lib/surface-gaps.mjs'
 
 function context(overrides = {}) {
   return {
@@ -120,6 +120,47 @@ test('flags a newly catalogued empty resource without a reviewed decision', () =
       error.includes('unreviewed: empty resource has no reviewed surface-gap decision')
     )
   )
+})
+
+test('resource fact discovery treats inventory as capability evidence, not resource backing', () => {
+  const facts = surfaceGapContext({
+    surface: { routes: [] },
+    resourcesCatalog: {
+      resources: [
+        {
+          id: 'inventory-only',
+          owner: 'inventory-only',
+          api: [],
+          bindings: [],
+          runtime: [],
+          inventory: ['capability'],
+          runtimeSchemas: [],
+        },
+        {
+          id: 'fully-empty',
+          owner: 'fully-empty',
+          api: [],
+          bindings: [],
+          runtime: [],
+          inventory: [],
+          runtimeSchemas: [],
+        },
+        {
+          id: 'backed',
+          owner: 'backed',
+          api: [],
+          bindings: ['KV'],
+          runtime: [],
+          inventory: [],
+          runtimeSchemas: [],
+        },
+      ],
+      testDefinitions: {},
+    },
+    generatedResources: { resources: [] },
+    readRepositoryFile: () => null,
+  })
+  assert.deepEqual([...facts.emptyResourceIds].sort(), ['fully-empty', 'inventory-only'])
 })
 
 test('removed empty resources must leave the catalog, generated index and definition links', () => {

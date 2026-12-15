@@ -190,10 +190,12 @@ export function validateSurfaceGapBaseline(baseline, context) {
     if (!coverageResources.has(resource))
       errors.push(`${resource}: decision outside audit coverage`)
   }
-  // Empty resources are mechanically detectable: they name an inventory family
-  // but no API, binding, runtime variant, or runtime schema. Unlike route
-  // consumers, this fact is static, so a newly introduced empty resource cannot
-  // bypass the reviewed decision baseline.
+  // Empty resources are mechanically detectable: inventory families document
+  // runtime capabilities, but they are not independent managed-resource backing.
+  // A resource with no API, binding, runtime variant, or runtime schema is a
+  // placeholder even when it owns an inventory family. Unlike route consumers,
+  // this fact is static, so a newly introduced empty resource cannot bypass the
+  // reviewed decision baseline.
   if (context.emptyResourceIds) {
     for (const resource of sorted(context.emptyResourceIds)) {
       if (!coverageResources.has(resource)) {
@@ -221,7 +223,6 @@ export function surfaceGapContext({
     (resourcesCatalog.resources ?? [])
       .filter(
         (resource) =>
-          (resource.inventory ?? []).length > 0 &&
           (resource.api ?? []).length === 0 &&
           (resource.bindings ?? []).length === 0 &&
           (resource.runtime ?? []).length === 0 &&
