@@ -200,8 +200,8 @@ describe('console server sign-in replacing a previous session', () => {
     expect(cookies).not.toContain(NEW_TOKEN)
     expect(cookies).not.toMatch(/of_session=;/)
     expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
-    // The just-issued token is revoked again rather than left live but
-    // undisclosed.
+    // The just-issued token is sent back for revocation too (best-effort),
+    // instead of simply being dropped while still live on the plane.
     expect(planeSawSignOut(NEW_TOKEN)).toBe(true)
   })
 

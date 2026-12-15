@@ -100,10 +100,11 @@ Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
   positively rejects the token as dead). A plane failure answers a 502
   `OF_SIGN_OUT_FAILED` and keeps the cookie so the user can retry —
   claiming success there would leave a stolen token usable for the rest
-  of the session lifetime. A sign-in that replaces a previous session is
-  likewise only issued once the plane confirms the previous session
-  ended; otherwise it answers 502 `OF_SIGN_IN_FAILED`, issues no new
-  cookie, and keeps the previous cookie so the user can retry.
+  of the session lifetime. Likewise, a sign-in that replaces a previous
+  session only receives its new cookie once the plane confirms the
+  previous session ended; otherwise it answers 502 `OF_SIGN_IN_FAILED`,
+  issues no new cookie, and keeps the previous cookie so the user can
+  retry.
 - Sign-ins, failures, sign-outs and revocations are recorded in the audit log
   as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
   `auth.session.revoked`.
