@@ -218,7 +218,7 @@ const createError = ref<string | null>(null)
 const createSubmitted = ref(false)
 const createServerNameError = ref('')
 const createNameError = computed(() =>
-  createSubmitted.value && !workerNameRe.test(createName.value.trim()) ? t('workers.nameHint') : ''
+  createSubmitted.value && !workerNameRe.test(createName.value.trim()) ? t('workers.invalidName') : ''
 )
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
@@ -552,10 +552,13 @@ onMounted(() => {
                 required
                 :aria-invalid="!!(createNameError || createServerNameError)"
                 :aria-describedby="
-                  createNameError || createServerNameError ? 'worker-create-name-error' : undefined
+                  createNameError || createServerNameError
+                    ? 'worker-create-name-hint worker-create-name-error'
+                    : 'worker-create-name-hint'
                 "
                 @input="createServerNameError = ''"
               />
+              <span id="worker-create-name-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.nameHint') }}</span>
               <span
                 v-if="createNameError || createServerNameError"
                 id="worker-create-name-error"

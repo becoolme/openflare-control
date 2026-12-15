@@ -94,8 +94,12 @@ function chooseProduct(next: typeof products[number]) {
   close(true)
   product.value = next
 }
+const editBase = ref('')
+const editTeamId = ref('')
 function edit(row?: Resource) {
   loadedReferences('', false)
+  editBase.value = base.value
+  editTeamId.value = activeTeam.value
   editingExisting.value = Boolean(row)
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
@@ -105,15 +109,19 @@ function edit(row?: Resource) {
   editSnapshot.value = formSnapshot()
 }
 async function save() {
+  // Snapshot the scope the form was opened in: if the operator kept the
+  // dialog open across a cell/team switch, the save still lands where the
+  // values were typed instead of leaking into the newly selected scope.
+  const targetBase = editBase.value || base.value
   const result = await action.run(async () => {
-    const teamId = activeTeam.value
+    const teamId = editTeamId.value || activeTeam.value
     switch (product.value) {
-      case 'Vectorize': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
-      case 'K2': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId } })
-      case 'Secrets Store': return consoleApi(base.value + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
+      case 'Vectorize': return consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
+      case 'K2': return consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId } })
+      case 'Secrets Store': return consoleApi(targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
         method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
       })
-      case 'Flagship': return consoleApi(base.value + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
+      case 'Flagship': return consoleApi(targetBase + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
     }
   }, { success: 'Saved' })
   if (result !== undefined) { close(true); await refresh() }

@@ -5,9 +5,10 @@ const CONTROL_TAGS = new Set(['input', 'select', 'textarea'])
 
 function forwardInvalid(vnode: VNode, invalid: boolean, errorId?: string): VNode {
   if (typeof vnode.type === 'string' && CONTROL_TAGS.has(vnode.type)) {
+    if (!invalid) return vnode
     return cloneVNode(vnode, {
-      'aria-invalid': invalid ? 'true' : undefined,
-      'aria-describedby': invalid && errorId ? errorId : undefined,
+      'aria-invalid': 'true',
+      ...(errorId ? { 'aria-describedby': errorId } : {}),
     })
   }
   if (Array.isArray(vnode.children)) {

@@ -169,6 +169,7 @@ export const en = {
   'workers.neverDeployed': 'never deployed',
   'workers.workerName': 'Worker name',
   'workers.nameHint': 'Lowercase letters, digits and dashes; must start with a letter or digit.',
+  'workers.invalidName': 'Invalid worker name.',
   'workers.noSelection': 'No cell or team selected.',
   'workers.selectRepository': 'Select a repository and branch.',
   'workers.createFailed': 'Could not create the worker.',

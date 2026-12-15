@@ -162,6 +162,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.neverDeployed': '从未部署',
   'workers.workerName': 'Worker 名称',
   'workers.nameHint': '小写字母、数字和短横线，且必须以字母或数字开头。',
+  'workers.invalidName': 'Worker 名称无效。',
   'workers.noSelection': '未选择单元或团队。',
   'workers.selectRepository': '请选择仓库和分支。',
   'workers.createFailed': '无法创建 Worker。',
