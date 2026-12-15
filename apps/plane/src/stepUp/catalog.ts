@@ -433,6 +433,23 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Set a Postgres database credential',
       [`PUT ${CELL}/pg/:pgId/credential`],
     ],
+    // Creating a team webhook channel returns its generated signing secret
+    // once, and rotating replaces it (invalidating the old secret). Both
+    // return secret material, like the installation siblings
+    // (`notifications.channel.*`, installation category), so they sit in
+    // this Recommended-grace category rather than the routine teams one.
+    [
+      'teams.notification_channel.create',
+      'medium',
+      'Add a team notification channel',
+      ['POST /api/v1/teams/:teamId/notifications/channels'],
+    ],
+    [
+      'teams.notification_channel.rotate_secret',
+      'medium',
+      "Rotate a team notification channel's signing secret",
+      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
+    ],
   ],
   installation: [
     [
@@ -1091,12 +1108,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['DELETE /api/v1/teams/:teamId/projects/:project/environments/:env'],
     ],
     [
-      'teams.notification_channel.create',
-      'low',
-      'Add a team notification channel',
-      ['POST /api/v1/teams/:teamId/notifications/channels'],
-    ],
-    [
       'teams.notification_channel.update',
       'low',
       'Change a team notification channel',
@@ -1107,12 +1118,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Delete a team notification channel',
       ['DELETE /api/v1/teams/:teamId/notifications/channels/:channelId'],
-    ],
-    [
-      'teams.notification_channel.rotate_secret',
-      'low',
-      "Rotate a team notification channel's signing secret",
-      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
     ],
     [
       'teams.notification_channel.test',

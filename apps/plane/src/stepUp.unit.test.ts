@@ -93,6 +93,8 @@ const RECOMMENDED_GRACE = [
   'registry_credentials.delete',
   'git.connection.create',
   'git.connection.update',
+  'teams.notification_channel.create',
+  'teams.notification_channel.rotate_secret',
   // installation
   'backups.delete',
   'backups.restore',
@@ -103,6 +105,7 @@ const RECOMMENDED_GRACE = [
   'notifications.channel.create',
   'notifications.channel.update',
   'notifications.channel.delete',
+  'notifications.channel.rotate_secret',
   'workers.hostname.release',
   'containers.domain.remove',
   // sensitive reads
@@ -198,6 +201,53 @@ describe('step-up action catalog', () => {
         mode: 'grace',
         graceMinutes: 5,
       })
+    }
+  })
+
+  it('protects the secret-returning team notification routes like the installation siblings', () => {
+    // Create returns a generated signing secret once and rotate-secret
+    // replaces it, in both scopes: every one of these routes must resolve
+    // to Recommended `grace`, in a grace category, at medium risk.
+    for (const [method, route, id, category] of [
+      ['POST', '/api/v1/notifications/channels', 'notifications.channel.create', 'installation'],
+      [
+        'POST',
+        '/api/v1/notifications/channels/:channelId/rotate-secret',
+        'notifications.channel.rotate_secret',
+        'installation',
+      ],
+      [
+        'POST',
+        '/api/v1/teams/:teamId/notifications/channels',
+        'teams.notification_channel.create',
+        'secrets',
+      ],
+      [
+        'POST',
+        '/api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret',
+        'teams.notification_channel.rotate_secret',
+        'secrets',
+      ],
+    ] as const) {
+      expect(stepUpActionForRoute(method, route), route).toMatchObject({
+        id,
+        category,
+        risk: 'medium',
+        recommended: 'grace',
+        mutation: true,
+      })
+      expect(requiredStepUp(id, recommendedPolicy())?.mode, id).toBe('grace')
+      // A stored policy that predates the action takes the Recommended mode.
+      expect(effectivePolicy({ actions: {} }).actions[id], id).toBe('grace')
+    }
+    // The team routes that return no secret stay routine under Recommended.
+    for (const id of [
+      'teams.notification_channel.update',
+      'teams.notification_channel.delete',
+      'teams.notification_channel.test',
+    ]) {
+      expect(stepUpAction(id), id).toMatchObject({ category: 'teams', recommended: 'off' })
+      expect(requiredStepUp(id, recommendedPolicy()), id).toBeNull()
     }
   })
 
