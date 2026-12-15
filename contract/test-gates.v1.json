@@ -123,6 +123,12 @@
       "reason": "requires a real Postgres database, the built Console SPA, a real plane and Chromium; run with DATABASE_URL after a Console build"
     },
     {
+      "file": "apps/console/test/security-headers.test.ts",
+      "owner": "console",
+      "environment": "console-build",
+      "reason": "requires the built console SPA in apps/console/.output/public to hash its real inline scripts; lanes without a console build must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/plane/src/adminRoutes.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
