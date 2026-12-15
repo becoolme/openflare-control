@@ -2134,6 +2134,12 @@ maybe('GitHub git-deploy plane foundation', () => {
       deploymentId,
       versionId: 'version-expiry',
     })
+    // Commit status agrees with history: success, never failure.
+    const commitStatus = await pool.query(
+      'select state from plane_git_commit_statuses where deployment_id=$1',
+      [deploymentId]
+    )
+    expect(commitStatus.rows.map((r) => r.state)).toEqual(['success'])
 
     // And the owning runner's own late completion with the true coordinates
     // now settles idempotently on that same SUCCEEDED.

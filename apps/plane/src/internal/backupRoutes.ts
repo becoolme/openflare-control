@@ -250,9 +250,13 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
       return values
     })
     const scrub = (text: string) => scrubBackupError(text, secrets)
-    const uploads = (report.uploads ?? []).map((u) =>
-      u.error === undefined ? u : { ...u, error: scrub(u.error) }
-    )
+    // The plane attests `late`, never the runner: strip any runner-sent flag
+    // here and set it below only on the late-accepted path.
+    const uploads = (report.uploads ?? []).map((u) => {
+      const copy = { ...u }
+      delete copy.late
+      return copy.error === undefined ? copy : { ...copy, error: scrub(copy.error) }
+    })
     // Reap first: a report from a runner whose lease already lapsed must
     // reconcile against the requeued/reaped row, not a stale `running`.
     await expireStaleBackupJobs(deps.pool)

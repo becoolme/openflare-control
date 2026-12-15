@@ -112,7 +112,15 @@ maybe('backup module e2e', () => {
         outcome: 'done',
         artifact: { file, bytes: 16, sha256: 'a'.repeat(64) },
         uploads: [
-          { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+          // A runner-sent late flag on an in-lease report is stripped: the
+          // plane alone attests late acceptance.
+          {
+            destinationId: 'dest-1',
+            name: 'offsite',
+            status: 'done',
+            key: `pref/${file}`,
+            late: true,
+          },
         ],
       },
       runner
