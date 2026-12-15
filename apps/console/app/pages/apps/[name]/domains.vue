@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import {
+  focusControlById,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
 import { paramText } from '~/utils/routeParam'
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
 import {
@@ -95,14 +100,21 @@ const ports = computed(() => (detail.value?.container.ports ?? []).filter((p) =>
 const container = computed(() => detail.value?.container ?? null)
 const hostname = ref('')
 const portName = ref('')
+const serverHostError = ref('')
+const portError = ref('')
 watch(ports, (p) => { if (!portName.value) portName.value = p[0]?.name ?? '' }, { immediate: true })
 const hostError = computed(() => {
   const h = hostname.value.trim().toLowerCase()
   if (!h) return null
-  return h.split('.').length >= 2 && h.split('.').every((l) => DNS_LABEL.test(l)) ? null : 'Enter a fully qualified hostname, e.g. api.example.com'
+  return h.split('.').length >= 2 && h.split('.').every((l) => DNS_LABEL.test(l))
+    ? null
+    : 'Enter a fully qualified hostname, e.g. api.example.com'
 })
+const shownHostError = computed(() => hostError.value ?? serverHostError.value)
 async function add() {
   const h = hostname.value.trim().toLowerCase()
+  serverHostError.value = ''
+  portError.value = ''
   if (!h || hostError.value) return
   const done = await action.run(
     () => consoleApi(`${apiPath.value}/domains`, { method: 'POST', body: { hostname: h, portName: portName.value } }),
@@ -111,6 +123,18 @@ async function add() {
   if (done !== undefined) {
     hostname.value = ''
     await Promise.all([load(), refresh()])
+    return
+  }
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['hostname', ['hostname', 'host name', 'domain']],
+    ['portName', ['portname', 'port name']],
+  ] as const)
+  if (field && isFieldValidationStatus(detail?.status)) {
+    if (field === 'hostname') serverHostError.value = message
+    else portError.value = message
+    await focusControlById(field === 'hostname' ? 'app-domain-hostname' : 'app-domain-port')
   }
 }
 const removing = ref<string | null>(null)
@@ -208,22 +232,33 @@ async function remove() {
               placeholder="api.example.com"
               aria-label="Hostname"
               style="width: 100%"
-              :aria-invalid="!!hostError"
-              :aria-describedby="hostError ? 'app-domain-hostname-error' : undefined"
+              :aria-invalid="shownHostError ? 'true' : undefined"
+              :aria-describedby="shownHostError ? 'app-domain-hostname-error' : undefined"
+              @input="serverHostError = ''"
               @keydown.enter="add"
             />
             <div
-              v-if="hostError"
+              v-if="shownHostError"
               id="app-domain-hostname-error"
               class="host-error"
               role="alert"
-              >{{ hostError }}</div
+              >{{ shownHostError }}</div
             >
           </td>
           <td>
-            <UiSelect v-model="portName" aria-label="Port">
+            <UiSelect
+              id="app-domain-port"
+              v-model="portName"
+              aria-label="Port"
+              :aria-invalid="portError ? 'true' : undefined"
+              :aria-describedby="portError ? 'app-domain-port-error' : undefined"
+              @change="portError = ''"
+            >
               <option v-for="p in ports" :key="p.name" :value="p.name">{{ p.name }} ({{ p.containerPort }})</option>
             </UiSelect>
+            <div v-if="portError" id="app-domain-port-error" class="host-error" role="alert">
+              {{ portError }}
+            </div>
           </td>
           <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value || !hostname.trim() || !!hostError" @click="add">Add</UiButton></td>
         </tr>

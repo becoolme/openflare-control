@@ -180,6 +180,23 @@ describe('Pull request previews panel', () => {
     expect(panel.text()).toContain('Saved')
   })
 
+  it('rejects an out-of-range lifetime on its field without saving', async () => {
+    respond([])
+    const panel = await open()
+    const ttl = panel.get('input[name="ttl"]')
+    await ttl.setValue(91)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(ttl.attributes('aria-invalid')).toBe('true')
+    expect(panel.text()).toContain('Lifetime must be a whole number between 1 and 90 days')
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === base + '/preview-settings' && (options as { method?: string })?.method === 'PUT'
+      )
+    ).toBe(false)
+  })
+
   it('reports how many previews a disabling save tore down', async () => {
     respond([preview(7, 'ACTIVE')])
     api.mockImplementation(async (path: string, options: { method?: string } = {}) => {

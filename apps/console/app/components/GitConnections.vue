@@ -4,7 +4,7 @@ import type {
   GitInstallationStatus,
   GitProviderId,
 } from '~/composables/useConsoleApi'
-import { formatGitTimestamp } from '~/utils/gitDeploy'
+import { formatGitTimestamp, type GitConnectionValidationField } from '~/utils/gitDeploy'
 
 const props = defineProps<{
   connections: GitConnectionInfo[]
@@ -16,6 +16,7 @@ const props = defineProps<{
   editing: boolean
   formError: string | null
   formErrorCode?: string | null
+  fieldErrors: Partial<Record<GitConnectionValidationField, string>>
   webhookSecret: string | null
   webhookSecretPath: string | null
 }>()
@@ -34,7 +35,20 @@ const emit = defineEmits<{
   cancel: []
   save: []
   dismissSecret: []
+  clearField: [field: GitConnectionValidationField]
 }>()
+
+function fieldId(field: GitConnectionValidationField): string {
+  return `git-connection-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+function fieldProps(field: GitConnectionValidationField) {
+  return {
+    id: fieldId(field),
+    'aria-invalid': props.fieldErrors[field] ? ('true' as const) : undefined,
+    'aria-describedby': props.fieldErrors[field] ? `${fieldId(field)}-error` : undefined,
+  }
+}
 
 function tone(connectionStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' {
   if (connectionStatus === 'ACTIVE') return 'ok'
@@ -149,14 +163,38 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
           <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
             <label class="control-field">
               <span class="muted">Provider</span>
-              <UiSelect v-model="provider" :disabled="editing">
+              <UiSelect
+                v-model="provider"
+                :disabled="editing"
+                v-bind="fieldProps('provider')"
+                @change="emit('clearField', 'provider')"
+              >
                 <option value="gitlab">GitLab</option>
                 <option value="gitea">Gitea</option>
               </UiSelect>
+              <span
+                v-if="fieldErrors.provider"
+                id="git-connection-provider-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.provider }}</span
+              >
             </label>
             <label class="control-field">
               <span class="muted">Display name</span>
-              <input v-model="displayName" autocomplete="off" />
+              <input
+                v-model="displayName"
+                autocomplete="off"
+                v-bind="fieldProps('displayName')"
+                @input="emit('clearField', 'displayName')"
+              />
+              <span
+                v-if="fieldErrors.displayName"
+                id="git-connection-display-name-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.displayName }}</span
+              >
             </label>
             <label class="control-field" style="grid-column: 1 / -1">
               <span class="muted">Base URL</span>
@@ -167,7 +205,16 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
                 autocomplete="off"
                 spellcheck="false"
                 class="mono"
+                v-bind="fieldProps('baseUrl')"
+                @input="emit('clearField', 'baseUrl')"
               />
+              <span
+                v-if="fieldErrors.baseUrl"
+                id="git-connection-base-url-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.baseUrl }}</span
+              >
             </label>
             <label class="control-field">
               <span class="muted">Token username</span>
@@ -177,15 +224,35 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
                 autocomplete="off"
                 spellcheck="false"
                 class="mono"
+                v-bind="fieldProps('tokenUsername')"
+                @input="emit('clearField', 'tokenUsername')"
               />
+              <span
+                v-if="fieldErrors.tokenUsername"
+                id="git-connection-token-username-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.tokenUsername }}</span
+              >
             </label>
             <label v-if="editing" class="control-field">
               <span class="muted">Status</span>
-              <UiSelect v-model="status">
+              <UiSelect
+                v-model="status"
+                v-bind="fieldProps('status')"
+                @change="emit('clearField', 'status')"
+              >
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
                 <option value="REMOVED">REMOVED</option>
               </UiSelect>
+              <span
+                v-if="fieldErrors.status"
+                id="git-connection-status-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.status }}</span
+              >
             </label>
           </div>
           <label class="control-field">
@@ -197,7 +264,16 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
               autocomplete="new-password"
               spellcheck="false"
               class="mono"
+              v-bind="fieldProps('accessToken')"
+              @input="emit('clearField', 'accessToken')"
             />
+            <span
+              v-if="fieldErrors.accessToken"
+              id="git-connection-access-token-error"
+              role="alert"
+              class="git-field-error"
+              >{{ fieldErrors.accessToken }}</span
+            >
           </label>
           <label
             v-if="editing"
@@ -267,3 +343,10 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
     </Teleport>
   </section>
 </template>
+
+<style scoped>
+.git-field-error {
+  color: var(--err);
+  font-size: 12px;
+}
+</style>
