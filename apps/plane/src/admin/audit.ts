@@ -1,7 +1,13 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { AUDIT_ACTOR_KINDS, AUDIT_OUTCOMES, recordAudit } from '../audit.js'
-import { type AdminDeps, parse, readJson, requireMasterToken } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  requireBearerMasterToken,
+  requireMasterToken,
+} from './context.js'
 
 /**
  * Audit log read API (docs/security/audit-log.md). Master token only — like
@@ -10,7 +16,8 @@ import { type AdminDeps, parse, readJson, requireMasterToken } from './context.j
  *   GET  /api/v1/audit-events            filters + cursor pagination
  *   GET  /api/v1/audit-events?format=csv streaming export (also format=json)
  *   POST /api/v1/audit-events            console-side events (login failures,
- *                                        in-panel upgrade triggers)
+ *                                        in-panel upgrade triggers); the master
+ *                                        bearer token only, never a session
  */
 
 const PAGE_DEFAULT = 100
@@ -238,15 +245,28 @@ export function registerAudit(app: Hono, deps: AdminDeps): void {
   // Hard master-token gate, independent of the scope matrix (where
   // `audit-events` is also a master-only segment).
   app.use('/api/v1/audit-events', async (c, next) => {
-    // An MCP session delegating the master credential still reads only
-    // through its own identity check above; the master-principal flag is the
-    // gate.
-    requireMasterToken(
-      c,
-      deps,
-      'OF_AUDIT_MASTER_ONLY',
-      'The audit log requires the master admin token'
-    )
+    if (c.req.method === 'POST') {
+      // Reporting trusts caller-supplied actor identity, so only the bearer
+      // master token qualifies: an admin console session (the master
+      // principal) is refused here even though it may read the log below.
+      // The console server is the only legitimate reporter.
+      requireBearerMasterToken(
+        c,
+        deps,
+        'OF_AUDIT_MASTER_ONLY',
+        'The audit log requires the master admin token'
+      )
+    } else {
+      // An MCP session delegating the master credential still reads only
+      // through its own identity check above; the master-principal flag is the
+      // gate.
+      requireMasterToken(
+        c,
+        deps,
+        'OF_AUDIT_MASTER_ONLY',
+        'The audit log requires the master admin token'
+      )
+    }
     await next()
   })
 
@@ -283,6 +303,14 @@ export function registerAudit(app: Hono, deps: AdminDeps): void {
   // failures, in-panel upgrade triggers). Restricted to `console.*` and
   // `update.*` so this cannot be used to forge plane-side history.
   app.post('/api/v1/audit-events', async (c) => {
+    // Re-checked here as well as in the middleware above, so the handler
+    // stays bearer-only even if the middleware registration changes.
+    requireBearerMasterToken(
+      c,
+      deps,
+      'OF_AUDIT_MASTER_ONLY',
+      'The audit log requires the master admin token'
+    )
     const body = parse(reportAuditEventInput, await readJson(c))
     await recordAudit(c, {
       action: body.action,
