@@ -38,8 +38,12 @@ const others = computed(() => sessions.value.filter((s) => !s.current).length)
 // confirmation instead of leaving it armed for a future session.
 watch(others, (count) => {
   if (count === 0 && confirmOthers.value) {
+    // Only take focus back when it is inside the disappearing bar.
+    const bar = document.querySelector('[aria-label="Confirm sign out other sessions"]')
+    const focusInBar = bar?.contains(document.activeElement) ?? false
     confirmOthers.value = false
-    void restoreOthersFocus()
+    if (focusInBar) void restoreOthersFocus()
+    else revokeOthersTrigger = null
   }
 })
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
@@ -90,7 +94,12 @@ function armRevoke(event: MouseEvent, id: string) {
 watch(confirmRevoke, async (id) => {
   if (!id) return
   await nextTick()
-  armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-session"]')?.focus()
+  // Only the armed row renders a confirm button, so the document-wide query
+  // is a safe fallback when the row capture failed.
+  ;(
+    armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-session"]') ??
+    document.querySelector<HTMLElement>('[data-test="confirm-revoke-session"]')
+  )?.focus()
 })
 async function restoreRevokeFocus() {
   await nextTick()

@@ -185,7 +185,12 @@ function armRevoke(event: MouseEvent, key: MemberApiKey) {
 watch(confirmRevoke, async (id) => {
   if (!id) return
   await nextTick()
-  armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-member-api-key"]')?.focus()
+  // Only the armed row renders a confirm button, so the document-wide query
+  // is a safe fallback when the row capture failed.
+  ;(
+    armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-member-api-key"]') ??
+    document.querySelector<HTMLElement>('[data-test="confirm-revoke-member-api-key"]')
+  )?.focus()
 })
 async function restoreRevokeFocus() {
   await nextTick()

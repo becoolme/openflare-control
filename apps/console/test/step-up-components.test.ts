@@ -315,6 +315,17 @@ describe('SecurityStepUp', () => {
     await flushPromises()
     expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
     expect(document.activeElement).toBe(preset.element)
+    // Re-arming and then reverting the only edit from the mode select
+    // disarms the bar without stealing focus from that select.
+    await preset.trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(true)
+    const mode = panel.get('select[data-test="step-up-mode-workers.delete"]')
+    ;(mode.element as HTMLElement).focus()
+    await mode.setValue('grace')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(mode.element)
     panel.unmount()
     document.body.innerHTML = ''
   })

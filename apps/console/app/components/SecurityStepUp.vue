@@ -163,8 +163,13 @@ const pendingPresetLabel = computed(
 // confirmation to discard, so it must not lie in wait for the next edit.
 watch(changes, (next) => {
   if (!next && pendingPreset.value) {
+    // Only take focus back when it is inside the disappearing bar; when the
+    // draft became clean through an edit elsewhere, focus stays there.
+    const bar = document.querySelector('[data-test="step-up-preset-confirm-bar"]')
+    const focusInBar = bar?.contains(document.activeElement) ?? false
     pendingPreset.value = null
-    void restorePresetFocus()
+    if (focusInBar) void restorePresetFocus()
+    else presetTrigger = null
   }
 })
 // The preset segment that armed the bar stays mounted, so its element can be
