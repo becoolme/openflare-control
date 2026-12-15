@@ -6,7 +6,9 @@ import {
   nextRunAt,
   parseAgeRecipients,
   partSizeFor,
+  resolveRecordedDestination,
   volumeObjectKey,
+  type LoadedDestination,
 } from './volumeBackups.js'
 import {
   expectedMultipartEtag,
@@ -126,6 +128,73 @@ describe('mappers', () => {
       new Date('2026-12-07T10:00:00.000Z')
     )
     expect(key).toBe('p/volumes/t/vol_1/2026-12-07T10-00-00-000Z-vbk_9.tar.zst.age')
+  })
+})
+
+describe('resolveRecordedDestination', () => {
+  const live: LoadedDestination = {
+    id: 'd1',
+    name: 'primary',
+    enabled: true,
+    dest: {
+      endpoint: 'https://s3.example',
+      bucket: 'new-bucket',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      region: 'auto',
+      prefix: 'new-prefix',
+    },
+  }
+  const row = (snapshot: Record<string, unknown>) => ({
+    destination_id: 'd1',
+    object_key: 'old-prefix/k',
+    ...snapshot,
+  })
+
+  it('deletes from the recorded bucket when only the bucket changed at the same endpoint', () => {
+    const resolved = resolveRecordedDestination(
+      row({
+        destination_endpoint: 'https://s3.example/',
+        destination_bucket: 'old-bucket',
+        destination_region: 'eu-west-1',
+      }),
+      live
+    )
+    expect(resolved).toEqual({
+      kind: 'recorded-bucket',
+      dest: { ...live.dest, bucket: 'old-bucket', region: 'eu-west-1' },
+    })
+  })
+
+  it('flags the copy orphaned when the endpoint changed', () => {
+    const resolved = resolveRecordedDestination(
+      row({
+        destination_endpoint: 'https://old-s3.example',
+        destination_bucket: 'old-bucket',
+        destination_region: 'auto',
+      }),
+      live
+    )
+    expect(resolved).toEqual({
+      kind: 'orphaned',
+      snapshot: {
+        endpoint: 'https://old-s3.example',
+        bucket: 'old-bucket',
+        region: 'auto',
+      },
+    })
+  })
+
+  it('flags a bucket-only snapshot with no endpoint to confirm against', () => {
+    const resolved = resolveRecordedDestination(row({ destination_bucket: 'old-bucket' }), live)
+    expect(resolved.kind).toBe('orphaned')
+  })
+
+  it('keeps the legacy live-row behaviour without a snapshot and reports a missing row', () => {
+    expect(resolveRecordedDestination(row({}), live)).toEqual({ kind: 'current', dest: live.dest })
+    expect(resolveRecordedDestination(row({ destination_bucket: 'old-bucket' }), null).kind).toBe(
+      'missing'
+    )
   })
 })
 

@@ -170,6 +170,105 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
   assert.ok(logs.some((m) => m.includes('d-gone')))
 })
 
+test('#872 a copy whose destination changed bucket still deletes from the old bucket at the same endpoint', async () => {
+  const destinations = [
+    {
+      id: 'd1',
+      name: 'primary',
+      endpoint: 'https://s3.example',
+      bucket: 'new-bucket',
+      accessKey: 'a',
+      secretKey: 'b',
+      region: 'auto',
+      prefix: 'new-prefix/',
+    },
+  ]
+  const api = fakeApi([['GET', '/api/internal/backup/destinations', { destinations }]])
+  const deleted = []
+  const logs = []
+  const result = await pruneOffsite({
+    api,
+    names: [],
+    recorded: [
+      {
+        destinationId: 'd1',
+        key: 'old-prefix/backup-1.tar.age',
+        endpoint: 'https://s3.example',
+        bucket: 'old-bucket',
+        region: 'auto',
+      },
+    ],
+    deleteKeyImpl: async (target, object) => {
+      deleted.push({ bucket: target.bucket, endpoint: target.endpoint, object })
+    },
+    log: (m) => logs.push(m),
+  })
+  assert.equal(result.orphans, 0)
+  assert.deepEqual(deleted, [
+    { bucket: 'old-bucket', endpoint: 'https://s3.example', object: 'old-prefix/backup-1.tar.age' },
+    {
+      bucket: 'old-bucket',
+      endpoint: 'https://s3.example',
+      object: 'old-prefix/backup-1.tar.age.sha256',
+    },
+  ])
+  assert.equal(
+    logs.some((m) => m.includes('old-bucket')),
+    false
+  )
+})
+
+test('#872 a copy whose destination changed endpoint is flagged, not deleted in the new bucket', async () => {
+  const destinations = [
+    {
+      id: 'd1',
+      name: 'primary',
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      accessKey: 'a',
+      secretKey: 'b',
+      region: 'auto',
+      prefix: 'new-prefix/',
+    },
+  ]
+  const api = fakeApi([['GET', '/api/internal/backup/destinations', { destinations }]])
+  const deleted = []
+  const logs = []
+  const result = await pruneOffsite({
+    api,
+    names: [],
+    recorded: [
+      {
+        destinationId: 'd1',
+        key: 'old-prefix/backup-1.tar.age',
+        endpoint: 'https://old-s3.example',
+        bucket: 'old-bucket',
+        region: 'auto',
+      },
+    ],
+    deleteKeyImpl: async (target, object) => {
+      deleted.push({ bucket: target.bucket, endpoint: target.endpoint, object })
+    },
+    log: (m) => logs.push(m),
+  })
+  // No delete may be issued against the new bucket/endpoint for a copy that
+  // was never written there, and the copy must be reported for manual cleanup.
+  assert.deepEqual(deleted, [])
+  assert.equal(result.orphans, 1)
+  assert.ok(
+    logs.some((m) => m.includes('old-bucket')),
+    JSON.stringify(logs)
+  )
+  assert.ok(
+    logs.some((m) => m.includes('old-s3.example')),
+    JSON.stringify(logs)
+  )
+  assert.ok(
+    logs.some((m) => m.includes('old-prefix/backup-1.tar.age')),
+    JSON.stringify(logs)
+  )
+})
+
 test('#1609 offsite delete failures are reported as failed so retention can retry', async () => {
   const destinations = [
     {

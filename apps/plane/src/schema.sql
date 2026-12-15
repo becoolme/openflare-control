@@ -4264,6 +4264,9 @@ create table if not exists plane_volume_backups (
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
+  destination_endpoint text,
+  destination_bucket text,
+  destination_region text,
   object_key text,
   upload_id text,
   upload_completed_at timestamptz,
@@ -4284,6 +4287,13 @@ create table if not exists plane_volume_backups (
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
+-- Where the object was actually written (endpoint/bucket/region at upload
+-- start). Retention and failed-upload release compare it with the live
+-- destination row: a destination re-pointed after the upload must not
+-- redirect deletion to a bucket the object was never written to.
+alter table plane_volume_backups add column if not exists destination_endpoint text;
+alter table plane_volume_backups add column if not exists destination_bucket text;
+alter table plane_volume_backups add column if not exists destination_region text;
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.
