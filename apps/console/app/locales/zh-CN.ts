@@ -18,7 +18,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.more': '更多',
   'common.noMatches': '没有匹配项。',
   'common.clearFilters': '清除筛选',
-  'common.retry': '重试',
   'common.noOptions': '没有可用选项',
   'common.previous': '上一页',
   'common.next': '下一页',

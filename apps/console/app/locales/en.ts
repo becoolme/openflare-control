@@ -21,7 +21,6 @@ export const en = {
   'common.more': 'More',
   'common.noMatches': 'No matches.',
   'common.clearFilters': 'Clear filters',
-  'common.retry': 'Retry',
   'common.noOptions': 'No options available',
   'common.previous': 'Previous',
   'common.next': 'Next',
