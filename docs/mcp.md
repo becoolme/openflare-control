@@ -163,21 +163,41 @@ an MCP client learns where to authenticate.
 
 ```sh
 export REDIRECT_URI='http://127.0.0.1:39123/callback'
-export CLIENT_ID=$(curl -sS -X POST "$PLANE/oauth/register" \
+export REGISTRATION=$(curl -sS -X POST "$PLANE/oauth/register" \
   -H 'Content-Type: application/json' \
-  -d "{\"client_name\":\"terminal walkthrough\",\"redirect_uris\":[\"$REDIRECT_URI\"]}" \
+  -d "{\"client_name\":\"terminal walkthrough\",\"redirect_uris\":[\"$REDIRECT_URI\"]}")
+printf '%s\n' "$REGISTRATION"
+export CLIENT_ID=$(printf '%s' "$REGISTRATION" \
   | sed -n 's/.*"client_id":"\([^"]*\)".*/\1/p')
-echo "$CLIENT_ID"
 ```
 
-The response is `201` with `client_id` `mcp_client_…`, no `client_secret`
-(this is a public client, `token_endpoint_auth_method: "none"`) and
-`scope: "mcp"`. A loopback `http` redirect URI is allowed; every other redirect
-URI must be `https`. Nothing listens on `127.0.0.1:39123` and nothing needs to:
-the redirect is only where the browser, or step 4, delivers the authorization
-code. A browser will show a connection error after the redirect; the code is in
-the address bar. Dynamic registration has no delete endpoint, so the client row
-stays as audit evidence.
+```json
+{
+  "client_id": "mcp_client_...",
+  "client_id_issued_at": 1797369490,
+  "client_id_expires_at": 1799961490,
+  "client_name": "terminal walkthrough",
+  "redirect_uris": ["http://127.0.0.1:39123/callback"],
+  "token_endpoint_auth_method": "none",
+  "scope": "mcp",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"]
+}
+```
+
+The response is `201` with `client_id` `mcp_client_…`, `client_id_issued_at`,
+`client_id_expires_at`, no `client_secret` (this is a public client,
+`token_endpoint_auth_method: "none"`) and `scope: "mcp"`. A loopback `http`
+redirect URI is allowed; every other redirect URI must be `https`. Nothing
+listens on `127.0.0.1:39123` and nothing needs to: the redirect is only where
+the browser, or step 4, delivers the authorization code. A browser will show a
+connection error after the redirect; the code is in the address bar.
+
+An unused registration expires at `client_id_expires_at` (30 days by default,
+`PLANE_MCP_CLIENT_REGISTRATION_TTL_S`) and can be evicted under registration
+pressure, so complete step 4 soon after registering. Registration has no delete
+endpoint: once consent issues a code the row is used, stops expiring, and stays
+as audit evidence.
 
 ### 4. Approve the client (consent)
 
@@ -379,29 +399,30 @@ request with that token returns `401 invalid_token`.
 
 ### Error shapes along the way
 
-| Step                    | Condition                                            | Response                                                                                     |
-| ----------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `POST /mcp`             | no `Authorization` header                            | `401` `invalid_token`, `a valid MCP OAuth bearer token is required`                          |
-| `POST /mcp`             | non-OAuth management credential                      | `401` `invalid_token`, `access token is invalid, expired or revoked`                         |
-| `POST /mcp`             | token issued for another `resource`                  | `401` `invalid_token`, `access token was issued for a different protected resource`          |
-| `POST /mcp`             | `Accept` without both media types                    | `406` plain text `Accept must include application/json and text/event-stream`                |
-| `POST /mcp`             | `Content-Type` that is not JSON                      | `415` plain text `Content-Type must be application/json`                                     |
-| `POST /mcp`             | unsupported `MCP-Protocol-Version`                   | `400` JSON-RPC `-32022`, `Unsupported protocol version`, with `data.supported`               |
-| `POST /mcp`             | batch JSON-RPC array                                 | `400` JSON-RPC `-32600`, `batch requests are not supported by this stateless MCP server`     |
-| `POST /mcp`             | unknown method                                       | `200` JSON-RPC `-32601`, `method not found: <method>`                                        |
-| `POST /mcp`             | unknown tool name                                    | `200` JSON-RPC `-32602`, `unknown tool: <name>`                                              |
-| `GET`/`DELETE /mcp`     | any credential                                       | `405` plain text `method not allowed`                                                        |
-| `POST /oauth/register`  | body carries a `client_id`                           | `400` `invalid_client_metadata`, `client_id is server-assigned`                              |
-| `POST /oauth/register`  | redirect URI with a fragment, or non-loopback `http` | `400` `invalid_client_metadata`, `invalid redirect_uri`                                      |
-| `POST /oauth/authorize` | missing `code_challenge`, or `plain`                 | `303` redirect with `error=invalid_request`, `PKCE S256 is required`                         |
-| `POST /oauth/authorize` | `resource` does not match this endpoint              | `400` plain text `resource does not match this MCP server`                                   |
-| `POST /oauth/authorize` | unrecognized or inactive credential                  | `401` consent page: `Credential was not recognized or is no longer active.`                  |
-| `POST /oauth/token`     | unknown client                                       | `401` `invalid_client`, `unknown client`                                                     |
-| `POST /oauth/token`     | wrong `code_verifier`                                | `400` `invalid_grant`, `PKCE verification failed`                                            |
-| `POST /oauth/token`     | reused authorization code                            | `400` `invalid_grant`, `authorization code was already used; the issued grant was revoked`   |
-| `POST /oauth/token`     | reused rotated refresh token                         | `400` `invalid_grant`, `refresh token is invalid, expired or revoked`; the family is revoked |
-| `POST /oauth/token`     | grant other than code/refresh                        | `400` `unsupported_grant_type`                                                               |
-| any OAuth endpoint      | over the per-IP rate limit                           | `429` `temporarily_unavailable` with `retry-after`                                           |
+| Step                    | Condition                                                                     | Response                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `POST /mcp`             | no `Authorization` header                                                     | `401` `invalid_token`, `a valid MCP OAuth bearer token is required`                          |
+| `POST /mcp`             | non-OAuth management credential                                               | `401` `invalid_token`, `access token is invalid, expired or revoked`                         |
+| `POST /mcp`             | token issued for another `resource`                                           | `401` `invalid_token`, `access token was issued for a different protected resource`          |
+| `POST /mcp`             | `Accept` without both media types                                             | `406` plain text `Accept must include application/json and text/event-stream`                |
+| `POST /mcp`             | `Content-Type` that is not JSON                                               | `415` plain text `Content-Type must be application/json`                                     |
+| `POST /mcp`             | unsupported `MCP-Protocol-Version`                                            | `400` JSON-RPC `-32022`, `Unsupported protocol version`, with `data.supported`               |
+| `POST /mcp`             | batch JSON-RPC array                                                          | `400` JSON-RPC `-32600`, `batch requests are not supported by this stateless MCP server`     |
+| `POST /mcp`             | unknown method                                                                | `200` JSON-RPC `-32601`, `method not found: <method>`                                        |
+| `POST /mcp`             | unknown tool name                                                             | `200` JSON-RPC `-32602`, `unknown tool: <name>`                                              |
+| `GET`/`DELETE /mcp`     | any credential                                                                | `405` plain text `method not allowed`                                                        |
+| `POST /oauth/register`  | body carries a `client_id`                                                    | `400` `invalid_client_metadata`, `client_id is server-assigned`                              |
+| `POST /oauth/register`  | redirect URI with a fragment, or non-loopback `http`                          | `400` `invalid_client_metadata`, `invalid redirect_uri`                                      |
+| `POST /oauth/register`  | global registration budget reached, or every stored client already authorized | `429` `temporarily_unavailable`, `too many client registrations`                             |
+| `POST /oauth/authorize` | missing `code_challenge`, or `plain`                                          | `303` redirect with `error=invalid_request`, `PKCE S256 is required`                         |
+| `POST /oauth/authorize` | `resource` does not match this endpoint                                       | `400` plain text `resource does not match this MCP server`                                   |
+| `POST /oauth/authorize` | unrecognized or inactive credential                                           | `401` consent page: `Credential was not recognized or is no longer active.`                  |
+| `POST /oauth/token`     | unknown client                                                                | `401` `invalid_client`, `unknown client`                                                     |
+| `POST /oauth/token`     | wrong `code_verifier`                                                         | `400` `invalid_grant`, `PKCE verification failed`                                            |
+| `POST /oauth/token`     | reused authorization code                                                     | `400` `invalid_grant`, `authorization code was already used; the issued grant was revoked`   |
+| `POST /oauth/token`     | reused rotated refresh token                                                  | `400` `invalid_grant`, `refresh token is invalid, expired or revoked`; the family is revoked |
+| `POST /oauth/token`     | grant other than code/refresh                                                 | `400` `unsupported_grant_type`                                                               |
+| any OAuth endpoint      | over the per-IP rate limit                                                    | `429` `temporarily_unavailable` with `retry-after`                                           |
 
 ## Task guides
 

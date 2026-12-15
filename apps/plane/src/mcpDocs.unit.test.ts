@@ -86,9 +86,21 @@ const codeRow = (usedAt: Date | null) => ({
 
 /** Answers only the lookups the walkthrough needs; every other statement
  * returns an empty result, which is what a fresh local plane returns. */
-function fakePool(rows: { token?: unknown; client?: unknown; code?: unknown } = {}) {
+function fakePool(
+  rows: {
+    token?: unknown
+    client?: unknown
+    code?: unknown
+    registrationWindowCount?: number
+  } = {}
+) {
   const client = {
-    query: async () => ({ rows: [], rowCount: 0 }),
+    query: async (text: string) => {
+      if (/from plane_oauth_clients\s+where created_at >= now\(\)/.test(text)) {
+        return { rows: [{ n: rows.registrationWindowCount ?? 0 }], rowCount: 1 }
+      }
+      return { rows: [], rowCount: 0 }
+    },
     release: () => undefined,
   }
   return {
@@ -98,7 +110,7 @@ function fakePool(rows: { token?: unknown; client?: unknown; code?: unknown } = 
         const row = rows.token
         return { rows: row && values[0] === tokenRow.access_token_hash ? [row] : [], rowCount: 1 }
       }
-      if (/from plane_oauth_clients where client_id/.test(text)) {
+      if (/from plane_oauth_clients\s+where\s+client_id/.test(text)) {
         const row = rows.client
         return { rows: row && values[0] === CLIENT_ID ? [row] : [], rowCount: 1 }
       }
@@ -183,6 +195,7 @@ describe('MCP terminal walkthrough documentation', () => {
     }
     expect(doc).toContain('code_challenge_method=S256')
     expect(doc).toContain('--data-urlencode credential="$PLANE_ADMIN_TOKEN"')
+    expect(doc).toContain('client_id_expires_at')
   })
 
   it('refuses the plane admin bearer with the documented challenge', async () => {
@@ -418,7 +431,14 @@ describe('MCP terminal walkthrough documentation', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ redirect_uris: [REDIRECT_URI] }),
       })
-    expect((await register()).status).toBe(201)
+    const created = await register()
+    expect(created.status).toBe(201)
+    await expect(created.json()).resolves.toMatchObject({
+      client_id: expect.stringMatching(/^mcp_client_[0-9a-f]{24}$/),
+      client_id_expires_at: expect.any(Number),
+      token_endpoint_auth_method: 'none',
+      scope: 'mcp',
+    })
     const throttled = await register()
     expect(throttled.status).toBe(429)
     expect(throttled.headers.get('retry-after')).toBe('60')
@@ -428,6 +448,21 @@ describe('MCP terminal walkthrough documentation', () => {
     })
     expect(doc).toContain('temporarily_unavailable')
     expect(doc).toContain('retry-after')
+
+    const globalBudget = await buildApp({ registrationWindowCount: 1000 }).request(
+      '/oauth/register',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [REDIRECT_URI] }),
+      }
+    )
+    expect(globalBudget.status).toBe(429)
+    await expect(globalBudget.json()).resolves.toMatchObject({
+      error: 'temporarily_unavailable',
+      error_description: 'too many client registrations',
+    })
+    expect(doc).toContain('too many client registrations')
   })
 
   it('matches every documented OAuth error shape', async () => {
