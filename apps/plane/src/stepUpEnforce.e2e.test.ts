@@ -548,22 +548,98 @@ maybe('step-up enforcement e2e', () => {
     const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
     await expireGrace(token)
 
+    const unique = randomBytes(5).toString('hex')
+    const cell = `su-pv-${unique}`
+    const projectId = `prj-${unique}`
+    const environmentId = `env-${unique}`
+    const containerId = `ctr-${unique}`
+    const containerName = `app-${unique}`
+    const bindingId = randomBytes(13).toString('hex')
+    const previewId = randomBytes(13).toString('hex')
+    const installationId = String(1_000_000_000 + (randomBytes(4).readUInt32BE(0) % 900_000_000))
+    const previewToken = `preview-token-${unique}`
+    const cipher = createSecretsCipher(SECRETS_KEY)
     const path =
-      `/api/v1/cells/su-missing/teams/${team}/containers/missing-app` +
-      '/git-deploy/previews/pv000000000000000000000000/link'
-    const refused = await call('POST', path, session(token), {})
-    expect(refused.status, refused.text).toBe(403)
-    expect(refused.body.error).toMatchObject({
-      code: 'OF_STEP_UP_REQUIRED',
-      action: 'containers.git.preview.link',
-      mode: 'grace',
-      resource: path,
-    })
+      `/api/v1/cells/${cell}/teams/${team}/containers/${containerName}` +
+      `/git-deploy/previews/${previewId}/link`
 
-    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
-    const reached = await call('POST', path, session(token), {})
-    expect(reached.status, reached.text).toBe(404)
-    expect(reached.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+    try {
+      await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+      await pool.query(
+        `insert into plane_github_installations
+           (installation_id, app_id, account_login, account_type, private_key_secret_ref, webhook_secret_ref)
+         values ($1,'1','step-up-test','User','file:/step-up-key','file:/step-up-webhook')`,
+        [installationId]
+      )
+      await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+        projectId,
+        team,
+        `step-up-${unique}`,
+      ])
+      await pool.query(
+        'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
+        [environmentId, projectId, 'production']
+      )
+      await pool.query(
+        `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+         values ($1,$2,$3,$4,$5)`,
+        [containerId, team, cell, environmentId, containerName]
+      )
+      await pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, repo_owner, repo_name, branch,
+            provider, target_type, container_id, container_name)
+         values ($1,$2,$3,$4,'octo','shop','main','github','app',$5,$6)`,
+        [bindingId, installationId, team, cell, containerId, containerName]
+      )
+      await pool.query(
+        `insert into plane_git_previews
+           (preview_id, binding_id, team_id, cell_id, provider, pr_number, is_fork, head_sha,
+            target_type, base_container_id, base_container_name, hostname, access_mode,
+            access_token, access_token_sha256, status, expires_at)
+         values ($1,$2,$3,$4,'github',7,false,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                 'app',$5,$6,$7,'TOKEN',$8,$9,'ACTIVE',now() + interval '1 day')`,
+        [
+          previewId,
+          bindingId,
+          team,
+          cell,
+          containerId,
+          containerName,
+          `pr-7--${containerName}.example.test`,
+          cipher.encrypt(previewToken),
+          sha256(previewToken),
+        ]
+      )
+
+      const refused = await call('POST', path, session(token), {})
+      expect(refused.status, refused.text).toBe(403)
+      expect(refused.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.git.preview.link',
+        mode: 'grace',
+        resource: path,
+      })
+      expect(JSON.stringify(refused.body)).not.toContain(previewToken)
+
+      expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+      const reached = await call('POST', path, session(token), {})
+      expect(reached.status, reached.text).toBe(200)
+      const accessUrl = new URL(reached.body.data.accessUrl)
+      expect(accessUrl.searchParams.get('openflare_preview_token')).toBe(previewToken)
+    } finally {
+      await pool.query('delete from plane_git_previews where preview_id=$1', [previewId])
+      await pool.query('delete from plane_git_repositories where binding_id=$1', [bindingId])
+      await pool.query('delete from plane_containers where container_id=$1', [containerId])
+      await pool.query('delete from plane_project_environments where environment_id=$1', [
+        environmentId,
+      ])
+      await pool.query('delete from plane_projects where project_id=$1', [projectId])
+      await pool.query('delete from plane_github_installations where installation_id=$1', [
+        installationId,
+      ])
+      await pool.query('delete from plane_cells where cell_id=$1', [cell])
+    }
   })
 
   it('enrolling a factor does not open or extend the grace window', async () => {

@@ -267,7 +267,7 @@ console session, creating a D1 export and minting its download URL are the
 `d1.database.export` and `d1.database.export.download` step-up actions
 (sensitive reads, Recommended `grace`). The signed artifact download URL
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
-control is on minting it. Minting a protected standalone-app preview link is
+control is on minting it. Returning a protected standalone-app preview link is
 the `containers.git.preview.link` sensitive-read action (Recommended `grace`)
 because its response decrypts the preview access token.
 
