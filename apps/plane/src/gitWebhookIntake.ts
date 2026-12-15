@@ -19,6 +19,7 @@ import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
+  GIT_STALE_DEPLOYMENT_SQL,
   GIT_TARGET_TYPES,
   TERMINAL_GIT_DEPLOYMENT_STATUSES,
   assertJsonMetadata,
@@ -680,10 +681,12 @@ export function decideGitPushOrdering(facts: GitPushOrderingFacts): GitPushOrder
 }
 
 const ZERO_COMMIT_SHA = '0000000000000000000000000000000000000000'
-/** Stored zero befores (branch creation) mean "no previous tip". */
-const NORMALIZED_BEFORE_SQL = `(case when before_commit_sha='${ZERO_COMMIT_SHA}' then null else before_commit_sha end)`
-/** Birth-terminal rows recording an ignored stale push; never the head. */
-const STALE_RECORD_SQL = `(status='SUPERSEDED' and error_code='STALE_PUSH')`
+// Stored zero befores (branch creation) mean "no previous tip". Point
+// lookups below compare plain columns (so the binding/ref indexes apply):
+// a queried commit or normalized before is never the zero sha, so stored
+// zero rows simply never match them, while the exact-tuple lookup keeps the
+// raw before (zero and null are distinct stored forms; the known-commit
+// tier backstops a cross-form redelivery).
 
 const normalizeBeforeCommitSha = (sha: string | null | undefined): string | null =>
   sha == null || sha === ZERO_COMMIT_SHA ? null : sha
@@ -704,6 +707,7 @@ async function classifyGitPushOrdering(
   const targetIdColumn = scope.targetType === 'app' ? 'container_id' : 'worker_id'
   const scopeSql = `target_type=$1 and ${targetIdColumn}=$2 and binding_id=$3 and ref=$4`
   const scopeParams = [scope.targetType, scope.targetId, scope.bindingId, scope.ref]
+  const rawBefore = beforeCommitSha ?? null
   const before = normalizeBeforeCommitSha(beforeCommitSha)
 
   const queued = await client.query(
@@ -720,9 +724,9 @@ async function classifyGitPushOrdering(
     `select deployment_id, status, error_code
        from plane_git_deployments
       where ${scopeSql} and commit_sha=$5
-        and ${NORMALIZED_BEFORE_SQL} is not distinct from $6
+        and before_commit_sha is not distinct from $6
       order by created_at asc, deployment_id asc limit 1`,
-    [...scopeParams, commitSha, before]
+    [...scopeParams, commitSha, rawBefore]
   )
   const exactRow = exact.rows[0] as SqlRow | undefined
 
@@ -738,7 +742,7 @@ async function classifyGitPushOrdering(
   const head = await client.query(
     `select deployment_id, commit_sha
        from plane_git_deployments
-      where ${scopeSql} and not ${STALE_RECORD_SQL}
+      where ${scopeSql} and not ${GIT_STALE_DEPLOYMENT_SQL}
       order by created_at desc, deployment_id desc limit 1`,
     scopeParams
   )
@@ -747,7 +751,7 @@ async function classifyGitPushOrdering(
 
   const commitAsBefore = await client.query(
     `select 1 from plane_git_deployments
-      where ${scopeSql} and ${NORMALIZED_BEFORE_SQL}=$5 limit 1`,
+      where ${scopeSql} and before_commit_sha=$5 limit 1`,
     [...scopeParams, commitSha]
   )
 
@@ -755,7 +759,7 @@ async function classifyGitPushOrdering(
   if (before !== null && headCommitSha !== null && before !== headCommitSha) {
     const known = await client.query(
       `select 1 from plane_git_deployments
-        where ${scopeSql} and (commit_sha=$5 or ${NORMALIZED_BEFORE_SQL}=$5) limit 1`,
+        where ${scopeSql} and (commit_sha=$5 or before_commit_sha=$5) limit 1`,
       [...scopeParams, before]
     )
     beforeIsKnown = known.rows.length > 0

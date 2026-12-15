@@ -1619,6 +1619,26 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(pushD.body.data.outcome).toBe('ENQUEUED')
     expect(pushD.body.data.supersededDeploymentIds).toEqual([pushC.body.data.deploymentId])
     expect(await byCommit(shaD)).toMatchObject({ status: 'QUEUED' })
+
+    // A further stale record becomes the newest history row, but it is audit
+    // history only: the binding still reports D as the latest known commit
+    // and an operator redeploy redeploys D, not the ignored ancestor.
+    const shaMid2 = commitSha()
+    const delayedMid2 = await webhook(payloadFor(fixture, shaMid2, { before: shaB }))
+    expect(delayedMid2.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaMid2)).toMatchObject({
+      status: 'SUPERSEDED',
+      error_code: 'STALE_PUSH',
+    })
+    const binding = await api('GET', `${scopedPath(fixture)}/binding`)
+    expect(binding.body.data.binding).toMatchObject({
+      latestDeploymentId: pushD.body.data.deploymentId,
+      latestCommitSha: shaD,
+    })
+    const redeployed = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(redeployed.status).toBe(201)
+    expect(redeployed.body.data.job).toMatchObject({ commitSha: shaD, status: 'QUEUED' })
+    expect(redeployed.body.data.supersededDeploymentIds).toEqual([pushD.body.data.deploymentId])
   })
 
   it('pages and filters commit history without skipping deployments sharing a timestamp', async () => {

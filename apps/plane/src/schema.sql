@@ -900,6 +900,8 @@ create index if not exists plane_git_deployments_binding_ref_commit
   on plane_git_deployments (binding_id, ref, commit_sha);
 create index if not exists plane_git_deployments_binding_ref_before
   on plane_git_deployments (binding_id, ref, before_commit_sha);
+create index if not exists plane_git_deployments_binding_ref_created
+  on plane_git_deployments (binding_id, ref, created_at desc, deployment_id desc);
 
 -- State transitions carry bounded metadata. Stage captures are stored separately.
 -- Changed-file routing: a service may add repository-relative globs beyond its

@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 
 import {
+  GIT_STALE_DEPLOYMENT_SQL,
   assertJsonMetadata,
   canTransitionGitDeployment,
   isTerminalGitDeploymentStatus,
@@ -715,6 +716,7 @@ async function redeployGitTarget(
           and installation_id is not distinct from $6
           and provider=$7
           and connection_id is not distinct from $8
+          and not ${GIT_STALE_DEPLOYMENT_SQL}
         order by created_at desc, deployment_id desc
         limit 1`,
       [
