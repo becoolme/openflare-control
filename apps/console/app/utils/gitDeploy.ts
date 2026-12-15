@@ -32,27 +32,42 @@ export function isValidGitSecretReference(value: string): boolean {
   return false
 }
 
-export function validateGitInstallationDraft(draft: GitInstallationDraft): string | null {
+export type GitInstallationValidationError =
+  | 'invalidInstallationId'
+  | 'invalidAppId'
+  | 'invalidAccountLogin'
+  | 'invalidAccountType'
+  | 'invalidStatus'
+  | 'invalidPrivateKeySecretRef'
+  | 'invalidWebhookSecretRef'
+
+export function gitInstallationValidationKey(error: GitInstallationValidationError): string {
+  return `gitValidation.${error}`
+}
+
+export function validateGitInstallationDraft(
+  draft: GitInstallationDraft
+): GitInstallationValidationError | null {
   const normalized = normalizeGitInstallationDraft(draft)
   const input = normalized.input
-  if (!isValidGitInstallationId(normalized.installationId)) return 'Invalid installation ID.'
-  if (!isValidGitInstallationId(input.appId)) return 'Invalid app ID.'
+  if (!isValidGitInstallationId(normalized.installationId)) return 'invalidInstallationId'
+  if (!isValidGitInstallationId(input.appId)) return 'invalidAppId'
   if (input.accountLogin.length < 1 || input.accountLogin.length > 100) {
-    return 'Invalid account login.'
+    return 'invalidAccountLogin'
   }
   if (input.accountType !== 'User' && input.accountType !== 'Organization') {
-    return 'Invalid account type.'
+    return 'invalidAccountType'
   }
-  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? '')) return 'Invalid status.'
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? '')) return 'invalidStatus'
   // A console-managed App keeps its credentials in the plane. An empty pair is
   // therefore valid for editing that installation; legacy registrations must
   // name both external references.
   if (input.privateKeySecretRef !== undefined || input.webhookSecretRef !== undefined) {
     if (!isValidGitSecretReference(input.privateKeySecretRef ?? '')) {
-      return 'Invalid private key secret reference.'
+      return 'invalidPrivateKeySecretRef'
     }
     if (!isValidGitSecretReference(input.webhookSecretRef ?? '')) {
-      return 'Invalid webhook secret reference.'
+      return 'invalidWebhookSecretRef'
     }
   }
   return null
@@ -233,19 +248,34 @@ export function isValidGitWatchPath(value: string): boolean {
   )
 }
 
-export function validateGitBindingDraft(draft: GitBindingDraft): string | null {
+export type GitBindingValidationError =
+  | 'installationRequired'
+  | 'connectionRequired'
+  | 'invalidRepository'
+  | 'invalidBranch'
+  | 'invalidRootDirectory'
+  | 'tooManyWatchPaths'
+  | 'invalidWatchPath'
+  | 'installCommandTooLong'
+  | 'buildCommandTooLong'
+
+export function gitBindingValidationKey(error: GitBindingValidationError): string {
+  return `gitBindingValidation.${error}`
+}
+
+export function validateGitBindingDraft(draft: GitBindingDraft): GitBindingValidationError | null {
   const forge = draft.provider !== undefined && draft.provider !== 'github'
   if (forge ? !draft.connectionId : !draft.installationId) {
-    return forge ? 'Connection required.' : 'Installation required.'
+    return forge ? 'connectionRequired' : 'installationRequired'
   }
-  if (!isValidProviderRepository(draft.provider, draft.repository)) return 'Invalid repository.'
-  if (!isValidGitBranchName(draft.branch.trim())) return 'Invalid branch.'
-  if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.')) return 'Invalid root directory.'
+  if (!isValidProviderRepository(draft.provider, draft.repository)) return 'invalidRepository'
+  if (!isValidGitBranchName(draft.branch.trim())) return 'invalidBranch'
+  if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.')) return 'invalidRootDirectory'
   const watchPaths = parseGitWatchPaths(draft.watchPaths)
-  if (watchPaths.length > 20) return 'At most 20 watch paths.'
-  if (watchPaths.some((path) => !isValidGitWatchPath(path))) return 'Invalid watch path.'
-  if (draft.installCommand.trim().length > 1024) return 'Install command too long.'
-  if (draft.buildCommand.trim().length > 1024) return 'Build command too long.'
+  if (watchPaths.length > 20) return 'tooManyWatchPaths'
+  if (watchPaths.some((path) => !isValidGitWatchPath(path))) return 'invalidWatchPath'
+  if (draft.installCommand.trim().length > 1024) return 'installCommandTooLong'
+  if (draft.buildCommand.trim().length > 1024) return 'buildCommandTooLong'
   return null
 }
 

@@ -10,6 +10,8 @@ import ContainerMetricsPage from '~/pages/apps/[name]/metrics.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 import { METRIC_RANGES } from '~/utils/metricRanges'
 import { NAV_ICONS } from '~/utils/icons'
+import { useI18n } from '~/composables/useI18n'
+import { alertValue, sinceLabel } from '~/utils/metricAlerts'
 
 enableAutoUnmount(afterEach)
 
@@ -48,8 +50,10 @@ beforeEach(() => {
   containerMetrics.mockReset()
   activeCell.value = 'cell-1'
   teamId.value = 'team-1'
+  useI18n().setLocale('en')
 })
 afterEach(() => {
+  useI18n().setLocale('en')
   vi.useRealTimers()
 })
 
@@ -82,6 +86,36 @@ describe('MetricAlertBanner', () => {
     expect(items[1]!.text()).toContain('cell-9')
     expect(items[1]!.text()).toContain('Cell stopped reporting')
     expect(w.get('a[href="/alerts"]').text()).toBe('View alerts')
+  })
+
+  it('localizes built-in rule labels, silence values and relative times', async () => {
+    useI18n().setLocale('zh-CN')
+    metricAlerts.mockResolvedValue({
+      alerts: [
+        {
+          ...alert('cell_silent', 'cell-9', NOW - 5 * 60_000),
+          detail: { silentMs: 5 * 60_000 },
+        },
+      ],
+    })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    await w.get('[data-alert-toggle]').trigger('click')
+    const text = w.get('[data-alert-item]').text()
+    expect(text).toContain('\u5355\u5143\u505c\u6b62\u4e0a\u62a5')
+    expect(text).toContain('\u5df2\u9759\u9ed8 5.0 \u5206\u949f')
+    expect(text).toContain('\u81ea 5 \u5206\u949f\u524d')
+    expect(text).not.toContain('Cell stopped reporting')
+    expect(text).not.toContain('silent 5 min')
+  })
+
+  it('keeps the English duration precision of the alerts page helpers', () => {
+    const silentAlert = {
+      ...alert('cell_silent', 'cell-9'),
+      detail: { silentMs: 5.5 * 60_000 },
+    }
+    expect(alertValue(silentAlert)).toBe('silent 5.5 min')
+    expect(sinceLabel(NOW - 5.5 * 60_000, NOW)).toBe('5 min ago')
   })
 
   it('names user rules instead of showing their raw id', async () => {

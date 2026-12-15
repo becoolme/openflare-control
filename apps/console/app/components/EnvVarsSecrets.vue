@@ -412,7 +412,7 @@ async function copyEnv() {
         rows="10"
         spellcheck="false"
         class="mono"
-        placeholder="KEY=value&#10;OTHER=some value&#10;# comments and blank lines are ignored"
+        :placeholder="t('envVars.pastePlaceholder')"
       />
       <p class="dlg-hint">{{
         t('envVars.validEntriesDetected', { count: parsedFile.entries.length })

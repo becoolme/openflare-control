@@ -11,7 +11,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'workers', to: '/workers' },
     {
-      label: paramText(r.params.name),
+      label: paramText(r.params.name), dynamic: true,
       to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'logs' },

@@ -9,7 +9,7 @@ import {
 } from '~/utils/hostnames'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

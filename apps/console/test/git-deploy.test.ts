@@ -11,7 +11,10 @@ import type {
   GitInstallationInfo,
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
+import { en } from '~/locales/en'
+import { zhCN } from '~/locales/zh-CN'
 import {
+  gitBindingValidationKey,
   gitDeploymentCancelRequested,
   gitDeploymentError,
   gitDeploymentTone,
@@ -175,8 +178,30 @@ describe('git deploy validation and formatting', () => {
       installCommand: null,
       buildCommand: 'pnpm build',
     })
-    expect(validateGitBindingDraft({ ...draft, installationId: '' })).toBe('Installation required.')
-    expect(validateGitBindingDraft({ ...draft, repository: 'bad' })).toBe('Invalid repository.')
+    expect(validateGitBindingDraft({ ...draft, installationId: '' })).toBe('installationRequired')
+    expect(validateGitBindingDraft({ ...draft, repository: 'bad' })).toBe('invalidRepository')
+  })
+
+  it('maps structural binding validation errors into both locale catalogs', () => {
+    const errors = [
+      'installationRequired',
+      'connectionRequired',
+      'invalidRepository',
+      'invalidBranch',
+      'invalidRootDirectory',
+      'tooManyWatchPaths',
+      'invalidWatchPath',
+      'installCommandTooLong',
+      'buildCommandTooLong',
+    ] as const
+    for (const error of errors) {
+      const key = gitBindingValidationKey(error) as keyof typeof en
+      expect(en[key], key).toBeTruthy()
+      expect(zhCN[key], key).toBeTruthy()
+    }
+    expect(zhCN[gitBindingValidationKey('invalidRepository') as keyof typeof zhCN]).toBe(
+      '\u4ed3\u5e93\u65e0\u6548\u3002'
+    )
   })
 
   it('maps deployment status, commit and error for compact display', () => {
@@ -561,7 +586,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       repository: 'platform/web/site',
     })
     expect(input).not.toHaveProperty('installationId')
-    expect(validateGitBindingDraft({ ...draft, connectionId: '' })).toBe('Connection required.')
+    expect(validateGitBindingDraft({ ...draft, connectionId: '' })).toBe('connectionRequired')
   })
 
   it('offers a provider choice and a connection select when a forge connection exists', () => {

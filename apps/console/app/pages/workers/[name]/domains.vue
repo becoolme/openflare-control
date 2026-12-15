@@ -6,7 +6,7 @@ import type { DomainConnectOffer } from '~/utils/hostnames'
 
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

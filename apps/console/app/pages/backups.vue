@@ -195,8 +195,11 @@ async function download(job: BackupJob) {
     <div class="pg-head">
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('backups.infrastructure') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('backups.title') }}</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
+          t('backups.title')
+        }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          <span style="display: block; margin-bottom: 4px">{{ t('backups.subtitle') }}</span>
           <template v-if="tab === 'system'">
             {{ t('backups.systemIntroBefore') }}
             <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
@@ -232,224 +235,246 @@ async function download(job: BackupJob) {
     >
     <VolumeBackups v-if="tab === 'apps'" />
     <template v-else-if="tab === 'destinations'">
-    <section class="card pnl">
-      <header class="pnl-h">
-        <div class="pnl-hd">
-          <h2 class="pnl-t">{{ t('backups.offsiteDestinations') }}</h2>
-          <p class="pnl-sub">
-            {{ t('backups.secretKeysHint') }}
-          </p>
-        </div>
-        <div v-if="!showDestForm" class="pnl-acts">
-          <UiButton variant="secondary" size="sm" @click="showDestForm = true">
-            <UiIcon name="plus" :size="12" />{{ t('backups.addDestination') }}
-          </UiButton>
-        </div>
-      </header>
+      <section class="card pnl">
+        <header class="pnl-h">
+          <div class="pnl-hd">
+            <h2 class="pnl-t">{{ t('backups.offsiteDestinations') }}</h2>
+            <p class="pnl-sub">
+              {{ t('backups.secretKeysHint') }}
+            </p>
+          </div>
+          <div v-if="!showDestForm" class="pnl-acts">
+            <UiButton variant="secondary" size="sm" @click="showDestForm = true">
+              <UiIcon name="plus" :size="12" />{{ t('backups.addDestination') }}
+            </UiButton>
+          </div>
+        </header>
 
-      <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
-        <label class="control-field span-all">{{ t('backups.endpoint') }}
-          <input
-            v-model="destForm.endpoint"
-            class="inp mono"
-            required
-            placeholder="https://<account>.r2.cloudflarestorage.com"
-          >
-        </label>
-        <label class="control-field">{{ t('workerContainerClass.name') }}
-          <input v-model="destForm.name" class="inp" required placeholder="offsite-r2">
-        </label>
-        <label class="control-field">{{ t('backups.bucket') }}
-          <input v-model="destForm.bucket" class="inp mono" required>
-        </label>
-        <label class="control-field">{{ t('backups.accessKey') }}
-          <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off">
-        </label>
-        <label class="control-field">{{ t('backups.secretKey') }}
-          <input
-            v-model="destForm.secretKey"
-            class="inp"
-            required
-            type="password"
-            autocomplete="new-password"
-          >
-        </label>
-        <label class="control-field">{{ t('backups.region') }}
-          <input v-model="destForm.region" class="inp mono" placeholder="auto">
-        </label>
-        <label class="control-field">{{ t('backups.keyPrefix') }}
-          <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups">
-        </label>
-        <div class="pnl-form-acts span-all">
-          <span v-if="destError" role="alert">{{ destError }}</span>
-          <UiButton size="sm" @click="showDestForm = false">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value"
-            >{{ t('backups.addDestination') }}</UiButton
-          >
-        </div>
-      </form>
+        <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
+          <label class="control-field span-all"
+            >{{ t('backups.endpoint') }}
+            <input
+              v-model="destForm.endpoint"
+              class="inp mono"
+              required
+              placeholder="https://<account>.r2.cloudflarestorage.com"
+            />
+          </label>
+          <label class="control-field"
+            >{{ t('workerContainerClass.name') }}
+            <input v-model="destForm.name" class="inp" required placeholder="offsite-r2" />
+          </label>
+          <label class="control-field"
+            >{{ t('backups.bucket') }}
+            <input v-model="destForm.bucket" class="inp mono" required />
+          </label>
+          <label class="control-field"
+            >{{ t('backups.accessKey') }}
+            <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off" />
+          </label>
+          <label class="control-field"
+            >{{ t('backups.secretKey') }}
+            <input
+              v-model="destForm.secretKey"
+              class="inp"
+              required
+              type="password"
+              autocomplete="new-password"
+            />
+          </label>
+          <label class="control-field"
+            >{{ t('backups.region') }}
+            <input v-model="destForm.region" class="inp mono" placeholder="auto" />
+          </label>
+          <label class="control-field"
+            >{{ t('backups.keyPrefix') }}
+            <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups" />
+          </label>
+          <div class="pnl-form-acts span-all">
+            <span v-if="destError" role="alert">{{ destError }}</span>
+            <UiButton size="sm" @click="showDestForm = false">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{
+              t('backups.addDestination')
+            }}</UiButton>
+          </div>
+        </form>
 
-      <table v-if="destinations.length > 0" class="tbl">
-        <thead>
-          <tr
-            ><th>{{ t('workerContainerClass.name') }}</th
-            ><th>{{ t('backups.endpoint') }}</th
-            ><th>{{ t('backups.bucket') }}</th
-            ><th>{{ t('common.status') }}</th
-            ><th style="text-align: right"></th
-          ></tr>
-        </thead>
-        <tbody>
-          <tr v-for="dest in destinations" :key="dest.id">
-            <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
-            <td class="sm mono">{{ dest.endpoint }}</td>
-            <td class="sm mono"
-              >{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td
-            >
-            <td>
-              <button
-                type="button"
-                class="st-toggle"
-                :title="dest.enabled ? t('backups.disableDestination') : t('backups.enableDestination')"
-                @click="toggleDestination(dest)"
+        <table v-if="destinations.length > 0" class="tbl">
+          <thead>
+            <tr
+              ><th>{{ t('workerContainerClass.name') }}</th
+              ><th>{{ t('backups.endpoint') }}</th
+              ><th>{{ t('backups.bucket') }}</th
+              ><th>{{ t('common.status') }}</th
+              ><th style="text-align: right"></th
+            ></tr>
+          </thead>
+          <tbody>
+            <tr v-for="dest in destinations" :key="dest.id">
+              <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
+              <td class="sm mono">{{ dest.endpoint }}</td>
+              <td class="sm mono"
+                >{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td
               >
-                <span class="st" :class="dest.enabled ? 'ok' : ''"
-                  ><i></i>{{ dest.enabled ? t('backups.enabled') : t('backups.disabled') }}</span
+              <td>
+                <button
+                  type="button"
+                  class="st-toggle"
+                  :title="
+                    dest.enabled ? t('backups.disableDestination') : t('backups.enableDestination')
+                  "
+                  @click="toggleDestination(dest)"
                 >
-              </button>
-            </td>
-            <td style="text-align: right">
-              <UiButton size="sm" class="danger" @click="removeDestination(dest)">{{ t('jsonEditor.remove') }}</UiButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else-if="!showDestForm" class="pnl-empty">
-        {{ t('backups.noDestinations') }}
-      </p>
-    </section>
+                  <span class="st" :class="dest.enabled ? 'ok' : ''"
+                    ><i></i>{{ dest.enabled ? t('backups.enabled') : t('backups.disabled') }}</span
+                  >
+                </button>
+              </td>
+              <td style="text-align: right">
+                <UiButton size="sm" class="danger" @click="removeDestination(dest)">{{
+                  t('jsonEditor.remove')
+                }}</UiButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else-if="!showDestForm" class="pnl-empty">
+          {{ t('backups.noDestinations') }}
+        </p>
+      </section>
     </template>
     <template v-else>
       <BackupSystemSettings />
-    <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
+      <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
 
-    <section
-      v-if="latestUnencrypted"
-      class="card backup-plaintext-warning"
-      role="alert"
-      style="padding: 14px 18px; border-color: var(--err)"
-    >
-      <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
-        {{ t('backups.notEncryptedTitle') }}
-      </div>
-      <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
-        {{ t('backups.plaintextWarningBefore') }} <span class="mono">PLANE_SECRETS_KEY</span
-        >{{ t('backups.plaintextWarningMiddle') }} <span class="mono">age-keygen</span
-        >{{ t('backups.plaintextWarningRecipient') }}
-        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
-        {{ t('backups.plaintextWarningAfter') }} <span class="mono">scripts/restore.sh --identity</span>
-        {{ t('backups.plaintextWarningEnd') }}
-      </p>
-    </section>
-    <section
-      v-else-if="retainedUnencrypted > 0"
-      class="card"
-      role="status"
-      style="padding: 12px 18px; border-color: var(--warn)"
-    >
-      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
-        {{ t(retainedUnencrypted === 1 ? 'backups.retainedPlaintextOne' : 'backups.retainedPlaintextMany', { count: retainedUnencrypted }) }}
-      </p>
-    </section>
+      <section
+        v-if="latestUnencrypted"
+        class="card backup-plaintext-warning"
+        role="alert"
+        style="padding: 14px 18px; border-color: var(--err)"
+      >
+        <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
+          {{ t('backups.notEncryptedTitle') }}
+        </div>
+        <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
+          {{ t('backups.plaintextWarningBefore') }} <span class="mono">PLANE_SECRETS_KEY</span
+          >{{ t('backups.plaintextWarningMiddle') }} <span class="mono">age-keygen</span
+          >{{ t('backups.plaintextWarningRecipient') }}
+          <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
+          {{ t('backups.plaintextWarningAfter') }}
+          <span class="mono">scripts/restore.sh --identity</span>
+          {{ t('backups.plaintextWarningEnd') }}
+        </p>
+      </section>
+      <section
+        v-else-if="retainedUnencrypted > 0"
+        class="card"
+        role="status"
+        style="padding: 12px 18px; border-color: var(--warn)"
+      >
+        <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
+          {{
+            t(
+              retainedUnencrypted === 1
+                ? 'backups.retainedPlaintextOne'
+                : 'backups.retainedPlaintextMany',
+              { count: retainedUnencrypted }
+            )
+          }}
+        </p>
+      </section>
 
-
-    <section class="card" style="padding: 0">
-      <table class="tbl">
-        <thead>
-          <tr>
-            <th>{{ t('workerContainerClass.created') }}</th>
-            <th>{{ t('ops.kind') }}</th>
-            <th>{{ t('common.status') }}</th>
-            <th>{{ t('backups.size') }}</th>
-            <th>{{ t('ops.error') }}</th>
-            <th style="text-align: right"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="6" />
-          <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
-          </tr>
-          <tr v-else-if="backups.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">
-              {{ t('backups.empty') }}
-            </td>
-          </tr>
-          <tr v-for="job in backups" v-else :key="job.id">
-            <td>
-              <div class="nm" style="font-weight: 500">{{ fmtDate(job.requestedAt) }}</div>
-              <div class="sm mono">{{ job.id }}</div>
-            </td>
-            <td class="sm">{{ job.kind }}</td>
-            <td>
-              <span
-                class="st"
-                :class="job.status === 'done' ? 'ok' : job.status === 'failed' ? 'err' : ''"
-                style="font-size: 12.5px"
-                ><i></i>{{ job.status }}</span
-              >
-            </td>
-            <td class="sm mono">
-              {{ fmtBytes(job.artifactBytes) }}
-              <div
-                v-if="job.artifactFile"
-                class="sm"
-                :style="{ color: job.encrypted ? 'var(--ok)' : 'var(--err)' }"
-                :title="job.encrypted ? t('backups.ageEncryptedArchive') : t('backups.plaintextArchive')"
-              >
-                {{ job.encrypted ? t('backups.encrypted') : t('backups.notEncrypted') }}
-              </div>
-              <div
-                v-if="job.artifactSha256"
-                class="sm mono"
-                style="display: flex; align-items: center; gap: 3px"
-                :title="t('backups.restoreSha', { sha: job.artifactSha256 })"
-              >
-                <span>sha256 {{ job.artifactSha256.slice(0, 12) }}…</span>
-                <UiIconButton
-                  icon="copy"
-                  :size="11"
-                  :label="t('backups.copyArtifactSha')"
-                  @click="copyArtifactSha(job)"
-                />
-              </div>
-            </td>
-            <td class="sm bk-err-cell">
-              <div v-if="job.error" class="bk-err" :title="job.error" data-backup-error>
-                {{ job.error }}
-              </div>
-              <template v-if="uploadBadge(job)">
-                <div v-for="u in uploadBadge(job)!.entries" :key="u.destinationId" class="sm">
-                  <span :style="{ color: u.status === 'done' ? 'var(--ok)' : 'var(--err)' }">
-                    {{ u.status === 'done' ? '↑' : '✕' }} {{ u.name }}
-                  </span>
-                  <span v-if="u.error" class="muted" :title="u.error"> — {{ t('backups.uploadFailed') }}</span>
+      <section class="card" style="padding: 0">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>{{ t('workerContainerClass.created') }}</th>
+              <th>{{ t('ops.kind') }}</th>
+              <th>{{ t('common.status') }}</th>
+              <th>{{ t('backups.size') }}</th>
+              <th>{{ t('ops.error') }}</th>
+              <th style="text-align: right"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <UiSkeletonRows v-if="pending && !data" :cols="6" />
+            <tr v-else-if="error">
+              <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+            </tr>
+            <tr v-else-if="backups.length === 0">
+              <td colspan="6" class="muted" style="padding: 18px">
+                {{ t('backups.empty') }}
+              </td>
+            </tr>
+            <tr v-for="job in backups" v-else :key="job.id">
+              <td>
+                <div class="nm" style="font-weight: 500">{{ fmtDate(job.requestedAt) }}</div>
+                <div class="sm mono">{{ job.id }}</div>
+              </td>
+              <td class="sm">{{ job.kind }}</td>
+              <td>
+                <span
+                  class="st"
+                  :class="job.status === 'done' ? 'ok' : job.status === 'failed' ? 'err' : ''"
+                  style="font-size: 12.5px"
+                  ><i></i>{{ job.status }}</span
+                >
+              </td>
+              <td class="sm mono">
+                {{ fmtBytes(job.artifactBytes) }}
+                <div
+                  v-if="job.artifactFile"
+                  class="sm"
+                  :style="{ color: job.encrypted ? 'var(--ok)' : 'var(--err)' }"
+                  :title="
+                    job.encrypted ? t('backups.ageEncryptedArchive') : t('backups.plaintextArchive')
+                  "
+                >
+                  {{ job.encrypted ? t('backups.encrypted') : t('backups.notEncrypted') }}
                 </div>
-              </template>
-            </td>
-            <td style="text-align: right">
-              <UiButton
-                v-if="job.status === 'done' && job.artifactFile"
-                size="sm"
-                @click="download(job)"
-                ><UiIcon name="download" :size="12" />{{ t('backups.download') }}</UiButton
-              >
-              <span v-else class="muted" style="font-size: 12.5px">—</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+                <div
+                  v-if="job.artifactSha256"
+                  class="sm mono"
+                  style="display: flex; align-items: center; gap: 3px"
+                  :title="t('backups.restoreSha', { sha: job.artifactSha256 })"
+                >
+                  <span>sha256 {{ job.artifactSha256.slice(0, 12) }}…</span>
+                  <UiIconButton
+                    icon="copy"
+                    :size="11"
+                    :label="t('backups.copyArtifactSha')"
+                    @click="copyArtifactSha(job)"
+                  />
+                </div>
+              </td>
+              <td class="sm bk-err-cell">
+                <div v-if="job.error" class="bk-err" :title="job.error" data-backup-error>
+                  {{ job.error }}
+                </div>
+                <template v-if="uploadBadge(job)">
+                  <div v-for="u in uploadBadge(job)!.entries" :key="u.destinationId" class="sm">
+                    <span :style="{ color: u.status === 'done' ? 'var(--ok)' : 'var(--err)' }">
+                      {{ u.status === 'done' ? '↑' : '✕' }} {{ u.name }}
+                    </span>
+                    <span v-if="u.error" class="muted" :title="u.error">
+                      — {{ t('backups.uploadFailed') }}</span
+                    >
+                  </div>
+                </template>
+              </td>
+              <td style="text-align: right">
+                <UiButton
+                  v-if="job.status === 'done' && job.artifactFile"
+                  size="sm"
+                  @click="download(job)"
+                  ><UiIcon name="download" :size="12" />{{ t('backups.download') }}</UiButton
+                >
+                <span v-else class="muted" style="font-size: 12.5px">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
     </template>
   </div>
 </template>

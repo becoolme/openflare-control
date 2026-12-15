@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
-import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
+import {
+  CRUMB_LABEL_KEYS,
+  NAV_FOOTER,
+  NAV_GROUPS,
+  NAV_SETTINGS,
+  crumbDisplayLabel,
+  crumbLabelKey,
+} from '~/utils/nav'
 import {
   LOCALE_STORAGE_KEY,
   detectLocale,
@@ -59,6 +66,20 @@ describe('console locale catalogs', () => {
       }
     }
     expect([...missing]).toEqual([])
+  })
+
+  it('resolves every static breadcrumb label while dynamic names pass through', () => {
+    for (const [label, key] of Object.entries(CRUMB_LABEL_KEYS)) {
+      const catalogKey = key as keyof typeof en
+      expect(en[catalogKey], key).toBe(label)
+      expect(zhCN[catalogKey], key).toBeTruthy()
+    }
+    expect(crumbLabelKey('alpha-main')).toBeNull()
+    expect(translate('zh-CN', crumbLabelKey('durable objects')!)).toBe('Durable Objects')
+    expect(translate('zh-CN', crumbLabelKey('audit log')!)).toBe('\u5ba1\u8ba1\u65e5\u5fd7')
+    const zh = (key: string) => translate('zh-CN', key)
+    expect(crumbDisplayLabel({ label: 'logs' }, zh)).toBe('\u65e5\u5fd7')
+    expect(crumbDisplayLabel({ label: 'logs', dynamic: true }, zh)).toBe('logs')
   })
 
   it('resolves every navigation label and group heading', () => {

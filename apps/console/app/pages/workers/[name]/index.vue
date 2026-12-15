@@ -9,7 +9,7 @@ import { useI18n } from '~/composables/useI18n'
  *  drawing fake data. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name) }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
 const { t } = useI18n()

@@ -3,13 +3,14 @@ import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Crumb } from '../../utils/nav'
+import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
 const { t } = useI18n()
+const crumbLabel = (crumb: Crumb) => crumbDisplayLabel(crumb, t)
 const { cells, cellId, refresh } = useCellSelection()
 const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
 const auth = useConsoleAuth()
@@ -141,10 +142,10 @@ function goFirst() {
     <template v-for="(crumb, index) in crumbs" :key="index">
       <span class="sep" aria-hidden="true">/</span>
       <span v-if="index === crumbs.length - 1" class="crumb" style="color: var(--t1)">{{
-        crumb.label
+        crumbLabel(crumb)
       }}</span>
-      <NuxtLink v-else-if="crumb.to" :to="crumb.to" class="crumb">{{ crumb.label }}</NuxtLink>
-      <span v-else class="crumb">{{ crumb.label }}</span>
+      <NuxtLink v-else-if="crumb.to" :to="crumb.to" class="crumb">{{ crumbLabel(crumb) }}</NuxtLink>
+      <span v-else class="crumb">{{ crumbLabel(crumb) }}</span>
     </template>
     <div style="flex: 1; min-width: 12px"></div>
     <button type="button" class="search" @click="paletteOpen = true">

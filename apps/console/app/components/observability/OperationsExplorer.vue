@@ -217,11 +217,17 @@ const targetText = (row: OperationRow) => {
       : t('ops.target.keysTruncated', { keys: keys.slice(0, 3).join(', '), remaining: total - 3 })
   }
   if (typeof target.messageCount === 'number')
-    return t('ops.target.messages', { count: target.messageCount })
+    return t(target.messageCount === 1 ? 'ops.target.messageOne' : 'ops.target.messages', {
+      count: target.messageCount,
+    })
   if (typeof target.migrationCount === 'number')
-    return t('ops.target.migrations', { count: target.migrationCount })
+    return t(target.migrationCount === 1 ? 'ops.target.migrationOne' : 'ops.target.migrations', {
+      count: target.migrationCount,
+    })
   if (typeof target.tableCount === 'number')
-    return t('ops.target.tables', { count: target.tableCount })
+    return t(target.tableCount === 1 ? 'ops.target.tableOne' : 'ops.target.tables', {
+      count: target.tableCount,
+    })
   return '—'
 }
 const resourceText = (row: OperationRow) =>

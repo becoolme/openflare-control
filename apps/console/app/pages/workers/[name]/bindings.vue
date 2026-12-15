@@ -7,7 +7,7 @@ import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/util
  * resource's detail page where one exists. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'bindings' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'bindings' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

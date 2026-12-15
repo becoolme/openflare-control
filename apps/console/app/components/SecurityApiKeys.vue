@@ -192,7 +192,7 @@ const teamText = (key: MemberApiKey) =>
               class="inp"
               name="member-api-key-label"
               maxlength="80"
-              placeholder="deploy automation"
+              :placeholder="t('apiKeys.labelPlaceholder')"
               required
           /></label>
           <label class="control-field"

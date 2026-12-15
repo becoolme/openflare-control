@@ -24,6 +24,67 @@ export interface NavGroup {
 export interface Crumb {
   label: string
   to?: RouteLocationRaw
+  dynamic?: boolean
+}
+
+/**
+ * Static breadcrumb slugs emitted by page metadata. Resource names and other
+ * dynamic labels are intentionally absent: they pass through unchanged.
+ */
+export const CRUMB_LABEL_KEYS: Record<string, string> = {
+  alarms: 'crumbs.alarms',
+  alerts: 'crumbs.alerts',
+  analytics: 'crumbs.analytics',
+  'analytics engine': 'crumbs.analyticsEngine',
+  'api coverage': 'crumbs.apiCoverage',
+  'api keys': 'crumbs.apiKeys',
+  apps: 'crumbs.apps',
+  'audit log': 'crumbs.auditLog',
+  backups: 'crumbs.backups',
+  'binding resources': 'crumbs.bindingResources',
+  bindings: 'crumbs.bindings',
+  'browser run': 'crumbs.browserRun',
+  cells: 'crumbs.cells',
+  'cli login': 'crumbs.cliLogin',
+  containers: 'crumbs.containers',
+  cron: 'crumbs.cron',
+  d1: 'crumbs.d1',
+  deployments: 'crumbs.deployments',
+  domains: 'crumbs.domains',
+  'durable objects': 'crumbs.durableObjects',
+  files: 'crumbs.files',
+  hosts: 'crumbs.hosts',
+  hyperdrive: 'crumbs.hyperdrive',
+  kit: 'crumbs.kit',
+  kv: 'crumbs.kv',
+  'live tail': 'crumbs.liveTail',
+  logs: 'crumbs.logs',
+  metrics: 'crumbs.metrics',
+  new: 'crumbs.new',
+  notifications: 'crumbs.notifications',
+  observability: 'crumbs.observability',
+  operations: 'crumbs.operations',
+  projects: 'crumbs.projects',
+  queues: 'crumbs.queues',
+  r2: 'crumbs.r2',
+  'registry credentials': 'crumbs.registryCredentials',
+  settings: 'crumbs.settings',
+  storage: 'crumbs.storage',
+  variables: 'crumbs.variables',
+  volumes: 'crumbs.volumes',
+  workers: 'crumbs.workers',
+  workflows: 'crumbs.workflows',
+  writer: 'crumbs.writer',
+}
+
+export function crumbLabelKey(label: string): string | null {
+  return CRUMB_LABEL_KEYS[label] ?? null
+}
+
+export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => string): string {
+  if (crumb.dynamic) return crumb.label
+  const key = crumbLabelKey(crumb.label)
+  return key ? translate(key) : crumb.label
 }
 
 /** Side navigation. Every entry links to a real page — an entry whose

@@ -687,6 +687,7 @@ describe('backups page tabs', () => {
     expect(w.find('[data-system-tab]').exists()).toBe(true)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Offsite destinations')
+    expect(w.text()).toContain('System snapshots, app volumes and off-site destinations')
     expect(w.text()).toContain('Back up now')
   })
 

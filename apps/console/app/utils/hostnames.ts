@@ -175,26 +175,44 @@ export interface TlsStateView {
  * renewal pipeline is behind or broken. */
 export const TLS_EXPIRING_SOON_MS = 14 * 86_400_000
 
+export type RelativeAgePart =
+  { kind: 'justNow' } | { kind: 'ago'; count: number; unit: 'm' | 'h' | 'd' }
+
+export function relativeAgeParts(iso: string, nowMs: number = Date.now()): RelativeAgePart {
+  const ms = nowMs - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 0 || ms < 45_000) return { kind: 'justNow' }
+  if (ms < 90_000) return { kind: 'ago', count: 1, unit: 'm' }
+  if (ms < 3_600_000) return { kind: 'ago', count: Math.round(ms / 60_000), unit: 'm' }
+  if (ms < 90_000 * 60 * 24) return { kind: 'ago', count: Math.round(ms / 3_600_000), unit: 'h' }
+  return { kind: 'ago', count: Math.round(ms / 86_400_000), unit: 'd' }
+}
+
 /** Compact relative age for probe freshness display. */
 export function relativeAge(iso: string, nowMs: number = Date.now()): string {
-  const ms = nowMs - new Date(iso).getTime()
-  if (!Number.isFinite(ms) || ms < 0) return 'just now'
-  if (ms < 45_000) return 'just now'
-  if (ms < 90_000) return '1m ago'
-  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`
-  if (ms < 90_000 * 60 * 24) return `${Math.round(ms / 3_600_000)}h ago`
-  return `${Math.round(ms / 86_400_000)}d ago`
+  const part = relativeAgeParts(iso, nowMs)
+  return part.kind === 'justNow' ? 'just now' : `${part.count}${part.unit} ago`
+}
+
+export type RelativeDeadlinePart =
+  { kind: 'dueNow' } | { kind: 'in'; count: number; unit: 'm' | 'h' | 'd' }
+
+export function relativeDeadlineParts(
+  iso: string,
+  nowMs: number = Date.now()
+): RelativeDeadlinePart {
+  const ms = new Date(iso).getTime() - nowMs
+  if (!Number.isFinite(ms) || ms <= 0) return { kind: 'dueNow' }
+  if (ms < 90_000) return { kind: 'in', count: 1, unit: 'm' }
+  if (ms < 3_600_000) return { kind: 'in', count: Math.round(ms / 60_000), unit: 'm' }
+  if (ms < 90_000 * 60 * 24) return { kind: 'in', count: Math.round(ms / 3_600_000), unit: 'h' }
+  return { kind: 'in', count: Math.round(ms / 86_400_000), unit: 'd' }
 }
 
 /** Compact future deadline for the automatic retry. Past timestamps mean the
  * sweep is already due — do not render a negative duration as reassurance. */
 export function relativeDeadline(iso: string, nowMs: number = Date.now()): string {
-  const ms = new Date(iso).getTime() - nowMs
-  if (!Number.isFinite(ms) || ms <= 0) return 'retry due now'
-  if (ms < 90_000) return 'retry in 1m'
-  if (ms < 3_600_000) return `retry in ${Math.round(ms / 60_000)}m`
-  if (ms < 90_000 * 60 * 24) return `retry in ${Math.round(ms / 3_600_000)}h`
-  return `retry in ${Math.round(ms / 86_400_000)}d`
+  const part = relativeDeadlineParts(iso, nowMs)
+  return part.kind === 'dueNow' ? 'retry due now' : `retry in ${part.count}${part.unit}`
 }
 
 /** UTC-pinned: certificate instants render as their UTC date — a

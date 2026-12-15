@@ -19,7 +19,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'queues', to: '/queues' },
-    { label: paramText(r.params.name) },
+    { label: paramText(r.params.name), dynamic: true },
   ],
 })
 const route = useRoute()

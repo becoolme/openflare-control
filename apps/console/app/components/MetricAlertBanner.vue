@@ -33,7 +33,10 @@ onBeforeUnmount(() => {
 
 const route = useRoute()
 const onAlertsPage = computed(() => route.path === '/alerts')
-const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
+const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, null, t)
+const valueLabel = (a: MetricAlert) => alertValue(a, t)
+const startedLabel = (a: MetricAlert) => sinceLabel(a.startedAt, Date.now(), t)
+const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
 </script>
 
 <template>
@@ -61,11 +64,11 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
     </div>
     <ul v-if="open" class="mab-list" data-alert-list>
       <li v-for="a in alerts" :key="`${a.rule}:${a.subject}`" data-alert-item>
-        <span class="mab-rule">{{ alertRuleLabel(a) }}</span>
+        <span class="mab-rule">{{ ruleLabel(a) }}</span>
         <span class="mono mab-subj">{{ a.subject }}</span>
-        <span v-if="alertValue(a)" class="mono mab-meta">{{ alertValue(a) }}</span>
+        <span v-if="valueLabel(a)" class="mono mab-meta">{{ valueLabel(a) }}</span>
         <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()">{{
-          t('metricAlerts.since', { time: sinceLabel(a.startedAt) })
+          t('metricAlerts.since', { time: startedLabel(a) })
         }}</span>
       </li>
     </ul>

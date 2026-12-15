@@ -257,7 +257,11 @@ const workerLink = (id: string) => {
           </table>
         </div>
         <div class="do-foot muted">
-          <span>{{ t('doList.footerCount', { count: filtered.length }) }}</span>
+          <span>{{
+            t(filtered.length === 1 ? 'doList.footerCountOne' : 'doList.footerCount', {
+              count: filtered.length,
+            })
+          }}</span>
           <span v-if="classes.length > STATS_LIMIT"
             >{{ t('doList.statsLimit', { count: STATS_LIMIT }) }}</span
           >

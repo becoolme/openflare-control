@@ -13,6 +13,9 @@ import {
   unwrapD1Statements,
 } from '../app/utils/d1'
 import { ConsoleApiError } from '../app/composables/useConsoleApi'
+import { translate, type InterpolationParams } from '../app/composables/useI18n'
+
+const zh = (key: string, params?: InterpolationParams) => translate('zh-CN', key, params)
 
 describe('d1 utils', () => {
   it('unwraps every statement of a multi-statement envelope', () => {
@@ -84,6 +87,21 @@ describe('d1 utils', () => {
     expect(opFailure({ status: 'PENDING' })).toMatch(/no cell is connected/)
     expect(opFailure({ status: 'FAILED', error: 'no such table: t' })).toBe('no such table: t')
     expect(opFailure({ status: 'EXPIRED' })).toBe('op EXPIRED')
+  })
+
+  it('localizes statement summaries and console-owned op failures', () => {
+    const statement = {
+      rows: [{ id: 1 }],
+      meta: { changes: 1, rows_read: 2, duration: 1.4 },
+    }
+    expect(statementSummary(statement, zh)).toBe(
+      '1 \u884c \u00b7 1 \u5904\u53d8\u66f4 \u00b7 \u8bfb\u53d6 2 \u884c \u00b7 1 ms'
+    )
+    expect(opFailure({ status: 'PENDING' }, zh)).toBe(
+      '\u67e5\u8be2\u64cd\u4f5c\u4ecd\u5904\u4e8e PENDING \u2014 \u6ca1\u6709\u5df2\u8fde\u63a5\u7684\u5355\u5143\u53ef\u6267\u884c\u5b83'
+    )
+    expect(opFailure({ status: 'EXPIRED' }, zh)).toBe('\u64cd\u4f5c EXPIRED')
+    expect(opFailure({ status: 'FAILED', error: 'no such table: t' }, zh)).toBe('no such table: t')
   })
 })
 

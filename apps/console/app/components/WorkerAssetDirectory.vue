@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
-import { previewAssetRoute } from '~/utils/assetRoute'
+import { previewAssetRoute, type AssetRoutePreview } from '~/utils/assetRoute'
 
 const props = defineProps<{
   cell: string
@@ -130,15 +130,19 @@ const rules = computed(() => ruleText.value.split(/\r?\n/).filter((rule) => rule
 const preview = computed(() =>
   previewAssetRoute(routing.value, rules.value, method.value, previewPath.value, basePath.value)
 )
-function previewText(value: string) {
-  if (value === 'Worker') return t('workerAssets.preview.worker')
-  if (value === 'Check asset manifest') return t('workerAssets.preview.checkManifest')
-  if (value === 'Enter a path beginning with /') return t('workerAssets.preview.enterPath')
-  if (value.startsWith('Assets · '))
-    return t('workerAssets.preview.assetsRule', { rule: value.slice('Assets · '.length) })
-  if (value.startsWith('Worker · '))
-    return t('workerAssets.preview.workerRule', { rule: value.slice('Worker · '.length) })
-  return value
+function previewText(value: AssetRoutePreview) {
+  switch (value.kind) {
+    case 'worker':
+      return t('workerAssets.preview.worker')
+    case 'checkManifest':
+      return t('workerAssets.preview.checkManifest')
+    case 'enterPath':
+      return t('workerAssets.preview.enterPath')
+    case 'assetsRule':
+      return t('workerAssets.preview.assetsRule', { rule: value.rule })
+    case 'workerRule':
+      return t('workerAssets.preview.workerRule', { rule: value.rule })
+  }
 }
 function selectDirectory(event: Event) {
   error.value = ''

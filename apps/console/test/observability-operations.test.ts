@@ -2,6 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import OperationsExplorer from '~/components/observability/OperationsExplorer.vue'
+import { useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('computed', computed)
@@ -63,6 +64,7 @@ function mountExplorer() {
 
 describe('observability operations explorer', () => {
   beforeEach(() => {
+    useI18n().setLocale('en')
     route.query = {}
     api.mockReset()
     push.mockReset().mockResolvedValue(undefined)
@@ -113,6 +115,26 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).toContain('deploy key')
     expect(wrapper.text()).toContain('team-1')
     expect(wrapper.text()).toContain('Payload values and SQL text are never shown')
+  })
+
+  it('keeps singular target count nouns grammatically correct in English', async () => {
+    api.mockResolvedValue({
+      operations: [
+        row({ id: 'op-message', target: { messageCount: 1 } }),
+        row({ id: 'op-migration', target: { migrationCount: 1 } }),
+        row({ id: 'op-table', target: { tableCount: 1 } }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('1 message')
+    expect(wrapper.text()).toContain('1 migration')
+    expect(wrapper.text()).toContain('1 table')
+    expect(wrapper.text()).not.toContain('1 messages')
+    expect(wrapper.text()).not.toContain('1 migrations')
+    expect(wrapper.text()).not.toContain('1 tables')
   })
 
   it('ignores stale responses when filters change before the first request finishes', async () => {

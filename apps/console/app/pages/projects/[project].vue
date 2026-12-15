@@ -14,7 +14,7 @@ import {
  *  belong to the selected environment. */
 definePageMeta({
   nav: 'Projects',
-  crumbs: (r) => [{ label: 'projects', to: '/projects' }, { label: paramText(r.params.project) }],
+  crumbs: (r) => [{ label: 'projects', to: '/projects' }, { label: paramText(r.params.project), dynamic: true }],
 })
 const route = useRoute()
 const router = useRouter()

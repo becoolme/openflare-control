@@ -8,7 +8,8 @@ import {
   apiDeleteAppGitBinding,
   apiPutAppGitBinding,
 } from '~/composables/useConsoleApi'
-import { shortCommitSha, validateGitBindingDraft } from '~/utils/gitDeploy'
+import { useI18n } from '~/composables/useI18n'
+import { gitBindingValidationKey, shortCommitSha, validateGitBindingDraft } from '~/utils/gitDeploy'
 import {
   appGitBindingPayload,
   appGitDraftFrom,
@@ -25,6 +26,7 @@ const props = defineProps<{
 }>()
 
 const action = useAction()
+const { t } = useI18n()
 const binding = ref<AppGitBindingInfo | null>(null)
 const installations = ref<AppGitSourceInstallation[]>([])
 const loading = ref(true)
@@ -153,7 +155,7 @@ function pickSource(source: { repository: string; branch: string } | null) {
 }
 
 function validate(): boolean {
-  formError.value = validateGitBindingDraft({
+  const validationError = validateGitBindingDraft({
     provider: 'github',
     installationId: draft.installationId,
     repository: draft.repository,
@@ -163,6 +165,7 @@ function validate(): boolean {
     installCommand: '',
     buildCommand: '',
   })
+  formError.value = validationError ? t(gitBindingValidationKey(validationError)) : null
   return formError.value === null
 }
 

@@ -7,12 +7,19 @@
  */
 import { ref } from 'vue'
 import { useI18n } from '~/composables/useI18n'
-import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
+import type {
+  DomainConnectState,
+  RelativeAgePart,
+  RelativeDeadlinePart,
+  WorkerHostname,
+} from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
   domainConnectFallbackReason,
   hostnameTone,
   isRoutedHostname,
+  relativeAgeParts,
+  relativeDeadlineParts,
   tlsStateView,
   workerUrl,
 } from '~/utils/hostnames'
@@ -102,17 +109,13 @@ function tlsHint(h: WorkerHostname, view: ReturnType<typeof tlsView>) {
       return ''
   }
 }
-function compactAge(value: string) {
-  if (value === 'just now') return t('workerHostnames.time.justNow')
-  const match = /^(\d+)([mhd]) ago$/.exec(value)
-  if (!match) return value
-  return t('workerHostnames.time.ago.' + match[2], { count: match[1]! })
+function compactAge(value: RelativeAgePart) {
+  if (value.kind === 'justNow') return t('workerHostnames.time.justNow')
+  return t('workerHostnames.time.ago.' + value.unit, { count: value.count })
 }
-function compactDeadline(value: string) {
-  if (value === 'retry due now') return t('workerHostnames.time.retryDueNow')
-  const match = /^retry in (\d+)([mhd])$/.exec(value)
-  if (!match) return value
-  return t('workerHostnames.time.retryIn.' + match[2], { count: match[1]! })
+function compactDeadline(value: RelativeDeadlinePart) {
+  if (value.kind === 'dueNow') return t('workerHostnames.time.retryDueNow')
+  return t('workerHostnames.time.retryIn.' + value.unit, { count: value.count })
 }
 function domainConnectState(h: WorkerHostname) {
   return props.domainConnect?.[h.hostname]
@@ -193,11 +196,15 @@ function domainConnectProvider(h: WorkerHostname) {
                   <span v-if="tlsView(h).actionRequired" class="tls-action">{{
                     t('workerHostnames.actionRequired')
                   }}</span>
-                  <span v-if="tlsView(h).nextRetryLabel" class="dim"
-                    >· {{ compactDeadline(tlsView(h).nextRetryLabel!) }}</span
+                  <span v-if="h.tlsNextRetryAt" class="dim"
+                    >· {{ compactDeadline(relativeDeadlineParts(h.tlsNextRetryAt)) }}</span
                   >
-                  <span v-if="tlsView(h).checkedAgo" class="dim"
-                    >· {{ t('workerHostnames.checked', { age: compactAge(tlsView(h).checkedAgo!) })
+                  <span v-if="h.tlsCheckedAt" class="dim"
+                    >·
+                    {{
+                      t('workerHostnames.checked', {
+                        age: compactAge(relativeAgeParts(h.tlsCheckedAt)),
+                      })
                     }}<template v-if="tlsView(h).stale">
                       — {{ t('workerHostnames.stale') }}</template
                     ></span

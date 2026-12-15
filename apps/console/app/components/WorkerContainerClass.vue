@@ -71,7 +71,12 @@ const imageSummary = (d: Declaration | null) => {
     const { name, digest } = splitContainerImage(d.image)
     return digest ? `${name} · sha256:${digest}…` : name
   }
-  return t('workerContainerClass.namedImageCount', { count: d.namedImages.length })
+  return t(
+    d.namedImages.length === 1
+      ? 'workerContainerClass.namedImageCountOne'
+      : 'workerContainerClass.namedImageCount',
+    { count: d.namedImages.length }
+  )
 }
 const instanceLabel = (instance: ContainerInstanceType | null) =>
   instance ? containerInstanceLabel(instance) : t('workerContainerClass.default')

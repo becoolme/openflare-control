@@ -22,7 +22,9 @@ import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
   type GitInstallationDraft,
+  type GitInstallationValidationError,
   gitInstallationInputFrom,
+  gitInstallationValidationKey,
   normalizeGitInstallationDraft,
   validateGitInstallationDraft,
 } from '~/utils/gitDeploy'
@@ -64,7 +66,12 @@ const gitInstallationsError = ref<string | null>(null)
 const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
-const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationValidationError = ref<GitInstallationValidationError | null>(null)
+const gitInstallationFormError = computed(() =>
+  gitInstallationValidationError.value
+    ? t(gitInstallationValidationKey(gitInstallationValidationError.value))
+    : null
+)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
@@ -126,7 +133,7 @@ async function refreshGitHubApps() {
 function openGitInstallationAdd() {
   fillGitInstallationForm()
   gitInstallationEditing.value = false
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
@@ -134,26 +141,30 @@ function openGitInstallationAdd() {
 function openGitInstallationEdit(installation: GitInstallationInfo) {
   fillGitInstallationForm(installation)
   gitInstallationEditing.value = true
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
 
 function closeGitInstallationDialog() {
   gitInstallationDialogOpen.value = false
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
 }
 
 async function saveGitInstallation() {
   gitInstallationFormActionError.value = null
-  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
-  if (gitInstallationFormError.value) return
+  gitInstallationValidationError.value = validateGitInstallationDraft(gitInstallationForm)
+  if (gitInstallationValidationError.value) return
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
   const editing = gitInstallationEditing.value
   const saved = await gitInstallationAction.run(
     () => apiPutGitInstallation(normalized.installationId, normalized.input),
-    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+    {
+      success: editing
+        ? t('gitInstallations.toast.updated')
+        : t('gitInstallations.toast.registered'),
+    }
   )
   if (saved !== undefined) {
     closeGitInstallationDialog()
@@ -177,7 +188,9 @@ async function transitionGitInstallation(
       ),
     {
       success:
-        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+        target === 'ACTIVE'
+          ? t('gitInstallations.toast.activated')
+          : t('gitInstallations.toast.suspended'),
     }
   )
   if (updated !== undefined) await refreshGitInstallations()
@@ -597,10 +610,10 @@ onMounted(async () => {
   void refreshAdvisories()
   const appMarker = route.query.githubApp
   if (typeof appMarker === 'string') {
-    if (appMarker === 'created') toasts.ok('GitHub App created')
-    else if (appMarker === 'installed') toasts.ok('GitHub App installed')
-    else if (appMarker === 'requested') toasts.ok('Installation requested; an owner must approve it')
-    else toasts.err(`GitHub App setup failed: ${appMarker}`)
+    if (appMarker === 'created') toasts.ok(t('githubApp.toast.created'))
+    else if (appMarker === 'installed') toasts.ok(t('githubApp.toast.installed'))
+    else if (appMarker === 'requested') toasts.ok(t('githubApp.toast.installRequested'))
+    else toasts.err(t('githubApp.toast.setupFailed', { marker: appMarker }))
     const query = { ...route.query }
     delete query.githubApp
     void router.replace({ query })

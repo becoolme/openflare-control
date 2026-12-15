@@ -5,10 +5,11 @@ import { workerPath } from '~/utils/workerPath'
 import {
   errorMessage,
   reportedAlarms,
-  relativeTime,
+  relativeTimeParts,
   shortId,
   splitWorkerId,
   type AlarmData,
+  type RelativeTimePart,
   type DoBindingRef,
   type DoDeclaration,
 } from '~/utils/durableObjects'
@@ -19,7 +20,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'durable objects', to: '/durable-objects' },
-    { label: paramText(r.params.class) },
+    { label: paramText(r.params.class), dynamic: true },
   ],
 })
 
@@ -186,12 +187,9 @@ const historyPath = computed(
   () => `${base.value}/stats${owner.value ? '?workerId=' + encodeURIComponent(owner.value) : ''}`
 )
 
-function relativeText(value: string) {
-  const future = /^in (\d+)([smhd])$/.exec(value)
-  if (future) return t('doClass.time.in.' + future[2]!, { count: future[1]! })
-  const past = /^(\d+)([smhd]) ago$/.exec(value)
-  if (past) return t('doClass.time.ago.' + past[2]!, { count: past[1]! })
-  return value
+function relativeText(value: RelativeTimePart) {
+  const direction = value.direction === 'future' ? 'in' : 'ago'
+  return t(`doClass.time.${direction}.${value.unit}`, { count: value.count })
 }
 
 const copied = ref('')
@@ -227,18 +225,21 @@ async function copy(text: string) {
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
           {{ t('doClass.subtitleBefore') }}
           <span class="mono">localDisk</span> {{ t('doClass.subtitleAfter') }}
-          <span v-if="stats">{{ t('doClass.workersBindings', { workers: stats.workers, bindings: stats.bindings }) }}</span>
+          <span v-if="stats">{{
+            t('doClass.workersBindings', { workers: stats.workers, bindings: stats.bindings })
+          }}</span>
         </p>
       </div>
       <div class="do-acts">
         <label class="do-filter" :title="t('doClass.autoRefreshTitle')"
-          ><input v-model="auto" type="checkbox" /> {{ t('doClass.autoRefresh') }}</label>
+          ><input v-model="auto" type="checkbox" /> {{ t('doClass.autoRefresh') }}</label
+        >
         <UiButton variant="secondary" :disabled="refreshing" @click="refreshAll()"
           ><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton
         >
-        <UiButton v-if="ownerRef" :to="workerPath(ownerRef, '/settings')" variant="secondary"
-          >{{ t('doClass.workerSettings') }}</UiButton
-        >
+        <UiButton v-if="ownerRef" :to="workerPath(ownerRef, '/settings')" variant="secondary">{{
+          t('doClass.workerSettings')
+        }}</UiButton>
         <UiButton to="/do-alarms" variant="secondary"
           ><UiIcon name="clock" :size="13" />{{ t('doList.alarms') }}</UiButton
         >
@@ -271,7 +272,10 @@ async function copy(text: string) {
         {{ t('doClass.workerInactive') }}
       </div>
     </UiBanner>
-    <UiError v-if="statsQ.error.value" :message="t('doClass.statsError', { error: errorMessage(statsQ.error.value) })" />
+    <UiError
+      v-if="statsQ.error.value"
+      :message="t('doClass.statsError', { error: errorMessage(statsQ.error.value) })"
+    />
 
     <div class="do-metrics">
       <UiMetricCard :label="t('doList.instances')"
@@ -292,7 +296,9 @@ async function copy(text: string) {
     </div>
 
     <section class="card" style="padding: 16px 18px">
-      <div class="ch-h"><span class="t">{{ t('doList.class') }}</span></div>
+      <div class="ch-h"
+        ><span class="t">{{ t('doList.class') }}</span></div
+      >
       <dl class="do-facts">
         <dt>{{ t('doClass.declaredBy') }}</dt>
         <dd>
@@ -371,9 +377,7 @@ async function copy(text: string) {
       :refresh-key="String(refreshKey)"
     />
     <UiBanner v-if="instances?.waiting" tone="info" icon="info">
-      <div
-        >{{ t('doClass.noInstanceReport') }}</div
-      >
+      <div>{{ t('doClass.noInstanceReport') }}</div>
     </UiBanner>
 
     <section class="card" style="padding: 0">
@@ -398,9 +402,12 @@ async function copy(text: string) {
         </div>
       </div>
       <UiBanner v-if="instances?.truncated" tone="warn" icon="warn" style="margin: 12px 14px 0">
-        <div
-          >{{ t('doClass.truncatedBanner', { shown: instances.instances.length, total: instances.total }) }}</div
-        >
+        <div>{{
+          t('doClass.truncatedBanner', {
+            shown: instances.instances.length,
+            total: instances.total,
+          })
+        }}</div>
       </UiBanner>
       <div class="do-scroll">
         <table class="tbl">
@@ -418,25 +425,29 @@ async function copy(text: string) {
               :label="t('doClass.loadingInstances')"
             />
             <tr v-else-if="instancesQ.error.value"
-              ><td colspan="3" style="padding: 18px; color: var(--err)" role="alert"
-                >{{ t('doClass.instancesLoadError', { error: errorMessage(instancesQ.error.value) }) }}</td
-              ></tr
+              ><td colspan="3" style="padding: 18px; color: var(--err)" role="alert">{{
+                t('doClass.instancesLoadError', { error: errorMessage(instancesQ.error.value) })
+              }}</td></tr
             >
             <tr v-else-if="!activeCell"
-              ><td colspan="3" class="muted" style="padding: 18px">{{ t('doClass.selectCell') }}</td></tr
+              ><td colspan="3" class="muted" style="padding: 18px">{{
+                t('doClass.selectCell')
+              }}</td></tr
             >
             <tr v-else-if="instances?.waiting"
-              ><td colspan="3" class="muted" style="padding: 18px"
-                >{{ t('doClass.waitingFirstReport') }}</td
-              ></tr
+              ><td colspan="3" class="muted" style="padding: 18px">{{
+                t('doClass.waitingFirstReport')
+              }}</td></tr
             >
             <tr v-else-if="!instances?.instances.length"
-              ><td colspan="3" class="muted" style="padding: 18px">{{ t('doClass.noInstances') }}</td></tr
+              ><td colspan="3" class="muted" style="padding: 18px">{{
+                t('doClass.noInstances')
+              }}</td></tr
             >
             <tr v-else-if="!instanceRows.length"
-              ><td colspan="3" class="muted" style="padding: 18px"
-                >{{ t('doClass.noPrefixMatch', { prefix }) }}</td
-              ></tr
+              ><td colspan="3" class="muted" style="padding: 18px">{{
+                t('doClass.noPrefixMatch', { prefix })
+              }}</td></tr
             >
             <tr v-for="i in visibleRows" :key="i.workerId + i.id">
               <td class="mono" style="font-size: 12.5px"
@@ -461,9 +472,9 @@ async function copy(text: string) {
         </table>
       </div>
       <div v-if="instanceRows.length > PAGE || stats?.note" class="do-foot muted">
-        <span v-if="instanceRows.length > PAGE"
-          >{{ t('doClass.showingCount', { shown: visibleRows.length, total: instanceRows.length }) }}</span
-        >
+        <span v-if="instanceRows.length > PAGE">{{
+          t('doClass.showingCount', { shown: visibleRows.length, total: instanceRows.length })
+        }}</span>
         <UiButton
           v-if="visibleRows.length < instanceRows.length"
           size="sm"
@@ -487,29 +498,29 @@ async function copy(text: string) {
         v-if="alarmsQ.error.value"
         :message="t('doClass.alarmsError', { error: errorMessage(alarmsQ.error.value) })"
       />
-      <p v-else-if="!owner" class="muted" style="margin: 0; font-size: 13px"
-        >{{ t('doClass.pickDeclaringWorker') }}</p
-      >
+      <p v-else-if="!owner" class="muted" style="margin: 0; font-size: 13px">{{
+        t('doClass.pickDeclaringWorker')
+      }}</p>
       <p
         v-else-if="!alarmsQ.data.value && !alarmsQ.pending.value"
         class="muted"
         style="margin: 0; font-size: 13px"
         >{{ t('doClass.noAlarmSnapshot') }}</p
       >
-      <p v-else-if="!classAlarms" class="muted" style="margin: 0; font-size: 13px">{{ t('common.loading') }}</p>
+      <p v-else-if="!classAlarms" class="muted" style="margin: 0; font-size: 13px">{{
+        t('common.loading')
+      }}</p>
       <template v-else>
         <UiBanner v-if="alarmScanUnsafe" tone="warn" icon="warn">
-          <div
-            >{{ t('doClass.alarmScanUnsafe', { state: alarmScanUnsafe }) }}</div
-          >
+          <div>{{ t('doClass.alarmScanUnsafe', { state: alarmScanUnsafe }) }}</div>
         </UiBanner>
-        <p v-if="!classAlarms.length" class="muted" style="margin: 0; font-size: 13px"
-          >{{ t('doClass.noPendingAlarms') }}</p
-        >
+        <p v-if="!classAlarms.length" class="muted" style="margin: 0; font-size: 13px">{{
+          t('doClass.noPendingAlarms')
+        }}</p>
         <ul v-else class="do-alarm-list">
           <li v-for="a in classAlarms" :key="a.objectId">
             <span class="mono" :title="new Date(a.atMs).toLocaleString()">{{
-              relativeText(relativeTime(a.atMs, now))
+              relativeText(relativeTimeParts(a.atMs, now))
             }}</span>
             <span class="mono dim"
               ><span class="do-id" :title="a.objectId">{{ shortId(a.objectId) }}</span

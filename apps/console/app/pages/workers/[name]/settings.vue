@@ -6,14 +6,27 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import type { ActionErrorInfo } from '~/composables/useAction'
-import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
+import { useI18n } from '~/composables/useI18n'
+import {
+  gitBindingValidationKey,
+  normalizeGitBindingDraft,
+  validateGitBindingDraft,
+} from '~/utils/gitDeploy'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+  crumbs: (r) => [
+    { label: 'workers', to: '/workers' },
+    {
+      label: paramText(r.params.name), dynamic: true,
+      to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
+    },
+    { label: 'settings' },
+  ],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
@@ -120,16 +133,20 @@ async function saveGitBinding() {
   const current = worker.value
   if (!current) return
   gitActionError.value = null
-  gitError.value = validateGitBindingDraft(gitForm)
+  const validationError = validateGitBindingDraft(gitForm)
+  gitError.value = validationError ? t(gitBindingValidationKey(validationError)) : null
   if (gitError.value) return
   const hadBinding = Boolean(git.binding.value)
   const input: GitBindingInput = normalizeGitBindingDraft(gitForm)
   const done = await action.run(
     () => apiPutGitBinding(activeCell.value, current.teamId, current.name, input),
     {
-      success: hadBinding
-        ? `${GIT_PROVIDER_NAMES[gitForm.provider]} binding updated`
-        : `${GIT_PROVIDER_NAMES[gitForm.provider]} repository connected`,
+      success: t(
+        hadBinding ? 'workerGitDeploy.bindingUpdated' : 'workerGitDeploy.repositoryConnected',
+        {
+          provider: GIT_PROVIDER_NAMES[gitForm.provider],
+        }
+      ),
     }
   )
   if (done !== undefined) {
@@ -155,9 +172,12 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
         bindingInputFrom(binding, status)
       ),
     {
-      success: `${GIT_PROVIDER_NAMES[binding.provider ?? 'github']} repository ${
-        status === 'ACTIVE' ? 'connected' : 'disconnected'
-      }`,
+      success: t(
+        status === 'ACTIVE'
+          ? 'workerGitDeploy.repositoryConnected'
+          : 'workerGitDeploy.repositoryDisconnected',
+        { provider: GIT_PROVIDER_NAMES[binding.provider ?? 'github'] }
+      ),
     }
   )
   if (done !== undefined) {
@@ -178,7 +198,7 @@ async function redeployGit() {
   gitActionError.value = null
   const done = await action.run(
     () => apiGitRedeploy(activeCell.value, current.teamId, current.name),
-    { success: 'Redeployment queued' }
+    { success: t('workerGitDeploy.redeploymentQueued') }
   )
   await git.refresh()
   if (done === undefined) gitActionError.value = action.errorDetail.value
@@ -195,7 +215,9 @@ async function cancelGitJob() {
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
     {
       success: (result) =>
-        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+        result.outcome === 'CANCELED'
+          ? t('workerGitDeploy.deploymentCanceled')
+          : t('workerGitDeploy.cancellationRequested'),
     }
   )
   await git.refresh()
@@ -205,13 +227,11 @@ async function cancelGitJob() {
 const gitInlineError = computed(
   () => gitActionError.value?.message ?? gitError.value ?? git.error.value
 )
-
 </script>
 
 <template>
-  <UiSkeletonPage v-if="pending && !detail"/>
+  <UiSkeletonPage v-if="pending && !detail" />
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
-
     <WorkerGitDeploy
       v-model:provider="gitForm.provider"
       v-model:installation-id="gitForm.installationId"
@@ -241,23 +261,76 @@ const gitInlineError = computed(
       @redeploy="redeployGit"
       @cancel-job="cancelGitJob"
     />
-    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <GitBuildSettings
+      @saved="git.refresh"
+      v-if="worker && activeCell && git.binding.value"
+      :key="'build:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <GitPreviews
+      v-if="worker && activeCell && git.binding.value"
+      :key="'previews:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
     <section v-if="detail?.activeCompatibility" class="card pnl" aria-label="Active compatibility">
       <div class="pnl-h"><h2 class="pnl-t">Active compatibility</h2></div>
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
-        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Compatibility date</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
-        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Flags</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || 'None' }}</span></div>
-        <div v-if="detail.versionMetadata" style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Version metadata binding</span><span class="mono">{{ detail.versionMetadata }}</span></div>
+        <div style="display: flex; justify-content: space-between; gap: 12px"
+          ><span class="muted">Compatibility date</span
+          ><span class="mono">{{ detail.activeCompatibility.date }}</span></div
+        >
+        <div style="display: flex; justify-content: space-between; gap: 12px"
+          ><span class="muted">Flags</span
+          ><span class="mono">{{
+            detail.activeCompatibility.flags.join(', ') || 'None'
+          }}</span></div
+        >
+        <div
+          v-if="detail.versionMetadata"
+          style="display: flex; justify-content: space-between; gap: 12px"
+          ><span class="muted">Version metadata binding</span
+          ><span class="mono">{{ detail.versionMetadata }}</span></div
+        >
       </div>
     </section>
-    <WorkerExecutionLimits v-if="worker && activeCell" :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <WorkerApiTokens v-if="worker && activeCell" :key="'tokens:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <DoMigrations v-if="worker && activeCell" :key="'do:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <WorkerEnvironments v-if="worker && activeCell" :key="'env:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <CachePurges v-if="worker && activeCell" :key="activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-
-
-
+    <WorkerExecutionLimits
+      v-if="worker && activeCell"
+      :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <WorkerApiTokens
+      v-if="worker && activeCell"
+      :key="'tokens:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <DoMigrations
+      v-if="worker && activeCell"
+      :key="'do:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <WorkerEnvironments
+      v-if="worker && activeCell"
+      :key="'env:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <CachePurges
+      v-if="worker && activeCell"
+      :key="activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
   </div>
 </template>
