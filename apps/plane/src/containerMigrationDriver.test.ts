@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   confirmContainerMigrationCutover,
+  containerMigrationInputHash,
   driveContainerMigrationOnce,
   requestContainerMigrationRollback,
   type ContainerMigrationEventInput,
@@ -555,9 +556,47 @@ describe('container migration driver', () => {
     expect(store.events.at(-1)?.event.details).toMatchObject({ reason: 'rollback-requested' })
   })
 
-  it('confirms cutover from awaiting-cutover and records the endpoint-diff digest', async () => {
-    const digest = 'c'.repeat(64)
+  it('terminates an orphaned cutover attempt when rollback follows endpoint-plan invalidation', async () => {
     const store = new MemoryStore(migrationFixture('awaiting-cutover'))
+    const digest = containerMigrationInputHash({
+      targetCellId: store.migration.targetCellId,
+      publicTcpPlan: store.migration.publicTcpPlan,
+    })
+    await confirmContainerMigrationCutover(store, 'mig_test', { confirmationDigest: digest })
+    const outcome = await driveContainerMigrationOnce(store, 'mig_test', {
+      cutover: () => ({ status: 'PENDING', output: { waiting: 'target-publication' } }),
+    })
+    expect(outcome.kind).toBe('pending')
+    expect(store.steps[0]).toMatchObject({ stepKey: 'cutover', status: 'PENDING' })
+
+    // The placement executor performs this narrow regression after proving
+    // that no ownership row changed. The unit test reproduces the resulting
+    // record without rerunning the SQL executor.
+    store.migration = {
+      ...store.migration,
+      state: 'awaiting-cutover',
+      confirmationDigest: null,
+      errorCode: 'MIGRATION_ENDPOINT_PLAN_CHANGED',
+    }
+
+    await requestContainerMigrationRollback(store, 'mig_test', {
+      reason: 'abandon instead of reconfirming',
+    })
+
+    expect(store.steps[0]).toMatchObject({
+      stepKey: 'cutover',
+      status: 'ROLLED_BACK',
+      output: { waiting: 'target-publication' },
+    })
+    expect(store.steps[0]?.finishedAt).not.toBeNull()
+  })
+
+  it('confirms cutover from awaiting-cutover and records the endpoint-diff digest', async () => {
+    const store = new MemoryStore(migrationFixture('awaiting-cutover'))
+    const digest = containerMigrationInputHash({
+      targetCellId: store.migration.targetCellId,
+      publicTcpPlan: store.migration.publicTcpPlan,
+    })
     const confirmed = await confirmContainerMigrationCutover(store, 'mig_test', {
       confirmationDigest: digest,
       actorKind: 'member',
@@ -579,6 +618,18 @@ describe('container migration driver', () => {
       to: 'cutover',
       confirmationDigest: digest,
     })
+  })
+
+  it('rejects a stale endpoint-diff digest without mutating the migration', async () => {
+    const store = new MemoryStore(migrationFixture('awaiting-cutover'))
+    await expect(
+      confirmContainerMigrationCutover(store, 'mig_test', {
+        confirmationDigest: 'c'.repeat(64),
+      })
+    ).rejects.toMatchObject({ code: 'OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH' })
+    expect(store.migration.state).toBe('awaiting-cutover')
+    expect(store.migration.confirmationDigest).toBeNull()
+    expect(store.events.filter(({ event }) => event.state === 'cutover')).toHaveLength(0)
   })
 
   it.each(['planned', 'verifying', 'cutover', 'done', 'rolling-back', 'rolled-back'] as const)(

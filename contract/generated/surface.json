@@ -12252,6 +12252,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -35134,6 +35192,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -35459,6 +35575,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -35766,6 +35940,64 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

@@ -71,6 +71,7 @@ maybe('container migration cutover/rollback e2e', () => {
   const team = `migcut-team-${suffix}`
   const source = `migcut-src-${suffix}`
   const target = `migcut-tgt-${suffix}`
+  const sameAddressTarget = `migcut-same-${suffix}`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
     const res = await app.request(path, {
@@ -167,6 +168,7 @@ maybe('container migration cutover/rollback e2e', () => {
       hostPort?: number
       sourceRetentionHours?: number
       cutoverMode?: 'manual' | 'automatic'
+      targetCellId?: string
     } = {}
   ) {
     const ports: unknown[] = [{ name: 'http', containerPort: 8080 }]
@@ -204,7 +206,7 @@ maybe('container migration cutover/rollback e2e', () => {
       containerId: container.containerId as string,
       deploymentId: container.activeDeploymentId as string,
       sourceCellId: source,
-      targetCellId: target,
+      targetCellId: opts.targetCellId ?? target,
       callerKey: `${name}-migration`,
       ...(opts.sourceRetentionHours === undefined
         ? {}
@@ -308,6 +310,7 @@ maybe('container migration cutover/rollback e2e', () => {
     )
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
     expect(confirmed.body.data.migration.state).toBe('cutover')
+    return confirmed.body.data.migration
   }
 
   beforeAll(async () => {
@@ -340,7 +343,7 @@ maybe('container migration cutover/rollback e2e', () => {
         portRange: PUBLIC_TCP_POOL,
       },
     }
-    for (const cellId of [source, target]) {
+    for (const cellId of [source, target, sameAddressTarget]) {
       await pool.query(
         `insert into plane_cells (cell_id, cluster_id, capabilities)
          values ($1,$1,$2::jsonb) on conflict (cell_id) do nothing`,
@@ -365,10 +368,12 @@ maybe('container migration cutover/rollback e2e', () => {
         [cellId, sha256(TOKEN)]
       )
     }
-    await pool.query(
-      'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
-      [target, JSON.stringify(['192.0.2.20:443'])]
-    )
+    for (const cellId of [target, sameAddressTarget]) {
+      await pool.query(
+        'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
+        [cellId, JSON.stringify(['192.0.2.20:443'])]
+      )
+    }
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
     migrationStore = createPostgresContainerMigrationStore(pool)
     const deps = { pool, store, secrets: cipher, signing }
@@ -745,6 +750,66 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(migration.rows[0].state).toBe('awaiting-cutover')
   })
 
+  it('waits for operator reconfirmation when an automatic migration endpoint plan is invalidated', async () => {
+    const fixture = await createFixture(`autorace${suffix}`, {
+      hostPort: 40008,
+      cutoverMode: 'automatic',
+    })
+    await advanceTo(fixture.migrationId, 'awaiting-cutover')
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'awaiting-cutover',
+      to: 'cutover',
+    })
+
+    const before = await call(
+      'GET',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+    )
+    const confirmedTargetPort = before.body.data.migration.publicTcpPlan.ports[0]
+      .targetHostPort as number
+    const blockerContainer = `ctr_autorace_${suffix}`
+    const containerRow = await pool.query(
+      'select environment_id from plane_containers where container_id=$1',
+      [fixture.containerId]
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [blockerContainer, team, target, containerRow.rows[0].environment_id, blockerContainer]
+    )
+    await pool.query(
+      `insert into plane_container_public_ports
+         (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
+       values ($1,$2,$3,'race-blocker',$4,$5::jsonb)`,
+      [target, team, blockerContainer, confirmedTargetPort, JSON.stringify(['127.0.0.1/32'])]
+    )
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      state: 'awaiting-cutover',
+      stepKey: 'cutover',
+    })
+    expect(await containerCell(fixture.containerId)).toBe(source)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      state: 'awaiting-cutover',
+      stepKey: 'awaiting-cutover',
+    })
+    const awaitingStep = await latestStep(fixture.migrationId, 'awaiting-cutover')
+    expect(awaitingStep.output).toMatchObject({ waiting: 'operator-cutover-reconfirmation' })
+    const migration = await pool.query(
+      'select state, error_code, confirmation_digest from plane_container_migrations where migration_id=$1',
+      [fixture.migrationId]
+    )
+    expect(migration.rows[0]).toMatchObject({
+      state: 'awaiting-cutover',
+      error_code: 'MIGRATION_ENDPOINT_PLAN_CHANGED',
+      confirmation_digest: null,
+    })
+  })
+
   it('refuses cutover placement while the target public TCP pool is exhausted', async () => {
     const fixture = await createFixture(`full${suffix}`, { hostPort: 40004 })
     for (let hostPort = PUBLIC_TCP_POOL[0]; hostPort <= PUBLIC_TCP_POOL[1]; hostPort += 1) {
@@ -800,6 +865,175 @@ maybe('container migration cutover/rollback e2e', () => {
       to: 'done',
     })
   })
+
+  it.each([
+    { kind: 'active', hostPort: 40005, targetCellId: target, label: 'different-address' },
+    { kind: 'cooldown', hostPort: 40006, targetCellId: target, label: 'different-address' },
+    { kind: 'active', hostPort: 40007, targetCellId: sameAddressTarget, label: 'same-address' },
+  ] as const)(
+    'requires reconfirmation when a $kind target port claim changes the confirmed $label mapping',
+    async ({ kind, hostPort, targetCellId }) => {
+      const fixture = await createFixture(`race${kind}${targetCellId}${suffix}`, {
+        hostPort,
+        targetCellId,
+      })
+      const before = await call(
+        'GET',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+      )
+      expect(before.status, JSON.stringify(before.body)).toBe(200)
+      expect(before.body.data.migration.publicTcpPlan.ports).toEqual([
+        {
+          portName: 'raw',
+          sourceHostPort: hostPort,
+          targetHostPort: hostPort,
+          allowCidrs: ['127.0.0.1/32'],
+        },
+      ])
+      const staleDigest = before.body.data.migration.endpointDiffDigest as string
+      await confirmCutover(fixture)
+
+      const blockerContainer = `ctr_race_${kind}_${targetCellId}_${suffix}`
+      const containerRow = await pool.query(
+        'select environment_id from plane_containers where container_id=$1',
+        [fixture.containerId]
+      )
+      await pool.query(
+        `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+         values ($1,$2,$3,$4,$5)`,
+        [
+          blockerContainer,
+          team,
+          targetCellId,
+          containerRow.rows[0].environment_id,
+          blockerContainer,
+        ]
+      )
+      await pool.query(
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, released_at, reusable_after)
+         values ($1,$2,$3,'race-blocker',$4,$5::jsonb,$6,$7)`,
+        [
+          targetCellId,
+          team,
+          blockerContainer,
+          hostPort,
+          JSON.stringify(['127.0.0.1/32']),
+          kind === 'cooldown' ? new Date() : null,
+          kind === 'cooldown' ? new Date(Date.now() + 60 * 60 * 1000) : null,
+        ]
+      )
+
+      const busyRows = await pool.query(
+        `select host_port from plane_container_public_ports
+          where cluster_id=$1 and (released_at is null or reusable_after > now())`,
+        [targetCellId]
+      )
+      const busy = new Set(busyRows.rows.map((row) => Number(row.host_port)))
+      let fallbackPort: number | null = null
+      for (let candidate = PUBLIC_TCP_POOL[0]; candidate <= PUBLIC_TCP_POOL[1]; candidate += 1) {
+        if (!busy.has(candidate)) {
+          fallbackPort = candidate
+          break
+        }
+      }
+      if (fallbackPort === null) throw new Error('test target public TCP pool is exhausted')
+      expect(fallbackPort).not.toBe(hostPort)
+
+      const first = await drive(fixture.migrationId)
+      expect(first).toMatchObject({
+        kind: 'pending',
+        state: 'awaiting-cutover',
+        stepKey: 'cutover',
+      })
+      expect(await containerCell(fixture.containerId)).toBe(source)
+      const sourcePort = await pool.query(
+        `select released_at from plane_container_public_ports
+          where container_id=$1 and cluster_id=$2 and port_name='raw'`,
+        [fixture.containerId, source]
+      )
+      expect(sourcePort.rows[0].released_at).toBeNull()
+
+      const invalidated = await call(
+        'GET',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+      )
+      expect(invalidated.status, JSON.stringify(invalidated.body)).toBe(200)
+      const migration = invalidated.body.data.migration
+      expect(migration).toMatchObject({
+        state: 'awaiting-cutover',
+        confirmationDigest: null,
+        errorCode: 'MIGRATION_ENDPOINT_PLAN_CHANGED',
+      })
+      expect(migration.conflict).toMatchObject({
+        reconfirmationRequired: true,
+        previousEndpointDiffDigest: staleDigest,
+      })
+      expect(migration.publicTcpPlan.ports).toEqual([
+        {
+          portName: 'raw',
+          sourceHostPort: hostPort,
+          targetHostPort: fallbackPort,
+          allowCidrs: ['127.0.0.1/32'],
+        },
+      ])
+      expect(migration.endpointDiffDigest).not.toBe(staleDigest)
+      expect(migration.endpointDiffDigest).toBe(migration.conflict.endpointDiffDigest)
+
+      const staleConfirm = await call(
+        'POST',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/confirm-cutover`,
+        { endpointDiffDigest: staleDigest, acknowledgeEndpointChange: true }
+      )
+      expect(staleConfirm.status, JSON.stringify(staleConfirm.body)).toBe(409)
+      expect(staleConfirm.body.error.code).toBe('OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH')
+
+      const reconfirmed = await call(
+        'POST',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/confirm-cutover`,
+        { endpointDiffDigest: migration.endpointDiffDigest, acknowledgeEndpointChange: true }
+      )
+      expect(reconfirmed.status, JSON.stringify(reconfirmed.body)).toBe(200)
+      expect(reconfirmed.body.data.migration).toMatchObject({
+        state: 'cutover',
+        confirmationDigest: migration.endpointDiffDigest,
+        errorCode: null,
+        conflict: null,
+      })
+
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'pending',
+        state: 'cutover',
+        stepKey: 'cutover',
+      })
+      const attempts = await pool.query(
+        `select attempt, status from plane_container_migration_steps
+          where migration_id=$1 and step_key='cutover' order by attempt`,
+        [fixture.migrationId]
+      )
+      expect(attempts.rows).toEqual([
+        { attempt: 1, status: 'SKIPPED' },
+        { attempt: 2, status: 'PENDING' },
+      ])
+      const publications = await publicationsByCausePrefix(
+        targetCellId,
+        `CONTAINER_MIGRATION_CUTOVER:${fixture.migrationId}:`
+      )
+      expect(publications).toHaveLength(1)
+      await ackPublication(targetCellId, publications[0])
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'advanced',
+        from: 'cutover',
+        to: 'done',
+      })
+      const allocated = await pool.query(
+        `select host_port from plane_container_public_ports
+          where container_id=$1 and cluster_id=$2 and port_name='raw' and released_at is null`,
+        [fixture.containerId, targetCellId]
+      )
+      expect(allocated.rows).toEqual([{ host_port: fallbackPort }])
+    }
+  )
 
   it('rolls back from verifying: target shadow stops before the source serves again', async () => {
     const fixture = await createFixture(`rbv${suffix}`)

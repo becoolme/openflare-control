@@ -16,8 +16,12 @@ compensation. Rollback supersedes active migration-owned backup/restore
 operations (so late ACKs cannot validate an abandoned generation), withdraws
 the target shadow and its render-input secrets, and completes only on fresh
 full-cell source runtime evidence for the frozen deployment. Public ports
-are allocated at cutover rather than reserved at plan time; allocations that
-differ from the source port are recorded in the cutover step output.
+are allocated at cutover rather than reserved at plan time. The operator
+plan carries the expected target host-port mapping, and cutover recomputes
+it under the target allocation lock before changing ownership; a stale
+mapping is written back for reconfirmation instead of using the old
+confirmation. Allocations that differ from the source port are recorded in
+the cutover step output.
 Quiescing stops the source desired state, waits for an APPLIED source publication and
 runner-confirmed stopped status, then mints one protected `migration` backup
 per frozen volume through the pre-deploy backup channel and records each
