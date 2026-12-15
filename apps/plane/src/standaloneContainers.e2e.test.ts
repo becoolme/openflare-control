@@ -3158,6 +3158,18 @@ maybe('standalone containers e2e', () => {
       })
       expect(failed.status, JSON.stringify(failed.body)).toBe(422)
       expect(await liveContainers(name)).toEqual([])
+      // The earlier services really were created, then compensated: their
+      // rows exist as deleted tombstones (not just never inserted).
+      const tombstones = (
+        await pool.query(
+          `select name from plane_containers
+            where team_id=$1 and cluster_id=$2 and deleted_at is not null
+              and (name=$3 or name like $3 || '-%')
+            order by name`,
+          [team, cell, name]
+        )
+      ).rows.map((row: any) => row.name)
+      expect(tombstones).toEqual([`${name}-db`, `${name}-cache`].sort())
 
       failingImages.clear()
       const retried = await call('POST', base, {
@@ -3167,6 +3179,22 @@ maybe('standalone containers e2e', () => {
       expect(retried.status, JSON.stringify(retried.body)).toBe(201)
       expect(await liveContainers(name)).toHaveLength(3)
       await deleteAll(name)
+    })
+
+    it('names the failing service when a stack body is invalid', async () => {
+      const bundle = JSON.parse(await readFile(stackCatalogFile, 'utf8'))
+      bundle.templates[0].stack.services.find((s: any) => s.key === 'cache').recipe.ports = []
+      const brokenFile = path.join(path.dirname(stackCatalogFile), 'app-catalog-broken.v1.json')
+      await writeFile(brokenFile, JSON.stringify(bundle))
+      process.env.OPENFLARE_APP_CATALOG_FILE = brokenFile
+      resetCatalogCacheForTests()
+      const res = await call('POST', base, {
+        name: 'ct-stack-bad',
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(JSON.stringify(res.body)).toContain("service 'cache'")
+      expect(await liveContainers('ct-stack-bad')).toEqual([])
     })
 
     it('lists a stack and returns its services in the detail', async () => {

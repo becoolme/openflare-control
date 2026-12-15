@@ -869,7 +869,7 @@
       "id": "stirling-pdf",
       "name": "Stirling PDF",
       "version": "2.4.3",
-      "description": "Self-hosted PDF toolbox: merge, split, compress, convert, OCR and more, all from the browser. Sign-in is enabled by default \u2014 the initial login is admin/stirling with a forced password change.",
+      "description": "Self-hosted PDF toolbox: merge, split, compress, convert, OCR and more, all from the browser. Sign-in is enabled by default — the initial login is admin/stirling with a forced password change.",
       "logo": null,
       "tags": ["documents", "pdf"],
       "status": "compatible-current",
@@ -939,7 +939,7 @@
       "id": "filebrowser",
       "name": "File Browser",
       "version": "2.62.0",
-      "description": "Web file manager for the volume contents. The default login is admin/admin \u2014 change it immediately after first sign-in.",
+      "description": "Web file manager for the volume contents. The default login is admin/admin — change it immediately after first sign-in.",
       "logo": null,
       "tags": ["files", "storage"],
       "status": "compatible-current",
@@ -1293,7 +1293,9 @@
               "protocol": "http",
               "httpStatus": 302
             },
-            "restart": true
+            "restart": true,
+            "environment": "local-docker",
+            "platformPath": false
           },
           {
             "type": "docker-boot-probe-restart",
@@ -1305,7 +1307,9 @@
               "protocol": "tcp",
               "reachedFrom": "web"
             },
-            "restart": false
+            "restart": false,
+            "environment": "local-docker",
+            "platformPath": false
           },
           {
             "type": "docker-boot-probe-restart",
@@ -1317,7 +1321,9 @@
               "protocol": "http",
               "reachedFrom": "web"
             },
-            "restart": false
+            "restart": false,
+            "environment": "local-docker",
+            "platformPath": false
           }
         ]
       },
@@ -1366,7 +1372,13 @@
                   "value": "__OPENFLARE_GENERATED_1__"
                 }
               ],
-              "ports": [],
+              "ports": [
+                {
+                  "name": "p5432",
+                  "containerPort": 5432,
+                  "protocol": "tcp"
+                }
+              ],
               "instance": "standard-1",
               "replicas": 1,
               "restartPolicy": "always",
@@ -1416,7 +1428,13 @@
                 }
               ],
               "secrets": [],
-              "ports": [],
+              "ports": [
+                {
+                  "name": "p8123",
+                  "containerPort": 8123,
+                  "protocol": "tcp"
+                }
+              ],
               "instance": "standard-1",
               "replicas": 1,
               "restartPolicy": "always",

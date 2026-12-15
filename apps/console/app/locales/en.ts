@@ -1298,6 +1298,9 @@ export const en = {
   'apps.catalog.stack.primary': 'primary',
   'apps.catalog.stack.dependsOn': 'depends on {services}',
   'apps.catalog.stack.containerNames': 'This stack creates {count} apps: {names}.',
+  'apps.catalog.stack.lockedPlaceholder': 'Shared across services; set automatically',
+  'apps.catalog.stack.instanceHint':
+    'Applies to the primary service; other services use their template defaults.',
   'apps.catalog.stack.createdApps': 'Created apps',
   'apps.catalog.stack.generatedFor': 'Generated for {service}',
 } as const

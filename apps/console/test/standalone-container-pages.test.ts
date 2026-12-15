@@ -661,6 +661,7 @@ describe('new app from the application catalog', () => {
     expect((w.get('input[aria-label="Setting TIMEZONE"]').element as HTMLInputElement).value).toBe(
       'Europe/Berlin'
     )
+    expect(w.find('[data-catalog-instance-hint]').exists()).toBe(false)
     await w.get('input[aria-label="Catalog app name"]').setValue('notes-app')
     await w.get('input[aria-label="Setting TIMEZONE"]').setValue('UTC')
     await w.get('input[aria-label="Setting NOTES_SECRET_KEY"]').setValue('chosen-secret')
@@ -820,6 +821,10 @@ describe('new app from a multi-service catalog stack', () => {
     expect(w.get('[data-catalog-service="db"]').text()).toContain('docker.io/library/postgres:16')
     const locked = w.get('[data-catalog-service="web"] input[aria-label="Setting BASE_URL"]')
     expect(locked.attributes('readonly')).toBeDefined()
+    expect(locked.attributes('placeholder')).toBe('Shared across services; set automatically')
+    expect(w.get('[data-catalog-instance-hint]').text()).toBe(
+      'Applies to the primary service; other services use their template defaults.'
+    )
     const open = w.get('[data-catalog-service="web"] input[aria-label="Setting MAILER_EMAIL"]')
     expect(open.attributes('readonly')).toBeUndefined()
     expect(

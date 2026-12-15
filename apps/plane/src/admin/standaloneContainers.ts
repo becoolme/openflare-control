@@ -2730,11 +2730,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
         'OF_TEMPLATE_NAME_CONFLICT'
       )
-    const planned = stack.services.map((service) => ({
-      name: service.expanded.body.name,
-      body: parse(createContainerInput, service.expanded.body),
-      template: service.expanded,
-    }))
+    const planned = stack.services.map((service) => {
+      // Name the failing service; only the field path is reported, never a value.
+      const parsed = createContainerInput.safeParse(service.expanded.body)
+      if (!parsed.success)
+        throw new OfControlError(
+          400,
+          `Invalid request: service '${service.key}': ${parsed.error.issues[0]?.path.join('.') ?? 'body'}`
+        )
+      return {
+        name: service.expanded.body.name,
+        body: parsed.data,
+        template: service.expanded,
+      }
+    })
     const created = await deployContainerSet(
       c,
       cell,

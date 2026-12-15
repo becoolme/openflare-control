@@ -440,7 +440,10 @@ function catalogSettingPlaceholder(setting: {
   editable: boolean
   defaultValue: string | null
 }): string {
-  if (!setting.editable) return 'Set automatically from the selected domain mode'
+  if (!setting.editable)
+    return catalogStack.value
+      ? tr('apps.catalog.stack.lockedPlaceholder')
+      : 'Set automatically from the selected domain mode'
   if (setting.generated) return 'Generated automatically when blank'
   if (setting.inputPlaceholder) return setting.required ? 'Required' : 'Blank unless configured'
   if (setting.defaultValue) return `Default: ${setting.defaultValue}`
@@ -961,6 +964,7 @@ const activeErrors = computed(() =>
                     <option value="template">Template default</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id">{{ preset.label }} · {{ preset.instance.memoryMib }} MiB</option>
                   </UiSelect>
+                  <span v-if="catalogStack" class="csf-hint" data-catalog-instance-hint>{{ tr('apps.catalog.stack.instanceHint') }}</span>
                 </label>
               </div>
 

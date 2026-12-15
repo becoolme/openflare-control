@@ -255,14 +255,8 @@ describe('catalog stack expansion', () => {
   const entry = (list: { name: string; value: string }[] | undefined, name: string) =>
     list?.find((e) => e.name === name)?.value
   const status400 = (fn: () => unknown, pattern: RegExp) => {
-    let error: unknown
-    try {
-      fn()
-    } catch (err) {
-      error = err
-    }
-    expect(error).toMatchObject({ status: 400 })
-    expect(String((error as Error).message)).toMatch(pattern)
+    expect(fn).toThrow(pattern)
+    expect(fn).toThrow(expect.objectContaining({ status: 400 }))
   }
 
   it('reports which templates are stacks', () => {
