@@ -1144,6 +1144,17 @@ export const ContainerPostgresTlsCa = named(
   'Downloadable CA bundle for verified public PostgreSQL template connections.'
 )
 
+export const ContainerWarning = named(
+  'ContainerWarning',
+  z.looseObject({
+    code: z.string(),
+    message: z.string(),
+  }),
+  'Advisory note on a create response; it never blocks or changes the create. ' +
+    '`container_no_hostname` means the container declares an http port but claimed no hostname, ' +
+    'so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -4898,6 +4909,7 @@ export const contracts: Record<string, OperationContract> = {
           'GitHub creates only: the first QUEUED source job, for the exact branch-head commit the git-runner will check out.'
         ),
       revision,
+      warnings: z.array(ContainerWarning),
       generatedSecrets: z
         .array(
           z.looseObject({
@@ -4918,6 +4930,7 @@ export const contracts: Record<string, OperationContract> = {
             name: z.string(),
             container: Container,
             deployment: ContainerDeployment,
+            warnings: z.array(ContainerWarning),
           })
         )
         .optional()

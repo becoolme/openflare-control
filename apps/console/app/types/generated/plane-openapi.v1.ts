@@ -1262,6 +1262,11 @@ export type ContainerUploadDetectionPreview = {
   portHintSource: 'detection' | 'dockerfile' | null
 }
 
+export type ContainerWarning = {
+  code: string
+  message: string
+}
+
 export type D1Database = {
   database_id: string
   team_id: string

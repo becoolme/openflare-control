@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CONTAINER_NO_HOSTNAME_WARNING,
   CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW,
   CUSTOM_DOMAIN_BIND_WINDOW_MS,
   CustomDomainBindRateLimiter,
@@ -8,6 +9,7 @@ import {
   assertContainerSpec,
   assertCustomDomainCapacity,
   createContainerInput,
+  createWarnings,
   patchContainerInput,
   publicSpec,
   specFromCreate,
@@ -234,5 +236,31 @@ describe('container health check path', () => {
       }
       expect(() => assertContainerSpec(spec, []), path).toThrow(/healthCheck\.path/)
     }
+  })
+})
+
+describe('create warnings', () => {
+  const spec = (ports: { name: string; containerPort: number; protocol: 'http' | 'tcp' }[]) =>
+    specFromCreate(createBody({ ports, volumes: [] }), IMAGE)
+
+  it('flags an http port that claims no hostname', () => {
+    const warnings = createWarnings(
+      spec([{ name: 'http', containerPort: 8080, protocol: 'http' }]),
+      0
+    )
+    expect(warnings).toEqual([
+      { code: CONTAINER_NO_HOSTNAME_WARNING, message: expect.stringContaining('no hostname') },
+    ])
+    expect(warnings[0]!.message).toContain('autoDomain')
+  })
+
+  it('stays silent once a hostname is claimed', () => {
+    const http = spec([{ name: 'http', containerPort: 8080, protocol: 'http' }])
+    expect(createWarnings(http, 1)).toEqual([])
+  })
+
+  it('does not warn about a container without an http port', () => {
+    const tcp = spec([{ name: 'pg', containerPort: 5432, protocol: 'tcp' }])
+    expect(createWarnings(tcp, 0)).toEqual([])
   })
 })

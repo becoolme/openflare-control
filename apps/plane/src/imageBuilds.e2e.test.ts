@@ -1422,6 +1422,7 @@ maybe('internal image-build runner queue e2e', () => {
       spec: null,
     })
     expect(container.hostnames.map((host: any) => host.hostname)).toEqual([`${name}.example.test`])
+    expect(created.body.data.warnings).toEqual([])
     expect(created.body.data.deployment).toMatchObject({
       active: false,
       status: 'BUILDING',
@@ -1511,6 +1512,10 @@ maybe('internal image-build runner queue e2e', () => {
     const name = 'create-from-upload-retry'
     const before = await publicationStats()
     const { created } = await createFromUpload(name)
+    // No hostname was claimed: the create says so even while the build is queued.
+    expect(created.body.data.warnings).toEqual([
+      { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+    ])
     const firstDeploymentId = created.body.data.deployment.deploymentId
 
     const claimed = await claim()
@@ -1641,6 +1646,7 @@ maybe('internal image-build runner queue e2e', () => {
       spec: null,
     })
     expect(container.hostnames.map((host: any) => host.hostname)).toEqual([`${name}.example.test`])
+    expect(created.body.data.warnings).toEqual([])
     // The first deployment is reserved BUILDING at create time; no image
     // build exists until the checkout hands off.
     expect(created.body.data.deployment).toMatchObject({
@@ -1811,6 +1817,10 @@ maybe('internal image-build runner queue e2e', () => {
     const before = await publicationStats()
     const created = await createFromGitHub(name)
     expect(created.status).toBe(201)
+    // No hostname was claimed: the create says so even while the build is queued.
+    expect(created.body.data.warnings).toEqual([
+      { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+    ])
     const firstJobId = created.body.data.job.deploymentId as string
 
     const claimedJob = await claimGitJob(firstJobId)

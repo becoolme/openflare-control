@@ -324,7 +324,11 @@
         "services[].deployment.tlsAudit.status",
         "services[].deployment.tlsAudit.version",
         "services[].key",
-        "services[].name"
+        "services[].name",
+        "services[].warnings[].code",
+        "services[].warnings[].message",
+        "warnings[].code",
+        "warnings[].message"
       ],
       "owner": "containers",
       "basis": {
