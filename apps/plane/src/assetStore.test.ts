@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -38,6 +38,38 @@ describe('DirAssetStore', () => {
     expect(await store.getManifest('team/one', manifestDigest)).toBeNull()
     expect(await store.getObject('team/one', 'f'.repeat(64))).toBeNull()
     expect(await store.statObject('team/one', 'f'.repeat(64))).toBeNull()
+
+    const missing = '0'.repeat(64)
+    expect((await store.statObjects('team/one', [objectDigest, missing])).get(objectDigest)).toBe(
+      object.byteLength
+    )
+    expect((await store.statObjects('team/one', [objectDigest, missing])).get(missing)).toBeNull()
+  })
+
+  it('lists canonical and temporary files with their owning team and age', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'plane-assets-'))
+    tempDirs.push(root)
+    const store = new DirAssetStore(root)
+    const bytes = new TextEncoder().encode('orphaned bytes')
+    const digest = sha(bytes)
+    await store.putObject('team/one', digest, bytes)
+    const objectDir = join(root, encodeURIComponent('team/one'), 'objects')
+    await mkdir(objectDir, { recursive: true })
+    await writeFile(join(objectDir, `${digest}.broken.tmp`), new Uint8Array([1]))
+
+    const files = await store.listFiles()
+    expect(files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ teamId: 'team/one', kind: 'objects', key: digest, digest }),
+        expect.objectContaining({
+          teamId: 'team/one',
+          kind: 'objects',
+          key: `${digest}.broken.tmp`,
+          digest: null,
+        }),
+      ])
+    )
+    for (const file of files) expect(file.modifiedAt.getTime()).toBeGreaterThan(0)
   })
 
   it('rejects digest mismatches', async () => {
@@ -61,6 +93,12 @@ describe('MemoryAssetStore', () => {
     expect(await store.hasObject('t', digest)).toBe(true)
     expect(await store.hasManifest('t', digest)).toBe(true)
     expect(await store.statObject('t', digest)).toBe(3)
+    expect(await store.statObjects('t', [digest, '0'.repeat(64)])).toEqual(
+      new Map([
+        [digest, 3],
+        ['0'.repeat(64), null],
+      ])
+    )
     expect(await store.getObject('t', digest)).toEqual(bytes)
     await store.deleteManifest('t', digest)
     expect(await store.hasManifest('t', digest)).toBe(false)

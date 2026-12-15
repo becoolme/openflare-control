@@ -133,6 +133,23 @@ export interface GitConnectionInfo {
   bindings?: number
 }
 
+export interface GitConnectionCreateInput {
+  provider: Exclude<GitProviderId, 'github'>
+  displayName: string
+  baseUrl: string
+  accessToken: string
+  tokenUsername?: string | null
+  webhookSecret?: string
+}
+
+export interface GitConnectionPatchInput {
+  displayName?: string
+  status?: GitInstallationStatus
+  accessToken?: string
+  tokenUsername?: string | null
+  rotateWebhookSecret?: true
+}
+
 export interface GitRepositoryBindingInfo {
   hasBuildEnvironment?: boolean
   bindingId: string
@@ -979,6 +996,26 @@ export interface GitBindingInput {
 
 export function apiGitConnections() {
   return consoleApi<{ connections: GitConnectionInfo[] }>('/api/v1/git-deploy/connections')
+}
+
+export function apiCreateGitConnection(input: GitConnectionCreateInput) {
+  return consoleApi<{ connection: GitConnectionInfo; webhookSecret?: string }>(
+    '/api/v1/git-deploy/connections',
+    { method: 'POST', body: input }
+  )
+}
+
+export function apiGitConnection(connectionId: string) {
+  return consoleApi<{ connection: GitConnectionInfo }>(
+    `/api/v1/git-deploy/connections/${enc(connectionId)}`
+  )
+}
+
+export function apiPatchGitConnection(connectionId: string, input: GitConnectionPatchInput) {
+  return consoleApi<{ connection: GitConnectionInfo; webhookSecret?: string }>(
+    `/api/v1/git-deploy/connections/${enc(connectionId)}`,
+    { method: 'PATCH', body: input }
+  )
 }
 
 export function apiGitInstallations() {

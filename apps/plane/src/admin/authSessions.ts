@@ -450,14 +450,15 @@ interface LimiterEntry {
  * process: a restart forgets it, which only ever errs toward the caller and
  * is bounded by the next window of failures.
  *
- * Over `maxEntries` the oldest idle keys are dropped, but never a key that
- * is locked or still carries strikes: otherwise a flood of throwaway keys
- * could evict an attacker's own lockout. Such keys cost the attacker a full
- * window of failures each and expire after the strike reset period.
+ * Over `maxEntries` the oldest idle keys are dropped first, preferring keys
+ * that are neither locked nor carrying strikes: otherwise a flood of
+ * throwaway keys could evict an attacker's own lockout. When even held keys
+ * exceed the cap, the keys whose hold expires earliest are evicted too. The
+ * cap is a hard memory bound; failing open on the oldest lockouts is safer
+ * than letting a distributed attack grow the process heap without bound.
  */
 export class SignInLimiter {
   private readonly entries = new Map<string, LimiterEntry>()
-  private pruneFloor = 0
   constructor(
     private readonly options: {
       maxFailures?: number
@@ -530,11 +531,21 @@ export class SignInLimiter {
     return entry.strikes > 0 && now - entry.lastFailure <= (this.options.strikeResetMs ?? 3600_000)
   }
 
-  /** Bring the map back under `maxEntries`, never dropping a held key or
-   * one of `current` (the keys just failed). */
+  /** When a held key stops counting against the soft eviction policy: the
+   * later of its lock release and its strike reset. */
+  private heldUntil(entry: LimiterEntry): number {
+    const strikeReset = this.options.strikeResetMs ?? 3600_000
+    return Math.max(entry.lockedUntil, entry.lastFailure + strikeReset)
+  }
+
+  /** Bring the map back under `maxEntries`. Idle keys go first; when only
+   * held keys remain, fail open on the holds that expire earliest instead of
+   * letting a distributed attack grow the map without bound. Keys in
+   * `current` are the last resort so the just-recorded failure is not
+   * immediately lost when the cap is large enough to hold it. */
   private prune(now: number, current: readonly string[]): void {
     const max = this.options.maxEntries ?? 10_000
-    if (this.entries.size <= Math.max(max, this.pruneFloor)) return
+    if (this.entries.size <= max) return
     const windowMs = this.options.windowMs ?? 5 * 60_000
     for (const [key, entry] of this.entries) {
       if (!this.holds(entry, now) && now - entry.lastFailure > windowMs && !current.includes(key))
@@ -546,9 +557,25 @@ export class SignInLimiter {
       if (this.entries.size <= max) break
       if (!this.holds(entry, now) && !current.includes(key)) this.entries.delete(key)
     }
-    // Only held (or current) keys left: rescan after another 10% growth,
-    // not on every failure.
-    this.pruneFloor = this.entries.size > max ? this.entries.size + Math.ceil(max / 10) : 0
+    const evictHeld = (includeCurrent: boolean): void => {
+      const held = [...this.entries]
+        .filter(
+          ([key, entry]) => this.holds(entry, now) && (includeCurrent || !current.includes(key))
+        )
+        .sort((a, b) => this.heldUntil(a[1]) - this.heldUntil(b[1]))
+      for (const [key] of held) {
+        if (this.entries.size <= max) break
+        this.entries.delete(key)
+      }
+    }
+    evictHeld(false)
+    if (this.entries.size > max) evictHeld(true)
+    // A tiny configured bound can be smaller than the keys of one attempt.
+    // Even then the memory bound wins over remembering the attempt.
+    for (const [key] of this.entries) {
+      if (this.entries.size <= max) break
+      this.entries.delete(key)
+    }
   }
 }
 

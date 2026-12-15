@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import {
   ConsoleApiError,
+  apiCreateGitConnection,
+  apiGitConnection,
+  apiGitConnections,
   apiGitHubApps,
   apiGitInstallations,
+  apiPatchGitConnection,
   apiPutGitInstallation,
   apiStartUpdate,
   apiSwitchEdgeMode,
@@ -11,6 +15,7 @@ import {
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitConnectionInfo,
   type GitHubAppInfo,
   type GitInstallationInfo,
   type GitInstallationStatus,
@@ -21,11 +26,15 @@ import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
+  type GitConnectionDraft,
   type GitInstallationDraft,
   type GitInstallationValidationError,
   gitInstallationInputFrom,
   gitInstallationValidationKey,
+  normalizeGitConnectionCreateDraft,
+  normalizeGitConnectionPatchDraft,
   normalizeGitInstallationDraft,
+  validateGitConnectionDraft,
   validateGitInstallationDraft,
 } from '~/utils/gitDeploy'
 
@@ -196,6 +205,132 @@ async function transitionGitInstallation(
   if (updated !== undefined) await refreshGitInstallations()
   else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
 }
+
+/* Self-hosted forge connections. The item read is intentional: edit always
+ * re-reads the row so the form is not built from a stale list projection. */
+const gitConnections = ref<GitConnectionInfo[]>([])
+const gitConnectionsLoading = ref(true)
+const gitConnectionsError = ref<string | null>(null)
+const gitConnectionsActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionDialogOpen = ref(false)
+const gitConnectionEditingId = ref<string | null>(null)
+const gitConnectionFormError = ref<string | null>(null)
+const gitConnectionFormActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionAction = useAction()
+const gitConnectionItemLoading = ref(false)
+const gitConnectionWebhookSecret = ref<string | null>(null)
+const gitConnectionWebhookSecretPath = ref<string | null>(null)
+const gitConnectionForm = reactive<GitConnectionDraft>({
+  provider: 'gitlab',
+  displayName: '',
+  baseUrl: '',
+  tokenUsername: '',
+  accessToken: '',
+  status: 'ACTIVE',
+  rotateWebhookSecret: false,
+})
+
+function fillGitConnectionForm(connection?: GitConnectionInfo) {
+  gitConnectionForm.provider = connection?.provider ?? 'gitlab'
+  gitConnectionForm.displayName = connection?.displayName ?? ''
+  gitConnectionForm.baseUrl = connection?.baseUrl ?? ''
+  gitConnectionForm.tokenUsername = connection?.tokenUsername ?? ''
+  gitConnectionForm.accessToken = ''
+  gitConnectionForm.status = connection?.status ?? 'ACTIVE'
+  gitConnectionForm.rotateWebhookSecret = false
+}
+
+async function refreshGitConnections() {
+  gitConnectionsError.value = null
+  gitConnectionsActionError.value = null
+  try {
+    const data = await apiGitConnections()
+    gitConnections.value = data.connections
+  } catch (error) {
+    gitConnections.value = []
+    gitConnectionsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitConnectionsLoading.value = false
+  }
+}
+
+function openGitConnectionAdd() {
+  fillGitConnectionForm()
+  gitConnectionEditingId.value = null
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+  gitConnectionDialogOpen.value = true
+}
+
+async function openGitConnectionEdit(connection: GitConnectionInfo) {
+  if (gitConnectionItemLoading.value) return
+  gitConnectionItemLoading.value = true
+  gitConnectionsActionError.value = null
+  try {
+    const fresh = await apiGitConnection(connection.connectionId)
+    fillGitConnectionForm(fresh.connection)
+    gitConnectionEditingId.value = connection.connectionId
+    gitConnectionFormError.value = null
+    gitConnectionFormActionError.value = null
+    gitConnectionDialogOpen.value = true
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    gitConnectionsActionError.value =
+      error instanceof ConsoleApiError
+        ? { message, code: error.code, status: error.status, errorId: error.errorId }
+        : { message }
+    toasts.err(message)
+  } finally {
+    gitConnectionItemLoading.value = false
+  }
+}
+
+function closeGitConnectionDialog() {
+  gitConnectionDialogOpen.value = false
+  gitConnectionForm.accessToken = ''
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+}
+
+async function saveGitConnection() {
+  gitConnectionFormActionError.value = null
+  const editingId = gitConnectionEditingId.value
+  gitConnectionFormError.value = validateGitConnectionDraft(
+    gitConnectionForm,
+    editingId ? 'edit' : 'create'
+  )
+  if (gitConnectionFormError.value) return
+  const editing = Boolean(editingId)
+  const saved = await gitConnectionAction.run(
+    () =>
+      editingId
+        ? apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))
+        : apiCreateGitConnection(normalizeGitConnectionCreateDraft(gitConnectionForm)),
+    { success: editing ? 'git connection updated' : 'git connection created' }
+  )
+  if (saved !== undefined) {
+    closeGitConnectionDialog()
+    if (saved.webhookSecret) {
+      gitConnectionWebhookSecret.value = saved.webhookSecret
+      gitConnectionWebhookSecretPath.value = saved.connection.webhookPath
+    }
+    await refreshGitConnections()
+  } else {
+    gitConnectionFormActionError.value = gitConnectionAction.errorDetail.value
+  }
+}
+
+function dismissGitConnectionWebhookSecret() {
+  gitConnectionWebhookSecret.value = null
+  gitConnectionWebhookSecretPath.value = null
+}
+
+const gitConnectionsDisplayError = computed(
+  () => gitConnectionsActionError.value?.message ?? gitConnectionsError.value
+)
+const gitConnectionFormDisplayError = computed(
+  () => gitConnectionFormActionError.value?.message ?? gitConnectionFormError.value
+)
 
 const gitInstallationsDisplayError = computed(
   () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
@@ -618,6 +753,7 @@ function reloadConsole() {
 onMounted(async () => {
   void refreshGitHubApps()
   void refreshGitInstallations()
+  void refreshGitConnections()
   void refreshAdvisories()
   const appMarker = route.query.githubApp
   if (typeof appMarker === 'string') {
@@ -890,6 +1026,32 @@ onBeforeUnmount(() => {
         <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
       </div>
     </section>
+
+    <GitConnections
+      v-model:provider="gitConnectionForm.provider"
+      v-model:display-name="gitConnectionForm.displayName"
+      v-model:base-url="gitConnectionForm.baseUrl"
+      v-model:token-username="gitConnectionForm.tokenUsername"
+      v-model:access-token="gitConnectionForm.accessToken"
+      v-model:status="gitConnectionForm.status"
+      v-model:rotate-webhook-secret="gitConnectionForm.rotateWebhookSecret"
+      :connections="gitConnections"
+      :loading="gitConnectionsLoading"
+      :error="gitConnectionsDisplayError"
+      :error-code="gitConnectionsActionError?.code ?? null"
+      :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
+      :dialog-open="gitConnectionDialogOpen"
+      :editing="Boolean(gitConnectionEditingId)"
+      :form-error="gitConnectionFormDisplayError"
+      :form-error-code="gitConnectionFormActionError?.code ?? null"
+      :webhook-secret="gitConnectionWebhookSecret"
+      :webhook-secret-path="gitConnectionWebhookSecretPath"
+      @add="openGitConnectionAdd"
+      @edit="openGitConnectionEdit"
+      @cancel="closeGitConnectionDialog"
+      @save="saveGitConnection"
+      @dismiss-secret="dismissGitConnectionWebhookSecret"
+    />
 
     <GitInstallations
       v-model:installation-id="gitInstallationForm.installationId"

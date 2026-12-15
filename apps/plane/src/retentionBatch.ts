@@ -1,7 +1,7 @@
 /** Bounded batched deletes shared by every retention table. Kept in a leaf
  * module so retention.ts, bundle retention and Git retention can all use it
  * without an import cycle. */
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 /** Per-table delete budget for one pass unless PLANE_RETENTION_BUDGET_MS is set. */
 export const DEFAULT_RETENTION_BUDGET_MS = 30_000
@@ -50,7 +50,7 @@ export function resolveBatchedDeleteOptions(
  * (100,000 rows per table per pass) is no longer silently undeletable.
  */
 export async function deleteBatched(
-  pool: Pool,
+  pool: Pool | PoolClient,
   sql: (limit: number) => { text: string; values: unknown[] },
   opts: BatchedDeleteOptions = {}
 ): Promise<BatchedDeleteResult> {

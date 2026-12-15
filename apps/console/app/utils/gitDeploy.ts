@@ -1,4 +1,6 @@
 import type {
+  GitConnectionCreateInput,
+  GitConnectionPatchInput,
   GitDeploymentBuildLogTail,
   GitDeploymentJobInfo,
   GitDeploymentStatus,
@@ -6,6 +8,7 @@ import type {
   GitInstallationInfo,
   GitInstallationInput,
   GitInstallationStatus,
+  GitProviderId,
 } from '~/composables/useConsoleApi'
 
 export interface GitInstallationDraft {
@@ -107,6 +110,90 @@ export function gitInstallationInputFrom(
       ? { privateKeySecretRef: installation.privateKeySecretRef }
       : {}),
     ...(installation.webhookSecretRef ? { webhookSecretRef: installation.webhookSecretRef } : {}),
+  }
+}
+
+export interface GitConnectionDraft {
+  provider: Exclude<GitProviderId, 'github'>
+  displayName: string
+  baseUrl: string
+  tokenUsername: string
+  /** Create requires a token. On edit an empty field keeps the stored token. */
+  accessToken: string
+  status: GitInstallationStatus
+  rotateWebhookSecret: boolean
+}
+
+/** Browser-side shape check only; the plane remains the SSRF and normalization authority. */
+export function isValidGitForgeBaseUrl(value: string): boolean {
+  if (value.length === 0 || value.length > 2048) return false
+  if (!/^[!-~]+$/.test(value) || /[\\%]/.test(value)) return false
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'https:' || !/^https:\/\//i.test(value)) return false
+  if (url.username || url.password || value.slice(8).split('/')[0]?.includes('@')) return false
+  if (url.search || url.hash || value.includes('?') || value.includes('#')) return false
+  const rawPath = value.slice(8).replace(/^[^/]*/, '')
+  return !rawPath.split('/').some((segment) => segment === '.' || segment === '..')
+}
+
+const validGitTokenUsername = (value: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value)
+const validGitAccessToken = (value: string): boolean => /^[!-~]{10,512}$/.test(value)
+
+export function validateGitConnectionDraft(
+  draft: GitConnectionDraft,
+  mode: 'create' | 'edit'
+): string | null {
+  if (!['gitlab', 'gitea'].includes(draft.provider)) return 'Invalid provider.'
+  const displayName = draft.displayName.trim()
+  if (displayName.length === 0 || displayName.length > 100 || hasControlCharacters(displayName)) {
+    return 'Invalid display name.'
+  }
+  if (!isValidGitForgeBaseUrl(draft.baseUrl.trim())) return 'Invalid base URL.'
+  const accessToken = draft.accessToken.trim()
+  if (mode === 'create' && !validGitAccessToken(accessToken)) return 'Invalid access token.'
+  if (mode === 'edit' && accessToken && !validGitAccessToken(accessToken)) {
+    return 'Invalid access token.'
+  }
+  const tokenUsername = draft.tokenUsername.trim()
+  if (tokenUsername && !validGitTokenUsername(tokenUsername)) return 'Invalid token username.'
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status)) return 'Invalid status.'
+  return null
+}
+
+/** Create input. A blank username uses the provider default; the webhook
+ *  secret is always plane-generated so the console shows it exactly once. */
+export function normalizeGitConnectionCreateDraft(
+  draft: GitConnectionDraft
+): GitConnectionCreateInput {
+  const tokenUsername = draft.tokenUsername.trim()
+  return {
+    provider: draft.provider,
+    displayName: draft.displayName.trim(),
+    baseUrl: draft.baseUrl.trim(),
+    accessToken: draft.accessToken.trim(),
+    ...(tokenUsername ? { tokenUsername } : {}),
+  }
+}
+
+/** Patch input. Username is prefilled, so blank means the operator cleared it;
+ *  access token is different because the write-only value cannot be prefilled. */
+export function normalizeGitConnectionPatchDraft(
+  draft: GitConnectionDraft
+): GitConnectionPatchInput {
+  const tokenUsername = draft.tokenUsername.trim()
+  const accessToken = draft.accessToken.trim()
+  return {
+    displayName: draft.displayName.trim(),
+    status: draft.status,
+    tokenUsername: tokenUsername || null,
+    ...(accessToken ? { accessToken } : {}),
+    ...(draft.rotateWebhookSecret ? { rotateWebhookSecret: true as const } : {}),
   }
 }
 

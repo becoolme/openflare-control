@@ -18,6 +18,8 @@
 
 目录中的数组为空表示该资源当前没有该层引用，不能理解为该层已通过测试。API 的 `typed: false` 表示路由存在，但未在现有类型化 registry 中声明；本次仅建立其资源归属，不提升既有覆盖状态。共享 definition 只表示测试定义涉及该资源，不等价于所有字段都已覆盖。
 
+binding inventory 描述运行时能力面，其中的 family 不总是独立管理资源。WebSocket 这类 Worker `fetch` 固有能力不单独占用资源条目；其 inventory family 归 `workers`，smoke / conformance 证据仍保留在原 inventory ID 下。只有独立管理对象、binding 类型或协议结构才应新增资源条目，避免空占位。
+
 当前目录连接 49 个资源、302 个 API、23 类 Control binding、25 个 Runtime binding variant、55 个 Runtime struct（25 个 binding payload 自动解析，30 个显式资源引用）、28 类基础使用义务、16 个统计端点 / 200 个字段、15 个统计场景、9 个 Control 和 4 个 Runtime 测试定义，以及 21 个 conformance case 定义。资源中包含管理功能，因此资源数不等于 binding 数。
 
 ## 生成和遗漏检查
