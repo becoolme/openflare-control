@@ -142,13 +142,31 @@ interface D1Stats {
 const errorTotal = (q: D1Stats['queries24h']) =>
   q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
+const statsError = ref<string | null>(null)
+let statsRequest = 0
 async function loadStats() {
+  const request = ++statsRequest
   try {
-    stats.value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
-  } catch {
+    const value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
+    if (request !== statsRequest) return
+    stats.value = value
+    statsError.value = null
+  } catch (e) {
+    if (request !== statsRequest) return
     stats.value = null
+    statsError.value = e instanceof Error ? e.message : String(e)
   }
 }
+const statsSampledFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : stats.value?.sampledAt
+      ? t('d1db.sampledAgo', { time: ago(stats.value.sampledAt) })
+      : t('d1db.notReported')
+)
+const statsReportFoot = computed(() =>
+  statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
+)
 const ago = (iso: string | null) => {
   if (!iso) return t('d1db.never')
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
@@ -207,6 +225,9 @@ async function loadSchema() {
 }
 
 watch(db, () => {
+  statsRequest++
+  stats.value = null
+  statsError.value = null
   if (!db.value) return
   void loadSchema()
   void loadStats()
@@ -392,10 +413,14 @@ async function submitCreate() {
     <template v-if="db">
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
+      <div v-if="statsError" role="alert" data-d1-stats-error style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--err); font-size: 13px">
+        <span>{{ t('d1db.statsUnavailable') }}: {{ statsError }}</span>
+        <UiButton variant="secondary" size="sm" @click="loadStats">{{ t('common.retry') }}</UiButton>
+      </div>
       <div class="d1-ov">
         <UiMetricCard :label="t('d1db.databaseSize')">
           <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
-          <UiMetricFoot>{{ stats?.sampledAt ? t('d1db.sampledAgo', { time: ago(stats.sampledAt) }) : t('d1db.notReported') }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsSampledFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.tab.tables')">
           <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
@@ -424,7 +449,7 @@ async function submitCreate() {
               }) }}<template v-if="errorTotal(stats.queries24h)">
                 · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.queryLatency24h')">
@@ -433,7 +458,7 @@ async function submitCreate() {
             <template v-if="stats?.queries24h">
               {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
       </div>
