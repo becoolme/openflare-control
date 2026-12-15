@@ -720,6 +720,18 @@ maybe('version-scoped fields', () => {
     }
     for (const endpoint of ['/versions', '/deploy'])
       expect((await call('POST', path + endpoint, raw)).status).toBe(422)
+    const uploaded = await call('POST', path + '/deploy', {
+      versionId: `compat-${suffix}`,
+      bundleSha256: active.bundleSha256,
+      bundleBytes: active.bundleBytes,
+      compatibilityDate: policy.maxDate,
+      compatibilityFlags: [],
+      tag: 'compat-check',
+      activate: false,
+      publish: false,
+    })
+    expect(uploaded.status).toBe(201)
+    expect(uploaded.body.data.version.rowId).toBe(uploaded.body.data.version.id)
     const saved = await call('POST', path + '/deploy-source', {
       ...source,
       baseVersionId: active.versionId,
@@ -931,7 +943,7 @@ maybe('version-scoped fields', () => {
     expect(missing.body.error.message).toContain('versionId')
     expect(missing.body.error.message).toContain('rowId')
     const missingBase = await change({}, true, randomUUID())
-    expect(missingBase.status).toBe(404)
+    expect(missingBase.status).toBe(409)
     expect(missingBase.body.error.message).toContain('versionId')
     expect(missingBase.body.error.message).toContain('rowId')
     const stale = await change({}, true, initial.rowId)
@@ -976,7 +988,7 @@ maybe('version-scoped fields', () => {
       ).version
     }
     const active = await make(`v-paged-active-${suffix}`, 0)
-    for (let ordinal = 1; ordinal <= 55; ordinal += 1) {
+    for (let ordinal = 1; ordinal <= 105; ordinal += 1) {
       await make(`v-paged-${ordinal}-${suffix}`, ordinal)
     }
     await store.runCellTransaction(cell, (tx) => tx.activateVersion(id, active.versionId))
@@ -994,6 +1006,14 @@ maybe('version-scoped fields', () => {
     expect(detail.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
 
     const workerPath = `${base}/teams/${team}/workers/${name}`
+    const listed = await call('GET', workerPath + '/versions')
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.versions).toHaveLength(101)
+    expect(
+      listed.body.data.versions.find((v: any) => v.versionId === active.versionId)
+    ).toMatchObject({ isActive: true, rowId: active.id })
+    expect(listed.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
+
     expect((await call('PATCH', workerPath, { status: 'SUSPENDED' })).status).toBe(200)
     const suspended = await call('GET', workerPath)
     expect(suspended.body.data.worker.status).toBe('SUSPENDED')

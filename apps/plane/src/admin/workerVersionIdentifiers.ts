@@ -16,6 +16,13 @@ export function versionNotFoundError(): OfControlError {
 export const BASE_VERSION_IDENTIFIER_EXPECTATION =
   'baseVersionId must identify the active version by its versionId (for example v-...) or its rowId UUID'
 
+export function baseVersionNotFoundError(): OfControlError {
+  return new OfControlError(
+    409,
+    `Base version no longer exists. ${BASE_VERSION_IDENTIFIER_EXPECTATION}.`
+  )
+}
+
 export function workerVersionWire(
   version: OfStoreVersion,
   activeVersionId?: string | null

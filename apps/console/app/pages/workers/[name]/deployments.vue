@@ -67,9 +67,10 @@ async function activate(v: VersionInfo) {
 const fmtTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString() : '—'
 
-/* Rollout facts are separate from control-plane activation truth: ACTIVE is
- * the worker's active-version pointer, while the publication column reports
- * exactly what the cell acknowledged for the matching publication. */
+/* Rollout facts are separate from control-plane activation truth: the row's
+ * isActive flag is the worker's serving selection, while the publication
+ * column reports exactly what the cell acknowledged for the matching
+ * publication. */
 interface Publication {
   revision: number
   ackStatus: string

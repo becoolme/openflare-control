@@ -56,6 +56,7 @@ import {
 import { assertNotSystemWorker } from './workerGuards.js'
 import {
   BASE_VERSION_IDENTIFIER_EXPECTATION,
+  baseVersionNotFoundError,
   resolveVersionByIdentifier,
   versionNotFoundError,
   workerVersionWire,
@@ -231,7 +232,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     if (!base) throw new OfControlError(404, 'Worker not found')
     const baseVersion = await resolveVersionByIdentifier(deps, id, request.baseVersionId)
-    if (!baseVersion) throw versionNotFoundError()
+    if (!baseVersion) throw baseVersionNotFoundError()
     if (base.active_version_id !== baseVersion.versionId) {
       throw new OfControlError(
         409,
@@ -491,7 +492,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     let jsonVars: Record<string, unknown> = {}
     if (baseId) {
       const baseVersion = await resolveVersionByIdentifier(deps, id, baseId)
-      if (!baseVersion) throw versionNotFoundError()
+      if (!baseVersion) throw baseVersionNotFoundError()
       baseId = baseVersion.versionId
       const previous = baseVersion as unknown as Record<string, unknown>
       for (const field of configFields)
