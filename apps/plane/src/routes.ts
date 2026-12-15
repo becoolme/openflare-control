@@ -359,7 +359,10 @@ export function createApp(deps: AppDeps): Hono {
         ids
       ),
     wake: (ids: string[]) =>
-      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      wakeAppPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },
+        ids
+      ),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,

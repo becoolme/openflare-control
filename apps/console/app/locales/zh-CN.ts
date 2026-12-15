@@ -342,6 +342,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logs.openInObservability': '在可观测性中打开',
   'logs.latest': '最新',
   'logs.older': '更早日志',
+  'logs.stale': '正在显示上一次加载的结果。',
+  'logs.retry': '重试',
 
   'settings.title': '设置',
   'settings.subtitle': '平台更新、团队访问、登录会话和 GitHub 部署。',

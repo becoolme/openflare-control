@@ -75,6 +75,12 @@ export async function executeBackupJob({
           throttledDestinationCheckImpl(api, destinationId)
         uploads = await Promise.all(
           destinations.map(async (dest) => {
+            // The key this attempt is about to write. Set before the upload
+            // starts so a failure after the object may have landed (lost
+            // response, disabled mid-flight, sidecar failure) still records
+            // where a copy may exist; deleting a key that never landed is a
+            // no-op, while forgetting a landed copy strands it silently.
+            let attemptedKey = null
             try {
               if (!(await stillEnabled(dest.id))) {
                 logger.log(
@@ -95,12 +101,14 @@ export async function executeBackupJob({
                 region: dest.region,
                 prefix: dest.prefix,
               }
+              attemptedKey = `${dest.prefix}/${artifact.file}`
               const uploaded = await uploadToS3Impl(
                 s3Target,
                 `${config.backupDir}/${artifact.file}`,
                 artifact.file,
                 { shouldContinue: throttledContinue(dest.id) }
               )
+              attemptedKey = uploaded.key
               // The checksum sidecar travels with the offsite copy as a
               // corruption check only. It is uploaded under the same
               // credentials and prefix as the artifact, so it is not a trust
@@ -117,7 +125,19 @@ export async function executeBackupJob({
               logger.log(
                 `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
               )
-              return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
+              // Record where this copy actually went, not just its key: if
+              // the destination is later pointed at another bucket or
+              // endpoint, retention needs the upload-time target to avoid
+              // deleting (and reporting success for) the wrong bucket.
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'done',
+                key: uploaded.key,
+                endpoint: dest.endpoint,
+                bucket: dest.bucket,
+                region: dest.region,
+              }
             } catch (error) {
               // Scrub with this destination's exact credentials, not only URL
               // userinfo: the plane-side scrub list is built from rows that
@@ -132,7 +152,20 @@ export async function executeBackupJob({
               logger.error(
                 `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
               )
-              return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'failed',
+                ...(attemptedKey
+                  ? {
+                      key: attemptedKey,
+                      endpoint: dest.endpoint,
+                      bucket: dest.bucket,
+                      region: dest.region,
+                    }
+                  : {}),
+                error: message,
+              }
             }
           })
         )
