@@ -9580,6 +9580,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 4102444800
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
                   }
                 },
                 "required": [

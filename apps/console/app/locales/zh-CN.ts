@@ -749,6 +749,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'd1db.statementSummary': '{rows} · {changes} · {read}',
   'd1db.statementSummaryDuration': '{rows} · {changes} · {read} · {duration} ms',
   'd1db.opPending': '查询操作仍处于 PENDING — 没有已连接的单元可执行它',
+  'd1db.opOutcomeUnknown':
+    '已提交，但结果未知（操作 {opId}）— 请勿重复发送；重试前请先确认该操作的状态',
+  'd1db.opExpired': '查询操作在单元收到它之前已过期 — 未执行任何内容；可重新发送重试',
+  'd1db.opSubmittedPending': '已提交 — 仍在运行（操作 {opId}）；请勿重复发送，结果完成后将显示',
   'd1db.opStatus': '操作 {status}',
   'd1db.exportCsv': '导出 CSV',
   'd1db.exportJson': '导出 JSON',

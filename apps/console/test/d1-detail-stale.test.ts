@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { computed, defineComponent, h, nextTick, reactive, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -96,6 +96,7 @@ beforeEach(() => {
   activeCell.value = 'cell-a'
   for (const [name, value] of Object.entries({
     computed,
+    onBeforeUnmount,
     ref,
     reactive,
     watch,

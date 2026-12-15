@@ -726,19 +726,48 @@ function decodeKvResult(kind: string, result: unknown): unknown {
   return out
 }
 
-export const mapOp = (r: Row) => ({
-  id: s(r.id),
-  seq: n(r.seq),
-  databaseId: nullableString(r.database_id),
-  workerId: nullableString(r.worker_id),
-  resourceKey: nullableString(r.resource_key),
-  kind: s(r.kind),
-  status: s(r.status),
-  result: decodeKvResult(s(r.kind), r.result),
-  error: nullableString(r.error),
-  expiresAt: iso(r.expires_at),
-  createdAt: iso(r.created_at),
-})
+/** Error text for an op that expired before the cell ever received it. One
+ *  wording for the sweeper transition and the read-path derivation below. */
+export const OP_EXPIRED_BEFORE_DELIVERY_ERROR =
+  'operation expired before the cell received it (cell offline or unreachable); resend to retry'
+
+/**
+ * Effective op status for wire reads. A PENDING op past `expires_at` that
+ * was never delivered can never be acked (the pull filters it out), so it
+ * reads EXPIRED instead of PENDING forever; the job sweeper writes the
+ * same transition into the row. Delivered ops keep PENDING: the cell may
+ * still be running them and a late ack must land. Derivation only applies
+ * when the row actually carries `delivered_at` — selects that omit the
+ * column keep their stored status rather than guessing never-delivered.
+ */
+export const opWireStatus = (r: Row): string => {
+  const status = s(r.status)
+  if (status !== 'PENDING' || !('delivered_at' in r) || r.delivered_at != null) return status
+  if (r.expires_at == null) return status
+  const expiresMs =
+    r.expires_at instanceof Date ? r.expires_at.getTime() : new Date(String(r.expires_at)).getTime()
+  return Number.isFinite(expiresMs) && expiresMs <= Date.now() ? 'EXPIRED' : status
+}
+
+export const mapOp = (r: Row) => {
+  const status = opWireStatus(r)
+  return {
+    id: s(r.id),
+    seq: n(r.seq),
+    databaseId: nullableString(r.database_id),
+    workerId: nullableString(r.worker_id),
+    resourceKey: nullableString(r.resource_key),
+    kind: s(r.kind),
+    status,
+    result: decodeKvResult(s(r.kind), r.result),
+    error:
+      status === 'EXPIRED' && s(r.status) === 'PENDING'
+        ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
+        : nullableString(r.error),
+    expiresAt: iso(r.expires_at),
+    createdAt: iso(r.created_at),
+  }
+}
 
 export const mapLog = (r: Row) => ({
   workerId: s(r.worker_id),

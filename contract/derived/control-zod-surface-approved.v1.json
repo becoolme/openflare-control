@@ -36223,6 +36223,17 @@
           }
         },
         {
+          "path": "idempotencyKey",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
           "path": "params[]",
           "type": "unknown",
           "optional": false,

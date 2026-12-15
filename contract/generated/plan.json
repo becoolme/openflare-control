@@ -4884,6 +4884,29 @@
     },
     {
       "schemaVersion": 1,
+      "id": "d1-query-idempotency",
+      "version": 1,
+      "owner": "d1",
+      "inputCoverage": [
+        {
+          "operation": "d1.query.idempotency",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+          "io": "body",
+          "fields": [
+            "idempotencyKey"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/d1OpSerialization.e2e.test.ts exercises the real endpoint: sequential and racing retries with one key enqueue one EXECUTE op, the same key with a different payload is refused, and a new key is a new statement; derived parser replay covers the 1-256 character constraints"
+        }
+      ],
+      "file": "d1-query-idempotency.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "domain-connect",
       "version": 1,
       "owner": "domains-tls",
@@ -150241,6 +150264,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150290,6 +150314,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150339,6 +150364,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150387,6 +150413,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150435,6 +150462,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150481,6 +150509,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150527,6 +150556,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150536,6 +150566,320 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -150568,6 +150912,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150606,6 +150951,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150648,6 +150994,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150693,6 +151040,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150738,6 +151086,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150782,6 +151131,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150826,6 +151176,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150868,6 +151219,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150910,6 +151262,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
