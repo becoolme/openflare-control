@@ -121,6 +121,10 @@ beforeEach(() => {
     useRoute: () => ({ query: {} }),
     useRouter: () => ({ replace: vi.fn() }),
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
+    useConsoleAuth: () => ({
+      updaterConfigured: ref<boolean | null>(true),
+      refresh: vi.fn(async () => undefined),
+    }),
     useAdvisories: () => ({
       data: ref(null),
       active: computed(() => []),

@@ -49,6 +49,9 @@ function mockHidden(hidden: boolean) {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
 }
 
+const authUpdaterConfigured = ref<boolean | null>(true)
+const authRefresh = vi.fn(async () => undefined)
+
 const queuedJob = {
   id: 'job-1',
   targetVersion: '1.1.0',
@@ -85,6 +88,8 @@ function statusWithActiveJob() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   mockHidden(false)
+  authUpdaterConfigured.value = true
+  authRefresh.mockClear()
   for (const fn of Object.values(mocks)) fn.mockReset()
   mocks.job.mockResolvedValue({ job: queuedJob })
   mocks.gitConnections.mockResolvedValue({ connections: [] })
@@ -105,6 +110,7 @@ beforeEach(() => {
     useRoute: () => ({ query: {} }),
     useRouter: () => ({ replace: vi.fn() }),
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
+    useConsoleAuth: () => ({ updaterConfigured: authUpdaterConfigured, refresh: authRefresh }),
     useAdvisories: () => ({
       data: ref(null),
       active: computed(() => []),
@@ -204,6 +210,17 @@ describe('settings update polling', () => {
     await flushPromises()
     expect(mocks.job).toHaveBeenCalledTimes(2)
     expect(mocks.status).toHaveBeenCalledTimes(2)
+    page.unmount()
+  })
+
+  it('makes no update requests on load when the updater is not configured', async () => {
+    authUpdaterConfigured.value = false
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(mocks.status).not.toHaveBeenCalled()
+    expect(mocks.check).not.toHaveBeenCalled()
     page.unmount()
   })
 })

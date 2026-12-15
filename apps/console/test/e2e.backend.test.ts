@@ -538,11 +538,12 @@ maybe('console backend e2e (real plane + real console server)', () => {
     extraConsoles.push(legacy.proc)
     const base = `http://127.0.0.1:${legacy.port}`
     const state = await fetch(`${base}/console-auth/state`)
-    expect((await state.json()).data).toEqual({ legacyBasicAuth: true })
+    expect((await state.json()).data).toEqual({ legacyBasicAuth: true, updaterConfigured: false })
     expect(
       (await fetch(`http://127.0.0.1:${consolePort}/console-auth/state`).then((r) => r.json())).data
     ).toEqual({
       legacyBasicAuth: false,
+      updaterConfigured: false,
     })
     const anonymous = await fetch(`${base}/api/v1/cells`)
     expect(anonymous.status).toBe(401)
@@ -550,6 +551,38 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(
       (await fetch(`${base}/api/v1/cells`, { headers: { authorization: BASIC } })).status
     ).toBe(200)
+  })
+
+  it('reports updaterConfigured from the opt-in signal, not just URL and token', async () => {
+    const stateOf = async (env: Record<string, string>) => {
+      const started = await startConsole(env)
+      extraConsoles.push(started.proc)
+      const body = await fetch(`http://127.0.0.1:${started.port}/console-auth/state`).then((r) =>
+        r.json()
+      )
+      return body.data?.updaterConfigured
+    }
+    const urlAndToken = {
+      OPENFLARE_UPDATER_URL: 'http://127.0.0.1:9',
+      OPENFLARE_UPDATER_TOKEN: 'console-e2e-updater-token',
+      OPENFLARE_ENABLE_UPDATER: '',
+      COMPOSE_PROFILES: '',
+    }
+    // Direct deployment (no opt-in signal): URL plus token is the opt-in.
+    expect(await stateOf(urlAndToken)).toBe(true)
+    // Compose loopback default: URL/token defaults exist, profile is off.
+    expect(await stateOf({ ...urlAndToken, OPENFLARE_ENABLE_UPDATER: '0' })).toBe(false)
+    // Manual opt-in through the profile list.
+    expect(await stateOf({ ...urlAndToken, COMPOSE_PROFILES: 'tls,update' })).toBe(true)
+    // Opted in but no updater address/token: still not configured.
+    expect(
+      await stateOf({
+        OPENFLARE_UPDATER_URL: '',
+        OPENFLARE_UPDATER_TOKEN: '',
+        OPENFLARE_ENABLE_UPDATER: '1',
+        COMPOSE_PROFILES: '',
+      })
+    ).toBe(false)
   })
 
   it('finishes a second-factor sign-in through the console without exposing either token', async () => {

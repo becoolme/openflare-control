@@ -297,7 +297,14 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > other case the header is ignored and the recorded address is the last
 > proxy hop or the socket peer. If Cloudflare's ranges change and this
 > hop stops matching, the recorded address degrades to the edge hop -
-> less precise, never forgeable.
+> less precise, never forgeable. In the default loopback Compose install
+> the published ports bind `127.0.0.1`, but a host request still reaches
+> the console container from the Docker bridge gateway (`172.31.42.1`
+> with the default `OF_NET_SUBNET` of `172.31.42.0/24`), so session and
+> audit records show that bridge address rather than `127.0.0.1` — read
+> it as loopback-published traffic, and expect the per-address sign-in
+> and second-factor limits to key on that one shared address (the
+> per-login and account-wide ceilings still apply).
 
 > **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for

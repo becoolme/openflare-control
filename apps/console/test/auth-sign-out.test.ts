@@ -12,11 +12,16 @@ const jsonResponse = (body: unknown, status = 200) =>
   })
 
 /** Load the composable with an active signed-in principal. */
-async function signedInAuth() {
+async function signedInAuth(updaterConfigured?: boolean) {
   vi.resetModules()
   fetchMock.mockImplementation(async (url: string) => {
     if (url.includes('/console-auth/state')) {
-      return jsonResponse({ data: { legacyBasicAuth: false } })
+      return jsonResponse({
+        data:
+          updaterConfigured === undefined
+            ? { legacyBasicAuth: false }
+            : { legacyBasicAuth: false, updaterConfigured },
+      })
     }
     if (url.includes('/api/v1/auth/session')) {
       return jsonResponse({
@@ -55,6 +60,21 @@ describe('useConsoleAuth signOut', () => {
     // not pretend the user is signed out.
     expect(auth.principal.value).not.toBeNull()
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('exposes updaterConfigured false from the auth state', async () => {
+    const auth = await signedInAuth(false)
+    expect(auth.updaterConfigured.value).toBe(false)
+  })
+
+  it('exposes updaterConfigured true from the auth state', async () => {
+    const auth = await signedInAuth(true)
+    expect(auth.updaterConfigured.value).toBe(true)
+  })
+
+  it('leaves updaterConfigured unknown when the payload omits it', async () => {
+    const auth = await signedInAuth()
+    expect(auth.updaterConfigured.value).toBeNull()
   })
 
   it('keeps the session presented as active on an error response', async () => {

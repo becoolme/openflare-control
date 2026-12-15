@@ -239,6 +239,17 @@ services:
       # update profile without a token should fail closed.
       OPENFLARE_UPDATER_URL: ${OPENFLARE_UPDATER_URL:-http://updater:8790}
       OPENFLARE_UPDATER_TOKEN: ${OPENFLARE_UPDATER_TOKEN:-}
+      # The console reads these two only to report `updaterConfigured` in
+      # `/console-auth/state`: the shell (and the Settings page's first load)
+      # skip `/api/update/*` entirely when the update profile is off, instead
+      # of polling a sidecar that is not running and logging a failed request
+      # on every page. The URL/token defaults above are present either way
+      # (so opting in needs no second edit), so they cannot carry that signal.
+      # `OPENFLARE_ENABLE_UPDATER` is the installer env file's switch;
+      # `COMPOSE_PROFILES` is the manual loopback opt-in. Either one naming
+      # the updater enables it; both absent/0 keeps it off.
+      OPENFLARE_ENABLE_UPDATER: ${OPENFLARE_ENABLE_UPDATER:-0}
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
       PORT: '8788'
     secrets:
       - plane_admin_token
