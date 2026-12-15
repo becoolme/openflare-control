@@ -575,8 +575,10 @@ maybe('step-up enforcement e2e', () => {
       expect(JSON.stringify(refused.body)).not.toContain('openflare_preview_token')
     }
 
-    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter((e) =>
-      paths.some(([action]) => e.details.stepUpAction === action)
+    // Actor-scoped: suites sharing this database (authz.e2e) also collect
+    // preview-link denials for member credentials in parallel.
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.actor_id === 'master' && paths.some(([action]) => e.details.stepUpAction === action)
     )
     expect(denied.map((e) => e.details.stepUpAction).sort()).toEqual(
       paths.map(([action]) => action).sort()
