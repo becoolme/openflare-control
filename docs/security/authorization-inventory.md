@@ -267,7 +267,11 @@ creating a D1 export and minting its download URL are the
 `d1.database.export` and `d1.database.export.download` step-up actions
 (sensitive reads, Recommended `grace`). The signed artifact download URL
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
-control is on minting it.
+control is on minting it. Minting a preview share link is likewise a
+sensitive read (`workers.git.preview.link` and
+`containers.git.preview.link`, Recommended `grace`): the POST only reads,
+but for `TOKEN` previews its answer decrypts the persistent preview access
+token into the share URL, like `containers.secret.reveal`.
 
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
@@ -458,7 +462,9 @@ team quota `previewsMax` is set through master-only `PATCH /api/v1/teams/:teamId
 - `link` returns a share URL carrying the preview access token. Only its
   SHA-256 is stored in plain form and published to the edge route index; the
   token itself is sealed with the secrets cipher and never appears in a
-  preview DTO.
+  preview DTO. The route is the `workers.git.preview.link` step-up action
+  (sensitive reads, Recommended `grace`), so a session whose second-factor
+  grace has expired must confirm again before any token is decrypted.
 - Preview Workers (`pr-<n>--<worker>`) are excluded from worker listings and
   refuse `PATCH`/`DELETE` through the worker routes (`403 OF_PREVIEW_MANAGED`);
   the `pr-<n>--` prefix is reserved at Worker creation and in custom
@@ -483,7 +489,10 @@ reads, and a `deployer` writes only when the team sets
 `target_type='app'` git binding; another team's container, a worker-only
 binding and an unbound container all answer `404 OF_GIT_BINDING_NOT_FOUND`.
 
-The response never contains preview secret values. The `environment` array is
+Minting a link is the `containers.git.preview.link` step-up action
+(sensitive reads, Recommended `grace`), matching the Worker preview link:
+for `TOKEN` previews the share URL carries the decrypted preview access
+token. The response never contains preview secret values. The `environment` array is
 the sealed preview-only variable set; secret entries are reduced to
 `{ "name", "secret": true }`, and the server reuses the existing
 write-only build-environment draft so an omitted secret value keeps the stored

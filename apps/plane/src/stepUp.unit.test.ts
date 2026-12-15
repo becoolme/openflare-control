@@ -110,6 +110,8 @@ const RECOMMENDED_GRACE = [
   'd1.database.export',
   'd1.database.export.download',
   'audit.read',
+  'workers.git.preview.link',
+  'containers.git.preview.link',
 ]
 
 describe('step-up action catalog', () => {
@@ -170,6 +172,33 @@ describe('step-up action catalog', () => {
         mutation: false,
         recommended: 'grace',
       })
+    // Both preview-link POSTs only read, but a TOKEN preview's link decrypts
+    // the persistent preview access token, so minting one is a sensitive
+    // read like `containers.secret.reveal`, not a routine worker/container
+    // mutation that Recommended leaves off.
+    for (const [route, id] of [
+      [
+        '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link',
+        'workers.git.preview.link',
+      ],
+      [
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
+        'containers.git.preview.link',
+      ],
+    ] as const) {
+      expect(stepUpActionForRoute('POST', route)).toMatchObject({
+        id,
+        category: 'sensitive_reads',
+        mutation: false,
+        recommended: 'grace',
+        risk: 'critical',
+      })
+      expect(requiredStepUp(id, recommendedPolicy())).toEqual({
+        action: id,
+        mode: 'grace',
+        graceMinutes: 5,
+      })
+    }
   })
 
   it('binds only registered routes, each to exactly one action', () => {

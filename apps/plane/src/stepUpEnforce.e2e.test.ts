@@ -543,6 +543,55 @@ maybe('step-up enforcement e2e', () => {
     }
   })
 
+  it('stale console sessions cannot mint preview links that reveal access tokens', async () => {
+    const since = await dbNow()
+    const { secret } = await adminWithTotp()
+    const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    await expireGrace(token)
+
+    const unique = randomBytes(6).toString('hex')
+    const previewId = randomBytes(13).toString('hex')
+    const paths = [
+      [
+        'workers.git.preview.link',
+        `/api/v1/cells/su-pv-${unique}/teams/${team}/workers/pv-worker-${unique}/git-deploy/previews/${previewId}/link`,
+      ],
+      [
+        'containers.git.preview.link',
+        `/api/v1/cells/su-pv-${unique}/teams/${team}/containers/pv-app-${unique}/git-deploy/previews/${previewId}/link`,
+      ],
+    ] as const
+
+    for (const [action, path] of paths) {
+      const refused = await call('POST', path, session(token), {})
+      expect(refused.status, refused.text).toBe(403)
+      expect(refused.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action,
+        mode: 'grace',
+        resource: path,
+      })
+      // The handler never ran, so no share URL carrying a token was minted.
+      expect(JSON.stringify(refused.body)).not.toContain('openflare_preview_token')
+    }
+
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter((e) =>
+      paths.some(([action]) => e.details.stepUpAction === action)
+    )
+    expect(denied.map((e) => e.details.stepUpAction).sort()).toEqual(
+      paths.map(([action]) => action).sort()
+    )
+
+    // A fresh proof opens the grace window: the same requests now pass
+    // step-up and reach the handler (404: no such git binding in this test).
+    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+    for (const [, path] of paths) {
+      const allowed = await call('POST', path, session(token), {})
+      expect(allowed.status, allowed.text).toBe(404)
+      expect(allowed.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+    }
+  })
+
   it('enrolling a factor does not open or extend the grace window', async () => {
     const since = await dbNow()
     const { login, credential } = await newDeployer('enroll-grace')
