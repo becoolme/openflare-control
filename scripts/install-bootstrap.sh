@@ -3,28 +3,64 @@
 #
 #   curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 #
-# Resolve a release tag, download the self-contained `ofctl` asset for that
-# tag, verify its published sha256 and its sigstore bundle, install it to
-# /usr/local/bin/ofctl and run `ofctl install`. The sha256 is a
-# transport/TOFU integrity check only; the sigstore bundle is verified with
-# a cosign binary whose sha256 must match the pin embedded below (the binary
-# never executes before the pin comparison passes), requiring the exact
-# release-workflow certificate identity for the tag being installed. Every
-# failure is fatal before anything is installed or executed. The only escape
-# is the explicit OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (for
-# air-gap/mirror operators), which keeps the sha256 check and warns loudly.
+# Trust-on-first-use (TOFU): the one-liner above executes this script over
+# TLS to GitHub before any signature check can run - the verification logic
+# below is part of the payload it executes, and `latest` moves as new
+# releases publish. The verified alternative pins a release tag, downloads
+# this script with its sha256 and sigstore assets, verifies both before
+# execution (sha256sum -c for transport integrity; cosign verify-blob with
+# the exact release-workflow identity for authenticity, using a cosign
+# obtained independently of this script), and only then runs it:
+#
+#   tag=vX.Y.Z
+#   base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+#   curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+#   sha256sum -c install.sha256
+#   cosign verify-blob --bundle install.sigstore.json \
+#     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     install
+#   OPENFLARE_VERSION=$tag sh install
+#
+# Once running, this script resolves a release tag, downloads the
+# self-contained `ofctl` asset for that tag, verifies its published sha256
+# and its sigstore bundle, installs it to /usr/local/bin/ofctl and runs
+# `ofctl install`. The sha256 is a transport/TOFU integrity check only; the
+# sigstore bundle is verified with a cosign binary whose sha256 must match
+# the pin embedded below (the binary never executes before the pin
+# comparison passes), requiring the exact release-workflow certificate
+# identity for the tag being installed. Every failure is fatal before
+# anything is installed or executed. The only escape is the explicit
+# OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (for air-gap/mirror
+# operators), which keeps the sha256 check and warns loudly.
 #
 # Environment:
 #   OPENFLARE_VERSION        exact stable tag to install (default: latest)
+#   OPENFLARE_RELEASE_REPO   owner/repo release source. Only the canonical
+#                            becoolme/openflare-control is accepted by
+#                            default; any other value is refused unless
+#                            mirror mode below is set explicitly (below).
+#   OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1
+#                            explicit mirror mode: accept a non-canonical
+#                            OPENFLARE_RELEASE_REPO and derive the sigstore
+#                            certificate identity from it, so the mirror's
+#                            own release workflow becomes the trusted
+#                            signer. Never inherit this from a leaked
+#                            CI/sudo environment.
 #   OPENFLARE_RELEASE_BASE_URL
 #                            release download base, default
 #                            https://github.com/becoolme/openflare-control/releases/download
 #   OPENFLARE_OFCTL_INSTALL_DIR
 #                            destination directory, default /usr/local/bin
 #   OPENFLARE_COSIGN_BIN     pre-staged cosign verifier binary (still
-#                            sha256-pin-verified before execution)
-#   OPENFLARE_COSIGN_URL     cosign download mirror URL (pin-verified)
-#   OPENFLARE_COSIGN_SHA256  expected sha256 for the cosign binary above
+#                            sha256-pin-verified before execution);
+#                            mutually exclusive with OPENFLARE_COSIGN_URL
+#   OPENFLARE_COSIGN_URL     cosign download mirror URL (pin-verified);
+#                            mutually exclusive with OPENFLARE_COSIGN_BIN
+#   OPENFLARE_COSIGN_SHA256  expected sha256 (64 lowercase hex characters)
+#                            for the cosign binary above; only valid
+#                            together with OPENFLARE_COSIGN_URL or
+#                            OPENFLARE_COSIGN_BIN, never standalone
 #   OPENFLARE_SIGSTORE_TRUSTED_ROOT
 #                            sigstore trusted-root JSON for offline bundle
 #                            verification
@@ -35,7 +71,8 @@
 set -eu
 export LC_ALL=C
 
-REPO_SLUG=${OPENFLARE_RELEASE_REPO:-becoolme/openflare-control}
+CANONICAL_REPO_SLUG='becoolme/openflare-control'
+REPO_SLUG=${OPENFLARE_RELEASE_REPO:-$CANONICAL_REPO_SLUG}
 RELEASE_BASE=${OPENFLARE_RELEASE_BASE_URL:-https://github.com/${REPO_SLUG}/releases/download}
 INSTALL_DIR=${OPENFLARE_OFCTL_INSTALL_DIR:-/usr/local/bin}
 TAG=${OPENFLARE_VERSION:-}
@@ -58,6 +95,41 @@ cleanup() {
 }
 
 trap cleanup EXIT HUP INT TERM
+
+# Trust-root environment invariants, mirroring the installer's
+# validate_sigstore_inputs_or_die (scripts/install/lib/validation.sh) and
+# the updater's sigstoreConfigFromEnv. This script is usually piped from
+# curl into sh and inherits whatever CI/sudo wrapper environment ran it, so
+# a leaked variable must not be able to silently substitute the trusted
+# signer or the verifier while every check still passes. Validation runs
+# before any download, dry-run output, or signature verification - and
+# regardless of the unsigned-assets hatch, exactly as in the installer.
+validate_bootstrap_trust_env_or_die() {
+  case ${OPENFLARE_ALLOW_MIRROR_RELEASE_REPO:-0} in
+    0|1) ;;
+    *) die 'OPENFLARE_ALLOW_MIRROR_RELEASE_REPO must be 0 or 1' ;;
+  esac
+  case $REPO_SLUG in
+    *..*) die "refusing a malformed OPENFLARE_RELEASE_REPO: $REPO_SLUG" ;;
+  esac
+  printf '%s' "$REPO_SLUG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$' || \
+    die "refusing a malformed OPENFLARE_RELEASE_REPO: $REPO_SLUG (expected owner/repo)"
+  if [ "$REPO_SLUG" != "$CANONICAL_REPO_SLUG" ] && [ "${OPENFLARE_ALLOW_MIRROR_RELEASE_REPO:-0}" != '1' ]; then
+    die "refusing OPENFLARE_RELEASE_REPO=$REPO_SLUG: the sigstore certificate identity is pinned to $CANONICAL_REPO_SLUG, and a non-canonical repository would re-trust its own release signer instead. If this is a deliberate mirror, set OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1 explicitly; otherwise unset OPENFLARE_RELEASE_REPO"
+  fi
+  if [ -n "${OPENFLARE_COSIGN_URL:-}" ] && [ -n "${OPENFLARE_COSIGN_BIN:-}" ]; then
+    die 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'
+  fi
+  if [ -n "${OPENFLARE_COSIGN_SHA256:-}" ]; then
+    printf '%s' "${OPENFLARE_COSIGN_SHA256}" | grep -Eq '^[0-9a-f]{64}$' || \
+      die 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
+    if [ -z "${OPENFLARE_COSIGN_URL:-}" ] && [ -z "${OPENFLARE_COSIGN_BIN:-}" ]; then
+      die 'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
+    fi
+  fi
+}
+
+validate_bootstrap_trust_env_or_die
 
 # Only https, a local file source for offline fixtures, and loopback http with
 # an explicit numeric port are accepted. The loopback exception is anchored to
@@ -263,6 +335,9 @@ COSIGN_VERSION='v3.1.6'
 COSIGN_LINUX_AMD64_SHA256='318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
 COSIGN_LINUX_ARM64_SHA256='bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334'
 SIGSTORE_ISSUER='https://token.actions.githubusercontent.com'
+# REPO_SLUG is the canonical slug here unless mirror mode was validated
+# above (validate_bootstrap_trust_env_or_die), so the trusted signer can
+# never silently follow a leaked OPENFLARE_RELEASE_REPO.
 SIGSTORE_IDENTITY="https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/heads/main"
 
 cosign_arch_or_die() {

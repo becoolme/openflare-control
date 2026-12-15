@@ -134,6 +134,55 @@ sudo ofctl install --non-interactive \
 sudo ofctl install --non-interactive --config answers.env
 ```
 
+The one-liner is trust-on-first-use (TOFU): the bootstrap script executes
+over TLS to GitHub before any signature check can run - the verification
+logic is part of the payload it executes - and `latest` moves as new
+releases publish. Once running, the bootstrap verifies the downloaded
+`ofctl` before installing it: the published sha256 must match and the
+sigstore bundle must verify with a sha256-pin-verified cosign under the
+exact release-workflow certificate identity
+(`https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main`,
+issuer `https://token.actions.githubusercontent.com`). The verified
+alternative pins a tag, downloads the bootstrap with its checksum and
+signature assets, verifies both with a locally trusted `cosign`, and only
+then runs it:
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sh install
+```
+
+The sha256 asset is a transport/TOFU integrity check (it proves the bytes
+match the published checksum); the sigstore check is the authenticity
+proof. Both must pass before `sh install` runs.
+
+Bootstrap trust-root environment invariants mirror the installer and
+updater validation, because a `curl | sh` run inherits its wrapper's
+environment:
+
+- `OPENFLARE_RELEASE_REPO` is accepted only with the canonical value
+  `becoolme/openflare-control`. Any other repository is refused before any
+  download, instead of deriving the sigstore identity from itself and
+  re-trusting a fork's signer while the checks still pass. A deliberate
+  mirror operator sets `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` explicitly;
+  only then does the identity follow the mirror repository.
+- `OPENFLARE_COSIGN_SHA256` (64 lowercase hex characters) is valid only
+  together with `OPENFLARE_COSIGN_URL` or `OPENFLARE_COSIGN_BIN`; a
+  standalone value is refused instead of re-pinning the verifier for the
+  default cosign download URL.
+- `OPENFLARE_COSIGN_URL` and `OPENFLARE_COSIGN_BIN` are mutually exclusive.
+
+These refusals apply even under `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`,
+exactly as in the installer. See [image pinning](image-pinning.md#escape-hatch-and-air-gap-operation)
+for the mirror/air-gap modes.
+
 | Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
