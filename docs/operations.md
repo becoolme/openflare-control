@@ -446,6 +446,14 @@ only `enc:v2`. Rotating `PLANE_SECRETS_KEY` requires a decrypt/re-encrypt
 migration for every encrypted column; simply changing the key makes existing
 credentials unreadable and causes render-inputs to fail closed.
 
+The v2 conversion is not a mixed-version rolling plane upgrade. When more
+than one plane replica is in use, stop every older replica before starting
+the first release that performs this migration (or use a recreate-style
+rollout): older binaries cannot decrypt `enc:v2`, and their legacy writes
+either fail the new database guards or leave rows that current readers reject.
+A downgrade after the migration likewise requires restoring a pre-upgrade
+database backup rather than only starting the older binary.
+
 ## Signing key
 
 The key is derived from `PLANE_SIGNING_SECRET` (HKDF → Ed25519). Its
