@@ -165,9 +165,10 @@ const INTERNAL_POLL_SQL = ((): string => {
         const base = `${scheme}://${host}${path}`
         // `coalesce` keeps every arm boolean on rows with no URL: a NULL
         // arm would make the whole predicate NULL, and `not <NULL>`
-        // filters the application rows out too.
+        // filters the application rows out too. The equality arm is
+        // case-insensitive like the URL parser behind the JS classifier.
         urlArms.push(
-          `coalesce(url, '') = '${base}'`,
+          `coalesce(url, '') collate nocase = '${base}'`,
           `coalesce(url, '') like '${base}?%'`,
           `coalesce(url, '') like '${base}#%'`
         )
@@ -175,10 +176,14 @@ const INTERNAL_POLL_SQL = ((): string => {
       }
     }
   }
+  const entrypoint = `coalesce(json_extract(meta, '$.entrypoint'), '')`
+  // Mirror the classifier's entrypoint gate: a captured non-probe
+  // entrypoint means application traffic even on a probe-shaped URL, so
+  // the URL/message arms only count when no entrypoint was captured.
   return (
     `(kind = '${INTERNAL_LOG_KIND}' or (kind in ('outcome', '') and ` +
-    `(${urlArms.join(' or ')} or ${messageArms.join(' or ')} or ` +
-    `coalesce(json_extract(meta, '$.entrypoint'), '') = '${INTERNAL_PROBE_ENTRYPOINT}')))`
+    `(${entrypoint} = '${INTERNAL_PROBE_ENTRYPOINT}' or ` +
+    `(${entrypoint} = '' and (${urlArms.join(' or ')} or ${messageArms.join(' or ')})))))`
   )
 })()
 
@@ -882,7 +887,17 @@ export class LogStore {
         `interval too small for the time range (max ${MAX_STATS_BUCKETS} buckets)`
       )
     }
-    const expr = whereExpression({ key: opts.groupBy, op: 'exists', value: '' })
+    const groupExpr = whereExpression({ key: opts.groupBy, op: 'exists', value: '' })
+    // Grouping by kind reports the presented kind: rows stored before
+    // the ingest relabelling still carry `outcome` in the column, so
+    // they group under the internal kind the read path presents.
+    const expr =
+      opts.groupBy === 'kind'
+        ? {
+            sql: `(case when ${INTERNAL_POLL_SQL} then '${INTERNAL_LOG_KIND}' else ${groupExpr.sql} end)`,
+            numeric: false,
+          }
+        : groupExpr
     const filter = compileFilters(q)
     const buckets = new Map<number, LogStatsBucket>()
     const totals = new Map<string, number>()

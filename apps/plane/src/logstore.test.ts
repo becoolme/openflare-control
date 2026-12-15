@@ -1192,6 +1192,23 @@ describe('internal runtime polls', () => {
         message: 'GET http://of-wu/of/do-usage',
         invocationId: 'inv-poll-message',
       }),
+      // A tenant worker fetched over a service binding with a
+      // probe-shaped URL: application traffic on its own entrypoint,
+      // so it must stay visible. It is the newest row overall.
+      record({
+        seq: 5,
+        tsMs: now + 4,
+        kind: 'outcome',
+        outcome: 'ok',
+        status: 200,
+        message: 'GET http://of-wu/of/waituntil',
+        invocationId: 'inv-app-2',
+        meta: {
+          method: 'GET',
+          url: 'http://of-wu/of/waituntil',
+          entrypoint: 'default',
+        },
+      }),
     ])
     return { ...f, written }
   }
@@ -1223,6 +1240,14 @@ describe('internal runtime polls', () => {
         meta: { entrypoint: 'OfWaituntilProbe' },
       })
     ).toBe(true)
+    // A captured non-probe entrypoint wins over a probe-shaped URL.
+    expect(
+      isInternalPollRecord({
+        kind: 'outcome',
+        message: 'GET http://of-wu/of/waituntil',
+        meta: { url: 'http://of-wu/of/waituntil', entrypoint: 'default' },
+      })
+    ).toBe(false)
     expect(
       isInternalPollRecord({
         kind: 'outcome',
@@ -1241,14 +1266,16 @@ describe('internal runtime polls', () => {
         INTERNAL_LOG_KIND,
         INTERNAL_LOG_KIND,
         INTERNAL_LOG_KIND,
+        'outcome',
       ])
       const team = { teamIds: ['team-a'], since: now - 1000, until: now + 1000 }
-      // Default listing: application rows only.
-      expect(f.store.query({ ...team, limit: 10 }).logs.map((row) => row.seq)).toEqual([1])
+      // Default listing: application rows only, including the newest
+      // service-binding row that merely uses a probe-shaped URL.
+      expect(f.store.query({ ...team, limit: 10 }).logs.map((row) => row.seq)).toEqual([5, 1])
       // An explicit kind filter for outcome rows stays application-only.
       expect(
         f.store.query({ ...team, kind: 'outcome', limit: 10 }).logs.map((row) => row.seq)
-      ).toEqual([1])
+      ).toEqual([5, 1])
       // kind=internal returns only the polls, and the blank-message row
       // is recognizable by its kind alone.
       const internal = f.store.query({ ...team, kind: 'internal', limit: 10 }).logs
@@ -1257,9 +1284,11 @@ describe('internal runtime polls', () => {
       expect(internal.find((row) => row.seq === 3)?.message).toBe('')
       // includeInternal returns the mixed view, polls relabelled.
       const mixed = f.store.query({ ...team, includeInternal: true, limit: 10 }).logs
-      expect(mixed.map((row) => row.seq)).toEqual([4, 3, 2, 1])
+      expect(mixed.map((row) => row.seq)).toEqual([5, 4, 3, 2, 1])
       expect(
-        mixed.filter((row) => row.seq !== 1).every((row) => row.kind === INTERNAL_LOG_KIND)
+        mixed
+          .filter((row) => row.seq !== 1 && row.seq !== 5)
+          .every((row) => row.kind === INTERNAL_LOG_KIND)
       ).toBe(true)
       // A where clause naming the internal kind is an explicit request too.
       expect(
@@ -1281,13 +1310,19 @@ describe('internal runtime polls', () => {
     try {
       const team = { teamIds: ['team-a'], since: now - 1000, until: now + 1000 }
       const first = f.store.query({ ...team, limit: 1 })
-      // The newest row overall is a poll; the first default page must
-      // still return the application row rather than a short page.
-      expect(first.logs.map((row) => row.seq)).toEqual([1])
-      expect(first.hasMore).toBe(false)
+      // Three polls sit between the two application rows by time; the
+      // pages must step over them without coming back short.
+      expect(first.logs.map((row) => row.seq)).toEqual([5])
+      expect(first.hasMore).toBe(true)
+      const second = f.store.query({ ...team, limit: 10, before: first.nextCursor! })
+      expect(second.logs.map((row) => row.seq)).toEqual([1])
+      expect(second.hasMore).toBe(false)
 
       const invocations = f.store.invocationPage({ ...team, limit: 10 })
-      expect(invocations.invocations.map((row) => row.invocationId)).toEqual(['inv-app'])
+      expect(invocations.invocations.map((row) => row.invocationId)).toEqual([
+        'inv-app-2',
+        'inv-app',
+      ])
       const internalInvocations = f.store.invocationPage({
         ...team,
         kind: 'internal',
@@ -1305,7 +1340,7 @@ describe('internal runtime polls', () => {
         { ...team, since: now - 1000, until: now + 1000, limit: 10 },
         { intervalMs: 60_000, groupBy: 'level' }
       )
-      expect(stats.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(1)
+      expect(stats.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(2)
       const internalStats = f.store.stats(
         { ...team, kind: 'internal', since: now - 1000, until: now + 1000, limit: 10 },
         { intervalMs: 60_000, groupBy: 'level' }
@@ -1323,9 +1358,14 @@ describe('internal runtime polls', () => {
         appOutcome({ seq: 1, tsMs: now }),
         waituntilPoll({ seq: 2, tsMs: now + 1 }),
       ])
-      // Simulate a row stored before polls were relabelled at ingest.
+      // Simulate a row stored before polls were relabelled at ingest:
+      // still `outcome`, with the blank message and upper-case URL the
+      // walkthrough rows carried. Only the URL column and the meta JSON
+      // (left untouched) still identify it.
       const db = new DatabaseSync(join(f.dir, `${dayForTs(now)}.db`))
-      db.prepare("update logs set kind = 'outcome' where seq = 2").run()
+      db.prepare(
+        "update logs set kind = 'outcome', message = '', url = 'HTTP://OF-WU/OF/WAITUNTIL' where seq = 2"
+      ).run()
       db.close()
 
       const team = { teamIds: ['team-a'], since: now - 1000, until: now + 1000 }
@@ -1337,6 +1377,14 @@ describe('internal runtime polls', () => {
       expect(internal.map((row) => row.seq)).toEqual([2])
       // The read path presents the legacy row under the internal kind.
       expect(internal[0]!.kind).toBe(INTERNAL_LOG_KIND)
+      // Stats grouped by kind report the presented kind, not the
+      // stored legacy column value.
+      const byKind = f.store.stats(
+        { ...team, includeInternal: true, limit: 10 },
+        { intervalMs: 60_000, groupBy: 'kind' }
+      )
+      expect(byKind).toHaveLength(1)
+      expect(byKind[0]!.groups).toEqual({ internal: 1, outcome: 1 })
     } finally {
       f.cleanup()
     }
@@ -1375,12 +1423,32 @@ describe('internal runtime polls', () => {
           kind: 'log',
           message: 'saw a probe at http://of-wu/of/waituntil once',
         },
+        {
+          workerId: 'team-a:api',
+          seq: 4,
+          tsMs: now,
+          level: 'info',
+          kind: 'outcome',
+          message: 'GET http://of-wu/of/waituntil',
+          outcome: 'ok',
+          status: 200,
+          meta: {
+            method: 'GET',
+            url: 'http://of-wu/of/waituntil',
+            entrypoint: 'default',
+          },
+        },
       ],
       () => 'team-a',
       { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
-    expect(parsed.records.map((row) => row.kind)).toEqual([INTERNAL_LOG_KIND, 'outcome', 'log'])
+    expect(parsed.records.map((row) => row.kind)).toEqual([
+      INTERNAL_LOG_KIND,
+      'outcome',
+      'log',
+      'outcome',
+    ])
   })
 
   it('holds poll rows back from live tail subscriptions by default', () => {
@@ -1408,6 +1476,12 @@ describe('internal runtime polls', () => {
       meta: { url: 'http://of-wu/of/do-usage' },
     })
     const app = written({ kind: 'outcome', message: 'GET https://example.com/' })
+    const spoofedUrlAppRow = written({
+      kind: 'outcome',
+      message: 'GET http://of-wu/of/waituntil',
+      meta: { url: 'http://of-wu/of/waituntil', entrypoint: 'default' },
+    })
+    expect(tailMatches({}, spoofedUrlAppRow)).toBe(true)
     expect(tailMatches({}, poll)).toBe(false)
     expect(tailMatches({}, legacyPoll)).toBe(false)
     expect(tailMatches({}, app)).toBe(true)
@@ -1433,12 +1507,12 @@ describe('internal runtime polls', () => {
           })
         )
       const all = await listLogs(deps, 'cell-a', undefined, query({}))
-      expect(all.logs.map((row) => row.seq)).toEqual([1])
+      expect(all.logs.map((row) => row.seq)).toEqual([5, 1])
       const internal = await listLogs(deps, 'cell-a', undefined, query({ kind: 'internal' }))
       expect(internal.logs.map((row) => row.seq)).toEqual([4, 3, 2])
       expect(internal.logs.every((row) => row.kind === INTERNAL_LOG_KIND)).toBe(true)
       const mixed = await listLogs(deps, 'cell-a', undefined, query({ includeInternal: 'true' }))
-      expect(mixed.logs.map((row) => row.seq)).toEqual([4, 3, 2, 1])
+      expect(mixed.logs.map((row) => row.seq)).toEqual([5, 4, 3, 2, 1])
     } finally {
       f.cleanup()
     }

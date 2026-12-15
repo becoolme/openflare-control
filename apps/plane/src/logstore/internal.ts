@@ -60,15 +60,22 @@ export interface InternalPollCandidate {
  * arrive as `outcome` rows (the platform tail worker's only probe
  * shape), so the URL/message/entrypoint signals are only trusted on
  * those rows: a tenant `console.log` line that merely mentions a probe
- * URL stays a log line.
+ * URL stays a log line. A captured non-probe entrypoint also settles
+ * the question on its own (see the entrypoint gate below).
  */
 export function isInternalPollRecord(candidate: InternalPollCandidate | null | undefined): boolean {
   if (!candidate) return false
   const kind = candidate.kind ?? ''
   if (kind === INTERNAL_LOG_KIND) return true
   if (kind !== 'outcome' && kind !== '') return false
-  if (isInternalPollUrl(candidate.url) || isInternalPollUrl(candidate.meta?.url)) return true
   if (candidate.meta?.entrypoint === INTERNAL_PROBE_ENTRYPOINT) return true
+  // A known non-probe entrypoint settles it: a tenant worker fetched over
+  // a service binding with a probe-shaped URL is application traffic on
+  // its own entrypoint, not a platform poll. The URL/message signals
+  // below only decide when no entrypoint was captured.
+  const entrypoint = candidate.meta?.entrypoint
+  if (typeof entrypoint === 'string' && entrypoint) return false
+  if (isInternalPollUrl(candidate.url) || isInternalPollUrl(candidate.meta?.url)) return true
   const message = candidate.message ?? ''
   if (message) {
     // Outcome messages are rendered as `<METHOD> <url>`; check each
