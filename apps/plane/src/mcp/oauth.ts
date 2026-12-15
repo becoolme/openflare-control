@@ -70,8 +70,9 @@ export interface McpOauthConfig {
    * bounds registration churn. Default DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW. */
   registrationGlobalPerWindow?: number
   /** Hard cap on stored dynamically registered client rows. Expired unused
-   * registrations are reclaimed before the cap is enforced, so the cap only
-   * ever counts live (unused-unexpired or already-authorized) clients.
+   * registrations are reclaimed before the cap is enforced, and at the cap
+   * the oldest never-authorized registration is evicted, so only clients
+   * that already obtained a code or token can make registration refuse.
    * Default DEFAULT_MAX_REGISTERED_CLIENTS. */
   maxRegisteredClients?: number
   /** Seconds a dynamically registered client that is never authorized stays
@@ -1272,7 +1273,34 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       const totalCount = await connection.query(
         `select count(*)::int as n from plane_oauth_clients`
       )
-      if ((totalCount.rows[0]?.n ?? 0) >= maxRegisteredClients) {
+      // At the cap, evict the oldest never-authorized registration instead of
+      // refusing: unauthorized rows are cheap to mint (bounded only by the
+      // global per-window budget) and live until their TTL, so refusing here
+      // would let a single source fill the cap and lock out every legitimate
+      // client. Only clients that already obtained a code or token are
+      // protected. The used/expiry predicates are repeated on the target row
+      // for the same concurrent-approval reason as the reclaim above. The
+      // cap is refused only when every stored row has been authorized.
+      const overCap = Math.max(0, (totalCount.rows[0]?.n ?? 0) - maxRegisteredClients + 1)
+      const evicted =
+        overCap === 0
+          ? 0
+          : ((
+              await connection.query(
+                `delete from plane_oauth_clients c
+                  where c.client_id in (
+                   select c2.client_id from plane_oauth_clients c2
+                    where c2.expires_at is not null
+                      and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+                      and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+                    order by c2.created_at, c2.client_id limit $1)
+                    and c.expires_at is not null
+                    and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+                    and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`,
+                [Math.min(overCap, 1000)]
+              )
+            ).rowCount ?? 0)
+      if (evicted < overCap) {
         await connection.query('commit')
         c.header('retry-after', '3600')
         return oauthJsonError(c, 429, 'temporarily_unavailable', 'too many client registrations')

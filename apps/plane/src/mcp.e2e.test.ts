@@ -1751,8 +1751,37 @@ maybe('MCP OAuth and meta-tools', () => {
     ])
     expect(firstRow.expires_at).not.toBeNull()
 
-    expect((await register()).status).toBe(201)
-    expect((await register()).status).toBe(429)
+    const second = await register()
+    expect(second.status).toBe(201)
+    const secondBody = (await second.json()) as any
+
+    // The cap is full of never-authorized registrations. A legitimate client
+    // must still be able to register: the oldest unauthorized row is evicted
+    // instead of the request being refused.
+    await pool.query(
+      `update plane_oauth_clients set created_at = now() - interval '1 minute' where client_id=$1`,
+      [secondBody.client_id]
+    )
+    const third = await register()
+    expect(third.status).toBe(201)
+    const thirdBody = (await third.json()) as any
+    const { rows: afterEvict } = await pool.query(
+      'select client_id from plane_oauth_clients order by client_id'
+    )
+    expect(afterEvict.map((row) => row.client_id).sort()).toEqual(
+      [firstBody.client_id, thirdBody.client_id].sort()
+    )
+
+    // Once every stored client has been authorized (expiry cleared), nothing
+    // is evictable and the cap refuses.
+    await pool.query('update plane_oauth_clients set expires_at = null')
+    const refused = await register()
+    expect(refused.status).toBe(429)
+    expect(((await refused.json()) as any).error).toBe('temporarily_unavailable')
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() + interval '1 day' where client_id=$1`,
+      [thirdBody.client_id]
+    )
 
     // Expire the first (never-authorized) registration: it can no longer
     // authorize, and the next registration reclaims its slot under the cap.

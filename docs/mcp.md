@@ -274,7 +274,7 @@ Postgres service.
 | `PLANE_MCP_REVOKE_RATE_LIMIT`                    | `60`      | Revocation endpoint requests per client IP per window.                                                                       |
 | `PLANE_MCP_RATE_LIMIT`                           | `240`     | `/mcp` requests per client IP per window, including invalid-token attempts.                                                  |
 | `PLANE_MCP_REGISTER_GLOBAL_RATE_LIMIT`           | `1000`    | Successful dynamic registrations per rate-limit window across all IPs and plane replicas (database-backed).                  |
-| `PLANE_MCP_MAX_REGISTERED_CLIENTS`               | `10000`   | Hard cap on stored dynamically registered clients; expired unused registrations are reclaimed before the cap is applied.     |
+| `PLANE_MCP_MAX_REGISTERED_CLIENTS`               | `10000`   | Hard cap on stored dynamically registered clients; at the cap the oldest never-authorized registration is evicted.           |
 | `PLANE_MCP_CLIENT_REGISTRATION_TTL_S`            | `2592000` | Seconds a never-authorized registration stays usable (3600–31536000). Issuing an authorization code clears the expiry.       |
 | `PLANE_MCP_TRUST_PROXY`                          | unset     | Set to `1` only when the plane is exclusively behind a trusted proxy that overwrites `X-Forwarded-For`.                      |
 | `PLANE_MCP_SANDBOX_MAX_CONCURRENT`               | `4`       | Global concurrent QuickJS tool executions (1–128).                                                                           |
@@ -310,7 +310,13 @@ capped, and a registration that is never authorized expires after
 `PLANE_MCP_CLIENT_REGISTRATION_TTL_S` (30 days by default). Expired unused
 registrations are pruned by the retention sweep and opportunistically by the
 registration path itself; a client that has been issued an authorization code
-is used and does not expire. The registration response carries
+is used and does not expire. When the stored-client cap is reached, the
+oldest never-authorized registration is evicted to make room, so a flood of
+unused registrations cannot lock out a legitimate client; registration is
+refused at the cap only when every stored client has already been authorized.
+Complete the authorization step soon after registering, because an
+unauthorized registration can be evicted under registration pressure. The
+registration response carries
 `client_id_expires_at` (the unused-registration deadline) alongside
 `client_id_issued_at`.
 
