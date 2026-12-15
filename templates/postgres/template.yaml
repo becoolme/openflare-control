@@ -108,7 +108,8 @@ command:
         if [ "$(id -u)" = 0 ]; then chown postgres:postgres "$s"; fi
         pid=
         stop() { if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill -INT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; pid=; }
-        trap stop EXIT INT TERM
+        trap stop EXIT
+        trap 'stop; exit 1' INT TERM
         if [ "$(id -u)" = 0 ]; then
           gosu postgres postgres -D "$PGDATA" -p 5432 -c listen_addresses='' -c ssl=off -c unix_socket_directories="$s" &
         else
@@ -125,7 +126,7 @@ command:
         P="psql -h $s -p 5432 -U postgres -v ON_ERROR_STOP=1"
         if [ "$(run $P -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'app'")" = '1' ]; then
           run $P -d postgres -v app_password="$POSTGRES_PASSWORD" <<'SQL'
-      ALTER ROLE app LOGIN NOSUPERUSER PASSWORD :'app_password';
+      ALTER ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_password';
       SQL
         else
           run $P -d postgres -v app_password="$POSTGRES_PASSWORD" <<'SQL'
