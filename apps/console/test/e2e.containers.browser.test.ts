@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { formatViolations, lintPage } from './ui-lint/index.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -123,11 +124,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   async function openPage(
     path: string,
     c = cellId,
-    beforeOpen?: (page: Page) => Promise<void>
+    beforeOpen?: (page: Page) => Promise<void>,
+    session?: { login: string; password: string }
   ): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
+      ...session,
     })
     await ctx.addCookies([
       { name: 'openflare-cell', value: c, url: origin },
@@ -158,7 +161,11 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     projectName: 'web',
     environmentName: 'production',
   }
-  async function mockStandalone(page: Page) {
+  async function mockStandalone(
+    page: Page,
+    detailOverrides: Record<string, unknown> = {},
+    behavior: { failImageBuilds?: () => boolean } = {}
+  ) {
     const row = { ...STANDALONE, teamId: team }
     const json = (data: unknown, status = 200) => ({
       status,
@@ -178,9 +185,15 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     )
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
-    await page.route('**/api/v1/image-builds/settings', (route) =>
-      route.fulfill(json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }))
-    )
+    await page.route('**/api/v1/image-builds/settings', async (route) => {
+      if (behavior.failImageBuilds?.()) {
+        await route.fulfill(json({ error: { message: 'image build settings unavailable' } }, 503))
+        return
+      }
+      await route.fulfill(
+        json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 })
+      )
+    })
     await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
       route.fulfill(
         json({
@@ -240,7 +253,6 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       environmentName: 'production',
       status: 'ACTIVE',
       activeDeploymentId: 'dep_2',
-      runsAsRoot: true,
       spec: {
         image: 'ghcr.io/acme/web:1',
         ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
@@ -262,6 +274,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
           { id: 'web-0', state: 'running', restarts: 0, startedAt: '2026-12-01T00:00:00Z' },
         ],
       },
+      ...detailOverrides,
     }
     await page.route(`${base}/web`, (route) => route.fulfill(json({ container })))
     await page.route(`${base}/web/vars`, (route) => route.fulfill(json({ vars: [] })))
@@ -371,10 +384,12 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
 
   it('app detail shows the tabs, Internal label and deployments', async () => {
     const page = await openPage('/apps')
-    await mockStandalone(page)
+    await mockStandalone(page, { runsAsRoot: true, diskEnforced: false })
     await page.goto(`/apps/web?team=${team}`, { waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
-    expect(await page.locator('[data-warn="root"]').count()).toBe(1)
+    expect(await page.locator('[data-warn="root"]').count()).toBe(0)
+    expect(await page.getByText('disk unlimited (not enforced)').count()).toBe(0)
+    expect(await page.getByText('per replica', { exact: true }).count()).toBe(0)
     await expect.poll(() => page.locator('[data-instance="web-0"]').count(), T).toBe(1)
     expect(await page.locator('[data-replicas]').innerText()).toBe('1 / 1')
     for (const tab of [
@@ -384,6 +399,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'Variables',
       'Domains',
       'Volumes',
+      'Migration',
       'Settings',
     ])
       expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)
@@ -397,6 +413,72 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
     await page.context().close()
   })
+
+  it('app deployments show an image-build settings fetch failure with retry', async () => {
+    let failImageBuilds = true
+    const page = await openPage('/apps')
+    await mockStandalone(page, {}, { failImageBuilds: () => failImageBuilds })
+    try {
+      await page.goto(`/apps/web/deployments?team=${team}`, { waitUntil: 'domcontentloaded' })
+      const failure = page.locator('[data-upload-deploy-error]')
+      await failure.waitFor(T)
+      expect(await failure.innerText()).toContain('Could not load image build settings')
+      expect(await failure.innerText()).toContain('image build settings unavailable')
+      expect(await page.locator('[data-upload-deploy-disabled]').count()).toBe(0)
+      expect(await page.locator('[data-upload-panel]').count()).toBe(0)
+
+      failImageBuilds = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-upload-deploy-error]').count(), T).toBe(0)
+      await page.locator('[data-upload-panel]').waitFor(T)
+    } finally {
+      await page.context().close()
+    }
+  })
+
+  it('app deployments show a member-role fetch failure with retry', async () => {
+    const login = `member-${suffix}`
+    const created = await ok('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+    const password = String(created.credential)
+    let failIdentity = true
+    const page = await openPage(
+      '/workspace',
+      cellId,
+      async (newPage) => {
+        await newPage.route('**/api/v1/identity/workers', async (route) => {
+          if (!failIdentity) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'identity unavailable' } }),
+          })
+        })
+      },
+      { login, password }
+    )
+    await mockStandalone(page)
+    try {
+      // Member document loads are limited to the workspace, so exercise the
+      // member-only branch through the SPA router rather than a second
+      // document navigation that the console server would redirect back.
+      await page.evaluate((path) => {
+        window.history.pushState({}, '', path)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }, `/apps/web/deployments?team=${team}`)
+      const failure = page.locator('[data-member-role-error]')
+      await failure.waitFor(T)
+      expect(await failure.innerText()).toContain('Could not verify write access')
+      expect(await failure.innerText()).toContain('identity unavailable')
+      expect(await page.locator('[data-upload-panel]').count()).toBe(0)
+
+      failIdentity = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-member-role-error]').count(), T).toBe(0)
+      await page.locator('[data-upload-panel]').waitFor(T)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
 
   it('/apps/new asks for a source first, then the image form creates the app', async () => {
     const page = await openPage('/apps/new')
@@ -487,6 +569,15 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.getByLabel('Search app catalog').fill('notes')
     await expect.poll(() => page.locator('[data-catalog-template="acme-notes"]').count(), T).toBe(1)
     await page.locator('[data-catalog-template="acme-notes"]').click()
+    // Layout lint on the filled-in detail: the Settings rows once stacked
+    // with no gap between one input and the next row's label.
+    await expect.poll(() => page.locator('[data-catalog-setting]').count(), T).toBeGreaterThan(1)
+    const layout = await lintPage(page, {
+      where: 'catalog detail',
+      root: '[data-catalog-detail]',
+      contrast: false,
+    })
+    expect(layout, formatViolations(layout)).toEqual([])
     await page.getByLabel('Catalog app name').fill(appName)
     await page.getByRole('button', { name: 'Create app' }).click()
     const created = page.locator('[data-template-created]')
@@ -543,6 +634,91 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       .toBeGreaterThan(0)
     await page.context().close()
   }, 20_000)
+
+  it('/apps/new keeps build, project and template fetch failures retryable', async () => {
+    const projectName = `proj-${suffix}`
+    await ok('POST', `/api/v1/teams/${team}/projects`, { name: projectName })
+    let failBuilds = true
+    let failProjects = true
+    let failTemplates = true
+    const json = (data: unknown, status = 200) => ({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(status < 300 ? { data } : data),
+    })
+    const failure = (message: string) => json({ error: { message } }, 500)
+    const page = await openPage('/apps/new', cellId, async (newPage) => {
+      await newPage.route('**/api/v1/image-builds/settings', (route) => {
+        if (failBuilds) return route.fulfill(failure('builds temporarily unavailable'))
+        return route.fulfill(
+          json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 })
+        )
+      })
+      await newPage.route(`**/api/v1/teams/${team}/projects`, (route) => {
+        if (failProjects) return route.fulfill(failure('projects temporarily unavailable'))
+        return route.continue()
+      })
+      await newPage.route(
+        `**/api/v1/cells/${cellId}/teams/${team}/container-templates`,
+        (route) => {
+          if (failTemplates) return route.fulfill(failure('templates temporarily unavailable'))
+          return route.fulfill(
+            json({
+              publicTcp: true,
+              templates: [
+                {
+                  id: 'postgres',
+                  name: 'PostgreSQL',
+                  description: 'Relational database',
+                  license: 'PostgreSQL',
+                  versions: [{ major: '18', image: 'postgres:18', default: true }],
+                  defaults: { volumeGb: 10, instance: 'standard-1', database: 'app' },
+                  port: { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+                  available: true,
+                },
+              ],
+            })
+          )
+        }
+      )
+    })
+
+    const upload = page.locator('[data-upload-card]')
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('error')
+    expect(await upload.innerText()).toContain('builds temporarily unavailable')
+    expect(await upload.innerText()).not.toContain('Image builds are disabled')
+    failBuilds = false
+    await upload.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
+
+    await page.locator('[data-source="image"]').click()
+    await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
+    const projectsError = page.locator('[data-projects-error]')
+    const templatesError = page.locator('[data-templates-error]')
+    await expect
+      .poll(() => projectsError.innerText(), T)
+      .toContain('projects temporarily unavailable')
+    await expect
+      .poll(() => templatesError.innerText(), T)
+      .toContain('templates temporarily unavailable')
+    expect(await page.locator('[data-template="postgres"]').count()).toBe(0)
+
+    failProjects = false
+    await projectsError.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => projectsError.count(), T).toBe(0)
+    await expect
+      .poll(
+        () => page.locator('select[aria-label="Project mode"] option[value="existing"]').count(),
+        T
+      )
+      .toBe(1)
+
+    failTemplates = false
+    await templatesError.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => templatesError.count(), T).toBe(0)
+    await expect.poll(() => page.locator('[data-template="postgres"]').count(), T).toBe(1)
+    await page.context().close()
+  }, 30_000)
 
   it('API never leaks the registry credential ref', async () => {
     const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)

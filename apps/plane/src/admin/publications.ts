@@ -4,20 +4,19 @@ import { OfControlError } from 'openflare-control'
 import { publishCell } from '../publish.js'
 import { type AdminDeps, parse, readJsonOrEmpty, rows } from './context.js'
 
+export const publishCellInput = z
+  .object({
+    cause: z.string().min(1).max(64).optional(),
+    workerId: z.string().max(128).optional(),
+    versionId: z.string().max(128).optional(),
+  })
+  .strict()
+
 export function registerPublications(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/publish', async (c) => {
     const cell = c.req.param('cellId')
     if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
-    const body = parse(
-      z
-        .object({
-          cause: z.string().min(1).max(64).optional(),
-          workerId: z.string().max(128).optional(),
-          versionId: z.string().max(128).optional(),
-        })
-        .strict(),
-      await readJsonOrEmpty(c)
-    )
+    const body = parse(publishCellInput, await readJsonOrEmpty(c))
     const revision = await publishCell(deps.store, {
       cellId: cell,
       signing: deps.signing,

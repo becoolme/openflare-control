@@ -374,6 +374,8 @@
         "volumes[].sizeGb",
         "volumes[].teamId",
         "volumes[].templateId",
+        "volumes[].usedBytes",
+        "volumes[].usedBytesAt",
         "volumes[].volumeId"
       ],
       "owner": "backups",

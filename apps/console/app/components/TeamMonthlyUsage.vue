@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { nextTick } from 'vue'
+import { teamQuotaPatch, type TeamQuotaLimitKey } from '~/utils/teamQuotas'
+
 interface Quota {
   used: string | null
   limit: string | null
@@ -7,7 +10,7 @@ interface Quota {
   lastSample?: string | null
 }
 type Metric = 'requests' | 'cpuMs' | 'currentWorkers'
-type LimitKey = 'requestsMonth' | 'cpuMsMonth' | 'workersMax'
+type LimitKey = TeamQuotaLimitKey
 interface Usage {
   teamId: string
   month: string
@@ -41,6 +44,8 @@ const fields: {
   label: string
   heading: string
   kind: 'count' | 'duration'
+  /** Clearing this field back to blank means "unlimited" (explicit null). */
+  nullable?: boolean
 }[] = [
   {
     key: 'requests',
@@ -56,6 +61,7 @@ const fields: {
     label: 'Workers now',
     heading: 'Workers now',
     kind: 'count',
+    nullable: true,
   },
 ]
 const flags = { near: 'Near limit', at_limit: 'At limit', over: 'Over limit', below: '' }
@@ -68,40 +74,65 @@ const form = reactive<Record<LimitKey, string>>({
   workersMax: '',
 })
 const issue = ref('')
+const note = ref('')
+const fieldIssues = reactive<Record<LimitKey, string>>({
+  requestsMonth: '',
+  cpuMsMonth: '',
+  workersMax: '',
+})
+function clearFieldIssues() {
+  for (const key of Object.keys(fieldIssues) as LimitKey[]) fieldIssues[key] = ''
+}
 function edit() {
   if (!data.value) return
   for (const f of fields) form[f.setting] = data.value[f.key].limit ?? ''
   editing.value = true
   issue.value = ''
+  note.value = ''
+  clearFieldIssues()
 }
 function cancelEdit() {
   editing.value = false
   issue.value = ''
+  note.value = ''
+  clearFieldIssues()
 }
 async function save() {
   if (!data.value || saving.value) return
-  const quotas: Partial<Record<LimitKey, number>> = {}
+  clearFieldIssues()
+  note.value = ''
+  const stored = Object.fromEntries(
+    fields.map((f) => [f.setting, data.value![f.key].limit ?? ''])
+  ) as Record<LimitKey, string>
+  const { quotas, invalid } = teamQuotaPatch(form, stored, fields)
+  let firstInvalid: (typeof fields)[number] | null = null
   for (const f of fields) {
-    const raw = form[f.setting]
-    if (raw === (data.value[f.key].limit ?? '')) continue
-    const n = Number(raw)
-    if (
-      !/^\d+$/.test(raw) ||
-      !Number.isSafeInteger(n) ||
-      (f.setting === 'workersMax' && n > 2147483647)
-    ) {
-      issue.value = 'Enter a valid whole number for ' + f.label
-      return
-    }
-    quotas[f.setting] = n
+    if (!invalid.includes(f.setting)) continue
+    fieldIssues[f.setting] =
+      'Enter a valid whole number for ' +
+      f.label +
+      (f.setting === 'workersMax' ? ' (at most 2147483647)' : '') +
+      '.'
+    firstInvalid ??= f
+  }
+  if (firstInvalid) {
+    issue.value = ''
+    await nextTick()
+    document.getElementById(`tmu-${firstInvalid.setting}`)?.focus()
+    return
+  }
+  if (!Object.keys(quotas).length) {
+    note.value = 'No changes to save.'
+    return
   }
   saving.value = true
   issue.value = ''
+  note.value = ''
   try {
-    if (Object.keys(quotas).length)
-      await consoleApi(base.value, { method: 'PATCH', body: { quotas } })
+    await consoleApi(base.value, { method: 'PATCH', body: { quotas } })
     editing.value = false
     await refresh()
+    note.value = 'Thresholds saved.'
   } catch (e) {
     issue.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -202,11 +233,30 @@ async function save() {
       >
       <form v-if="canEdit && editing" class="pnl-form control-row" @submit.prevent="save">
         <label v-for="f in fields" :key="f.key" class="control-field"
-          >{{ f.label }}<input v-model="form[f.setting]" inputmode="numeric" :disabled="saving"
-        /></label>
-        <UiButton type="submit" variant="primary" :disabled="saving">Save thresholds</UiButton>
+          >{{ f.label }}<template v-if="f.nullable"> (blank = unlimited)</template
+          ><input
+            :id="`tmu-${f.setting}`"
+            v-model="form[f.setting]"
+            inputmode="numeric"
+            :disabled="saving"
+            :aria-invalid="!!fieldIssues[f.setting]"
+            :aria-describedby="fieldIssues[f.setting] ? `tmu-${f.setting}-error` : undefined"
+            @input="fieldIssues[f.setting] = ''"
+          />
+          <span
+            v-if="fieldIssues[f.setting]"
+            :id="`tmu-${f.setting}-error`"
+            class="tmu-error"
+            role="alert"
+            >{{ fieldIssues[f.setting] }}</span
+          ></label
+        >
+        <UiButton type="submit" variant="primary" :disabled="saving">{{
+          saving ? 'Saving…' : 'Save thresholds'
+        }}</UiButton>
         <UiButton type="button" size="sm" :disabled="saving" @click="cancelEdit">Cancel</UiButton>
       </form>
+      <p v-if="note" role="status" class="pnl-note">{{ note }}</p>
       <p v-if="issue" role="alert">{{ issue }}</p>
     </template>
   </section>
@@ -226,6 +276,11 @@ async function save() {
 }
 .tmu-foot {
   display: flex;
+}
+.tmu-error {
+  max-width: 240px;
+  color: var(--err);
+  font-size: 12px;
 }
 /* This card pads its tables instead of running them edge to edge, so the
    last row keeps its rule (td and the row-header th alike): every table

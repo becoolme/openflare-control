@@ -939,6 +939,22 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 ```
 
+必须写清的一行安装信任边界：上述管道是 trust-on-first-use（TOFU）——bootstrap 脚本在任何签名校验运行之前就已通过到 GitHub 的 TLS 执行，因为执行校验的代码本身就是被执行的载荷，且 `latest` 会随新 release 发布而变化。bootstrap 运行后会对下载的 `ofctl` 做 sha256 与 sigstore 校验（内嵌 pin 的 cosign、exact release-workflow identity），但这不能回溯证明 bootstrap 脚本本身可信。已验证路径是先固定 tag、下载 bootstrap 及其 sha256/sigstore 资产、用独立来源的 cosign 在执行前完成校验、再运行，与 `install.sh` 的先下载后校验流程相同：
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sh install
+```
+
+sha256 只证明字节与发布的校验和一致（传输完整性），sigstore 校验才证明 release workflow 签了这些确切字节，两步都必须在 `sh install` 之前通过。bootstrap 的信任根环境变量与 installer/updater 保持同一套不变量：`OPENFLARE_RELEASE_REPO` 只接受 canonical 值 `becoolme/openflare-control`，其他仓库在任何下载前被拒绝（除非 operator 显式设置 `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` 进入镜像模式，此时 sigstore identity 跟随镜像仓库）；`OPENFLARE_COSIGN_SHA256` 必须与 `OPENFLARE_COSIGN_URL`/`OPENFLARE_COSIGN_BIN` 配对出现，URL 与 BIN 互斥。泄漏到 CI/`sudo -E` 环境的变量不能静默替换 signer 或 verifier。
+
 兼容入口仍然可用：
 
 ```sh
@@ -1595,12 +1611,12 @@ openflare-git-builder   # ephemeral build image
 镜像构建流水线（`docs/image-build-pipeline.md` §7、§17）的 all-in-one 落地是 opt-in profile `builds`；默认 profile 不变，以下服务都不会启动：
 
 - `build-registry-upstream`：digest 固定的 Distribution 3.0.0（`distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2`）。不发布端口，只加入内部网络 `builds-registry`；blob 存放在专用 volume `build-registry-data`。
-- `build-registry`：第一方 auth shim（plane 镜像的 `buildRegistryProxy` 入口）。提供 Distribution token 流程，按 `<teamId>/` 前缀强制 per-team 仓库 ACL 与 per-team 存储配额，终止 TLS，并把请求代理到 upstream（不转发客户端 `Authorization`）。默认只绑定 loopback（`BUILD_REGISTRY_BIND` 可调）。
+- `build-registry`：第一方 auth shim（plane 镜像的 `buildRegistryProxy` 入口）。提供 Distribution token 流程，按 `<teamId>/` 前缀强制 per-team 仓库 ACL 与 per-team 存储配额，终止 TLS，并把请求代理到 upstream（不转发客户端 `Authorization`）。它通过 plane 的窄范围认证内部端点查询隐藏凭据的当前 revision，因此 revision 递增会立即淘汰旧密码，同时 shim 不挂载控制面数据库凭据。默认只绑定 loopback（`BUILD_REGISTRY_BIND` 可调）。
 - `build-runner`：pull-model 镜像构建执行器（plane 镜像之外的独立 release 镜像），只持有专用的 build-runner token，build 容器看不到 Docker socket 或该 token；compose 的 `stop_grace_period` 为 45s，必须大于 runner 的默认关闭宽限（30s）加 lease 释放请求。
 
 启用 `builds` 前必须在 env 文件中显式设置（完整表格见 `docs/operations.md` 的 “First-party build registry (builds profile)” 一节，`ofctl doctor` 的 `builds` 检查会逐项验证）：`COMPOSE_PROFILES` 包含 `builds`、`PLANE_IMAGE_BUILDS=1`、`PLANE_BUILD_REGISTRY_HOST`（例如 `registry.example.com`）、`PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret`，以及四个 file-backed secret 源文件（build-runner token、registry credential secret、TLS cert/key，均至少 32 字符、mode `0600`，放在 config root 的 `secrets/` 下）。未启用时这些源默认指向仓库内的零字节 placeholder，每个消费者都会 fail closed，存量安装无需任何操作。TLS cert/key 缺失时 shim 拒绝启动，除非显式设置 `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1`（仅限本地开发，doctor 会 WARN）。
 
-注意：plane 会按 team 签发并隐藏保存 pull 凭据（HMAC 派生，见设计文档 §7.3 契约），claim 时派生 push 凭据；旋转通过 revision 递增并重新发布 cell 完成。镜像 GC 仍是后续工作。
+注意：plane 会按 team 签发并隐藏保存 pull 凭据（HMAC 派生，见设计文档 §7.3 契约），claim 时派生 push 凭据；旋转通过 revision 递增并重新发布 cell 完成。shim 每次验证都向 plane 查询当前 revision，所以旧 revision 的密码与轮换前签发的 bearer token 都会立即失效。镜像 GC 仍是后续工作。
 
 ### 16.13 与域名/证书的关系
 

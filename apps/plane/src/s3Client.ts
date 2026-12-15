@@ -1,4 +1,17 @@
 import { createHash, createHmac } from 'node:crypto'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
+import { Readable } from 'node:stream'
+import {
+  createPinnedLookup,
+  loopbackOrMetadataHostname,
+  privateNetworkOrPublicIp,
+  unbracketIpLiteral,
+  type AddressGuard,
+  type OutboundDnsLookup,
+} from './outboundUrl.js'
 
 /**
  * Minimal S3 SigV4 client for container volume backups. The plane holds the
@@ -6,7 +19,112 @@ import { createHash, createHmac } from 'node:crypto'
  * part-upload URLs, never a key. Zero-dependency like the backup-runner's
  * uploader, and path-style (`${endpoint}/${bucket}/${key}`) for the same
  * reason: every S3-compatible store (MinIO, Ceph, R2) accepts it.
+ *
+ * Plane-dialed requests (everything except the presign helpers, which only
+ * build a URL for the cell) go through a pinned transport: the destination
+ * hostname is resolved through `createPinnedLookup` under the
+ * `private-network` guard at connect time, so a hostname that passed the
+ * creation-time check in `admin/backups.ts` and later rebinds to loopback,
+ * link-local or a cloud metadata address is refused before any signed
+ * request is dialed — the same policy the backup-runner applies. Redirects
+ * are not followed.
  */
+
+/** Network policy for plane-dialed S3 requests. Production leaves every
+ *  field unset; tests inject a loopback-permitting guard / resolver. */
+export interface S3TransportOptions {
+  dnsLookup?: OutboundDnsLookup
+  addressGuard?: AddressGuard
+  blockedHostname?: (hostname: string) => boolean
+}
+
+const NULL_BODY_STATUS = new Set([204, 205, 304])
+
+interface PinnedRequestInit {
+  method: string
+  headers: Record<string, string>
+  body?: string
+  signal?: AbortSignal
+}
+
+/**
+ * One SIGV4-signed request over `node:http(s)` whose DNS answer is vetted in
+ * the connect-time lookup. IP literals never reach that lookup, so they are
+ * checked synchronously here against the same guard.
+ */
+function pinnedRequest(
+  urlString: string,
+  init: PinnedRequestInit,
+  options?: S3TransportOptions
+): Promise<Response> {
+  const url = new URL(urlString)
+  const transport =
+    url.protocol === 'https:' ? httpsRequest : url.protocol === 'http:' ? httpRequest : null
+  if (!transport) throw new Error(`S3 endpoint protocol is not allowed: ${url.protocol}`)
+  const guard = options?.addressGuard ?? privateNetworkOrPublicIp
+  const blockedHostname = options?.blockedHostname ?? loopbackOrMetadataHostname
+  const host = unbracketIpLiteral(url.hostname)
+  if (
+    !host ||
+    (isIP(host) ? !guard(host) : blockedHostname(host) || host.includes(':') || host.includes('%'))
+  ) {
+    throw new Error(
+      'S3 endpoint host is not allowed — loopback, link-local and cloud metadata endpoints are rejected'
+    )
+  }
+  const lookup = createPinnedLookup(
+    options?.dnsLookup ?? (dnsLookup as unknown as OutboundDnsLookup),
+    'S3 endpoint',
+    guard,
+    blockedHostname
+  )
+  const headers: Record<string, string> = { ...init.headers }
+  if (
+    init.body !== undefined &&
+    !Object.keys(headers).some((name) => name.toLowerCase() === 'content-length')
+  ) {
+    headers['content-length'] = String(Buffer.byteLength(init.body))
+  }
+  return new Promise<Response>((resolvePromise, rejectPromise) => {
+    let settled = false
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      rejectPromise(error instanceof Error ? error : new Error(String(error)))
+    }
+    const req = transport(
+      url,
+      {
+        method: init.method,
+        headers,
+        lookup,
+        agent: false,
+        ...(init.signal ? { signal: init.signal } : {}),
+      },
+      (res) => {
+        settled = true
+        const statusCode = res.statusCode ?? 0
+        const status = statusCode >= 200 && statusCode <= 599 ? statusCode : 502
+        const responseHeaders: Record<string, string> = {}
+        for (const [name, value] of Object.entries(res.headers)) {
+          if (value === undefined) continue
+          responseHeaders[name] = Array.isArray(value) ? value.join(', ') : value
+        }
+        if (NULL_BODY_STATUS.has(status) || init.method.toUpperCase() === 'HEAD') {
+          res.resume()
+          resolvePromise(new Response(null, { status, headers: responseHeaders }))
+          return
+        }
+        resolvePromise(
+          new Response(Readable.toWeb(res) as ReadableStream, { status, headers: responseHeaders })
+        )
+      }
+    )
+    req.on('error', fail)
+    if (init.body === undefined) req.end()
+    else req.end(init.body)
+  })
+}
 
 export interface S3Destination {
   endpoint: string
@@ -202,7 +320,8 @@ async function send(
   dest: S3Destination,
   method: string,
   url: string,
-  body?: string
+  body?: string,
+  options?: S3TransportOptions
 ): Promise<{ status: number; text: string }> {
   const signed = signRequest({
     method,
@@ -214,18 +333,23 @@ async function send(
   })
   let res: Response
   try {
-    res = await fetch(signed.url, {
-      method,
-      headers: {
-        ...signed.headers,
-        ...(body !== undefined ? { 'content-type': 'application/xml' } : {}),
+    res = await pinnedRequest(
+      signed.url,
+      {
+        method,
+        headers: {
+          ...signed.headers,
+          ...(body !== undefined ? { 'content-type': 'application/xml' } : {}),
+        },
+        body,
+        signal: AbortSignal.timeout(30_000),
       },
-      body,
-      signal: AbortSignal.timeout(30_000),
-    })
+      options
+    )
   } catch (error) {
-    // fetch errors quote the URL; the endpoint never carries credentials
-    // (validated on write), so the message is safe to surface.
+    // Transport errors quote the URL host only; the endpoint never carries
+    // credentials (rejected on write, and signing rebuilds the URL without
+    // userinfo), so the message is safe to surface.
     throw new S3RequestError(
       `S3 ${method} failed: ${error instanceof Error ? error.message : String(error)}`,
       0
@@ -244,8 +368,12 @@ function s3Error(op: string, status: number, text: string): S3RequestError {
   )
 }
 
-export async function createMultipartUpload(dest: S3Destination, key: string): Promise<string> {
-  const res = await send(dest, 'POST', objectUrl(dest, key, { uploads: '' }))
+export async function createMultipartUpload(
+  dest: S3Destination,
+  key: string,
+  options?: S3TransportOptions
+): Promise<string> {
+  const res = await send(dest, 'POST', objectUrl(dest, key, { uploads: '' }), undefined, options)
   if (res.status < 200 || res.status >= 300)
     throw s3Error('CreateMultipartUpload', res.status, res.text)
   const uploadId = xmlTag(res.text, 'UploadId')
@@ -294,7 +422,8 @@ export async function completeMultipartUpload(
   dest: S3Destination,
   key: string,
   uploadId: string,
-  parts: readonly S3Part[]
+  parts: readonly S3Part[],
+  options?: S3TransportOptions
 ): Promise<void> {
   const body =
     '<CompleteMultipartUpload>' +
@@ -304,7 +433,7 @@ export async function completeMultipartUpload(
       .map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>${xmlText(p.etag)}</ETag></Part>`)
       .join('') +
     '</CompleteMultipartUpload>'
-  const res = await send(dest, 'POST', objectUrl(dest, key, { uploadId }), body)
+  const res = await send(dest, 'POST', objectUrl(dest, key, { uploadId }), body, options)
   // S3 may answer 200 and still report an <Error> in the body.
   if (res.status < 200 || res.status >= 300 || /<Error>/.test(res.text)) {
     throw s3Error('CompleteMultipartUpload', res.status, res.text)
@@ -314,9 +443,10 @@ export async function completeMultipartUpload(
 export async function abortMultipartUpload(
   dest: S3Destination,
   key: string,
-  uploadId: string
+  uploadId: string,
+  options?: S3TransportOptions
 ): Promise<void> {
-  const res = await send(dest, 'DELETE', objectUrl(dest, key, { uploadId }))
+  const res = await send(dest, 'DELETE', objectUrl(dest, key, { uploadId }), undefined, options)
   // 404 NoSuchUpload: already completed/aborted — the goal state.
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
     throw s3Error('AbortMultipartUpload', res.status, res.text)
@@ -328,7 +458,8 @@ export async function abortMultipartUpload(
  * does not go through the text-only send() helper. */
 export async function headObject(
   dest: S3Destination,
-  key: string
+  key: string,
+  options?: S3TransportOptions
 ): Promise<{ contentLength: number; etag: string | null; encrypted: boolean }> {
   const url = objectUrl(dest, key)
   const signed = signRequest({
@@ -340,11 +471,11 @@ export async function headObject(
   })
   let res: Response
   try {
-    res = await fetch(signed.url, {
-      method: 'HEAD',
-      headers: signed.headers,
-      signal: AbortSignal.timeout(30_000),
-    })
+    res = await pinnedRequest(
+      signed.url,
+      { method: 'HEAD', headers: signed.headers, signal: AbortSignal.timeout(30_000) },
+      options
+    )
   } catch (error) {
     throw new S3RequestError(
       `S3 HEAD failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -363,8 +494,98 @@ export async function headObject(
   return { contentLength, etag: res.headers.get('etag'), encrypted }
 }
 
-export async function deleteObject(dest: S3Destination, key: string): Promise<void> {
-  const res = await send(dest, 'DELETE', objectUrl(dest, key))
+/** Idle bound for streaming an object body: the read is aborted when no
+ * chunk arrives for this long, so a stalled store cannot hold the call
+ * forever while steady progress on a large object is never cut off. */
+const OBJECT_READ_IDLE_TIMEOUT_MS = 30_000
+
+/**
+ * Stream an object and compute its SHA-256 without buffering it. Reading
+ * stops once more than `maxBytes` bytes have arrived: the returned byte
+ * count is then already past any acceptable length, so the caller treats
+ * the digest as a mismatch rather than reading an unbounded body.
+ */
+export async function getObjectSha256(
+  dest: S3Destination,
+  key: string,
+  maxBytes: number,
+  options?: S3TransportOptions
+): Promise<{ sha256: string; bytes: number }> {
+  const url = objectUrl(dest, key)
+  const signed = signRequest({
+    method: 'GET',
+    url,
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+  })
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const armIdleTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(), OBJECT_READ_IDLE_TIMEOUT_MS)
+    timer.unref?.()
+  }
+  armIdleTimer()
+  let res: Response
+  try {
+    res = await pinnedRequest(
+      signed.url,
+      { method: 'GET', headers: signed.headers, signal: controller.signal },
+      options
+    )
+  } catch (error) {
+    if (timer) clearTimeout(timer)
+    throw new S3RequestError(
+      `S3 GET failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  if (res.status < 200 || res.status >= 300) {
+    if (timer) clearTimeout(timer)
+    await res.body?.cancel().catch(() => undefined)
+    throw new S3RequestError(`S3 GetObject failed: HTTP ${res.status}`, res.status)
+  }
+  if (!res.body) {
+    if (timer) clearTimeout(timer)
+    throw new S3RequestError('S3 GetObject returned no body', res.status)
+  }
+  const hash = createHash('sha256')
+  let bytes = 0
+  const reader = res.body.getReader()
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (error) {
+        throw new S3RequestError(
+          `S3 GetObject failed: ${error instanceof Error ? error.message : String(error)}`,
+          0
+        )
+      }
+      if (chunk.done) break
+      armIdleTimer()
+      bytes += chunk.value.byteLength
+      hash.update(chunk.value)
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+    }
+  } finally {
+    if (timer) clearTimeout(timer)
+    reader.releaseLock()
+  }
+  return { sha256: hash.digest('hex'), bytes }
+}
+
+export async function deleteObject(
+  dest: S3Destination,
+  key: string,
+  options?: S3TransportOptions
+): Promise<void> {
+  const res = await send(dest, 'DELETE', objectUrl(dest, key), undefined, options)
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
     throw s3Error('DeleteObject', res.status, res.text)
   }

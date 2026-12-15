@@ -73,9 +73,18 @@ export function parseTcpOrigin(origin: string): TcpOriginParse {
       error:
         'Hyperdrive origin must not carry a fragment (#…) — fragments are not part of a postgres connection string',
     }
+  const port = url.port ? Number(url.port) : 5432
+  // Port 0 survives URL parsing but is never a connectable TCP port; storing
+  // it would fail every runtime connection far from the cause. (Ports above
+  // 65535 already fail URL parsing above.)
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    return {
+      ok: false,
+      error: 'Hyperdrive origin port must be between 1 and 65535',
+    }
   const parts: HyperdriveTcpOrigin = {
     host: url.hostname,
-    port: url.port ? Number(url.port) : 5432,
+    port,
     database,
   }
   const seen = new Set<string>()

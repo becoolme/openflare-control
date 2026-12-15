@@ -112,6 +112,12 @@ export function r2PublicWorkerId(bucket: Pick<BucketRow, 'bucket_id' | 'team_id'
   return bucket.team_id + ':' + r2PublicWorkerName(bucket.bucket_id)
 }
 
+export const putR2PublicAccessInput = z.object({ enabled: z.boolean() }).strict()
+
+export const createR2BucketDomainInput = z
+  .object({ hostname: z.string().min(1).max(253).optional() })
+  .strict()
+
 /**
  * The only R2 public hostname the platform may mark VERIFIED without a DNS
  * proof is the automatic `<bucket>.<worker base domain>` name it assigns
@@ -470,7 +476,7 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/r2/buckets/:bucketName/public-access', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const body = parse(z.object({ enabled: z.boolean() }).strict(), await readJson(c))
+    const body = parse(putR2PublicAccessInput, await readJson(c))
     // Resolve the automatic hostname before persisting the toggle: a name
     // that cannot become a hostname must not leave public_access=true behind
     // with no serving worker.
@@ -515,10 +521,7 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/domains', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const body = parse(
-      z.object({ hostname: z.string().min(1).max(253).optional() }).strict(),
-      await readJson(c)
-    )
+    const body = parse(createR2BucketDomainInput, await readJson(c))
     const bucket = await loadBucket(deps, cell, name)
     if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     if (!validOfBucketName(name)) throw new OfControlError(400, 'Invalid bucket name')

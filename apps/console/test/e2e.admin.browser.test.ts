@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * Browser e2e for the admin surfaces: API keys, CLI login approval, cells,
- * backups, platform update (against a fake updater sidecar) and the
- * TeamMembers card. Real plane + real console server + real Chromium.
+ * backups, alert rules, platform update (against a fake updater sidecar) and
+ * the TeamMembers card. Real plane + real console server + real Chromium.
  *
  * The harness has no backup-runner and no backup directory, so this file
  * plays the runner itself by flipping plane_backup_jobs rows the same way
@@ -279,7 +279,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     delete process.env.OPENFLARE_UPDATER_TOKEN
   })
 
-  async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
+  async function openPage(
+    path: string,
+    opts: { clipboard?: boolean; beforeOpen?: (page: Page) => Promise<void> } = {}
+  ): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
     })
@@ -289,6 +292,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       })
     }
     const page = await ctx.newPage()
+    if (opts.beforeOpen) await opts.beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: the settings page polls the updater job, so network
     // silence never comes. The SPA is client-rendered, so wait for `<main>`
@@ -316,6 +320,16 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     }
     return page
   }
+
+  const interceptTeams = (page: Page, shouldFail: () => boolean) =>
+    page.route('**/api/v1/teams', async (route) => {
+      if (!shouldFail()) return route.fallback()
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'teams unavailable' } }),
+      })
+    })
 
   const listKeys = async () =>
     (
@@ -365,6 +379,13 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.getByLabel('Label').fill(`none-${suffix}`)
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect.poll(() => page.getByText('Select at least one permission').isVisible()).toBe(true)
+    await page.waitForFunction(() => document.activeElement?.id === 'api-key-permission-first')
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-invalid')).toBe(
+      'true'
+    )
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-describedby')).toBe(
+      'api-key-scopes-error'
+    )
 
     // ---- full access
     await page.getByLabel('Label').fill(`full-${suffix}`)
@@ -426,8 +447,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const scopedRow = page.locator('tbody tr', { hasText: `scoped-${suffix}` })
     await expect.poll(() => scopedRow.textContent()).toContain('kv:read')
 
-    // ---- revoke the scoped key
+    // ---- revoke the scoped key (confirmation dialog first)
     await scopedRow.getByRole('button', { name: 'revoke' }).click()
+    const revokeDialog = page.getByRole('alertdialog')
+    await expect.poll(() => revokeDialog.textContent()).toContain(`scoped-${suffix}`)
+    await revokeDialog.getByRole('button', { name: 'Revoke key' }).click()
     await expect.poll(() => scopedRow.textContent()).toMatch(/revoked/)
     await expect.poll(() => scopedRow.getByRole('button', { name: 'revoke' }).count()).toBe(0)
     keys = await listKeys()
@@ -547,6 +571,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await dialog.locator('textarea').inputValue()).toBe('10.8.0.12:8080\n10.8.0.13:8080')
     await dialog.locator('textarea').fill('')
     await dialog.getByRole('button', { name: 'Save' }).click()
+    // clearing a wired cell asks for an explicit confirmation first
+    await expect.poll(() => dialog.textContent()).toContain('Clear all endpoints')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
+    await dialog.getByRole('button', { name: 'Confirm clear endpoints' }).click()
     await expect.poll(() => dialog.count()).toBe(0)
     await expect.poll(() => row.textContent()).toContain('not registered')
     expect(await endpointsRow()).toBeNull()
@@ -582,7 +610,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   }, 60_000)
 
   // ---------------------------------------------------------------- backups
-  it('backups: back up now, destinations add/toggle/remove, download', async () => {
+  it('backups: back up now, destinations add/edit/toggle/remove, download', async () => {
     const page = await openPage('/backups')
     await expect.poll(() => page.getByText('No backups yet.').isVisible()).toBe(true)
 
@@ -649,7 +677,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const destDb = async () =>
       (
         await h.pool.query(
-          'select enabled, secret_key from plane_backup_destinations where name=$1',
+          'select id, endpoint, bucket, enabled, secret_key from plane_backup_destinations where name=$1',
           [`offsite-${suffix}`]
         )
       ).rows[0]
@@ -657,19 +685,195 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(d0.enabled).toBe(true)
     expect(d0.secret_key).not.toBe('fake-secret-value') // sealed at rest
 
-    await destRow.getByRole('button', { name: 'enabled' }).click()
+    // ---- edit in place: endpoint + secret change under the same destination id
+    await destRow.getByRole('button', { name: `Edit destination offsite-${suffix}` }).click()
+    await form.getByLabel('Endpoint', { exact: true }).waitFor()
+    expect(await form.getByLabel('Endpoint', { exact: true }).inputValue()).toBe(
+      'https://acct.r2.cloudflarestorage.com'
+    )
+    expect(await form.getByLabel('Secret key', { exact: true }).inputValue()).toBe('')
+    await expect
+      .poll(() => form.getByText('Leave blank to keep the current secret key.').isVisible())
+      .toBe(true)
+    await form
+      .getByLabel('Endpoint', { exact: true })
+      .fill(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    await form.getByLabel('Secret key', { exact: true }).fill('rotated-secret-value')
+    await form.locator('button[type="submit"]').click()
+    await expect
+      .poll(() => destRow.textContent())
+      .toContain(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    expect(await form.count()).toBe(0)
+    const d1 = await destDb()
+    expect(d1.id).toBe(d0.id) // same destination, not delete + recreate
+    expect(d1.endpoint).toBe(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    expect(d1.secret_key).not.toBe(d0.secret_key)
+    expect(d1.secret_key).not.toBe('rotated-secret-value') // sealed at rest
+
+    // ---- edit again with the secret left blank: the stored secret is unchanged
+    await destRow.getByRole('button', { name: `Edit destination offsite-${suffix}` }).click()
+    await form.getByLabel('Bucket', { exact: true }).waitFor()
+    await form.getByLabel('Bucket', { exact: true }).fill('bk-renamed')
+    await form.locator('button[type="submit"]').click()
+    await expect.poll(() => destRow.textContent()).toContain('bk-renamed/nightly')
+    const d2 = await destDb()
+    expect(d2.id).toBe(d0.id)
+    expect(d2.bucket).toBe('bk-renamed')
+    expect(d2.secret_key).toBe(d1.secret_key)
+
+    await destRow.getByRole('button', { name: `Disable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toContain('disabled')
     expect((await destDb()).enabled).toBe(false)
-    await destRow.getByRole('button', { name: 'disabled' }).click()
+    await destRow.getByRole('button', { name: `Enable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toMatch(/\benabled\b/)
     expect((await destDb()).enabled).toBe(true)
 
     await destRow.getByRole('button', { name: 'remove' }).click()
+    const removeDialog = page2.getByRole('alertdialog')
+    await expect.poll(() => removeDialog.textContent()).toContain(`offsite-${suffix}`)
+    expect((await destDb()).enabled).toBe(true)
+    await removeDialog.getByRole('button', { name: 'Remove destination' }).click()
     await expect.poll(() => destRow.count()).toBe(0)
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
     expect(await destDb()).toBeUndefined()
     await page.context().close()
     await page2.context().close()
+  }, 60_000)
+
+  // ------------------------------------------------------------- failure states
+  it('settings surfaces a GitHub installations load failure with retry', async () => {
+    let failInstallations = true
+    const page = await openPage('/settings#github', {
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/api/v1/git-deploy/installations', async (route) => {
+          if (!failInstallations || route.request().method() !== 'GET') return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'installations unavailable' } }),
+          })
+        })
+      },
+    })
+    try {
+      const card = page.locator('#github')
+      const failure = card.locator('[data-test="git-installations-load-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('GitHub installations could not be loaded')
+      expect(await failure.innerText()).toContain('installations unavailable')
+      expect(await card.getByText('No installations', { exact: true }).count()).toBe(0)
+      expect(await card.getByText('Not configured', { exact: true }).count()).toBe(0)
+      expect(
+        await card.getByRole('button', { name: 'Add installation', exact: true }).isDisabled()
+      ).toBe(true)
+
+      failInstallations = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect
+        .poll(() => card.locator('[data-test="git-installations-load-error"]').count())
+        .toBe(0)
+      await card.getByText('No installations', { exact: true }).waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('alerts surfaces a team-scope fetch failure with retry', async () => {
+    let failTeams = true
+    const page = await openPage('/alerts', {
+      beforeOpen: (newPage) => interceptTeams(newPage, () => failTeams),
+    })
+    try {
+      const failure = page.locator('[data-test="alert-team-scope-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('Could not load team scopes')
+      expect(await failure.innerText()).toContain('teams unavailable')
+
+      failTeams = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-test="alert-team-scope-error"]').count()).toBe(0)
+      await page.getByRole('button', { name: 'New rule', exact: true }).click()
+      await expect.poll(() => page.getByLabel('Scope', { exact: true }).inputValue()).toBe(team)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('notifications surfaces a team-scope fetch failure with retry', async () => {
+    let failTeams = true
+    const page = await openPage('/notifications', {
+      beforeOpen: (newPage) => interceptTeams(newPage, () => failTeams),
+    })
+    try {
+      const failure = page.locator('[data-test="notification-team-scope-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('Could not load team scopes')
+      expect(await failure.innerText()).toContain('teams unavailable')
+
+      failTeams = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect
+        .poll(() => page.locator('[data-test="notification-team-scope-error"]').count())
+        .toBe(0)
+      const scope = page.getByLabel('Channel scope', { exact: true })
+      await expect
+        .poll(() => scope.locator('option').allTextContents())
+        .toContainEqual(`Team: Admin E2E`)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  // ---------------------------------------------------------------- alert rules
+  it('alerts: edit a rule threshold in place and write the update audit entry', async () => {
+    const ruleName = `Mem high ${suffix}`
+    const created = await api(h.consolePort, 'POST', '/api/v1/metrics/alert-rules', {
+      name: ruleName,
+      teamId: team,
+      bucket: 'container',
+      metric: 'memory_bytes',
+      denominatorMetric: 'memory_max_bytes',
+      groupBy: ['container_id', 'instance'],
+      comparison: 'gt',
+      threshold: 0.9,
+      forMs: 600_000,
+    })
+    expect(created.status).toBe(201)
+    const ruleId = (created.body as unknown as { data: { rule: { ruleId: string } } }).data.rule
+      .ruleId
+    try {
+      const page = await openPage('/alerts')
+      const row = page.locator('[data-rule-row]', { hasText: ruleName })
+      await expect.poll(() => row.textContent()).toContain('0.9')
+
+      await row.getByRole('button', { name: `Edit ${ruleName}` }).click()
+      await page.getByLabel('Threshold', { exact: true }).waitFor()
+      expect(await page.getByLabel('Threshold', { exact: true }).inputValue()).toBe('0.9')
+      expect(await page.getByLabel('Metric', { exact: true }).isDisabled()).toBe(true)
+      expect(await page.getByLabel('Scope', { exact: true }).isDisabled()).toBe(true)
+      await page.getByLabel('Threshold', { exact: true }).fill('0.75')
+      await page.getByRole('button', { name: 'Save changes' }).click()
+      await expect.poll(() => row.textContent()).toContain('0.75')
+      expect(await page.getByRole('button', { name: 'Save changes' }).count()).toBe(0)
+
+      const { rows } = await h.pool.query(
+        'select rule_id, threshold from plane_alert_rules where rule_id=$1',
+        [ruleId]
+      )
+      expect(rows).toHaveLength(1)
+      expect(Number(rows[0].threshold)).toBe(0.75)
+      const audit = await h.pool.query(
+        `select action from plane_audit_events
+         where action='alert_rule.update' and resource_id=$1`,
+        [ruleId]
+      )
+      expect(audit.rows.length).toBeGreaterThanOrEqual(1)
+      await page.context().close()
+    } finally {
+      await api(h.consolePort, 'DELETE', `/api/v1/metrics/alert-rules/${ruleId}`).catch(
+        () => undefined
+      )
+    }
   }, 60_000)
 
   // ---------------------------------------------------------------- settings

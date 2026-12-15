@@ -722,9 +722,6 @@ export interface OfControlStore {
     quotaBytes?: number
     /** conservative per-manifest fallback for legacy NULL totalBytes. */
     legacyManifestBytes?: number
-    /** Optional authoritative object validation invoked inside the per-team
-     * claim lock, after concurrent object GC has been serialized out. */
-    validateObjects?: () => Promise<void>
     /** Optional manifest-byte persistence invoked inside the same claim lock,
      * so retention cannot delete the bytes of an expired same-digest row in
      * the gap between the caller's pre-lock write and the claim. */

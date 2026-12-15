@@ -16,7 +16,41 @@ import {
 import { createPlaneCellTx } from '../store.js'
 import { autoPublishCell, mutateCellAndPublish } from '../publish.js'
 
-const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/)
+// `<team>:<worker>` — the worker segment follows the canonical worker-name
+// rule (no `--`, no leading/trailing hyphen, at most 63 chars; see context.ts).
+const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/)
+
+export const createDoClassInput = z
+  .object({
+    className: workerDoClassNameSchema,
+    enableSql: z.boolean().optional(),
+    transferFromWorkerId: workerRef.nullable().optional(),
+  })
+  .strict()
+
+export const doMigrationInput = z
+  .object({
+    newClasses: z.array(workerDoClassNameSchema).max(64).optional(),
+    newSqliteClasses: z.array(workerDoClassNameSchema).max(64).optional(),
+    renamedClasses: z
+      .array(z.object({ from: workerDoClassNameSchema, to: workerDoClassNameSchema }).strict())
+      .max(64)
+      .optional(),
+    deletedClasses: z.array(workerDoClassNameSchema).max(64).optional(),
+    transferredClasses: z
+      .array(
+        z
+          .object({
+            from: workerDoClassNameSchema,
+            fromScript: workerName,
+            to: workerDoClassNameSchema,
+          })
+          .strict()
+      )
+      .max(64)
+      .optional(),
+  })
+  .strict()
 
 const mapClass = (row: Record<string, unknown>) => ({
   className: String(row.class_name),
@@ -101,16 +135,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
 
   app.post(base, async (c) => {
     const { id, cell, team } = await workerFor(c)
-    const body = parse(
-      z
-        .object({
-          className: workerDoClassNameSchema,
-          enableSql: z.boolean().optional(),
-          transferFromWorkerId: workerRef.nullable().optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createDoClassInput, await readJson(c))
     const transferSource = body.transferFromWorkerId ?? null
     const lockKeys = [doClassLockKey(`${id}:${body.className}`), doWorkerLockKey(id)]
     if (transferSource) {
@@ -289,34 +314,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
 
   async function migrate(c: Context, preview: boolean) {
     const { id, cell, team } = await workerFor(c)
-    const body = parse(
-      z
-        .object({
-          newClasses: z.array(workerDoClassNameSchema).max(64).optional(),
-          newSqliteClasses: z.array(workerDoClassNameSchema).max(64).optional(),
-          renamedClasses: z
-            .array(
-              z.object({ from: workerDoClassNameSchema, to: workerDoClassNameSchema }).strict()
-            )
-            .max(64)
-            .optional(),
-          deletedClasses: z.array(workerDoClassNameSchema).max(64).optional(),
-          transferredClasses: z
-            .array(
-              z
-                .object({
-                  from: workerDoClassNameSchema,
-                  fromScript: workerName,
-                  to: workerDoClassNameSchema,
-                })
-                .strict()
-            )
-            .max(64)
-            .optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(doMigrationInput, await readJson(c))
     const transfers = body.transferredClasses ?? []
     const nonTransferCount =
       (body.newClasses?.length ?? 0) +

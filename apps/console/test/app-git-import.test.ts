@@ -6,6 +6,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSelect from '~/components/ui/Select.vue'
+import { ConsoleApiError } from '~/composables/useConsoleApi'
 import type { GitDetectionPreview } from '~/types/generated/plane-openapi.v1'
 
 const api = vi.fn()
@@ -257,6 +258,47 @@ describe('GitHub app import', () => {
     expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
   })
 
+  it('disables Cancel and reports busy while the create request is in flight', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mockApi(dockerfilePreview())
+    const baseImplementation = api.getMockImplementation()!
+    let finishCreate!: () => void
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      const url = new URL(path, 'http://console.test')
+      if (
+        options?.method === 'POST' &&
+        url.pathname === '/api/v1/cells/cell-1/teams/team-1/containers'
+      ) {
+        await new Promise<void>((resolve) => {
+          finishCreate = resolve
+        })
+        return { container: { name: 'site', teamId: 'team-1' } }
+      }
+      return baseImplementation(path, options)
+    })
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    let busyAtNavigation: boolean | undefined
+    push.mockImplementation(async () => {
+      busyAtNavigation = w.emitted('busy-change')?.at(-1)?.[0] as boolean | undefined
+    })
+
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const cancel = w.findAll('a').find((link) => link.text() === 'Cancel')!
+    expect(cancel.attributes('aria-disabled')).toBe('true')
+    expect(w.emitted('busy-change')?.some(([busy]) => busy === true)).toBe(true)
+
+    finishCreate()
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
+    // The parent's route guard must see the busy flag cleared before navigation.
+    expect(busyAtNavigation).toBe(false)
+    expect(w.emitted('busy-change')?.at(-1)).toEqual([false])
+  })
+
   it('uses the selected root directory and sends editable generated overrides', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     mockApi(generatedPreview())
@@ -314,6 +356,53 @@ describe('GitHub app import', () => {
     await flushPromises()
     expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('creates the catalog commit without a content preview when the installation is unclaimed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mockApi(() => {
+      throw new ConsoleApiError(
+        403,
+        'GitHub installation is not owned by this team',
+        'OF_GIT_INSTALLATION_NOT_OWNED'
+      )
+    })
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    const banner = w.get('[data-git-detection-error]')
+    expect(banner.text()).toContain(
+      'Build detection is unavailable before the installation is claimed.'
+    )
+    expect(banner.text()).toContain('creating the app claims the installation')
+    expect(banner.get('[data-git-detection-error-message]').text()).toBe(
+      'GitHub installation is not owned by this team'
+    )
+    expect(w.get('[data-git-review-commit]').text()).toContain(BRANCH_COMMIT.slice(0, 12))
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
+
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'site',
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+      instance: 'basic',
+      autoDomain: true,
+      source: {
+        github: {
+          installationId: '101',
+          repository: 'acme/site',
+          branch: 'main',
+          rootDirectory: '.',
+          commitSha: BRANCH_COMMIT,
+        },
+      },
+    })
+    expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
   })
 
   it('shows a preview error usably and keeps Create disabled until a retry succeeds', async () => {

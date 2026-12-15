@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{
   cell: string
   team: string
@@ -7,12 +9,14 @@ const props = defineProps<{
   configured?: Record<string, number> | null
 }>()
 const emit = defineEmits<{ change: [Record<string, number>]; validity: [boolean] }>()
+const { t } = useI18n()
 const labels = {
-  cpuMs: 'CPU (ms)',
-  memoryMb: 'Memory (MB)',
-  subrequests: 'Subrequests',
-  outboundConnections: 'Outbound connections',
+  cpuMs: 'workerExecutionLimits.cpuMs',
+  memoryMb: 'workerExecutionLimits.memoryMb',
+  subrequests: 'workerExecutionLimits.subrequests',
+  outboundConnections: 'workerExecutionLimits.outboundConnections',
 } as const
+const limitLabel = (key: keyof typeof labels) => t(labels[key])
 interface Limit {
   key: keyof typeof labels
   value: number | null
@@ -44,13 +48,16 @@ const { data, error, pending, refresh } = useAsyncData(
 )
 const draft = reactive<Record<string, string>>({})
 const config = (l: Limit) => draft[l.key] ?? String(props.configured?.[l.key] ?? l.defaultValue)
+function limitError(l: Limit): string {
+  const text = config(l)
+  const n = Number(text)
+  return text.trim() === '' || !Number.isInteger(n) || n < l.min || n > l.max
+    ? `${labels[l.key]} must be a whole number from ${l.min} to ${l.max}.`
+    : ''
+}
 function edit(l: Limit, e: Event) {
   draft[l.key] = (e.target as HTMLInputElement).value
-  const valid = data.value!.limits.every((dim) => {
-    const text = config(dim)
-    const n = Number(text)
-    return text.trim() !== '' && Number.isInteger(n) && n >= dim.min && n <= dim.max
-  })
+  const valid = data.value!.limits.every((dim) => !limitError(dim))
   emit('validity', valid)
   if (valid)
     emit(
@@ -63,25 +70,18 @@ function reset() {
   emit('change', Object.fromEntries(data.value!.limits.map((l) => [l.key, l.defaultValue])))
   emit('validity', true)
 }
-const sources = {
-  default: 'Platform default',
-  override: 'Version override',
-  no_budget: 'No declared budget',
-  unrecorded: 'Unrecorded',
-}
-const support = {
-  supported: 'Supported',
-  unsupported: 'Unsupported',
-  unreported: 'Unreported',
-  not_required: '—',
-}
+const sourceLabel = (source: Limit['source']) => t('workerExecutionLimits.source.' + source)
+const supportLabel = (value: Limit['support']) =>
+  value === 'not_required' ? '—' : t('workerExecutionLimits.support.' + value)
 </script>
 <template>
   <section class="limits" :class="[editing ? 'lim-embed' : 'card pnl', { 'lim-wait': !data }]">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Execution limits</h3
+      ><h3 class="pnl-t">{{ t('workerExecutionLimits.title') }}</h3
       ><div v-if="!editing || error" class="pnl-acts"
-        ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></div
+        ><UiButton size="sm" :disabled="pending" @click="refresh()">{{
+          t('common.refresh')
+        }}</UiButton></div
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
@@ -89,7 +89,7 @@ const support = {
     <template v-else-if="editing">
       <div class="control-row lim-fields">
         <label v-for="l in data.limits" :key="l.key" class="control-field"
-          >{{ labels[l.key] }}
+          >{{ limitLabel(l.key) }}
           <input
             type="number"
             required
@@ -97,15 +97,24 @@ const support = {
             :min="l.min"
             :max="l.max"
             :value="config(l)"
+            :aria-invalid="!!limitError(l)"
+            :aria-describedby="limitError(l) ? `limit-${l.key}-error` : undefined"
             @input="edit(l, $event)"
           />
+          <span v-if="limitError(l)" :id="`limit-${l.key}-error`" class="lim-error" role="alert">{{
+            limitError(l)
+          }}</span>
         </label>
       </div>
       <div class="lim-foot"
-        ><UiButton size="sm" @click="reset">Use platform defaults</UiButton></div
+        ><UiButton size="sm" @click="reset">{{
+          t('workerExecutionLimits.useDefaults')
+        }}</UiButton></div
       >
     </template>
-    <p v-else-if="!data.activeVersionId" class="pnl-empty">No active version</p>
+    <p v-else-if="!data.activeVersionId" class="pnl-empty">{{
+      t('workerExecutionLimits.noActiveVersion')
+    }}</p>
     <template v-else>
       <p class="pnl-note"
         ><code>{{ data.activeVersionId }}</code> ·
@@ -113,20 +122,27 @@ const support = {
       >
       <table class="tbl"
         ><thead
-          ><tr><th>Limit</th><th>Configured</th><th>Source</th><th>Cell capability</th></tr></thead
+          ><tr
+            ><th>{{ t('workerExecutionLimits.limit') }}</th
+            ><th>{{ t('workerExecutionLimits.configured') }}</th
+            ><th>{{ t('workerExecutionLimits.source') }}</th
+            ><th>{{ t('workerExecutionLimits.cellCapability') }}</th></tr
+          ></thead
         >
         <tbody
           ><tr v-for="l in data.limits" :key="l.key"
-            ><th>{{ labels[l.key] }}</th
+            ><th>{{ limitLabel(l.key) }}</th
             ><td>{{ l.value ?? '—' }}</td
-            ><td>{{ sources[l.source] }}</td
-            ><td>{{ support[l.support] }}</td></tr
+            ><td>{{ sourceLabel(l.source) }}</td
+            ><td>{{ supportLabel(l.support) }}</td></tr
           ></tbody
         ></table
       >
       <p v-if="data.publication" class="pnl-note"
-        >Version publication #{{ data.publication.revision }} ·
-        <UiBadge tone="neu">{{ data.publication.ackStatus }}</UiBadge></p
+        >{{
+          t('workerExecutionLimits.versionPublication', { revision: data.publication.revision })
+        }}
+        · <UiBadge tone="neu">{{ data.publication.ackStatus }}</UiBadge></p
       >
     </template>
   </section>
@@ -148,6 +164,11 @@ const support = {
 }
 .lim-fields input {
   width: 140px;
+}
+.lim-error {
+  max-width: 220px;
+  color: var(--err);
+  font-size: 12px;
 }
 .lim-foot {
   display: flex;

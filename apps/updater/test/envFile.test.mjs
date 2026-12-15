@@ -5,6 +5,36 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from '../lib/envFile.mjs'
 
+test('readEnvValue strips inline comments like Compose dotenv', () => {
+  // Unquoted inline comment.
+  assert.equal(
+    readEnvValue('OPENFLARE_IMAGE_TAG=v1.2.3 # pinned\n', 'OPENFLARE_IMAGE_TAG'),
+    'v1.2.3'
+  )
+  assert.equal(
+    readEnvValue('OPENFLARE_IMAGE_TAG=v1.2.3\t# pinned\n', 'OPENFLARE_IMAGE_TAG'),
+    'v1.2.3'
+  )
+  // Trailing comment after a closing quote (both quote kinds).
+  assert.equal(
+    readEnvValue('OPENFLARE_IMAGE_TAG="v1.2.3" # pinned\n', 'OPENFLARE_IMAGE_TAG'),
+    'v1.2.3'
+  )
+  assert.equal(
+    readEnvValue("OPENFLARE_IMAGE_TAG='v1.2.3' # pinned\n", 'OPENFLARE_IMAGE_TAG'),
+    'v1.2.3'
+  )
+  // A `#` inside quotes is part of the value, as is one with no space before it.
+  assert.equal(
+    readEnvValue('OPENFLARE_IMAGE_TAG="v1 # pinned" # real\n', 'OPENFLARE_IMAGE_TAG'),
+    'v1 # pinned'
+  )
+  assert.equal(readEnvValue('OPENFLARE_IMAGE_TAG=v1#pinned\n', 'OPENFLARE_IMAGE_TAG'), 'v1#pinned')
+  // A comment right after `=` is an empty value; trailing blanks are trimmed.
+  assert.equal(readEnvValue('OPENFLARE_IMAGE_TAG= # pinned\n', 'OPENFLARE_IMAGE_TAG'), '')
+  assert.equal(readEnvValue('OPENFLARE_IMAGE_TAG=v1.2.3   \n', 'OPENFLARE_IMAGE_TAG'), 'v1.2.3')
+})
+
 test('readEnvValue ignores commented lines', () => {
   assert.equal(readEnvValue('# OPENFLARE_IMAGE_TAG=v1\nA=b\n', 'OPENFLARE_IMAGE_TAG'), null)
   assert.equal(readEnvValue('OPENFLARE_IMAGE_TAG=v2\n', 'OPENFLARE_IMAGE_TAG'), 'v2')

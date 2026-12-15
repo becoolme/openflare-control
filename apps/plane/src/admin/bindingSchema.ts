@@ -4,7 +4,9 @@ import { key } from './context.js'
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/)
 const id26 = z.string().regex(/^[0-9a-z]{26}$/)
 const identifier = z.string().regex(/^[A-Za-z0-9_.:-]{1,256}$/)
-const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/)
+// `<team>:<worker>` — the worker segment follows the canonical worker-name
+// rule (no `--`, no leading/trailing hyphen, at most 63 chars; see context.ts).
+const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const permissions = {
   permissionRead: z.boolean().optional().default(true),
   permissionWrite: z.boolean().optional().default(true),

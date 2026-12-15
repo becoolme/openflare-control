@@ -6,6 +6,7 @@ const mode = ref<'tags' | 'pathPrefix' | 'all'>('tags')
 const input = ref('')
 const confirming = ref(false)
 const busy = ref(false)
+const loaded = ref(false)
 const history = ref<
   (OpInfo & { target: { workerId?: string; tags?: string[]; pathPrefix?: string } })[]
 >([])
@@ -31,6 +32,7 @@ async function refresh() {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
+    loaded.value = true
   }
 }
 async function purge() {
@@ -46,15 +48,31 @@ async function purge() {
               .filter(Boolean),
           }
         : { pathPrefix: input.value.trim() }
-  await action.run(async () => {
-    const { opId } = await consoleApi<{ opId: string }>(base.value + '/purge', {
-      method: 'POST',
-      body,
-    })
-    confirming.value = false
-    await refresh()
-    await waitForOp(props.cell, opId, 5000)
-  })
+  await action.run(
+    async () => {
+      const { opId } = await consoleApi<{ opId: string }>(base.value + '/purge', {
+        method: 'POST',
+        body,
+      })
+      confirming.value = false
+      await refresh()
+      const op = await waitForOp(props.cell, opId, 5000)
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        throw new Error(
+          op.error
+            ? `Cache purge failed: ${op.error}`
+            : `Cache purge ${op.status.toLowerCase()} (op ${op.id})`
+        )
+      }
+      return op
+    },
+    {
+      success: (op) =>
+        op.status === 'DONE'
+          ? 'cache purge complete'
+          : `cache purge submitted — waiting for the cell (op ${op.id})`,
+    }
+  )
   await refresh()
 }
 watch(mode, () => {
@@ -77,7 +95,7 @@ onMounted(refresh)
       <template v-if="!worker">
         <label class="control-field"
           >Team {{ team }}
-          <UiSelect v-model="mode" :disabled="confirming"
+          <UiSelect v-model="mode" aria-label="Purge mode" :disabled="confirming"
             ><option value="tags">Tags</option><option value="pathPrefix">Path prefix</option
             ><option value="all">All entries</option></UiSelect
           ></label
@@ -86,7 +104,7 @@ onMounted(refresh)
           v-if="mode !== 'all'"
           v-model="input"
           :disabled="confirming"
-          :aria-label="mode"
+          :aria-label="mode === 'tags' ? 'Cache tags to purge' : 'Path prefix to purge'"
           :placeholder="mode === 'tags' ? 'static, images' : '/assets/'"
         />
       </template>
@@ -135,7 +153,10 @@ onMounted(refresh)
         ></tbody
       >
     </table>
-    <p v-else class="pnl-empty">No purges yet.</p>
+    <p v-else-if="busy && !history.length" role="status" class="pnl-empty">
+      Loading purge history…
+    </p>
+    <p v-else-if="loaded && !error" class="pnl-empty">No purges yet.</p>
   </section>
 </template>
 <style scoped>

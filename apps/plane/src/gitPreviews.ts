@@ -46,8 +46,11 @@ import {
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
+import { purgeWorkerMetrics } from './metrics/purge.js'
+import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
+import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -165,6 +168,8 @@ interface PullRequestFacts {
   actorLogin: string | null
   /** A head SHA a maintainer approved in this call (fork gating). */
   approveSha?: string | null
+  /** The provider action explicitly reopened the pull request. */
+  reopened?: boolean
 }
 
 interface PreviewStep {
@@ -225,6 +230,59 @@ const lockPreviewKey = (client: PoolClient, key: string) =>
   client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [key])
 
 /**
+ * Pure tombstone decision over the latest preview row for a pull request.
+ * A delayed `synchronize` delivered after teardown must not resurrect the
+ * preview: when the pull request itself closed (`CLOSED`), every non-reopen
+ * upsert is ignored. Plane-side endings (`DELETED`/`EXPIRED`/`ORPHANED`)
+ * tombstone only the exact head that was torn down (a delayed or replayed
+ * delivery of that commit), so a genuinely new push to a still-open pull
+ * request, an explicit maintainer approval of that head, or an explicit
+ * reopen can still start a fresh lifetime.
+ */
+export function previewUpsertTombstoned(
+  latest: { status: string; headSha: string } | null,
+  facts: { headSha: string; reopened?: boolean; approveSha?: string | null }
+): boolean {
+  if (!latest || facts.reopened === true) return false
+  if (latest.status === 'CLOSED') return true
+  if (latest.status === 'DELETED' || latest.status === 'EXPIRED' || latest.status === 'ORPHANED') {
+    return latest.headSha === facts.headSha && facts.approveSha !== facts.headSha
+  }
+  return false
+}
+
+/**
+ * Latest preview row for `(binding, pull request)` including terminal rows,
+ * locked for the caller transaction duration. Terminal rows are the
+ * tombstone a delayed upsert must consult before inserting a fresh preview.
+ */
+async function latestPreviewRow(
+  client: PoolClient,
+  bindingId: string,
+  prNumber: number,
+  targetType?: 'app'
+): Promise<SqlRow | undefined> {
+  const result = await client.query(
+    `select * from plane_git_previews
+      where binding_id=$1 and pr_number=$2 ${targetType === 'app' ? "and target_type='app'" : ''}
+      order by created_at desc, preview_id desc
+      limit 1
+        for update`,
+    [bindingId, prNumber]
+  )
+  return result.rows[0] as SqlRow | undefined
+}
+
+function tombstonedStep(latest: SqlRow): PreviewStep {
+  return {
+    outcome: 'PREVIEW_IGNORED',
+    previewId: text(latest.preview_id),
+    deploymentId: null,
+    supersededIds: [],
+  }
+}
+
+/**
  * Build, gate, or refresh the preview for one binding and pull request. The
  * caller's transaction holds everything: a rollback leaves no worker,
  * hostname, environment, or queued job behind.
@@ -252,6 +310,17 @@ export async function upsertPreview(
       previewId: text(live.preview_id),
       deploymentId: null,
       supersededIds: [],
+    }
+  }
+  // No live row: consult the tombstone before creating a fresh preview, so
+  // a pre-close synchronize delivered after teardown cannot resurrect it.
+  if (!live) {
+    const latest = await latestPreviewRow(client, bindingId, pr.number)
+    if (
+      latest &&
+      previewUpsertTombstoned({ status: text(latest.status), headSha: text(latest.head_sha) }, pr)
+    ) {
+      return tombstonedStep(latest)
     }
   }
   if (
@@ -411,6 +480,16 @@ export async function upsertPreview(
     buildEnvironment: null,
     supersedeMessage: 'superseded by a newer pull request commit',
   })
+  if (job.outcome === 'SUPERSEDED') {
+    // A delayed older synchronize: the queue recorded it as stale, so the
+    // preview stays on its newer head instead of regressing to this commit.
+    return {
+      outcome: 'PREVIEW_DEDUPLICATED',
+      previewId,
+      deploymentId: job.deploymentId,
+      supersededIds: [],
+    }
+  }
   await client.query(
     `update plane_git_previews
         set status='ACTIVE', status_reason=null, head_sha=$2, is_fork=$3,
@@ -485,6 +564,17 @@ async function upsertAppPreview(
       previewId: text(live.preview_id),
       deploymentId: null,
       supersededIds: [],
+    }
+  }
+  // App mirror of the Worker tombstone: no live row means the latest row
+  // (including terminal rows) decides whether this upsert may recreate.
+  if (!live) {
+    const latest = await latestPreviewRow(client, bindingId, pr.number, 'app')
+    if (
+      latest &&
+      previewUpsertTombstoned({ status: text(latest.status), headSha: text(latest.head_sha) }, pr)
+    ) {
+      return tombstonedStep(latest)
     }
   }
   if (
@@ -696,6 +786,16 @@ async function upsertAppPreview(
     buildEnvironment: null,
     supersedeMessage: 'superseded by a newer pull request commit',
   })
+  if (job.outcome === 'SUPERSEDED') {
+    // App mirror of the Worker stale-synchronize guard: keep the preview on
+    // its newer head and do not wake a stopped container for an old commit.
+    return {
+      outcome: 'PREVIEW_DEDUPLICATED',
+      previewId,
+      deploymentId: job.deploymentId,
+      supersededIds: [],
+    }
+  }
   await client.query(
     `update plane_git_previews
         set status='ACTIVE', status_reason=null, head_sha=$2, is_fork=$3,
@@ -1172,6 +1272,8 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
           deliveryId: event.deliveryId,
           actorLogin: event.actorLogin ?? null,
           approveSha,
+          // GitHub/Gitea send `reopened`; GitLab sends `reopen`.
+          reopened: pr.action === 'reopened' || pr.action === 'reopen',
         }
         steps.push(
           text(binding.target_type) === 'app'
@@ -1194,6 +1296,13 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
 export interface PreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
+  /** When present, a torn-down preview worker's metrics series are dropped
+   * with it so a later preview reusing the deterministic worker id does not
+   * inherit them. Callers that hold no store simply skip the purge. */
+  metrics?: MetricsStore
+  /** Only resume needs the cipher, to re-prove a retained deployment's
+   * registry credential scope before it runs again. */
+  secrets?: SecretsCipher
 }
 
 /**
@@ -1411,6 +1520,18 @@ export async function teardownPreview(
           cellId,
         ])
       }
+      // Same post-commit metrics purge as the worker delete route: the
+      // preview worker id is deterministic (pr-<n>--<worker>), so its
+      // series would reattach to the next preview of the same number.
+      try {
+        if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)
+      } catch (error) {
+        console.warn('preview worker metrics cleanup failed', {
+          cell: cellId,
+          worker: workerId,
+          error,
+        })
+      }
     }
   }
   await deps.pool.query(
@@ -1452,7 +1573,9 @@ export type AppPreviewResumeOutcome = 'RESUMED' | 'UNCHANGED' | 'SKIPPED'
  * same deployment, hostname, image and volumes are kept; only the container
  * status and preview status move back to ACTIVE. The mutation and the signed
  * publication commit together, so the cell never sees the preview marked
- * awake without the matching desired state.
+ * awake without the matching desired state. A retained deployment that names
+ * a registry credential is re-proved against the live credential before it
+ * resumes; a narrowed or deleted credential leaves the preview stopped.
  *
  * Wake is idempotent: a preview that is already running stays running (and
  * its activity time is refreshed), a terminal or tearing-down preview is
@@ -1502,16 +1625,32 @@ export async function resumeAppPreview(
       }
       const container = (
         await client.query(
-          `select status, active_deployment_id
-             from plane_containers
-            where container_id=$1 and cluster_id=$2 and deleted_at is null
-            for update`,
+          `select c.status, c.active_deployment_id, d.spec
+             from plane_containers c
+             left join plane_container_deployments d
+               on d.deployment_id=c.active_deployment_id
+            where c.container_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+            for update of c`,
           [containerId, cellId]
         )
       ).rows[0] as SqlRow | undefined
       if (!container || container.active_deployment_id == null) return 'UNCHANGED'
       const wasStopped = text(container.status) === 'STOPPED'
       const wasIdle = text(preview.status) === 'IDLE_STOPPED'
+      if (wasStopped || wasIdle) {
+        // Resuming re-runs the retained deployment — re-prove its
+        // registry credential scope against the live credential first.
+        const spec = container.spec as ContainerSpec | null
+        if (typeof spec?.imageCredentialRef === 'string' && spec.imageCredentialRef) {
+          if (!deps.secrets)
+            throw new OfControlError(
+              500,
+              'Registry credential scope cannot be rechecked without the secrets cipher',
+              'OF_REGISTRY_CREDENTIAL_NOT_CONFIGURED'
+            )
+          await assertSpecCredentialScope({ secrets: deps.secrets }, client, teamId, spec)
+        }
+      }
       if (wasStopped) {
         await client.query(
           `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,

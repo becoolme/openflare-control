@@ -63,28 +63,40 @@ export async function executeBackupJob({
       // the honest signal the operator acts on.
       let uploads = []
       try {
-        const destinations =
-          (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+        const fetchedDestinations = (await api('GET', '/api/internal/backup/destinations'))
+          ?.destinations
+        const destinations = (Array.isArray(fetchedDestinations) ? fetchedDestinations : []).filter(
+          (dest) => dest !== null && typeof dest === 'object'
+        )
         // A destination is a stale authorization snapshot: the operator can
-        // disable it while a job — or a long multipart upload — is in flight.
-        // Revalidate against the live list immediately before each upload and,
-        // for multipart copies, between parts (throttled: one revalidation per
-        // destination per few seconds, never one per part).
-        const stillEnabled = (destinationId) => destinationStillEnabledImpl(api, destinationId)
-        const throttledContinue = (destinationId) =>
-          throttledDestinationCheckImpl(api, destinationId)
+        // disable or retarget it while a job — or a long multipart upload —
+        // is in flight. Revalidate the fetched snapshot against the live
+        // list immediately before each upload and, for multipart copies,
+        // between parts (throttled: one revalidation per destination per
+        // few seconds, never one per part). The revalidation compares the
+        // endpoint, bucket, credentials, region and prefix, and fails
+        // closed when it cannot be completed, so a changed or unconfirmed
+        // destination is skipped or aborted rather than used as fetched.
+        const stillEnabled = (destination) => destinationStillEnabledImpl(api, destination)
+        const throttledContinue = (destination) => throttledDestinationCheckImpl(api, destination)
         uploads = await Promise.all(
           destinations.map(async (dest) => {
+            // The key this attempt is about to write. Set before the upload
+            // starts so a failure after the object may have landed (lost
+            // response, disabled mid-flight, sidecar failure) still records
+            // where a copy may exist; deleting a key that never landed is a
+            // no-op, while forgetting a landed copy strands it silently.
+            let attemptedKey = null
             try {
-              if (!(await stillEnabled(dest.id))) {
+              if (!(await stillEnabled(dest))) {
                 logger.log(
-                  `[backup-runner] job ${job.id}: destination '${dest.name}' disabled before upload, skipping`
+                  `[backup-runner] job ${job.id}: destination '${dest.name}' disabled or changed before upload, skipping`
                 )
                 return {
                   destinationId: dest.id,
                   name: dest.name,
                   status: 'failed',
-                  error: 'destination disabled before upload',
+                  error: 'destination disabled or changed before upload',
                 }
               }
               const s3Target = {
@@ -95,19 +107,23 @@ export async function executeBackupJob({
                 region: dest.region,
                 prefix: dest.prefix,
               }
+              attemptedKey = `${dest.prefix}/${artifact.file}`
               const uploaded = await uploadToS3Impl(
                 s3Target,
                 `${config.backupDir}/${artifact.file}`,
                 artifact.file,
-                { shouldContinue: throttledContinue(dest.id) }
+                { shouldContinue: throttledContinue(dest) }
               )
+              attemptedKey = uploaded.key
               // The checksum sidecar travels with the offsite copy as a
               // corruption check only. It is uploaded under the same
               // credentials and prefix as the artifact, so it is not a trust
               // gate: scripts/restore.sh requires the independently recorded
               // console/API artifactSha256 (--sha256) for a root restore.
-              if (!(await stillEnabled(dest.id))) {
-                throw new Error('destination disabled while the artifact upload was in flight')
+              if (!(await stillEnabled(dest))) {
+                throw new Error(
+                  'destination disabled or changed while the artifact upload was in flight'
+                )
               }
               await uploadToS3Impl(
                 s3Target,
@@ -117,7 +133,19 @@ export async function executeBackupJob({
               logger.log(
                 `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
               )
-              return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
+              // Record where this copy actually went, not just its key: if
+              // the destination is later pointed at another bucket or
+              // endpoint, retention needs the upload-time target to avoid
+              // deleting (and reporting success for) the wrong bucket.
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'done',
+                key: uploaded.key,
+                endpoint: dest.endpoint,
+                bucket: dest.bucket,
+                region: dest.region,
+              }
             } catch (error) {
               // Scrub with this destination's exact credentials, not only URL
               // userinfo: the plane-side scrub list is built from rows that
@@ -132,7 +160,20 @@ export async function executeBackupJob({
               logger.error(
                 `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
               )
-              return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'failed',
+                ...(attemptedKey
+                  ? {
+                      key: attemptedKey,
+                      endpoint: dest.endpoint,
+                      bucket: dest.bucket,
+                      region: dest.region,
+                    }
+                  : {}),
+                error: message,
+              }
             }
           })
         )

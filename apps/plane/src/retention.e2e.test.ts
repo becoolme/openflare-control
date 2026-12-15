@@ -9,6 +9,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
+import { MemoryAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 
 const url = process.env.DATABASE_URL
@@ -581,5 +582,28 @@ maybe('retention e2e', () => {
     ])
     await pool.query('delete from plane_teams where team_id=$1', [teamId])
     await pool.query('delete from plane_cells where cell_id=$1', [cluster])
+  })
+
+  it('reports orphaned asset file deletions in the pass report', async () => {
+    const assets = new MemoryAssetStore()
+    const orphanTeam = `retention-orphan-${suffix}`
+    const bytes = new TextEncoder().encode(`retention-orphan-${suffix}`)
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    await assets.putObject(orphanTeam, digest, bytes)
+    const writeTimes = (assets as unknown as { writeTimes: Map<string, number> }).writeTimes
+    for (const key of writeTimes.keys()) writeTimes.set(key, Date.now() - 2 * 86_400_000)
+
+    const report = await pruneRetention(
+      pool,
+      createPlaneStore(pool),
+      retentionFromEnv({}),
+      assets,
+      undefined,
+      undefined,
+      undefined,
+      { bundleStore }
+    )
+    expect(report.orphanedAssetObjectFilesDeleted).toBe(1)
+    expect(report.orphanedAssetManifestFilesDeleted).toBe(0)
   })
 })

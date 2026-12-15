@@ -51,9 +51,26 @@ expected=${expected//\'/}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# --max-filesize does not cover responses whose length is not declared, so the
+# verifier bytes stream through a capped sink. The sink writes at most one byte
+# past the bound before closing the pipe; reaching that byte fails closed here
+# rather than letting an unbounded transfer fill the runner before the pin
+# comparison can reject it.
+cosign_max_bytes=536870912
+download_rc=0
 curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 \
-  -o "$tmp/cosign" \
-  "https://github.com/sigstore/cosign/releases/download/${version}/cosign-linux-${cosign_arch}"
+  --max-filesize "$cosign_max_bytes" \
+  "https://github.com/sigstore/cosign/releases/download/${version}/cosign-linux-${cosign_arch}" |
+  head -c "$((cosign_max_bytes + 1))" >"$tmp/cosign" || download_rc=$?
+size=$(stat -c %s "$tmp/cosign" 2>/dev/null || stat -f %z "$tmp/cosign" 2>/dev/null || printf '0')
+if ((size > cosign_max_bytes)); then
+  echo "FATAL: cosign download exceeded the ${cosign_max_bytes}-byte bound" >&2
+  exit 1
+fi
+if ((download_rc != 0)); then
+  echo 'FATAL: unable to download the pinned cosign verifier' >&2
+  exit 1
+fi
 actual=$(sha256sum "$tmp/cosign" | awk '{print $1}')
 if [[ $actual != "$expected" ]]; then
   echo "FATAL: cosign download sha256 mismatch: got $actual, pin requires $expected" >&2

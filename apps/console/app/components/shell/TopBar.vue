@@ -3,15 +3,29 @@ import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Crumb } from '../../utils/nav'
+import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
 const { t } = useI18n()
-const { cells, cellId, refresh } = useCellSelection()
-const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
+const crumbLabel = (crumb: Crumb) => crumbDisplayLabel(crumb, t)
+const {
+  cells,
+  cellId,
+  activeCell,
+  pending: cellsPending,
+  error: cellsError,
+  refresh,
+} = useCellSelection()
+const {
+  teams,
+  teamId,
+  pending: teamsPending,
+  error: teamsError,
+  refresh: refreshTeams,
+} = useTeamSelection()
 const auth = useConsoleAuth()
 const toasts = useToasts()
 const signingOut = ref(false)
@@ -19,9 +33,7 @@ async function signOut() {
   signingOut.value = true
   try {
     if (!(await auth.signOut())) {
-      toasts.err(
-        'Sign-out failed: the session is still active. Check the connection and try again.'
-      )
+      toasts.err(t('topbar.signOutFailed'))
     }
   } finally {
     signingOut.value = false
@@ -36,12 +48,31 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 const navOpen = useState('nav-open', () => false)
+const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
+const cellStatusTone = computed(() => {
+  const status = activeCellInfo.value?.status
+  if (status === 'DRAINING') return 'err'
+  if (status === 'ACTIVE') return 'ok'
+  return 'neu'
+})
+const cellStatusText = computed(() => {
+  const status = activeCellInfo.value?.status
+  if (status === 'DRAINING') return t('topbar.cellDraining')
+  if (status === 'ACTIVE') return t('topbar.cellActive')
+  if (cellsPending.value && !cells.value.length) return t('topbar.cellChecking')
+  return t('topbar.cellUnknown')
+})
 const router = useRouter()
-const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
+const paletteDialog = ref<HTMLElement | null>(null)
+const searchButton = ref<HTMLElement | null>(null)
+const paletteActive = ref(0)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
+const paletteLoading = ref(false)
+const paletteError = ref<string | null>(null)
+let paletteSeq = 0
 
 function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -50,20 +81,39 @@ function onKey(e: KeyboardEvent) {
   }
 }
 watch(paletteOpen, async (openNow) => {
-  if (!openNow) return
+  if (!openNow) {
+    // The watcher runs before the teleport is removed, so this still knows
+    // whether closing strands focus inside the palette.
+    const hadPaletteFocus = paletteDialog.value?.contains(document.activeElement) === true
+    if (hadPaletteFocus) await nextTick()
+    if (hadPaletteFocus) searchButton.value?.focus()
+    return
+  }
+  const seq = ++paletteSeq
   paletteQuery.value = ''
+  paletteActive.value = 0
+  paletteError.value = null
   await nextTick()
   paletteInput.value?.focus()
   if (activeCell.value) {
+    paletteLoading.value = true
     try {
       const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
       )
+      if (seq !== paletteSeq) return
       paletteWorkers.value = data.workers
-    } catch {
+    } catch (e) {
+      if (seq !== paletteSeq) return
       paletteWorkers.value = []
+      paletteError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (seq === paletteSeq) paletteLoading.value = false
     }
   }
+})
+watch(paletteQuery, () => {
+  paletteActive.value = 0
 })
 
 const PAGES = computed(() => [
@@ -92,9 +142,37 @@ function go(to: string) {
   paletteOpen.value = false
   void router.push(to)
 }
-function goFirst() {
-  const first = paletteItems.value[0]
-  if (first) go(first.to)
+function goActive() {
+  const item = paletteItems.value[paletteActive.value] ?? paletteItems.value[0]
+  if (item) go(item.to)
+}
+function paletteLinks() {
+  return Array.from(paletteDialog.value?.querySelectorAll<HTMLElement>('.pal-item') ?? [])
+}
+function focusPaletteItem(index: number) {
+  const links = paletteLinks()
+  if (!links.length) return
+  paletteActive.value = Math.max(0, Math.min(index, links.length - 1))
+  const target = links[paletteActive.value]
+  target?.focus()
+  target?.scrollIntoView({ block: 'nearest' })
+}
+function onPaletteKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    paletteOpen.value = false
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const links = paletteLinks()
+  if (!links.length) return
+  event.preventDefault()
+  const focused = links.indexOf(document.activeElement as HTMLElement)
+  const base = focused >= 0 ? focused : paletteActive.value
+  if (event.key === 'Home') focusPaletteItem(0)
+  else if (event.key === 'End') focusPaletteItem(links.length - 1)
+  else if (event.key === 'ArrowDown') focusPaletteItem(focused >= 0 ? base + 1 : base + 1)
+  else focusPaletteItem(focused >= 0 ? base - 1 : links.length - 1)
 }
 </script>
 
@@ -122,34 +200,93 @@ function goFirst() {
     </button>
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" :title="t('topbar.team')">
-      <UiSelect v-model="teamId" :aria-label="t('topbar.team')" variant="bare">
-        <option v-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
+    <span class="crumb" :title="t('topbar.team')">
+      <UiSelect
+        v-if="teams.length > 0 || !teamsError"
+        v-model="teamId"
+        :aria-label="t('topbar.team')"
+        variant="bare"
+      >
+        <option v-if="teamsPending && teams.length === 0" :value="null">{{
+          t('topbar.loadingTeams')
+        }}</option>
+        <option v-else-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
           t.name ?? t.teamId
         }}</option>
       </UiSelect>
-    </label>
+      <template v-if="teamsError">
+        <span
+          role="alert"
+          data-test="team-load-error"
+          :title="teamsError"
+          style="color: var(--err); font-size: 12px"
+          >{{ t('topbar.teamsLoadFailed') }}</span
+        >
+        <UiButton variant="secondary" size="sm" :disabled="teamsPending" @click="refreshTeams()">{{
+          t('common.retry')
+        }}</UiButton>
+      </template>
+    </span>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" :title="t('topbar.cell')">
-      <span class="st ok" style="font-size: 13.5px"><i></i></span>
-      <UiSelect v-model="cellId" :aria-label="t('topbar.cell')" variant="bare">
-        <option v-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
+    <span class="crumb" :title="t('topbar.cell')">
+      <span
+        v-if="!cellsError && (cells.length > 0 || cellsPending)"
+        class="st"
+        :class="cellStatusTone"
+        style="font-size: 12px"
+        data-test="cell-status"
+        ><i></i>{{ cellStatusText }}</span
+      >
+      <UiSelect
+        v-if="cells.length > 0 || !cellsError"
+        v-model="cellId"
+        :aria-label="t('topbar.cell')"
+        variant="bare"
+      >
+        <option v-if="cellsPending && cells.length === 0" :value="null">{{
+          t('topbar.loadingCells')
+        }}</option>
+        <option v-else-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
           {{ cell.cellId }}
         </option>
       </UiSelect>
-    </label>
+      <template v-if="cellsError">
+        <span
+          role="alert"
+          data-test="cell-load-error"
+          :title="cellsError"
+          style="color: var(--err); font-size: 12px"
+          >{{ t('topbar.cellsLoadFailed') }}</span
+        >
+        <UiButton variant="secondary" size="sm" :disabled="cellsPending" @click="refresh()">{{
+          t('common.retry')
+        }}</UiButton>
+      </template>
+    </span>
     <template v-for="(crumb, index) in crumbs" :key="index">
       <span class="sep" aria-hidden="true">/</span>
-      <span v-if="index === crumbs.length - 1" class="crumb" style="color: var(--t1)">{{
-        crumb.label
-      }}</span>
-      <NuxtLink v-else-if="crumb.to" :to="crumb.to" class="crumb">{{ crumb.label }}</NuxtLink>
-      <span v-else class="crumb">{{ crumb.label }}</span>
+      <span
+        v-if="index === crumbs.length - 1"
+        class="crumb crumb-data"
+        style="color: var(--t1)"
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
+      >
+      <NuxtLink
+        v-else-if="crumb.to"
+        :to="crumb.to"
+        class="crumb crumb-data"
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></NuxtLink
+      >
+      <span v-else class="crumb crumb-data" :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
+      >
     </template>
     <div style="flex: 1; min-width: 12px"></div>
-    <button type="button" class="search" @click="paletteOpen = true">
+    <button ref="searchButton" type="button" class="search" @click="paletteOpen = true">
       <svg
         width="14"
         height="14"
@@ -194,10 +331,12 @@ function goFirst() {
         @click.self="paletteOpen = false"
       >
         <div
+          ref="paletteDialog"
           class="dlg"
           role="dialog"
           :aria-label="t('topbar.commandPalette')"
           style="width: 520px; overflow: hidden"
+          @keydown="onPaletteKeydown"
         >
           <input
             ref="paletteInput"
@@ -217,15 +356,15 @@ function goFirst() {
               font-size: 14px;
               box-sizing: border-box;
             "
-            @keydown.escape="paletteOpen = false"
-            @keydown.enter="goFirst"
+            @keydown.enter="goActive"
           />
           <div style="max-height: 300px; overflow-y: auto; padding: 6px">
             <a
-              v-for="item in paletteItems"
+              v-for="(item, index) in paletteItems"
               :key="item.to"
-              href="#"
+              :href="item.to"
               class="pal-item"
+              :class="{ 'is-active': index === paletteActive }"
               style="
                 display: flex;
                 gap: 10px;
@@ -233,6 +372,7 @@ function goFirst() {
                 padding: 9px 10px;
                 border-radius: 6px;
               "
+              @mouseenter="paletteActive = index"
               @click.prevent="go(item.to)"
             >
               <span class="kind mono" style="font-size: 11px; min-width: 64px">{{
@@ -240,7 +380,22 @@ function goFirst() {
               }}</span>{{ item.label }}
             </a>
             <div
-              v-if="paletteItems.length === 0"
+              v-if="paletteLoading"
+              class="muted"
+              style="padding: 14px 10px; font-size: 13px"
+              role="status"
+              >Loading workers…</div
+            >
+            <div
+              v-else-if="paletteError"
+              class="muted"
+              style="padding: 14px 10px; font-size: 13px"
+              role="alert"
+              >Couldn't load workers — pages are still available.
+              <span class="mono">{{ paletteError }}</span></div
+            >
+            <div
+              v-else-if="paletteItems.length === 0"
               class="muted"
               style="padding: 14px 10px; font-size: 13px"
               >{{ t('topbar.noMatches') }}</div
@@ -253,6 +408,18 @@ function goFirst() {
 </template>
 
 <style>
+/* Route-param crumbs (worker / bucket / project names) are unbounded:
+   cap them and ellipsize instead of pushing search and account off-screen. */
+.crumb-data {
+  min-width: 0;
+  max-width: 40ch;
+}
+.crumb-data > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .acct {
   display: inline-flex;
   align-items: center;
@@ -278,6 +445,7 @@ function goFirst() {
   font-size: 13.5px;
 }
 .pal-item:hover,
+.pal-item.is-active,
 .pal-item:focus-visible {
   background: var(--b1);
   outline: none;

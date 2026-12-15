@@ -3,6 +3,10 @@ import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpRespon
 
 /** Base delay before the single stage-log replay; jitter adds up to this much more. */
 const STAGE_LOG_RETRY_BASE_DELAY_MS = 250
+/** Base delay before a completion retry; each retry waits one base delay more. */
+const COMPLETE_RETRY_BASE_DELAY_MS = 500
+/** Total completion attempts, counting the first try. */
+const COMPLETE_ATTEMPTS = 3
 
 /**
  * Resolve after `ms`, or reject as soon as `signal` aborts so a cancelled job
@@ -65,7 +69,7 @@ function planeErrorForResponse(status, payload, step) {
  */
 export class PlaneClient {
   /**
-   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch, stageLogRetryDelayMs?: number, randomImpl?: () => number }} options
+   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch, stageLogRetryDelayMs?: number, completeRetryDelayMs?: number, randomImpl?: () => number }} options
    */
   constructor(options) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
@@ -77,6 +81,13 @@ export class PlaneClient {
       retryDelayMs !== undefined && Number.isFinite(retryDelayMs) && retryDelayMs >= 0
         ? retryDelayMs
         : STAGE_LOG_RETRY_BASE_DELAY_MS
+    const completeRetryDelayMs = options.completeRetryDelayMs
+    this.completeRetryDelayMs =
+      completeRetryDelayMs !== undefined &&
+      Number.isFinite(completeRetryDelayMs) &&
+      completeRetryDelayMs >= 0
+        ? completeRetryDelayMs
+        : COMPLETE_RETRY_BASE_DELAY_MS
     this.randomImpl = options.randomImpl ?? Math.random
   }
 
@@ -405,13 +416,34 @@ export class PlaneClient {
    * @param {{ versionId: string, artifactDigest: string, planeRevision: number, step?: string, message?: string | null, logRef?: string | null, metadata?: Record<string, unknown> }} result
    */
   async completeJob(jobId, runnerId, result) {
-    const payload = await this.request(
-      'POST',
-      `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/complete`,
-      { runnerId, ...result },
-      result.step ?? 'complete'
-    )
-    return this.dataObject(payload, result.step ?? 'complete').job
+    // Completion acknowledges an activation the plane already committed, so
+    // it is safe to retry: a lost success response replays the stored
+    // coordinates plane-side instead of erroring. Retry only transient
+    // failures (network/timeout status 0, or a plane 5xx) with a bounded
+    // backoff — a 4xx is a deterministic fence (mismatch, wrong runner)
+    // that retrying cannot change, so it surfaces immediately and the
+    // caller's failure report owns it. A partition that outlasts these
+    // retries is still reconciled plane-side: the lease sweeper maps a
+    // VERIFYING job with stored coordinates to SUCCEEDED.
+    let lastError
+    for (let attempt = 1; attempt <= COMPLETE_ATTEMPTS; attempt += 1) {
+      try {
+        const payload = await this.request(
+          'POST',
+          `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/complete`,
+          { runnerId, ...result },
+          result.step ?? 'complete'
+        )
+        return this.dataObject(payload, result.step ?? 'complete').job
+      } catch (error) {
+        lastError = error
+        const transient =
+          error instanceof PlaneApiError && (error.status === 0 || error.status >= 500)
+        if (!transient || attempt === COMPLETE_ATTEMPTS) throw error
+        await abortableDelay(this.completeRetryDelayMs * attempt)
+      }
+    }
+    throw lastError
   }
 
   /**

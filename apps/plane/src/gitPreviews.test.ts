@@ -6,6 +6,7 @@ import {
   isPreviewWorkerName,
   mapPreview,
   previewRef,
+  previewUpsertTombstoned,
   previewWorkerName,
 } from './gitPreviews.js'
 import { validateCustomHostname } from './hostnames.js'
@@ -105,6 +106,43 @@ describe('preview hostname reservation', () => {
     expect(validateCustomHostname('pr-site.preview.test', { previewDomain: 'preview.test' })).toBe(
       'pr-site.preview.test'
     )
+  })
+})
+
+describe('preview tombstone for delayed deliveries', () => {
+  const sha = 'a'.repeat(40)
+  const otherSha = 'b'.repeat(40)
+
+  it('never tombstones without a latest row or while a preview is live', () => {
+    expect(previewUpsertTombstoned(null, { headSha: sha })).toBe(false)
+    expect(previewUpsertTombstoned({ status: 'ACTIVE', headSha: sha }, { headSha: sha })).toBe(
+      false
+    )
+    expect(
+      previewUpsertTombstoned({ status: 'TEARDOWN_PENDING', headSha: sha }, { headSha: sha })
+    ).toBe(false)
+  })
+
+  it('tombstones every non-reopen upsert after the pull request closed', () => {
+    const closed = { status: 'CLOSED', headSha: sha }
+    // The delayed pre-close synchronize, whether it carries the torn-down
+    // head or an older intermediate commit, must not resurrect the preview.
+    expect(previewUpsertTombstoned(closed, { headSha: sha })).toBe(true)
+    expect(previewUpsertTombstoned(closed, { headSha: otherSha })).toBe(true)
+    // An explicit reopen is the one upsert that starts a fresh lifetime.
+    expect(previewUpsertTombstoned(closed, { headSha: otherSha, reopened: true })).toBe(false)
+  })
+
+  it('tombstones only the torn-down head after a plane-side ending', () => {
+    for (const status of ['DELETED', 'EXPIRED', 'ORPHANED']) {
+      const latest = { status, headSha: sha }
+      expect(previewUpsertTombstoned(latest, { headSha: sha })).toBe(true)
+      // A genuinely new push to a still-open pull request recreates it.
+      expect(previewUpsertTombstoned(latest, { headSha: otherSha })).toBe(false)
+      // An explicit maintainer approval of the torn-down head also proceeds.
+      expect(previewUpsertTombstoned(latest, { headSha: sha, approveSha: sha })).toBe(false)
+      expect(previewUpsertTombstoned(latest, { headSha: sha, reopened: true })).toBe(false)
+    }
   })
 })
 

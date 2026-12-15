@@ -187,19 +187,33 @@ docker buildx imagetools inspect postgres:16 --format '{{.Manifest.Digest}}'
 
 ### Build-time images
 
-The `openflare-build-runner` release image embeds two third-party build
-images. They are build inputs rather than compose services, but they are on the
-same supply-chain boundary because they provide the Docker client and the
-BuildKit client/daemon used for application builds:
+Every shipped control-plane Dockerfile is interpreted by the external
+BuildKit Dockerfile frontend. The frontend is not part of the final image,
+but it executes with builder privileges during release builds, so its exact
+version and registry digest are pinned in the first `# syntax=` parser
+directive of every shipped Dockerfile. The release image workflow and the
+cell-image bake entrypoint also pass the same reference as the predefined
+`BUILDKIT_SYNTAX` build argument. That override covers the runtime-repository
+Dockerfiles used for the cell and container-agent images, so every release
+build resolves the exact pinned frontend even when the Dockerfile is outside
+this repository.
 
-| image                            | pinned digest                                                             |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `docker:27.5.1-cli`              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
-| `moby/buildkit:v0.35.1-rootless` | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+The `openflare-build-runner` release image additionally embeds two
+third-party build images. They are build inputs rather than compose services,
+but they are on the same supply-chain boundary because they provide the Docker
+client and the BuildKit client/daemon used for application builds:
 
-Both references must stay identical in `apps/build-runner/Dockerfile` and the
-`Release images` workflow inputs, and must remain digest-pinned.
-`scripts/test/image-pinning.test.mjs` enforces that alignment and
+| image                                            | pinned digest                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| `docker/dockerfile:1.29.0` (Dockerfile frontend) | `sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183` |
+| `docker:27.5.1-cli`                              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
+| `moby/buildkit:v0.35.1-rootless`                 | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+
+The client and daemon references must stay identical in
+`apps/build-runner/Dockerfile` and the `Release images` workflow inputs, and
+must remain digest-pinned. `scripts/test/image-pinning.test.mjs` enforces
+that alignment, the frontend syntax directive in every shipped Dockerfile,
+and the matching frontend override in both release-build entrypoints;
 `scripts/test/build-runner-container.test.mjs` enforces the resulting image
 contents (a non-root runtime user, both client binaries and no baked
 credential or socket).
@@ -212,16 +226,19 @@ unit is **upstream reference + digest + tests/docs**:
 1. Choose the exact upstream tag to move to.
 2. Resolve the digest with `docker buildx imagetools inspect` as above. For a
    multi-architecture image this is the manifest-list/index digest.
-3. Update every compose/e2e/drill occurrence in the same commit.
+3. Update every compose/e2e/drill occurrence in the same commit. For the
+   Dockerfile frontend, update every shipped Dockerfile syntax directive and
+   both release-build `BUILDKIT_SYNTAX` overrides in the same commit instead.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
    test suite. The regression test discovers every compose YAML file in the
    repository — including dev, e2e and CI overlays — and fails if a mutable
    third-party default or an inventory drift is reintroduced. The same test
-   also covers Dockerfile base images (every `FROM` must resolve, through
-   its in-file `ARG` default, to a digest-pinned reference), GitHub workflow
-   service images, and the container egress interceptor default; every pin
-   in the test inventory must also appear in the table above.
+   also covers the digest-pinned Dockerfile syntax frontend, Dockerfile base
+   images (every `FROM` must resolve, through its in-file `ARG` default, to a
+   digest-pinned reference), GitHub workflow service images, and the container
+   egress interceptor default; every pin in the test inventory must also
+   appear in the table above.
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
 Dockerfiles, compose files and GitHub Actions. A dependabot bump is only
@@ -271,8 +288,17 @@ implemented end to end:
    binary never executes before the pin comparison passes), and verifies
    the bundle requiring certificate issuer
    `https://token.actions.githubusercontent.com` and the exact identity
-   `https://github.com/<repo>/.github/workflows/release-images.yml@refs/heads/main`
-   for the repository slug the bootstrap downloads from. A missing bundle,
+   `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main`.
+   The identity is pinned to the canonical repository: `OPENFLARE_RELEASE_REPO`
+   retargets the download slug only when it names the canonical repository,
+   or when a deliberate mirror operator sets
+   `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` explicitly (only then does the
+   identity follow the mirror slug). Any other value is refused before any
+   download, so a leaked CI/sudo environment cannot re-trust a fork's
+   signer while the checks still pass. The same early validation enforces
+   the installer/updater cosign rules: `OPENFLARE_COSIGN_SHA256` is valid
+   only together with `OPENFLARE_COSIGN_URL` or `OPENFLARE_COSIGN_BIN`, and
+   URL/BIN are mutually exclusive. A missing bundle,
    an undownloadable or pin-mismatched verifier, or a failed verification
    is fatal before anything is installed or executed; the explicit
    `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` hatch (below) is the only
@@ -286,6 +312,25 @@ implemented end to end:
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
      ofctl
+   ```
+
+   The documented one-liner `curl -fsSL .../releases/latest/download/install | sh`
+   is trust-on-first-use for the bootstrap script itself: it executes over
+   TLS before the checks above can run, because the verification logic is
+   part of the payload being executed, and `latest` moves at publish time.
+   The verified path pins a tag and verifies the `install` asset before
+   execution, exactly like `install.sh`:
+
+   ```sh
+   tag=vX.Y.Z
+   base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+   curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+   sha256sum -c install.sha256
+   cosign verify-blob --bundle install.sigstore.json \
+     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     install
+   OPENFLARE_VERSION=$tag sh install
    ```
 
    The workflow signs only when dispatched from the default branch after
@@ -404,9 +449,17 @@ as a strict boolean. It must never appear in a stock installation.
 
 Air-gap and mirror operators can stage verification offline:
 
+- `OPENFLARE_RELEASE_REPO` + `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` —
+  deliberate mirror mode for the bootstrap only: the download slug and the
+  sigstore identity both follow the named mirror repository (its release
+  workflow becomes the trusted signer). Without the explicit opt-in, any
+  non-canonical `OPENFLARE_RELEASE_REPO` is refused.
 - `OPENFLARE_COSIGN_BIN` — pre-staged verifier binary (sha256-pin-verified
   before execution regardless of provenance), or `OPENFLARE_COSIGN_URL` /
   `OPENFLARE_COSIGN_SHA256` for a mirror download with an adjusted pin.
+  The sha is valid only together with URL or BIN, and URL/BIN are mutually
+  exclusive — the bootstrap enforces the same pairing as the installer
+  and updater, including under the unsigned-assets hatch.
 - `OPENFLARE_SIGSTORE_TRUSTED_ROOT` — a sigstore trusted-root JSON file for
   fully offline bundle verification without TUF network access. On the host
   it must live under the config root so the updater container sees it at the

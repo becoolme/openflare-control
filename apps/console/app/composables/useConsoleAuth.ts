@@ -42,8 +42,31 @@ let loading: Promise<void> | null = null
  *  with the console server, so a crafted `next` cannot leave the console. */
 export { safeNext }
 
+function accountLinkBearerSpelling(value: string): boolean {
+  let path = value.split('?')[0] ?? ''
+  try {
+    // Match the server's redirect scrubber even when the namespace itself is
+    // percent-encoded (`/%69nvite/<token>`). This decoding is only for the
+    // bearer-path test; the original `next` is what safeNext evaluates below.
+    path = decodeURIComponent(path).replace(/\/+/g, '/')
+  } catch {
+    // Malformed encoding cannot make the plain-text namespace safer; test
+    // the raw path below.
+  }
+  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(path)
+}
+
 export function signInHref(next: string): string {
+  // Never copy an account-link bearer token into a second URL, even when an
+  // API failure asks for a session while such a page is open.
   const target = safeNext(next)
+  // Dot segments can make a non-public spelling collapse into the bearer
+  // namespace inside safeNext, so test the normalized target as well.
+  if (
+    accountLinkBearerSpelling(next.split('?')[0] ?? '') ||
+    accountLinkBearerSpelling(target.split('?')[0] ?? '')
+  )
+    return '/sign-in'
   return target === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(target)}`
 }
 

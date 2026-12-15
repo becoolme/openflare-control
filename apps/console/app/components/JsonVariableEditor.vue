@@ -1,14 +1,30 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean }>()
 const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
+const { t } = useI18n()
+const uid = useId()
+const nameHintId = `${uid}-name-hint`
+const nameErrorId = `${uid}-name-error`
+const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
+const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
 const name = ref('')
 const source = ref('')
+const nameTouched = ref(false)
+const valueTouched = ref(false)
+const submitAttempted = ref(false)
 function edit(key: string | null) {
+  confirmRemove.value = null
   original.value = key
   name.value = key ?? ''
   source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
+  nameTouched.value = false
+  valueTouched.value = false
+  submitAttempted.value = false
   editing.value = true
   emit('editing', true)
 }
@@ -21,38 +37,46 @@ function kind(value: unknown): string {
   return Array.isArray(value) ? 'array' : typeof value
 }
 const parsed = computed(() => {
-  if (!source.value.trim()) return { error: 'Enter a JSON value' }
+  if (!source.value.trim()) return { error: t('jsonEditor.error.enterValue') }
   try {
     const value: unknown = JSON.parse(source.value, (_, v) => {
       if (typeof v === 'number' && !Number.isFinite(v)) throw new Error()
       return v
     })
-    if (typeof value === 'string') return { error: 'Use Environment variables for text' }
+    if (typeof value === 'string') return { error: t('jsonEditor.error.useEnvVars') }
     if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 16 * 1024)
-      return { error: 'Maximum 16 KiB per value' }
+      return { error: t('jsonEditor.error.maxSize') }
     return { value }
   } catch {
-    return { error: 'Enter valid JSON with finite numbers' }
+    return { error: t('jsonEditor.error.invalidJson') }
   }
 })
 const keyError = computed(() => {
-  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value)) return 'Enter a valid binding name'
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value)) return t('jsonEditor.error.invalidName')
   if (original.value === null && Object.hasOwn(props.values, name.value))
-    return 'Name already exists'
+    return t('jsonEditor.error.nameExists')
   return ''
 })
+const shownKeyError = computed(() =>
+  nameTouched.value || submitAttempted.value ? keyError.value : ''
+)
+const shownValueError = computed(() =>
+  valueTouched.value || submitAttempted.value ? (parsed.value.error ?? '') : ''
+)
 function apply() {
+  submitAttempted.value = true
   if (keyError.value || parsed.value.error) return
   emit('change', { ...props.values, [name.value]: parsed.value.value })
   close()
 }
 function remove(key: string) {
+  confirmRemove.value = null
   emit('change', Object.fromEntries(Object.entries(props.values).filter(([name]) => name !== key)))
 }
 </script>
 
 <template>
-  <fieldset class="json-editor" :disabled="disabled" aria-label="JSON variable editor">
+  <fieldset class="json-editor" :disabled="disabled" :aria-label="t('jsonEditor.aria')">
     <div v-for="[key, value] in Object.entries(values)" :key="key" class="json-row">
       <div class="json-main">
         <div class="json-head"
@@ -62,62 +86,93 @@ function remove(key: string) {
         <pre>{{ JSON.stringify(value, null, 2) }}</pre>
       </div>
       <div class="pnl-acts">
-        <UiButton
-          type="button"
-          size="sm"
-          :aria-label="'Edit ' + key"
-          :disabled="editing"
-          @click="edit(key)"
-          >Edit</UiButton
-        >
-        <UiButton
-          type="button"
-          size="sm"
-          class="danger"
-          :aria-label="'Remove ' + key"
-          :disabled="editing"
-          @click="remove(key)"
-          >Remove</UiButton
-        >
+        <template v-if="confirmRemove === key">
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="t('jsonEditor.confirmRemoveKey', { key })"
+            :title="t('jsonEditor.confirmRemoveTitle', { key })"
+            @click="remove(key)"
+            >{{ t('common.confirmRemove') }}</UiButton
+          >
+          <UiButton type="button" size="sm" @click="confirmRemove = null">{{
+            t('common.cancel')
+          }}</UiButton>
+        </template>
+        <template v-else>
+          <UiButton
+            type="button"
+            size="sm"
+            :aria-label="t('jsonEditor.editKey', { key })"
+            :disabled="editing"
+            @click="edit(key)"
+            >{{ t('jsonEditor.edit') }}</UiButton
+          >
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="t('jsonEditor.removeKey', { key })"
+            :disabled="editing"
+            @click="confirmRemove = key"
+            >{{ t('jsonEditor.remove') }}</UiButton
+          >
+        </template>
       </div>
     </div>
     <div v-if="editing" class="json-fields pnl-form">
       <label class="control-field"
-        >Name
+        >{{ t('jsonEditor.name') }}
         <input
           v-model="name"
           class="inp mono"
-          aria-label="JSON variable name"
+          :aria-label="t('jsonEditor.nameAria')"
           :readonly="original !== null"
-      /></label>
-      <label class="control-field"
-        >JSON value <textarea v-model="source" class="inp mono" rows="4" spellcheck="false" />
+          :aria-invalid="!!shownKeyError"
+          :aria-describedby="shownKeyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
+          @input="nameTouched = true"
+        />
+        <span :id="nameHintId" class="csf-hint">{{ t('jsonEditor.nameHint') }}</span>
+        <span v-if="shownKeyError" :id="nameErrorId" class="json-error" role="alert">{{
+          shownKeyError
+        }}</span>
       </label>
-      <p v-if="(name && keyError) || (source && parsed.error)" role="alert">{{
-        (name && keyError) || parsed.error
-      }}</p>
-      <output v-if="!parsed.error" class="json-preview" aria-label="JSON preview"
+      <label class="control-field"
+        >{{ t('jsonEditor.value') }}
+        <textarea
+          v-model="source"
+          class="inp mono"
+          :aria-label="t('jsonEditor.value')"
+          rows="4"
+          spellcheck="false"
+          :aria-invalid="!!shownValueError"
+          :aria-describedby="shownValueError ? valueErrorId : undefined"
+          @input="valueTouched = true"
+        />
+        <span v-if="shownValueError" :id="valueErrorId" class="json-error" role="alert">{{
+          shownValueError
+        }}</span>
+      </label>
+      <output v-if="!parsed.error" class="json-preview" :aria-label="t('jsonEditor.preview')"
         ><UiBadge tone="neu">{{ kind(parsed.value) }}</UiBadge
         ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
       </output>
       <div class="pnl-acts json-acts"
-        ><UiButton type="button" size="sm" @click="close">Cancel edit</UiButton>
-        <UiButton
-          type="button"
-          size="sm"
-          variant="primary"
-          :disabled="!!keyError || !!parsed.error"
-          @click="apply"
-          >Apply variable</UiButton
-        ></div
+        ><UiButton type="button" size="sm" @click="close">{{
+          t('jsonEditor.cancelEdit')
+        }}</UiButton>
+        <UiButton type="button" size="sm" variant="primary" @click="apply">{{
+          t('jsonEditor.apply')
+        }}</UiButton></div
       >
     </div>
-    <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty"
-      >No JSON variables yet.</p
-    >
-    <UiButton v-if="!editing" type="button" size="sm" @click="edit(null)"
-      >Add JSON variable</UiButton
-    >
+    <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty">{{
+      t('jsonEditor.empty')
+    }}</p>
+    <UiButton v-if="!editing" type="button" size="sm" @click="edit(null)">{{
+      t('jsonEditor.add')
+    }}</UiButton>
   </fieldset>
 </template>
 
@@ -175,6 +230,10 @@ function remove(key: string) {
   display: grid;
   gap: 6px;
   justify-items: start;
+}
+.json-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 pre {
   margin: 6px 0 0;

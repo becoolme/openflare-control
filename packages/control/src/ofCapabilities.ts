@@ -169,7 +169,9 @@ const publicTcpCapabilitySchema = z
       z.number().int().min(1024).max(65_535),
     ]),
   })
-  .strict()
+  // Unknown nested fields are forward compatibility, not malformed input:
+  // strip them while every known field above stays strictly typed/bounded.
+  .strip()
   .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
@@ -208,7 +210,8 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
 
 /** ACK wire schema, DERIVED from the key list so it cannot drift: `cron` /
  * `assets` mandatory (pre-T21 shape), every other bit optional and read as
- * unsupported when absent. Strict: an unknown bit is a malformed ACK. */
+ * unsupported when absent. Unknown bits/fields are dropped so a newer cell's
+ * ACK still validates on an older plane; known bits keep their strict type. */
 export const ofCellCapabilitiesSchema = z
   .object(
     Object.fromEntries(
@@ -220,7 +223,7 @@ export const ofCellCapabilitiesSchema = z
       Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
   .extend({ standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional() })
-  .strict()
+  .strip()
 
 export interface OfCapabilityNeeds {
   readonly cronCount: number

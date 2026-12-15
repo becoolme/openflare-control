@@ -496,9 +496,15 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await first).status()).toBe(201)
       const panel = page.getByRole('region', { name: 'JSON variables', exact: true })
       await panel.getByRole('button', { name: 'Edit FEATURES' }).click()
-      await panel.getByLabel('JSON value', { exact: true }).fill('{')
-      expect(await panel.getByRole('button', { name: 'Apply variable' }).isDisabled()).toBe(true)
-      await panel.getByLabel('JSON value', { exact: true }).fill('false')
+      const jsonValue = panel.getByLabel('JSON value', { exact: true })
+      await jsonValue.fill('{')
+      // Invalid JSON is flagged on the field; Apply validates instead of
+      // being disabled, and keeps the editor open with the error shown.
+      expect(await jsonValue.getAttribute('aria-invalid')).toBe('true')
+      await panel.getByRole('button', { name: 'Apply variable' }).click()
+      expect(await jsonValue.isVisible()).toBe(true)
+      expect(await jsonValue.getAttribute('aria-invalid')).toBe('true')
+      await jsonValue.fill('false')
       await panel.getByRole('button', { name: 'Apply variable' }).click()
       const post = () =>
         page.waitForResponse(
@@ -512,6 +518,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         FEATURES: { levels: [1, true] },
       })
       await panel.getByRole('button', { name: 'Remove FEATURES' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove FEATURES' }).click()
       const publish = post()
       await panel.getByRole('button', { name: 'Deploy changes' }).click()
       const receipt = await publish
@@ -914,6 +921,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
       teamId: team,
       name: worker,
     })
+    // The usage series starts at the team's created_at, so the fixture team
+    // must predate the backdated meter window below.
+    await harness.pool.query('update plane_teams set created_at=$2 where team_id=$1', [
+      team,
+      new Date(start - 3_600_000),
+    ])
     await harness.pool.query(
       `insert into plane_meter_batches (cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
        values ($1,'meter','traffic',1,$2,$3,$4)`,
@@ -1035,6 +1048,13 @@ maybe('console browser e2e (real chromium clicks)', () => {
         },
       ],
     })
+    // Latency reads are clamped to the owning team's creation time, so a
+    // recycled worker id never shows a previous team's samples. The suite's
+    // team was created moments ago; date it before the backfilled samples.
+    await harness.pool.query('update plane_teams set created_at=$2 where team_id=$1', [
+      team,
+      new Date(start - hour),
+    ])
     ingestPodReport(cell, start + 100, sample(10, 0.35).pods)
     ingestPodReport(cell, start + hour + 100, sample(0, 0).pods)
     const page = await openPage('/workers/' + name + '?team=' + team)
@@ -1213,9 +1233,11 @@ maybe('console browser e2e (real chromium clicks)', () => {
         .fill('export default {fetch(){ return new Response("team") }}')
       expect((await api(harness.consolePort, 'PUT', grant, { role: 'viewer' })).status).toBe(200)
       await page.getByRole('button', { name: 'Publish source' }).click()
+      await page.getByRole('button', { name: 'Confirm publish' }).click()
       await page.getByText('Membership does not grant this operation').waitFor()
       expect((await api(harness.consolePort, 'PUT', grant, { role: 'deployer' })).status).toBe(200)
       await page.getByRole('button', { name: 'Publish source' }).click()
+      await page.getByRole('button', { name: 'Confirm publish' }).click()
       const status = await page.getByText(/Published revision/).textContent()
       const rev = Number(status?.match(/\d+/)?.[0])
       const state = await (await call(base(team) + '/deployment-state?revision=' + rev)).json()
@@ -1306,7 +1328,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
     ).toBe(201)
     const page = await openPage('/workers/' + worker + '/settings?team=' + team)
     try {
+      // Opening the panel loads the token list; the form's fieldset stays
+      // disabled until that request settles, so wait before interacting.
+      const listed = page.waitForResponse(
+        (r) => r.url().endsWith(base + '/api-tokens') && r.request().method() === 'GET'
+      )
       await page.locator('summary', { hasText: 'Worker API tokens' }).click()
+      await listed
+      await page.locator('details.tokens fieldset:not([disabled])').waitFor()
       await page.getByLabel('Token label').fill('CI release')
       await page.getByLabel('Deploy code').check()
       await page.getByRole('button', { name: 'Create token' }).click()
@@ -1875,6 +1904,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     })
     await waitText(page, 'body', /BUILD_FAILED: pnpm build exited 1/)
     await gitSection.getByRole('button', { name: /^disconnect$/i }).click()
+    // The first click only arms the inline confirmation.
+    await gitSection.locator('[data-test="git-disconnect-confirm"]').click()
     deadline = Date.now() + 12_000
     let disconnected = ''
     while (Date.now() < deadline) {
@@ -2430,6 +2461,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .first()
       .getByRole('button', { name: /remove/i })
       .click()
+    await page.getByRole('button', { name: `Confirm remove ${freeHost}` }).click()
     const deadline = Date.now() + 10_000
     let gone = false
     while (Date.now() < deadline) {

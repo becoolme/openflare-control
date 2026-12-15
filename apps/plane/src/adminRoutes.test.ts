@@ -1336,6 +1336,15 @@ maybe('management API edges', () => {
        values ($1,$2,'b1',1,1,'dead-tenant-log'), ($1,$3,'b1',1,1,'surviving-log')`,
       [cell, `${orphanTeam}:ghost`, controlWorker]
     )
+    // Per-minute meter rollups key on team_id/worker_id with no FK to the
+    // team: left behind, a recreated team id would read the dead tenant's
+    // usage counters back through a same-named worker.
+    await pool.query(
+      `insert into plane_meter_usage_rollups
+         (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
+       values (now(), $1, $2, $3, 7, now(), now())`,
+      [cell, `${orphanTeam}:ghost`, orphanTeam]
+    )
     // Alert state rows key on (rule, subject) with team_id carried for every
     // team-scoped rule; the rules cascade but the state rows do not.
     const controlTeam = `other-team-${suffix}`
@@ -1345,6 +1354,12 @@ maybe('management API edges', () => {
          ($3, 'container:c1:i1', $1, 'firing', now()),
          ($4, 'container:c2:i2', $2, 'firing', now())`,
       [orphanTeam, controlTeam, `user:ar_doomed_${suffix}`, `user:ar_control_${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_meter_usage_rollups
+         (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
+       values (now(), $1, $2, $3, 9, now(), now())`,
+      [cell, controlWorker, controlTeam]
     )
     // An R2 mount row carries the encrypted remote credentials and the
     // namespace reservation; it outlives its bucket by design, so it must
@@ -1374,6 +1389,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_cell_ops where resource_key=$3) +
          (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') +
          (select count(*)::int from plane_logs where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_meter_usage_rollups where team_id=$1) +
          (select count(*)::int from plane_metric_alerts where team_id=$1) as n`,
       [orphanTeam, doomedDbId, doomedPhysical]
     )
@@ -1389,7 +1405,13 @@ maybe('management API edges', () => {
       [controlTeam]
     )
     expect(survivingAlerts.rows[0]!.n).toBe(1)
+    const survivingRollups = await pool.query(
+      `select count(*)::int as n from plane_meter_usage_rollups where team_id=$1`,
+      [controlTeam]
+    )
+    expect(survivingRollups.rows[0]!.n).toBe(1)
     await pool.query(`delete from plane_logs where worker_id=$1`, [controlWorker])
+    await pool.query(`delete from plane_meter_usage_rollups where team_id=$1`, [controlTeam])
     await pool.query(`delete from plane_metric_alerts where team_id=$1`, [controlTeam])
   })
 
@@ -1626,7 +1648,7 @@ maybe('management API edges', () => {
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
     expect(ok.status).toBe(200)
-    expect(ok.body.data.nodes).toEqual([node])
+    expect(ok.body.data.nodes).toContain(node)
     const latest = (metric: string) =>
       ok.body.data.series
         .find((s: any) => s.metric === metric)
@@ -1673,6 +1695,66 @@ maybe('management API edges', () => {
     }
   })
 
+  it('lists every machine node whatever node narrows, and not growth-only ones', async () => {
+    const cellNode = `cell-node-${suffix}`
+    const planeNode = `plane-node-${suffix}`
+    const growthOnly = `growth-only-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (
+      node: string,
+      metric: string,
+      value: number,
+      labels: Record<string, string> = {}
+    ) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { node, ...labels },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g(cellNode, 'cpu_usage_ratio', 0.5, { cell: `c-${suffix}` }),
+      g(cellNode, 'mem_total_bytes', 1000, { cell: `c-${suffix}` }),
+      g(cellNode, 'mem_available_bytes', 400, { cell: `c-${suffix}` }),
+      g(planeNode, 'disk_total_bytes', 2000, { cell: 'plane', mount: '/' }),
+      g(planeNode, 'disk_free_bytes', 500, { cell: 'plane', mount: '/' }),
+      // Plane growth/job gauges alone (PLANE_HOST_METRICS=off) are no machine.
+      g(growthOnly, 'plane_table_rows', 42, { cell: 'plane', table: 'plane_logs' }),
+      g(growthOnly, 'plane_job_skipped_total', 1, {
+        cell: 'plane',
+        job: 'retention',
+        outcome: 'skipped_overlap',
+      }),
+    ])
+    const window = `from=${ts - 60_000}&to=${ts + 60_000}`
+    for (const query of [window, `node=${cellNode}&${window}`, `node=${growthOnly}&${window}`]) {
+      const res = await call(app, 'GET', `/api/v1/metrics/host?${query}`, undefined, json)
+      expect(res.status).toBe(200)
+      expect(res.body.data.nodes).toEqual(expect.arrayContaining([cellNode, planeNode]))
+      expect(res.body.data.nodes).not.toContain(growthOnly)
+    }
+
+    // The series stay narrowed to the picked node.
+    const narrowed = await call(
+      app,
+      'GET',
+      `/api/v1/metrics/host?node=${cellNode}&${window}`,
+      undefined,
+      json
+    )
+    const seriesNodes = new Set(narrowed.body.data.series.map((s: any) => s.labels.node))
+    expect([...seriesNodes]).toEqual([cellNode])
+    // Growth series are still served for the node that carries them.
+    const growth = await call(
+      app,
+      'GET',
+      `/api/v1/metrics/host?node=${growthOnly}&${window}`,
+      undefined,
+      json
+    )
+    expect(growth.body.data.series.map((s: any) => s.metric)).toContain('plane_table_rows')
+  })
+
   it('keeps the same node name reported by two cells apart', async () => {
     const node = `shared-${suffix}`
     const ts = Date.now() - 60_000
@@ -1692,7 +1774,7 @@ maybe('management API edges', () => {
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
     expect(ok.status).toBe(200)
-    expect(ok.body.data.nodes).toEqual([node])
+    expect(ok.body.data.nodes).toContain(node)
     const used = ok.body.data.series
       .filter((s: any) => s.metric === 'mem_used_ratio')
       .map((s: any) => [

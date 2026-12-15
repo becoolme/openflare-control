@@ -29,9 +29,10 @@ export const OPENAPI_EXCLUSIONS: ReadonlyArray<{
   reason: string
 }> = [
   {
-    method: '*',
-    path: '/api/v1/cli-auth/*',
-    reason: 'Interactive browser-login handshake for `of login`, not an operator API.',
+    method: 'DELETE',
+    path: '/api/v1/cli-auth/pending',
+    reason:
+      'Incident-response bulk revocation for interactive `of login` handshakes; approve and exchange are documented separately.',
   },
   {
     method: 'GET',
@@ -173,16 +174,35 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
   const masterOnly = !isPublic && scope.check === 'master-only'
   const parameters = [...pathParameters(path), ...(contract ? queryParameters(contract, defs) : [])]
   const status = String(contract?.status ?? 200)
+  if (contract && (contract.response === undefined) === (contract.opaque === undefined)) {
+    throw new Error(`contract ${method} ${path} must define exactly one of response or opaque`)
+  }
   const success = !contract
     ? { $ref: '#/components/responses/Untyped' }
-    : {
-        description: 'Success',
-        content: {
-          'application/json': {
-            schema: envelope(toSchema(contract.response, 'output', defs)),
+    : contract.opaque
+      ? {
+          description: contract.opaque.description,
+          ...(contract.opaque.contentType
+            ? {
+                content: {
+                  [contract.opaque.contentType]: {
+                    schema:
+                      contract.opaque.contentType === 'application/json'
+                        ? { type: 'object' }
+                        : { type: 'string', format: 'binary' },
+                  },
+                },
+              }
+            : {}),
+        }
+      : {
+          description: 'Success',
+          content: {
+            'application/json': {
+              schema: envelope(toSchema(contract.response!, 'output', defs)),
+            },
           },
-        },
-      }
+        }
   const responses: Json = { [status]: success }
   for (const also of contract?.alsoStatus ?? []) responses[String(also)] = success
   responses.default = { $ref: '#/components/responses/Error' }

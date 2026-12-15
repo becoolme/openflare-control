@@ -46,7 +46,8 @@ const anyUnavailable = computed(() => types.value.some((t) => t.count === null))
       <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton>
     </div>
 
-    <p v-if="anyUnavailable && data && activeCell" role="alert" style="color: var(--err); font-size: 13px; margin: 0">Some counts could not be loaded and are shown as unavailable.<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></p>
+    <p v-if="!activeCell" role="note" style="color: var(--t2); font-size: 13px; margin: 0">Select a cell to load storage counts; unavailable tiles do not mean the resources are missing.</p>
+    <p v-else-if="anyUnavailable && data" role="alert" style="color: var(--err); font-size: 13px; margin: 0">Some counts could not be loaded and are shown as unavailable.<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></p>
 
     <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
       <NuxtLink v-for="t in types" :key="t.key" :to="t.to" style="text-decoration: none; color: inherit">

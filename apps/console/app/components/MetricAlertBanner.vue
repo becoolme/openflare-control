@@ -1,37 +1,52 @@
 <script setup lang="ts">
 import type { MetricAlert } from '../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
 
 /**
- * Firing metric alerts, polled every 60s. Any error (a 403 for a non-admin
- * API key included) leaves the banner hidden: it is advisory, never a blocker.
+ * Firing metric alerts, polled every 60s while the tab is visible. The
+ * banner is advisory, never a blocker: a failed poll with no last-known
+ * alerts (a 403 for a non-admin
+ * API key included) leaves it hidden, but a failed poll after alerts were
+ * showing keeps those alerts and flags the list as stale instead of making
+ * it look as if the alerts had resolved.
  */
+const { t } = useI18n()
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
+const updatesUnavailable = ref(false)
+const alwaysActive = ref(true)
 let stopped = false
 
 async function poll() {
   try {
     const res = await metricAlerts('firing')
-    if (!stopped) alerts.value = res.alerts.filter((a) => a.state === 'firing')
+    if (!stopped) {
+      alerts.value = res.alerts.filter((a) => a.state === 'firing')
+      updatesUnavailable.value = false
+    }
   } catch {
-    if (!stopped) alerts.value = []
+    if (!stopped && alerts.value.length) updatesUnavailable.value = true
   }
 }
+// Poll every 60s while the tab is visible (refreshing once on return);
+// useVisiblePolling owns the timer/listener cleanup on unmount.
+useVisiblePolling(poll, POLL_MS, alwaysActive)
 onMounted(() => {
   void poll()
-  timer = setInterval(() => void poll(), POLL_MS)
 })
 onBeforeUnmount(() => {
   stopped = true
-  if (timer) clearInterval(timer)
 })
 
 const route = useRoute()
 const onAlertsPage = computed(() => route.path === '/alerts')
-const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
+const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, null, t)
+const valueLabel = (a: MetricAlert) => alertValue(a, t)
+const startedLabel = (a: MetricAlert) => sinceLabel(a.startedAt, Date.now(), t)
+const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
 </script>
 
 <template>
@@ -45,22 +60,29 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
         @click="open = !open"
       >
         <UiIcon name="warn" :size="15" class="mab-ic" />
-        <b class="mab-count"
-          >{{ alerts.length }} firing {{ alerts.length === 1 ? 'alert' : 'alerts' }}</b
-        >
+        <b class="mab-count">{{
+          alerts.length === 1
+            ? t('metricAlerts.firingOne', { count: alerts.length })
+            : t('metricAlerts.firingMany', { count: alerts.length })
+        }}</b>
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
-      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">View alerts</NuxtLink>
+      <span v-if="updatesUnavailable" class="mab-stale" data-alert-stale>{{
+        t('metricAlerts.updatesUnavailable')
+      }}</span>
+      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">{{
+        t('metricAlerts.viewAlerts')
+      }}</NuxtLink>
     </div>
     <ul v-if="open" class="mab-list" data-alert-list>
       <li v-for="a in alerts" :key="`${a.rule}:${a.subject}`" data-alert-item>
-        <span class="mab-rule">{{ alertRuleLabel(a) }}</span>
+        <span class="mab-rule">{{ ruleLabel(a) }}</span>
         <span class="mono mab-subj">{{ a.subject }}</span>
-        <span v-if="alertValue(a)" class="mono mab-meta">{{ alertValue(a) }}</span>
-        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()"
-          >since {{ sinceLabel(a.startedAt) }}</span
-        >
+        <span v-if="valueLabel(a)" class="mono mab-meta">{{ valueLabel(a) }}</span>
+        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()">{{
+          t('metricAlerts.since', { time: startedLabel(a) })
+        }}</span>
       </li>
     </ul>
   </div>
@@ -116,6 +138,12 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
 .mab-chev.up {
   transform: rotate(180deg);
 }
+.mab-stale {
+  flex: none;
+  color: var(--t3);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .mab-link {
   flex: none;
   color: var(--t1);
@@ -161,6 +189,20 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
   }
   .mab-list {
     padding-left: 12px;
+  }
+}
+@media (max-width: 560px) {
+  .mab-row {
+    flex-wrap: wrap;
+    padding-right: 0;
+  }
+  .mab-bar {
+    flex-basis: 100%;
+  }
+  .mab-stale,
+  .mab-link {
+    white-space: normal;
+    padding: 0 12px 8px;
   }
 }
 </style>

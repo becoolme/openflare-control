@@ -116,7 +116,7 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       })
       await page.getByRole('button', { name: 'More', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Delete worker' }).click()
-      const confirmDelete = page.getByRole('alertdialog', { name: 'Delete worker' })
+      const confirmDelete = page.getByRole('alertdialog', { name: `Delete ${worker}?` })
       await confirmDelete.getByRole('button', { name: 'Delete worker' }).click()
       const stepUp = page.locator('[data-test="step-up-dialog"]')
       await stepUp.waitFor()

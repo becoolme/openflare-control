@@ -68,6 +68,7 @@ export const API_KEY_RESOURCES = [
   'notifications',
   'observability',
   'vectorize',
+  'flagship',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -740,6 +741,11 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/api-keys', async (c) => {
     const body = parse(createApiKeyInput, await readJson(c))
+    // A key created already expired is dead on arrival; member keys reject
+    // this too. (PATCH keeps accepting a past date, which revokes by expiry.)
+    if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
+      throw new OfControlError(400, 'API key expiry must be in the future')
+    }
     const id = randomBytes(8).toString('hex')
     // ofk_ prefix makes keys recognizable in logs and leak scans, same
     // convention as ofw_ worker tokens.

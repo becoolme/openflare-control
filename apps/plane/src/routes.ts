@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
   loadRouteIndexSnapshot,
@@ -22,6 +23,7 @@ import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
+import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
 import {
   registerGitConnectionWebhook,
@@ -61,6 +63,8 @@ export interface AppDeps {
   adminToken?: string
   /** Console admin password for session sign-in (CONSOLE_AUTH_PASSWORD[_FILE]). */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]). */
+  setupToken?: string
   /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -123,6 +127,9 @@ export interface AppDeps {
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override for plane-dialed backup requests.
+      Production uses the pinned `private-network` lookup at connect time. */
+  backupS3Transport?: import('./s3Client.js').S3TransportOptions
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
@@ -132,6 +139,9 @@ export interface AppDeps {
   d1TransferArtifactMaxBytes?: number
   d1TransferTeamQuotaBytes?: number
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Normally constructed by createApp. */
+  d1TransferQuota?: import('./d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -262,7 +272,14 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const buildRunnerToken = resolveBuildRunnerToken(deps.buildRunnerToken)
-  const adminApp = createAdminApp({ ...deps, gitRunnerToken, buildRunnerToken })
+  // Import uploads and export ingest are separate routers, but they write the
+  // same artifact store. Compose one reservation ledger so their in-flight
+  // byte budgets are enforced against each other as well as durable rows.
+  const d1TransferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
+  const sharedDeps = { ...deps, d1TransferQuota }
+  const adminApp = createAdminApp({ ...sharedDeps, gitRunnerToken, buildRunnerToken })
   const respondError = (c: Context, error: unknown): Response =>
     errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its
@@ -326,6 +343,13 @@ export function createApp(deps: AppDeps): Hono {
     })
   })
 
+  if (deps.imageBuilds?.buildRegistry) {
+    registerInternalBuildRegistryRevisionRoutes(app, {
+      pool: deps.pool,
+      credentialSecret: deps.imageBuilds.buildRegistry.credentialSecret,
+    })
+  }
+
   app.get('/healthz', (c) => c.json({ ok: true }))
 
   // Optional Prometheus exposition. The endpoint is not registered at all
@@ -354,9 +378,15 @@ export function createApp(deps: AppDeps): Hono {
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
-      teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      teardownPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        ids
+      ),
     wake: (ids: string[]) =>
-      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      wakeAppPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },
+        ids
+      ),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,
@@ -382,7 +412,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
-  registerInternalCellRoutes(app, deps, (c, error) => respondError(c, error))
+  registerInternalCellRoutes(app, sharedDeps, (c, error) => respondError(c, error))
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
   app.route('/', adminApp)

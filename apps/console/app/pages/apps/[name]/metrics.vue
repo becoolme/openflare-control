@@ -8,7 +8,7 @@ definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
-    { label: paramText(r.params.name) },
+    { label: paramText(r.params.name), dynamic: true },
   ],
 })
 
@@ -55,6 +55,8 @@ async function load() {
 watch([range, instance, activeCell, team, name], () => void load())
 onMounted(() => void load())
 
+/** A reload is running while previous charts stay on screen. */
+const updating = computed(() => pending.value && !!data.value)
 const instances = computed(() => data.value?.instances ?? [])
 const pick = (metric: string, label: string, dashed = false) =>
   (data.value?.series ?? [])
@@ -92,14 +94,28 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
       class="card"
       style="padding: 16px 18px; color: var(--err)"
       role="alert"
-      >{{ error }}</section
+      >{{ error }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="load()">Retry</UiButton></section
     >
     <UiSkeletonPage v-else-if="pending && !data" label="Loading app metrics…" />
-    <div v-else-if="data" class="mc-grid-wrap">
-      <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
-      <MetricChart data-chart="memory" title="Memory" :series="memory" :format="formatBytes" />
-      <MetricChart data-chart="network" title="Network" :series="network" :format="perInterval" />
-      <MetricChart data-chart="blockio" title="Block I/O" :series="blockIo" :format="perInterval" />
-    </div>
+    <template v-else-if="data">
+      <div
+        v-if="updating"
+        role="status"
+        class="muted"
+        style="font-size: 12.5px"
+        data-metrics-updating
+        >Updating…</div
+      >
+      <div
+        class="mc-grid-wrap"
+        :aria-busy="updating || undefined"
+        :style="updating ? 'opacity: 0.55' : undefined"
+      >
+        <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
+        <MetricChart data-chart="memory" title="Memory" :series="memory" :format="formatBytes" />
+        <MetricChart data-chart="network" title="Network" :series="network" :format="perInterval" />
+        <MetricChart data-chart="blockio" title="Block I/O" :series="blockIo" :format="perInterval" />
+      </div>
+    </template>
   </div>
 </template>

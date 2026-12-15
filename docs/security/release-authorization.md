@@ -8,13 +8,14 @@ Publishing a release is authorized in two layers.
    source checkout. This document describes the settings they require;
    it is not evidence that the settings have been applied — an
    environment that has never been configured collects no approval.
-2. **Workflows from the default branch (this repository).** A workflow
+2. **Reviewed workflow revisions (this repository).** A workflow
    file runs from the ref that triggered it, so the publishing workflows
-   are dispatched from `main` (or, for npm, reference their publish logic
-   at `main`): the copies that run are the default-branch copies, which
-   a person who can push a tag or dispatch from a branch cannot replace.
-   Before any checkout, build, sign, or publish step runs, they verify
-   the triggering actor and ref and fail closed.
+   are dispatched from `main`; the npm dispatcher additionally references
+   its publish logic by an immutable commit SHA. A person who can push a
+   tag or dispatch from a branch cannot replace the image workflow copy,
+   and a later default-branch change cannot silently replace the pinned
+   npm publisher. Before any checkout, build, sign, or publish step runs,
+   they verify the triggering actor and ref and fail closed.
    `scripts/test/release-authorization.test.mjs` pins both layers'
    in-repository half and executes the verification blocks against dummy
    actors and refs.
@@ -36,8 +37,10 @@ Enforcement therefore sits where the tag pusher cannot change it:
   and resolves to a commit that is on `main`, and every downstream job
   checks out that exact commit — never whatever the dispatch ref or a
   tag may later point at.
-- The npm dispatcher references its publish workflow at the `main` ref;
-  that copy re-checks the ref and actor and refuses non-main dispatches.
+- The npm dispatcher references its publish workflow at a full commit
+  SHA. The pinned copy re-checks the ref and actor and refuses non-main
+  dispatches, while a later default-branch edit cannot silently change
+  the publisher future dispatches execute.
 - The signing identity verifiers trust is the release workflow on the
   default branch (`release-images.yml@refs/heads/main`), not a tag ref,
   so a same-named workflow file carried by a tag or branch cannot produce
@@ -90,8 +93,8 @@ publishes nothing — publication still requires dispatching the release
 workflow from `main` and passing environment approval — but the ruleset
 keeps tag creation and retargeting limited to release actors. For the
 same reason, do not allow a tag named `main` to be created: a same-named
-tag shadows the branch when a workflow references
-`release-publish-npm.yml@main`.
+tag can shadow the branch if a mutable `@main` workflow reference is ever
+reintroduced. The npm publisher reference must remain a full commit SHA.
 
 ## What the workflows enforce
 
@@ -119,6 +122,13 @@ tag shadows the branch when a workflow references
   release revision. The security gate needs the authorization job, and
   the publishing jobs need it directly or transitively, so no chain in
   this workflow can publish without the approval.
+- For a dispatch targeting the canonical `ghcr.io/becoolme` registry,
+  `prepare` requires the four dispatcher-supplied base-image inputs
+  (`rust_image`, `debian_image`, `docker_image`, and `buildkit_image`) to
+  match the workflow's canonical digest pins exactly, and fails before any
+  build or signing when they do not. Custom-registry dispatches may still
+  override those inputs because they do not publish canonical release
+  assets.
 - Signing uses this workflow's default-branch OIDC identity
   (`release-images.yml@refs/heads/main`). The installer, updater, and
   one-line bootstrap require exactly that identity; the signed digest
@@ -133,10 +143,13 @@ tag shadows the branch when a workflow references
 `.github/workflows/release-publish-npm.yml`:
 
 - Manual dispatch only. The dispatcher references the publish workflow
-  at `main`
-  (`becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main`),
-  so the gate and publish jobs that run are the default-branch copy even
-  when the dispatcher is started from another ref.
+  at the full commit SHA recorded in `.github/workflows/release-npm.yml`,
+  so a later default-branch change cannot silently replace the gate and
+  publish jobs that future dispatches execute. The publisher's
+  same-repository reusable calls use `./...`, which GitHub resolves from
+  the caller workflow's commit, so the nested security gate and release
+  matrix definitions stay inside the pinned revision instead of following
+  later default-branch edits.
 - Both the security gate job and the publish job in that copy carry the
   `github.ref == 'refs/heads/main'` guard. A dispatch from another ref
   is refused there before checkout, and the publish job additionally
@@ -152,8 +165,19 @@ tag shadows the branch when a workflow references
   full commit SHA, because those actions run before the build in the job
   that holds `NPM_TOKEN`. The token is set only on the publish command
   step, not at job level. `scripts/test/release-npm-pinning.test.mjs`
-  fails if an action returns to a mutable ref or the token spreads to
-  another step.
+  fails if an action or reusable-workflow reference returns to a
+  mutable ref, or the token spreads to another step.
+
+## Updating the npm publisher pin
+
+The dispatcher pin is deliberately not self-updating. Because a commit's
+SHA cannot be embedded in that same commit, changing the executable
+publish workflow is a two-step update: land the workflow change first,
+then move the dispatcher pin to a commit on `main` that contains it in a
+second reviewed change. Until the second step lands, the previous pinned
+revision continues to publish. That lag is intentional fail-closed
+behavior; do not shorten it by pointing the dispatcher at `main` or
+another mutable ref.
 
 ## Operator procedure
 

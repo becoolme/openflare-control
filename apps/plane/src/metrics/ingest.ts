@@ -310,7 +310,13 @@ export function reportToPoints(report: CellReport, now = Date.now()): BucketPoin
 
 /** `deduped` is true when every bucket had already ingested this report. The
  * cell bucket is always written (even with no points) so an empty report
- * still records its dedupe key. */
+ * still records its dedupe key.
+ *
+ * This synchronous variant blocks the event loop for the whole report. It is
+ * retained for tests and small/internal reports; the production ingest path
+ * (`storeCellReport`) uses `ingestCellReportAsync`, which chunks bucket
+ * writes and yields between chunks so a large (schema-bounded) report
+ * cannot starve plane requests and health checks. */
 export function ingestCellReport(store: MetricsStore, report: CellReport): { deduped: boolean } {
   const dedupeKey = `${report.cellId}:${report.sampledAtMs}`
   const buckets = reportToPoints(report)
@@ -318,6 +324,68 @@ export function ingestCellReport(store: MetricsStore, report: CellReport): { ded
   let deduped = true
   for (const { bucket, points } of buckets) {
     if (!store.write(bucket, points, { dedupeKey }).deduped) deduped = false
+  }
+  return { deduped }
+}
+
+/** Points per `store.write` in the async ingest path. Each chunk is one
+ * synchronous SQLite transaction, so this bounds how long one chunk can
+ * stall the event loop before the next yield. */
+export const CELL_REPORT_INGEST_CHUNK_SIZE = 1_000
+
+const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve)
+  })
+
+/**
+ * Async `ingestCellReport` with identical dedupe semantics, adapted to
+ * chunking: each chunk carries its own dedupe key (`<report>:<bucket>:<i>`)
+ * recorded in the same transaction as the chunk's points. A report-level
+ * key on only the first chunk would be wrong both ways if a later chunk
+ * failed — the retry would skip the bucket and lose the unwritten points,
+ * or (without a key) rewrite landed chunks and double-count additive
+ * counter points. Per-chunk keys make a retry skip exactly the chunks that
+ * landed and write the rest. Yields to the event loop between chunks and
+ * between buckets, so other plane work interleaves with a large report
+ * instead of waiting for one synchronous write of every point.
+ */
+export async function ingestCellReportAsync(
+  store: MetricsStore,
+  report: CellReport,
+  opts: {
+    chunkSize?: number
+    yieldToEventLoop?: () => Promise<void>
+  } = {}
+): Promise<{ deduped: boolean }> {
+  const chunkSize = opts.chunkSize ?? CELL_REPORT_INGEST_CHUNK_SIZE
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+    throw new Error('cell report ingest chunk size must be a positive integer')
+  }
+  const yieldNow = opts.yieldToEventLoop ?? yieldToEventLoop
+  const dedupeKey = `${report.cellId}:${report.sampledAtMs}`
+  const buckets = reportToPoints(report)
+  if (!buckets.some((b) => b.bucket === 'cell')) buckets.push({ bucket: 'cell', points: [] })
+  let deduped = true
+  for (let bucketIndex = 0; bucketIndex < buckets.length; bucketIndex += 1) {
+    const { bucket, points } = buckets[bucketIndex]!
+    if (points.length === 0) {
+      if (!store.write(bucket, points, { dedupeKey }).deduped) deduped = false
+    } else {
+      for (
+        let offset = 0, chunkIndex = 0;
+        offset < points.length;
+        offset += chunkSize, chunkIndex += 1
+      ) {
+        const chunk = points.slice(offset, offset + chunkSize)
+        const result = store.write(bucket, chunk, {
+          dedupeKey: `${dedupeKey}:${bucket}:${chunkIndex}`,
+        })
+        if (!result.deduped) deduped = false
+        if (offset + chunkSize < points.length) await yieldNow()
+      }
+    }
+    if (bucketIndex + 1 < buckets.length) await yieldNow()
   }
   return { deduped }
 }

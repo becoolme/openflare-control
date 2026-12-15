@@ -3,7 +3,8 @@
  *  multi-row grid with CSV/JSON paste. Writes are parameterized statements
  *  through the same audited query path as the SQL console; client validation
  *  and SQLite errors stay inline so the entered values survive a failure. */
-import { opFailure, runD1Query } from '../utils/d1'
+import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
+import type { D1OpResult } from '../utils/d1'
 import {
   buildInsertStatements,
   clearInsertValues,
@@ -61,11 +62,40 @@ const gridTouched = ref<Record<number, boolean>>({})
 const formError = ref<string | null>(null)
 const success = ref<string | null>(null)
 const busy = ref(false)
+/** A statement was accepted but is still running on the cell: shown instead
+ *  of an error so the operator does not resend the same rows. */
+const pendingNotice = ref<string | null>(null)
+/** Per-statement idempotency keys for the in-flight submission intent. They
+ *  survive an unknown-outcome exit (so a retry replays instead of
+ *  duplicating) and are dropped once every statement is known-terminal. */
+const insertKeys = ref<string[]>([])
+/** Per-statement sql+params prints the keys were minted for: a key is only
+ *  reused when its statement is unchanged, so editing one row cannot turn
+ *  an already-committed prefix into duplicate inserts on retry. */
+const insertKeyPrints = ref<string[]>([])
+interface PendingInsert {
+  statements: ReturnType<typeof buildInsertStatements>
+  index: number
+  committed: number
+  opId: string
+  expiresAt?: string | null
+}
+const pendingInsert = ref<PendingInsert | null>(null)
+let insertGen = 0
+onBeforeUnmount(() => {
+  insertGen += 1
+})
 const expanded = ref<Record<string, boolean>>({})
 
 const GRID_ROWS = 3
 const makeGrid = () => Array.from({ length: GRID_ROWS }, () => initialInsertFields(props.columns))
 function resetForms() {
+  insertGen += 1
+  pendingInsert.value = null
+  pendingNotice.value = null
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  busy.value = false
   single.value = initialInsertFields(props.columns)
   grid.value = makeGrid()
   fieldErrors.value = {}
@@ -75,7 +105,7 @@ function resetForms() {
   success.value = null
   expanded.value = {}
 }
-watch(() => props.table, resetForms, { immediate: true })
+watch(() => [props.table, props.cell, props.database], resetForms, { immediate: true })
 
 const columnFor = (name: string) => props.columns.find((c) => c.name === name)
 const foreignKeyFor = (name: string) => props.foreignKeys.find((fk) => fk.from === name)
@@ -162,39 +192,134 @@ function validateGrid() {
 }
 
 /* ---------- submit ---------- */
+type InsertStatements = ReturnType<typeof buildInsertStatements>
+
+function failInsert(op: D1OpResult, committed: number) {
+  formError.value = `${opFailure(op)}${
+    committed
+      ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
+      : ' No rows were committed.'
+  }`
+  if (committed) emit('inserted', committed)
+}
+
+async function followPendingInsert(gen: number) {
+  const pending = pendingInsert.value
+  if (!pending) return
+  const latest = await followD1Op(props.cell, pending.opId, {
+    isAborted: () => gen !== insertGen,
+    expiresAt: pending.expiresAt ?? null,
+  })
+  if (latest === null || gen !== insertGen) return
+  if (latest.status === 'DONE') {
+    const committed = pending.committed + pending.statements[pending.index]!.rows
+    pendingInsert.value = null
+    pendingNotice.value = null
+    await runStatements(pending.statements, pending.index + 1, committed, gen)
+    return
+  }
+  if (latest.status === 'PENDING') {
+    // Follow bound passed with the ack still missing: keep the submitted
+    // state (and busy) rather than inviting a duplicate resend.
+    pendingNotice.value = `Submitted — still running (op ${pending.opId}); do not resend.`
+    return
+  }
+  const committed = pending.committed
+  pendingInsert.value = null
+  pendingNotice.value = null
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  busy.value = false
+  failInsert(latest, committed)
+}
+
+async function runStatements(
+  statements: InsertStatements,
+  startIndex: number,
+  committedStart: number,
+  gen: number
+) {
+  let committed = committedStart
+  for (let i = startIndex; i < statements.length; i++) {
+    const statement = statements[i]!
+    const op = await runD1Query(props.cell, props.database, statement.sql, {
+      params: statement.params,
+      idempotencyKey: insertKeys.value[i],
+    })
+    if (gen !== insertGen) return
+    if (op.status === 'DONE') {
+      committed += statement.rows
+      continue
+    }
+    if (op.id && (op.status === 'PENDING' || op.outcomeUnknown)) {
+      // Accepted but not finished: never report this as "no rows
+      // committed". Follow it in the background and resume the remaining
+      // statements when it lands; busy stays set so no resend is possible.
+      pendingInsert.value = {
+        statements,
+        index: i,
+        committed,
+        opId: op.id,
+        expiresAt: op.expiresAt ?? null,
+      }
+      pendingNotice.value = op.outcomeUnknown
+        ? opFailure(op)
+        : `Submitted — still running (op ${op.id}); do not resend. Remaining rows follow when it finishes.`
+      void followPendingInsert(gen)
+      return
+    }
+    if (!op.id) {
+      // The submit itself failed without an op id: the plane may still
+      // have accepted it. Keep the keys (tied to these exact statements)
+      // so pressing Insert again replays instead of duplicating, and say
+      // so instead of claiming nothing was committed.
+      busy.value = false
+      formError.value = `${opFailure(op)} Submission outcome unknown — press Insert again with the same rows to replay safely${
+        committed ? `; ${committed} row${committed === 1 ? '' : 's'} already committed` : ''
+      }.`
+      if (committed) emit('inserted', committed)
+      return
+    }
+    // Terminal FAILED/EXPIRED op: known-finished, next submit is a new intent.
+    insertKeys.value = []
+    insertKeyPrints.value = []
+    busy.value = false
+    failInsert(op, committed)
+    return
+  }
+  if (gen !== insertGen) return
+  busy.value = false
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
+  emit('inserted', committed)
+  single.value = clearInsertValues(single.value)
+  grid.value = grid.value.map(clearInsertValues)
+  gridTouched.value = {}
+  fieldErrors.value = {}
+  gridErrors.value = {}
+}
+
 async function insertRows(rows: InsertField[][]) {
   formError.value = null
   success.value = null
+  pendingNotice.value = null
   busy.value = true
-  let committed = 0
+  const gen = ++insertGen
   try {
     const statements = buildInsertStatements(props.table, props.columns, rows)
-    for (const statement of statements) {
-      const op = await runD1Query(props.cell, props.database, statement.sql, {
-        params: statement.params,
-      })
-      if (op.status !== 'DONE') {
-        formError.value = `${opFailure(op)}${
-          committed
-            ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
-            : ' No rows were committed.'
-        }`
-        if (committed) emit('inserted', committed)
-        return
-      }
-      committed += statement.rows
-    }
-    success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
-    emit('inserted', committed)
-    single.value = clearInsertValues(single.value)
-    grid.value = grid.value.map(clearInsertValues)
-    gridTouched.value = {}
-    fieldErrors.value = {}
-    gridErrors.value = {}
+    const prints = statements.map((s) => JSON.stringify([s.sql, s.params]))
+    insertKeys.value = statements.map((_, i) =>
+      insertKeyPrints.value[i] === prints[i] && insertKeys.value[i]
+        ? insertKeys.value[i]!
+        : newD1SubmissionKey()
+    )
+    insertKeyPrints.value = prints
+    await runStatements(statements, 0, 0, gen)
   } catch (e) {
-    formError.value = e instanceof Error ? e.message : String(e)
-  } finally {
+    if (gen !== insertGen) return
     busy.value = false
+    formError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -224,10 +349,11 @@ function removeGridRow(index: number) {
 }
 
 /* ---------- copy as SQL ---------- */
-const clipboardError = () =>
-  'copy failed — clipboard unavailable (select the SQL manually if it is shown)'
+const manualSql = ref('')
+const clipboardError = () => 'copy failed — clipboard unavailable (select the SQL manually below)'
 async function copySql() {
   formError.value = null
+  manualSql.value = ''
   const rows = mode.value === 'single' ? [single.value] : activeGridRows()
   if (rows.length === 0) {
     formError.value = 'Enter at least one non-default row.'
@@ -235,17 +361,15 @@ async function copySql() {
   }
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
   if (!valid) return
+  const sql = copyRowsAsSql(props.table, props.columns, rows)
   try {
-    const sql = copyRowsAsSql(props.table, props.columns, rows)
     await navigator.clipboard.writeText(sql)
     useToasts().ok('SQL copied')
-  } catch (e) {
-    formError.value =
-      e instanceof Error && /clipboard|denied|not allowed/i.test(e.message)
-        ? clipboardError()
-        : e instanceof Error
-          ? e.message
-          : String(e)
+  } catch {
+    // Any writeText rejection (denied, unavailable, plain HTTP) is a
+    // clipboard failure: show the exact SQL so it can be copied manually.
+    manualSql.value = sql
+    formError.value = clipboardError()
   }
 }
 
@@ -295,13 +419,17 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
   <div v-else class="d1i">
     <div class="d1i-bar">
       <UiSegmented aria-label="Insert mode">
-        <UiSegment :pressed="mode === 'single'" @click="mode = 'single'">Single row</UiSegment>
-        <UiSegment :pressed="mode === 'multiple'" @click="mode = 'multiple'"
+        <UiSegment :pressed="mode === 'single'" :disabled="busy" @click="mode = 'single'"
+          >Single row</UiSegment
+        >
+        <UiSegment :pressed="mode === 'multiple'" :disabled="busy" @click="mode = 'multiple'"
           >Multiple rows</UiSegment
         >
       </UiSegmented>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="openPaste">Paste CSV / JSON</UiButton>
+      <UiButton variant="secondary" size="sm" :disabled="busy" @click="openPaste"
+        >Paste CSV / JSON</UiButton
+      >
       <UiButton variant="secondary" size="sm" @click="copySql">Copy as SQL</UiButton>
     </div>
 
@@ -309,7 +437,19 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
       {{ success }}
       <a class="lnk" href="#" @click.prevent="emit('viewRows')">View rows</a>
     </div>
+    <div v-if="pendingNotice" class="muted d1i-note" role="status">{{ pendingNotice }}</div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
+    <label v-if="manualSql" class="control-field"
+      >Generated SQL — copy it manually
+      <textarea
+        :value="manualSql"
+        class="inp mono"
+        rows="6"
+        readonly
+        aria-label="Generated SQL to copy manually"
+        @focus="($event.target as HTMLTextAreaElement).select()"
+      />
+    </label>
 
     <!-- single row -->
     <form v-if="mode === 'single'" class="d1i-form" @submit.prevent="submitSingle">
@@ -344,6 +484,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               v-model="fieldFor(column.name).value"
               class="inp mono d1i-input"
               rows="3"
+              :disabled="busy"
               :placeholder="inputPlaceholder(column)"
             ></textarea>
             <input
@@ -354,6 +495,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :type="inputType(column)"
               :step="inputStep(column)"
               :inputmode="isNumeric(column) ? 'numeric' : undefined"
+              :disabled="busy"
               :placeholder="inputPlaceholder(column)"
             />
             <UiIconButton
@@ -362,6 +504,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :size="12"
               :label="`${column.name} ${expanded[column.name] ? 'collapse' : 'expand'} to textarea`"
               class="d1i-expand"
+              :disabled="busy"
               @click="toggleExpanded(column)"
             />
           </template>
@@ -375,6 +518,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :class="{ on: fieldFor(column.name).mode === 'value' }"
               :aria-pressed="fieldFor(column.name).mode === 'value'"
               :aria-label="`${column.name} value`"
+              :disabled="busy"
               @click="setMode(fieldFor(column.name), 'value')"
               >Value</button
             >
@@ -383,7 +527,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               class="d1i-mode"
               :class="{ on: fieldFor(column.name).mode === 'null' }"
               :aria-pressed="fieldFor(column.name).mode === 'null'"
-              :disabled="!canNull(column)"
+              :disabled="busy || !canNull(column)"
               :title="canNull(column) ? 'Insert NULL' : 'This column is NOT NULL'"
               :aria-label="`${column.name} NULL`"
               @click="setMode(fieldFor(column.name), 'null')"
@@ -395,6 +539,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :class="{ on: fieldFor(column.name).mode === 'default' }"
               :aria-pressed="fieldFor(column.name).mode === 'default'"
               :aria-label="`${column.name} default`"
+              :disabled="busy"
               @click="setMode(fieldFor(column.name), 'default')"
               >Default</button
             >
@@ -438,6 +583,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                     v-model="gridField(ri, column.name).mode"
                     class="d1i-gmode"
                     :aria-label="`row ${ri + 1} ${column.name} state`"
+                    :disabled="busy"
                     @change="touchGridRow(ri)"
                   >
                     <option value="value">value</option>
@@ -453,6 +599,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                     :inputmode="isNumeric(column) ? 'numeric' : undefined"
                     :placeholder="inputPlaceholder(column)"
                     :aria-label="`row ${ri + 1} ${column.name} value`"
+                    :disabled="busy"
                     @input="touchGridRow(ri)"
                   />
                   <span v-else class="muted d1i-gstate">{{
@@ -468,7 +615,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                   icon="trash"
                   :size="12"
                   :label="`Remove row ${ri + 1}`"
-                  :disabled="grid.length <= 1"
+                  :disabled="busy || grid.length <= 1"
                   @click="removeGridRow(ri)"
                 />
               </td>
@@ -477,7 +624,9 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         </table>
       </div>
       <div class="d1i-acts">
-        <UiButton variant="secondary" size="sm" @click="addGridRow">Add row</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="busy" @click="addGridRow"
+          >Add row</UiButton
+        >
         <UiButton
           variant="primary"
           size="sm"

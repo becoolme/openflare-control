@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 const { toasts, dismiss } = useToasts()
+const { t: translate } = useI18n()
 </script>
 
 <template>
   <div class="toasts" aria-live="polite">
     <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" role="status">
-      <span style="flex: 1">{{ t.text }}</span>
-      <button class="x" aria-label="Dismiss" @click="dismiss(t.id)">×</button>
+      <span style="flex: 1; min-width: 0; overflow-wrap: anywhere">{{ t.text }}</span>
+      <button class="x" :aria-label="translate('common.dismiss')" @click="dismiss(t.id)">×</button>
     </div>
   </div>
 </template>

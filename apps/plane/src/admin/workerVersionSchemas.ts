@@ -33,6 +33,9 @@ export const versionBody = z
         z.union([
           z
             .string()
+            // String vars land in the Postgres `plane_vars` text column,
+            // which cannot store NUL — reject it here, not as a 500 at insert.
+            .refine((value) => !value.includes('\u0000'), 'NUL characters are not allowed')
             .refine(
               (value) => Buffer.byteLength(value, 'utf8') <= OF_MAX_WORKER_ENV_VALUE_BYTES,
               `value exceeds ${OF_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`
@@ -89,12 +92,14 @@ export const versionBody = z
     // CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`.
     versionMetadata: key.nullable().optional(),
     // Tail consumers are resolved worker ids (`team:name`), same team/cell.
+    // The worker segment follows the canonical worker-name rule (no `--`, no
+    // leading/trailing hyphen, at most 63 chars; see context.ts).
     tailConsumers: z
-      .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/))
+      .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/))
       .max(16)
       .optional(),
     streamingTailConsumers: z
-      .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/))
+      .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/))
       .max(16)
       .optional(),
     queueConsumers: z
@@ -262,6 +267,23 @@ export const deploySourceBody = versionBody
     modules: z.array(moduleSource).min(1).max(64),
     activate: z.boolean().default(true),
     publish: z.boolean().default(true),
+  })
+  .strict()
+
+/**
+ * Wire shape of `POST .../workers/:name/deploy-source`. The handler strips
+ * `baseVersionId`/`jsonVars`, inherits omitted configuration fields from the
+ * base version (or the `deploySourceBody` defaults), then validates the
+ * merged body with `deploySourceBody`; this schema is that merged-body schema
+ * plus the two selector fields, in the exact shapes the handler parses them
+ * (`baseVersionSchema` and `jsonVariableMap`). `jsonVars` additionally
+ * requires `baseVersionId` and cannot be combined with `vars` — handler-level
+ * checks that a per-field schema cannot express.
+ */
+export const deploySourceInput = deploySourceBody
+  .extend({
+    baseVersionId: baseVersionSchema.optional(),
+    jsonVars: jsonVariableMap.optional(),
   })
   .strict()
 

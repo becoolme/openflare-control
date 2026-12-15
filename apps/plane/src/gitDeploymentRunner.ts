@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 
 import {
+  GIT_STALE_DEPLOYMENT_SQL,
   assertJsonMetadata,
   canTransitionGitDeployment,
   isTerminalGitDeploymentStatus,
@@ -348,6 +349,30 @@ export async function completeGitDeployment(
   return inTransaction(pool, async (client) => {
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
+    // Idempotent replay runs before the transition fence: SUCCEEDED has no
+    // outgoing edges, but re-acknowledging its exact stored coordinates is
+    // not a transition. A completion whose success response was lost (or a
+    // runner retry after a partition) re-presents those coordinates and
+    // settles on SUCCEEDED instead of a fence error; different coordinates
+    // are still a mismatch, never a rewrite.
+    if (current === 'SUCCEEDED') {
+      assertRunner(row, input.runnerId)
+      if (
+        row.version_id == null ||
+        row.artifact_digest == null ||
+        row.plane_revision == null ||
+        text(row.version_id) !== input.versionId ||
+        text(row.artifact_digest) !== input.artifactDigest ||
+        numberValue(row.plane_revision) !== input.planeRevision
+      ) {
+        throw new OfControlError(
+          409,
+          'completion coordinates do not match the deployed job result',
+          'OF_GIT_DEPLOYMENT_RESULT_MISMATCH'
+        )
+      }
+      return mapGitDeployment(row)
+    }
     if (!canTransitionGitDeployment(current, 'SUCCEEDED')) {
       throw new OfControlError(
         409,
@@ -356,7 +381,14 @@ export async function completeGitDeployment(
       )
     }
     assertRunner(row, input.runnerId)
-    assertLeaseActive(row)
+    // No lease assertion here, deliberately: completion is legal only from
+    // VERIFYING, a state entered exclusively through the atomic activation
+    // fence, and it merely acknowledges coordinates that fence already
+    // committed. A lease that lapsed between activation and this report
+    // (runner crash, partition) must not fence out that acknowledgement —
+    // the lease-expiry sweeper reconciles the same coordinates to SUCCEEDED,
+    // and the row lock serializes the two paths. Runner identity above and
+    // the exact coordinate match below remain the proof of ownership/result.
     // The artifact deploy fence writes the externally visible activation
     // coordinates atomically with the VERIFYING transition — the only legal
     // way to enter this state. Completion therefore always acknowledges
@@ -715,6 +747,7 @@ async function redeployGitTarget(
           and installation_id is not distinct from $6
           and provider=$7
           and connection_id is not distinct from $8
+          and not ${GIT_STALE_DEPLOYMENT_SQL}
         order by created_at desc, deployment_id desc
         limit 1`,
       [

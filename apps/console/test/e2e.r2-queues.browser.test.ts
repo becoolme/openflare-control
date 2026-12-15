@@ -414,7 +414,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const toggle = dlg.getByLabel('Public access')
     expect(await toggle.isChecked()).toBe(false)
 
-    await toggle.check()
+    await toggle.click()
+    // enabling public access confirms first; nothing is exposed yet
+    await expect
+      .poll(() => dlg.getByRole('button', { name: 'Enable public access' }).isVisible())
+      .toBe(true)
+    expect((await bucketRow(pubName))?.public_access).toBe(false)
+    await dlg.getByRole('button', { name: 'Enable public access' }).click()
     await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${pubName}.workers.example.com`
     await expect.poll(() => dlg.textContent()).toContain(managed)
@@ -422,7 +428,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect((await bucketRow(pubName))?.public_access).toBe(true)
 
     const custom = `files-${sfx}.example.org`
-    await dlg.getByPlaceholder('Automatic hostname').fill(custom)
+    await dlg.getByLabel('Domain hostname (leave blank for automatic)').fill(custom)
     await dlg.getByRole('button', { name: 'Add', exact: true }).click()
     await expect.poll(() => toast(page, 'Domain attached').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).toContain(custom)
@@ -439,6 +445,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .locator('div', { has: page.locator('span.mono', { hasText: custom }) })
       .last()
     await customRow.getByRole('button', { name: 'Remove' }).click()
+    await customRow.getByRole('button', { name: 'Confirm remove' }).click()
     await expect.poll(() => toast(page, 'Domain removed').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).not.toContain(custom)
     expect((await bucketRow(pubName))?.domains).toEqual([managed])
@@ -597,7 +604,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await stats.getByRole('button', { name: 'Scan bucket' }).click()
     await expect
       .poll(() => stats.textContent(), { timeout: 15_000 })
-      .toMatch(/5 objects ·\s+38 B ·/)
+      .toMatch(/5 objects ·\s+38 B\s+·/)
     await cell.waitFor((o) => o.kind === 'R2_STATS')
     expect(await stats.textContent()).toMatch(/Class A [1-9]/)
     // a sampled bucket shows only the sample — never the empty-state line
@@ -645,7 +652,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     await publicButton.click()
     const publicDlg = page.getByRole('dialog', { name: 'Public access' })
-    await publicDlg.getByLabel('Public access').check()
+    await publicDlg.getByLabel('Public access').click()
+    await publicDlg.getByRole('button', { name: 'Enable public access' }).click()
     await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${objBucket}.workers.example.com`
     await expect.poll(() => publicDlg.textContent()).toContain(managed)
@@ -709,8 +717,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(await page.locator('tbody').textContent()).toContain(q1)
     await expect.poll(() => page.getByText(/^1 of \d+$/).isVisible()).toBe(true)
     await filter.fill('no-such-queue')
-    await expect.poll(() => page.locator('tbody').textContent()).toContain('No queues')
-    await filter.fill('')
+    // A filter with no hits is not the empty state: it offers to clear itself.
+    await expect.poll(() => page.locator('tbody').textContent()).toContain('No matches')
+    await page.locator('tbody').getByRole('button', { name: 'Clear filters' }).click()
+    expect(await filter.inputValue()).toBe('')
+    await expect.poll(() => page.locator('tbody tr', { hasText: q1 }).count()).toBe(1)
 
     // open (row link)
     const q1Row = queues.find((q) => q.name === q1)!

@@ -12,15 +12,42 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function unquote(value) {
-  if (value.length >= 2) {
-    const first = value[0]
-    const last = value.at(-1)
-    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
-      return value.slice(1, -1)
+/**
+ * Interpret the raw text after `=` with Compose dotenv semantics: a quoted
+ * value ends at its closing quote and any trailing comment after it is
+ * dropped (`"v1" # pinned` reads as `v1`), an unquoted value ends at a
+ * whitespace-introduced `#` comment (`v1 # pinned` reads as `v1`, while
+ * `v1#pinned` keeps the `#`), and a `#` right after `=` is an empty value
+ * with a comment. Previously the whole remainder was returned after a plain
+ * trim, so version detection saw `'v1.2.3 # pinned'` and reported a false
+ * mismatch against the version Compose actually resolves.
+ */
+function parseEnvValue(value) {
+  const trimmed = value.replace(/^[ \t]+/, '')
+  if (trimmed.startsWith('#')) return ''
+  const quote = trimmed[0]
+  if (quote === '"' || quote === "'") {
+    let end = -1
+    for (let i = 1; i < trimmed.length; i++) {
+      const ch = trimmed[i]
+      // A backslash-escaped quote does not close a double-quoted value. The
+      // escape itself is kept verbatim, matching the previous whole-string
+      // unquoting this reader has always done.
+      if (quote === '"' && ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === quote) {
+        end = i
+        break
+      }
     }
+    if (end >= 0) return trimmed.slice(1, end)
+    return trimmed.replace(/[ \t]+$/, '')
   }
-  return value
+  const comment = /[ \t]#/.exec(trimmed)
+  const raw = comment ? trimmed.slice(0, comment.index) : trimmed
+  return raw.replace(/[ \t]+$/, '')
 }
 
 /** Return the active (not commented) values for a key. This intentionally
@@ -36,7 +63,7 @@ export function readEnvValues(text, key) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     if (/^[ \t]*#/.test(line) || /^[ \t]*$/.test(line)) continue
     const match = re.exec(line)
-    if (match) values.push(unquote(match[1].trim()))
+    if (match) values.push(parseEnvValue(match[1]))
   }
   return values
 }

@@ -144,10 +144,18 @@ describe('live tail stale error', () => {
     static instances: FakeEventSource[] = []
     onopen: (() => void) | null = null
     onerror: (() => void) | null = null
+    handlers = new Map<string, ((event: { data: string }) => void)[]>()
     constructor(public url: string) {
       FakeEventSource.instances.push(this)
     }
-    addEventListener() {}
+    addEventListener(type: string, handler: (event: { data: string }) => void) {
+      const list = this.handlers.get(type) ?? []
+      list.push(handler)
+      this.handlers.set(type, list)
+    }
+    emit(type: string, data: unknown) {
+      for (const handler of this.handlers.get(type) ?? []) handler({ data: JSON.stringify(data) })
+    }
     close() {}
   }
 
@@ -178,6 +186,119 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).not.toContain('disconnected')
     expect(wrapper.text()).toContain('connected')
   })
+
+  it('shows connecting before the first open and reconnects manually', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('disconnected')
+
+    const first = FakeEventSource.instances.at(-1)!
+    first.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+    first.emit('log', {
+      id: '1',
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message: 'before reconnect',
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    await nextTick()
+    expect(wrapper.text()).toContain('before reconnect')
+
+    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).toContain('connecting')
+    expect(wrapper.text()).not.toContain('before reconnect')
+
+    second.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+  })
+
+  it('clears rows on a filter change and ignores the stale source', async () => {
+    const query = reactive<Record<string, string>>({})
+    vi.stubGlobal('useRoute', () => ({ path: '/observability/tail', query }))
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const row = (id: string, message: string) => ({
+      id,
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message,
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    const first = FakeEventSource.instances.at(-1)!
+    first.emit('log', row('1', 'pre-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('pre-filter row')
+
+    query.q = 'needle'
+    await nextTick()
+    await nextTick()
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    expect(wrapper.text()).toContain('connecting')
+
+    first.emit('log', row('2', 'stale source row'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('stale source row')
+
+    second.emit('log', row('3', 'post-filter row'))
+    await nextTick()
+    expect(wrapper.text()).toContain('post-filter row')
+    expect(wrapper.text()).not.toContain('pre-filter row')
+    const cell = wrapper.findAll('td').find((td) => td.text() === 'post-filter row')
+    expect(cell?.attributes('title')).toBe('post-filter row')
+  })
+
+  it('counts records skipped while paused and keeps the note after resuming', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const es = FakeEventSource.instances.at(-1)!
+    const row = (id: string, message: string) => ({
+      id,
+      workerId: 'team-1:api',
+      tsMs: 1000,
+      level: 'info',
+      message,
+      status: null,
+      country: null,
+      clientIp: null,
+    })
+    es.emit('log', row('1', 'first visible'))
+    await nextTick()
+    expect(wrapper.text()).toContain('first visible')
+
+    await buttonWith(wrapper, 'Pause display')!.trigger('click')
+    es.emit('log', row('2', 'skipped one'))
+    es.emit('log', row('3', 'skipped two'))
+    await nextTick()
+    expect(wrapper.text()).not.toContain('skipped one')
+    expect(wrapper.text()).toContain('2 records skipped while paused')
+
+    await buttonWith(wrapper, 'Resume display')!.trigger('click')
+    es.emit('log', row('4', 'after resume'))
+    await nextTick()
+    expect(wrapper.text()).toContain('after resume')
+    expect(wrapper.text()).toContain('2 records skipped while paused')
+
+    await buttonWith(wrapper, 'Clear')!.trigger('click')
+    expect(wrapper.text()).not.toContain('records skipped while paused')
+  })
 })
 
 /* Storage hub -------------------------------------------------------------- */
@@ -185,12 +306,14 @@ describe('live tail stale error', () => {
 describe('storage hub unavailable counts', () => {
   const api = vi.fn()
   let failKv = true
+  let activeCell: ReturnType<typeof ref<string>>
 
   beforeEach(() => {
     failKv = true
+    activeCell = ref('cell-1')
     api.mockReset()
     stubVueGlobals()
-    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+    vi.stubGlobal('useCellSelection', () => ({ activeCell }))
     vi.stubGlobal('useLazyAsyncData', asyncDataStub)
     vi.stubGlobal('consoleApi', api)
     api.mockImplementation(async (url: string) => {
@@ -223,6 +346,17 @@ describe('storage hub unavailable counts', () => {
     expect(kvCalls()).toBeGreaterThan(1)
     expect(wrapper.text()).not.toContain('— unavailable')
     expect(wrapper.text()).not.toContain('Some counts could not be loaded')
+  })
+
+  it('explains that no selected cell is why counts are unavailable', async () => {
+    activeCell.value = ''
+    const wrapper = mount(StoragePage, {
+      global: { stubs: { UiButton: ButtonStub, UiSkeleton: true, ResourceBindingChip: ChipStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Select a cell to load storage counts')
+    expect(wrapper.text()).toContain('do not mean the resources are missing')
+    expect(api).not.toHaveBeenCalled()
   })
 })
 
@@ -281,13 +415,15 @@ describe('kv namespace list error retry', () => {
 describe('kit api coverage probe error', () => {
   const api = vi.fn()
   let failInitial = true
+  let activeCell: ReturnType<typeof ref<string>>
 
   beforeEach(() => {
     failInitial = true
+    activeCell = ref('cell-1')
     api.mockReset()
     stubVueGlobals()
     vi.stubGlobal('useCellSelection', () => ({
-      activeCell: ref('cell-1'),
+      activeCell,
       refresh: vi.fn(async () => {}),
     }))
     vi.stubGlobal('consoleApi', api)
@@ -315,6 +451,31 @@ describe('kit api coverage probe error', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('catalog down')
     expect(wrapper.text()).toContain('Cells')
+    expect(wrapper.text()).toContain('Last probed')
+    expect(wrapper.text()).toContain('cell-1')
+
+    const callsBeforeRefresh = api.mock.calls.length
+    await buttonWith(wrapper, 'Refresh')!.trigger('click')
+    await flushPromises()
+    expect(api.mock.calls.length).toBeGreaterThan(callsBeforeRefresh)
+
+    activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.text()).toContain('/api/v1/cells/cell-2/d1/databases')
+    expect(wrapper.text()).not.toContain('/api/v1/cells/cell-1/d1/databases')
+    expect(wrapper.text()).toContain('cell-2')
+  })
+
+  it('explains the no-cell state instead of rendering a blank table', async () => {
+    failInitial = false
+    activeCell.value = ''
+    const wrapper = mount(KitApiPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Select a cell to probe its API coverage')
+    expect(wrapper.text()).toContain('no endpoints were checked')
+    expect(api).not.toHaveBeenCalled()
   })
 })
 
@@ -805,17 +966,27 @@ describe('kv detail clipboard failures', () => {
 
 describe('notifications event-type catalog failure', () => {
   const api = vi.fn()
+  const teamsPending = ref(false)
+  const teamsError = ref<string | null>(null)
+  const refreshTeams = vi.fn(async () => {})
   let failCatalog = true
+  let failChannels = false
 
   beforeEach(() => {
     failCatalog = true
+    teamsPending.value = false
+    teamsError.value = null
+    refreshTeams.mockClear()
+    failChannels = false
     api.mockReset()
     stubVueGlobals()
     stubAction()
     vi.stubGlobal('useTeamSelection', () => ({
       activeTeam: ref('team-1'),
       teams: ref([]),
-      refresh: vi.fn(async () => {}),
+      pending: teamsPending,
+      error: teamsError,
+      refresh: refreshTeams,
     }))
     vi.stubGlobal('useLazyAsyncData', asyncDataStub)
     vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
@@ -836,7 +1007,9 @@ describe('notifications event-type catalog failure', () => {
           ],
         }
       }
+      if (url.includes('/rotate-secret')) return { secret: 'rotated-secret' }
       if (url.includes('/notifications/channels')) {
+        if (failChannels) throw new Error('channels down')
         return [
           {
             id: 'ch-1',
@@ -874,6 +1047,61 @@ describe('notifications event-type catalog failure', () => {
     expect(wrapper.text()).not.toContain('event types down')
     expect(wrapper.text()).toContain('worker.failed')
     expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows a team-scope fetch failure with retry instead of silently using platform scope', async () => {
+    teamsError.value = 'teams endpoint down'
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    const failure = wrapper.get('[data-test="notification-team-scope-error"]')
+    expect(failure.text()).toContain('Could not load team scopes')
+    expect(failure.text()).toContain('teams endpoint down')
+    await failure.find('button').trigger('click')
+    expect(refreshTeams).toHaveBeenCalled()
+  })
+
+  it('confirms a secret rotation naming the channel before POSTing', async () => {
+    const confirm = vi.fn().mockReturnValue(false)
+    const originalConfirm = window.confirm
+    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
+    try {
+      const wrapper = mount(NotificationsPage, {
+        global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+      })
+      await flushPromises()
+      expect(wrapper.text()).toContain('ops-hook')
+
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith(
+        "Rotate the signing secret for 'ops-hook'? The old secret stops working immediately."
+      )
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+
+      confirm.mockReturnValue(true)
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(true)
+      expect(wrapper.text()).toContain('rotated-secret')
+    } finally {
+      Object.defineProperty(window, 'confirm', { configurable: true, value: originalConfirm })
+    }
+  })
+
+  it('retries the channel list from its error row', async () => {
+    failChannels = true
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('channels down')
+    failChannels = false
+    await buttonWith(wrapper, 'Retry')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('channels down')
+    expect(wrapper.text()).toContain('ops-hook')
   })
 })
 
@@ -976,8 +1204,8 @@ describe('feedback wiring in larger pages (source assertions)', () => {
     const src = read('workers/[name]/bindings.vue')
     expect(src).toContain('listStateFor')
     expect(src).toContain('retryLookups')
-    expect(src).toContain('loading…')
-    expect(src).toContain('unavailable')
+    expect(src).toContain("t('worker.bindings.sizeLoading')")
+    expect(src).toContain("t('common.unavailable')")
     expect(src).toContain('error: sizesError')
     expect(src).toContain('error: d1Error')
     expect(src).toContain('error: queueError')

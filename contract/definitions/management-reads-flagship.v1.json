@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-flagship",
+  "version": 1,
+  "owner": "flagship",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
+      "fields": ["apps[].appId", "apps[].config", "apps[].updatedAt"],
+      "owner": "flagship",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/flagship.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

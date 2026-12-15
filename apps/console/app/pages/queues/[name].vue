@@ -2,6 +2,7 @@
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
+import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -19,7 +20,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'queues', to: '/queues' },
-    { label: paramText(r.params.name) },
+    { label: paramText(r.params.name), dynamic: true },
   ],
 })
 const route = useRoute()
@@ -206,47 +207,138 @@ const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
 )
 const canSend = computed(() => !!sendBody.value.trim() && !sendError.value && sendDelayValid.value)
+/** Idempotency key for the send intent in the open dialog. Kept across an
+ *  unknown outcome so pressing Publish again (or a later retry with the
+ *  same body) replays the original op instead of delivering twice; dropped
+ *  once the op reaches a known terminal state. */
+const sendKey = ref<string | null>(null)
+function newSendKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `send-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+/** A send was accepted but polling could not confirm it: the dialog stays
+ *  open in this state (Publish disabled) until "Check status" resolves it. */
+const sendUnknownOpId = ref<string | null>(null)
+const sendChecking = ref(false)
+const sendCheckError = ref<string | null>(null)
+/** Editing the form after an ambiguous submit failure is a new intent:
+ *  drop the retained key so the next Publish mints a fresh one instead of
+ *  replaying a different payload under the old key (plane 409). While an
+ *  unknown outcome is pending Publish is disabled, so edits keep the key. */
+watch([sendBody, sendContentType, sendEncoding, sendDelay], () => {
+  if (!sendUnknownOpId.value) sendKey.value = null
+})
+type SendOutcome = { kind: 'done' | 'pending' | 'unknown'; opId: string }
+function closeSendDialog() {
+  showSend.value = false
+  sendBody.value = ''
+  sendDelay.value = 0
+  sendEncoding.value = 'utf8'
+  sendKey.value = null
+  sendUnknownOpId.value = null
+  sendCheckError.value = null
+}
+async function checkSendStatus() {
+  const opId = sendUnknownOpId.value
+  if (!opId || sendChecking.value) return
+  sendChecking.value = true
+  sendCheckError.value = null
+  try {
+    const op = await waitForOp(activeCell.value, opId, 8000)
+    if (op.status === 'DONE' || op.status === 'PENDING') {
+      toasts.ok(
+        op.status === 'DONE' ? 'message sent' : `message submitted — waiting for the cell (op ${op.id})`
+      )
+      closeSendDialog()
+      void loadStats()
+    } else {
+      // Known failure: the message was not delivered and a fresh send is a
+      // new intent.
+      sendKey.value = null
+      sendUnknownOpId.value = null
+      sendCheckError.value = `Send failed: ${op.error ?? op.status} (op ${op.id})`
+    }
+  } catch (e) {
+    // Still unknown: keep the op id and the do-not-resend state.
+    sendCheckError.value =
+      e instanceof OpOutcomeUnknownError
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : String(e)
+  } finally {
+    sendChecking.value = false
+  }
+}
 async function submitSend() {
   const target = queue.value
-  if (!target || !canSend.value) return
+  if (!target || !canSend.value || sendUnknownOpId.value) return
   const cell = activeCell.value
   const done = await action.run(
-    async () => {
-      const submitted = await consoleApi<{ opId: string }>(
-        base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
-        {
-          method: 'POST',
-          body: {
-            messages: [
-              {
-                body: sendBody.value,
-                contentType: sendContentType.value,
-                ...(sendEncoding.value === 'base64' ? { encoding: 'base64' } : {}),
-                delaySecs: sendDelay.value || 0,
-              },
-            ],
-          },
+    async (): Promise<SendOutcome> => {
+      const key = (sendKey.value ??= newSendKey())
+      let submitted: { opId: string }
+      try {
+        submitted = await consoleApi<{ opId: string }>(
+          base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
+          {
+            method: 'POST',
+            body: {
+              messages: [
+                {
+                  body: sendBody.value,
+                  contentType: sendContentType.value,
+                  ...(sendEncoding.value === 'base64' ? { encoding: 'base64' } : {}),
+                  delaySecs: sendDelay.value || 0,
+                },
+              ],
+              idempotencyKey: key,
+            },
+          }
+        )
+      } catch (e) {
+        // The plane refused this key for a different payload: the retained
+        // key can never succeed for the current form, so drop it and let
+        // the next Publish mint a fresh one.
+        if (e instanceof ConsoleApiError && e.serverMessage.includes('different payload'))
+          sendKey.value = null
+        throw e
+      }
+      let op
+      try {
+        op = await waitForOp(cell, submitted.opId, 8000)
+      } catch (e) {
+        if (e instanceof OpOutcomeUnknownError) {
+          sendUnknownOpId.value = e.opId
+          return { kind: 'unknown', opId: e.opId }
         }
-      )
-      const op = await waitForOp(cell, submitted.opId, 8000)
-      if (op.status !== 'DONE' && op.status !== 'PENDING')
+        throw e
+      }
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        // Terminal failure is known: clear the key so a deliberate resend
+        // is a new send, not a replay of the failed op.
+        sendKey.value = null
         throw new Error(`Send failed: ${op.error ?? op.status} (op ${op.id})`)
-      return op
+      }
+      return { kind: op.status === 'DONE' ? 'done' : 'pending', opId: op.id }
     },
     {
-      success: (op) =>
-        op.status === 'DONE'
-          ? 'message sent'
-          : `message submitted — waiting for the cell (op ${op.id})`,
+      success: (outcome) =>
+        outcome.kind === 'unknown'
+          ? ''
+          : outcome.kind === 'done'
+            ? 'message sent'
+            : `message submitted — waiting for the cell (op ${outcome.opId})`,
     }
   )
+  if (!done || done.kind === 'unknown') return
   // Refreshes don't matter here; only a switch to another queue/cell does.
-  if (done && isCurrent(cell, target.queue_id)) {
-    showSend.value = false
-    sendBody.value = ''
-    sendDelay.value = 0
-    sendEncoding.value = 'utf8'
+  if (isCurrent(cell, target.queue_id)) {
+    closeSendDialog()
     void loadStats()
+  } else {
+    sendKey.value = null
   }
 }
 
@@ -267,7 +359,16 @@ async function queueOperation(
     base() + '/' + encodeURIComponent(target.queue_id) + '/' + endpoint,
     { method: 'POST', body }
   )
-  const op = await waitForOp(cell, submitted.opId, waitMs)
+  let op
+  try {
+    op = await waitForOp(cell, submitted.opId, waitMs)
+  } catch (e) {
+    if (e instanceof OpOutcomeUnknownError)
+      throw new Error(
+        `operation submitted but its outcome is unknown (op ${e.opId}) — do not resend it`
+      )
+    throw e
+  }
   if (op.status === 'DONE' || op.status === 'PENDING')
     return { status: op.status, result: op.result, opId: submitted.opId }
   throw new Error(op.error ?? `Operation ${submitted.opId} ${op.status}`)
@@ -291,7 +392,10 @@ const dlqError = computed(() => {
   return ''
 })
 const dlqExisting = computed(() => teamQueues.value.find((q) => q.name === dlqName.value) ?? null)
-const configValid = computed(() => intInRange(maxRetries.value, 0, 100) && !dlqError.value)
+const maxRetriesError = computed(() =>
+  intInRange(maxRetries.value, 0, 100) ? '' : 'Enter whole retries from 0 to 100.'
+)
+const configValid = computed(() => !maxRetriesError.value && !dlqError.value)
 const pullBlocked = computed(() => !queue.value?.http_pull && hasWorkerConsumer.value)
 async function setPull(enabled: boolean) {
   if (enabled && (!configValid.value || pullBlocked.value)) return
@@ -354,10 +458,19 @@ function tick() {
 function leaseLeft(m: PulledMessage) {
   return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
 }
-const pullValid = computed(
-  () => intInRange(batchSize.value, 1, 100) && intInRange(visibilitySeconds.value, 1, 43200)
+const batchSizeError = computed(() =>
+  intInRange(batchSize.value, 1, 100) ? '' : 'Enter a batch size from 1 to 100.'
 )
-const retryValid = computed(() => intInRange(retryDelay.value, 0, 86400))
+const visibilityError = computed(() =>
+  intInRange(visibilitySeconds.value, 1, 43200)
+    ? ''
+    : 'Enter a visibility timeout from 1 to 43200 seconds.'
+)
+const pullValid = computed(() => !batchSizeError.value && !visibilityError.value)
+const retryDelayError = computed(() =>
+  intInRange(retryDelay.value, 0, 86400) ? '' : 'Enter a retry delay from 0 to 86400 seconds.'
+)
+const retryValid = computed(() => !retryDelayError.value)
 async function pullMessages() {
   if (pulled.value.length || !pullValid.value || !queue.value) return
   const cell = activeCell.value
@@ -455,6 +568,9 @@ watch(
   [activeCell, qname, () => route.query.id],
   () => {
     showSend.value = false
+    sendKey.value = null
+    sendUnknownOpId.value = null
+    sendCheckError.value = null
     confirmDelete.value = false
     editing.value = false
     pulled.value = []
@@ -469,7 +585,7 @@ watch(
 
 <template>
   <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
-    <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/queues">Queues</NuxtLink></p>
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">Retry</UiButton> <NuxtLink to="/queues">Queues</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
       <p class="muted" style="font-size: 13.5px"
@@ -710,7 +826,17 @@ watch(
               required
               style="width: 110px"
               :disabled="pullBlocked"
-          /></label>
+              :aria-invalid="!!maxRetriesError"
+              :aria-describedby="maxRetriesError ? 'queue-max-retries-error' : undefined"
+          />
+            <span
+              v-if="maxRetriesError"
+              id="queue-max-retries-error"
+              class="q-err"
+              role="alert"
+              >{{ maxRetriesError }}</span
+            >
+          </label>
           <label class="control-field"
             >Dead-letter queue
             <input
@@ -777,7 +903,17 @@ watch(
                 step="1"
                 required
                 style="width: 110px"
-            /></label>
+                :aria-invalid="!!batchSizeError"
+                :aria-describedby="batchSizeError ? 'queue-batch-size-error' : undefined"
+            />
+              <span
+                v-if="batchSizeError"
+                id="queue-batch-size-error"
+                class="q-err"
+                role="alert"
+                >{{ batchSizeError }}</span
+              >
+            </label>
             <label class="control-field"
               >Visibility timeout (seconds)
               <input
@@ -789,7 +925,17 @@ watch(
                 step="1"
                 required
                 style="width: 150px"
-            /></label>
+                :aria-invalid="!!visibilityError"
+                :aria-describedby="visibilityError ? 'queue-visibility-error' : undefined"
+            />
+              <span
+                v-if="visibilityError"
+                id="queue-visibility-error"
+                class="q-err"
+                role="alert"
+                >{{ visibilityError }}</span
+              >
+            </label>
             <UiButton
               type="submit"
               size="sm"
@@ -832,7 +978,17 @@ watch(
                 max="86400"
                 step="1"
                 style="width: 140px"
-            /></label>
+                :aria-invalid="!!retryDelayError"
+                :aria-describedby="retryDelayError ? 'queue-retry-delay-error' : undefined"
+            />
+              <span
+                v-if="retryDelayError"
+                id="queue-retry-delay-error"
+                class="q-err"
+                role="alert"
+                >{{ retryDelayError }}</span
+              >
+            </label>
             <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
               >Ack all ({{ pulled.length }})</UiButton
             >
@@ -907,6 +1063,23 @@ watch(
               ></p
             >
             <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
+            <template v-if="sendUnknownOpId">
+              <p class="q-err" role="status"
+                >Submitted — outcome unknown (op {{ sendUnknownOpId }}). Do not send again;
+                check the operation status first.</p
+              >
+              <p v-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
+              <div class="dlg-row">
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  :disabled="sendChecking"
+                  @click="checkSendStatus"
+                  >{{ sendChecking ? 'Checking…' : 'Check status' }}</UiButton
+                >
+              </div>
+            </template>
+            <p v-else-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
             <div class="dlg-row">
               <label class="dlg-field">
                 <span class="muted">Content type</span>
@@ -933,7 +1106,7 @@ watch(
               <UiButton
                 type="submit"
                 variant="primary"
-                :disabled="action.pending.value || !canSend"
+                :disabled="action.pending.value || !canSend || !!sendUnknownOpId"
                 >{{ action.pending.value ? 'Publishing…' : 'Publish' }}</UiButton
               >
             </div>

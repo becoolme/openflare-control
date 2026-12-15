@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 /** Shown while the operator still runs the deprecated HTTP Basic console
  *  mode (`CONSOLE_LEGACY_BASIC_AUTH=true`). */
 const { legacyBasicAuth, refresh } = useConsoleAuth()
+const { t } = useI18n()
 onMounted(() => void refresh())
 </script>
 
@@ -15,10 +18,8 @@ onMounted(() => void refresh())
     style="margin: 12px 16px 0"
   >
     <span
-      >This console uses deprecated HTTP Basic sign-in (<code class="mono"
-        >CONSOLE_LEGACY_BASIC_AUTH</code
-      >). It cannot be signed out of or revoked and will be removed in a future release. Unset the
-      variable to switch to session sign-in.</span
+      >{{ t('legacyAuth.beforeEnv') }}<code class="mono">CONSOLE_LEGACY_BASIC_AUTH</code
+      >{{ t('legacyAuth.afterEnv') }}</span
     >
   </UiBanner>
 </template>

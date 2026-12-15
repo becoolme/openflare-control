@@ -22,10 +22,12 @@ type RecordInfo = {
   revokedAt: string | null
 }
 const tokens = ref<RecordInfo[]>([])
+const loaded = ref(false)
 const label = ref('')
 const selected = ref<string[]>(['logs:read'])
 const days = ref(30)
 const secret = ref('')
+const secretId = ref('')
 const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
@@ -33,6 +35,7 @@ const { copy } = useCopy()
 async function load() {
   const result = await consoleApi<{ tokens: RecordInfo[] }>(path)
   tokens.value = result.tokens
+  loaded.value = true
 }
 async function run(fn: () => Promise<void>) {
   if (pending.value) return
@@ -66,9 +69,15 @@ async function issue() {
       },
     })
     tokens.value = [record, ...tokens.value]
+    loaded.value = true
     secret.value = token
+    secretId.value = record.id
     label.value = ''
   })
+}
+function dismissSecret() {
+  secret.value = ''
+  secretId.value = ''
 }
 async function revoke(id: string) {
   await run(async () => {
@@ -77,7 +86,7 @@ async function revoke(id: string) {
     })
     tokens.value = tokens.value.map((r) => (r.id === id ? record : r))
     confirm.value = ''
-    secret.value = ''
+    if (secretId.value === id) dismissSecret()
   })
 }
 </script>
@@ -115,7 +124,7 @@ async function revoke(id: string) {
       <div class="pnl-acts tok-secret-acts"
         ><UiButton size="sm" @click="copy(secret)"
           ><UiIcon name="copy" :size="12" />Copy token</UiButton
-        ><UiButton size="sm" variant="primary" @click="secret = ''">Done</UiButton></div
+        ><UiButton size="sm" variant="primary" @click="dismissSecret">Done</UiButton></div
       ></div
     >
     <p v-if="error" role="alert">{{ error }}</p>
@@ -153,7 +162,8 @@ async function revoke(id: string) {
         </tr></tbody
       ></table
     >
-    <p v-else-if="!error" class="pnl-empty">No API tokens yet.</p>
+    <p v-else-if="!loaded && !error" role="status" class="pnl-empty">Loading API tokens…</p>
+    <p v-else-if="loaded && !error" class="pnl-empty">No API tokens yet.</p>
   </details>
 </template>
 <style scoped>

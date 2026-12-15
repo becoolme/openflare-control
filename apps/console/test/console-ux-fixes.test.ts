@@ -213,7 +213,19 @@ describe('one-time secrets survive collapsing their panel', () => {
 
   it('WorkerApiTokens keeps a newly issued token until Done is clicked', async () => {
     api.mockImplementation(async (path: string, options?: { method?: string }) => {
-      if (!options?.method) return { tokens: [] }
+      if (!options?.method)
+        return {
+          tokens: [
+            {
+              id: 'tok-old',
+              label: 'old token',
+              scopes: ['logs:read'],
+              createdAt: '2026-01-01T00:00:00Z',
+              expiresAt: '2999-01-31T00:00:00Z',
+              revokedAt: null,
+            },
+          ],
+        }
       if (options.method === 'POST')
         return {
           token: 'token-secret-1',
@@ -222,8 +234,19 @@ describe('one-time secrets survive collapsing their panel', () => {
             label: 'ci',
             scopes: ['logs:read'],
             createdAt: '2026-01-01T00:00:00Z',
-            expiresAt: '2026-01-31T00:00:00Z',
+            expiresAt: '2999-01-31T00:00:00Z',
             revokedAt: null,
+          },
+        }
+      if (options.method === 'DELETE' && path.endsWith('/tok-old'))
+        return {
+          record: {
+            id: 'tok-old',
+            label: 'old token',
+            scopes: ['logs:read'],
+            createdAt: '2026-01-01T00:00:00Z',
+            expiresAt: '2999-01-31T00:00:00Z',
+            revokedAt: '2026-01-02T00:00:00Z',
           },
         }
       throw new Error('unexpected ' + path)
@@ -242,6 +265,20 @@ describe('one-time secrets survive collapsing their panel', () => {
       wrapper
         .findAll('input')
         .find((i) => (i.element as HTMLInputElement).value === 'token-secret-1')
+    expect(secretInput()).toBeTruthy()
+
+    const oldRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('old token'))
+    expect(oldRow).toBeTruthy()
+    await oldRow!
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Revoke')!
+      .trigger('click')
+    const confirmRevoke = wrapper
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Confirm revoke')
+    expect(confirmRevoke).toBeTruthy()
+    await confirmRevoke!.trigger('click')
+    await flushPromises()
     expect(secretInput()).toBeTruthy()
 
     await setDetailsOpen(wrapper, false)

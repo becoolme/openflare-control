@@ -105,6 +105,33 @@ sudo ofctl upgrade
 sudo ofctl rollback
 ```
 
+The one-liner is trust-on-first-use (TOFU): it executes the bootstrap script
+over TLS to GitHub before any signature check can run, because the script
+that performs the verification is the payload being executed, and `latest`
+moves as new releases publish. Once running, that script verifies the
+downloaded `ofctl` (sha256 plus its sigstore bundle with a pin-verified
+cosign and the exact release-workflow identity) before installing it. For
+the verified path, pin a tag, download the bootstrap with its checksum and
+signature assets, verify both before execution, and only then run it:
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sh install
+```
+
+Use a `cosign` obtained independently of the bootstrap script: the sha256
+check proves transport integrity against the published checksum, and the
+sigstore check proves the release workflow signed these exact bytes. See
+[operations](docs/operations.md#operator-cli-ofctl) for the bootstrap
+environment invariants.
+
 The historical `install.sh` asset remains as a compatibility shim: it forwards
 `doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade`, `rollback`
 and `uninstall` to `ofctl`, and a flag-only invocation still runs the install

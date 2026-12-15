@@ -28,7 +28,7 @@ type Resolved =
   | { state: 'ambiguous'; workers: WorkerContainerRow[] }
   | { state: 'redirect' }
 
-const { data, pending, error } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `legacy-container:${activeCell.value}:${className.value}:${owner.value}`,
   async (): Promise<Resolved | null> => {
     if (!activeCell.value || !className.value) return null
@@ -64,7 +64,14 @@ const { data, pending, error } = useLazyAsyncData(
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 16px" data-legacy-container>
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }}</section>
+    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></section>
+    <section v-else-if="!activeCell || !className" class="card" style="padding: 16px 18px" role="status">
+      <div style="font-weight: 600">{{ !className ? 'No container class given' : 'Select a cell' }}</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
+        <template v-if="!className">This link does not name a container class. Open <NuxtLink to="/workers">Workers</NuxtLink> and choose a worker, then open its Containers tab.</template>
+        <template v-else>Select a cell to find the worker that declares <span class="mono">{{ className }}</span>, or open <NuxtLink to="/workers">Workers</NuxtLink> directly.</template>
+      </p>
+    </section>
     <UiSkeletonPage v-else-if="pending || !data || data.state === 'redirect'" label="Finding the worker that declares this container…" />
     <section v-else-if="data.state === 'ambiguous'" class="card" style="padding: 16px 18px" role="status" data-problem="409">
       <div style="font-weight: 600">Several workers declare <span class="mono">{{ className }}</span></div>

@@ -4,10 +4,23 @@ import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
+import { analyticsQueryInput } from '../admin/services/analytics.js'
+import { createBackupJobInput } from '../admin/backups.js'
+import { cellEndpointsInput, cellStatusInput, createCellInput } from '../admin/cells.js'
+import { cliAuthApproveInput, cliAuthExchangeInput } from '../admin/cliAuth.js'
+import {
+  acceptInviteAsUserInput,
+  acceptInviteInput,
+  createInviteInput,
+  inspectInviteInput,
+} from '../admin/invites.js'
+import { completePasswordResetInput, requestPasswordResetInput } from '../admin/passwordResets.js'
+import { completeSetupInput, verifySetupInput } from '../admin/setup.js'
 import {
   PLATFORM_ROLES,
   changePasswordInput,
   createUserInput,
+  renameUserInput,
   updateProfileInput,
   updateUserInput,
 } from '../admin/users.js'
@@ -26,7 +39,7 @@ import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '..
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
-import { createContainerInput, patchContainerInput } from '../containerSpec.js'
+import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
   createContainerFromGitHubInput,
@@ -35,6 +48,12 @@ import {
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
+import { listJobsQuery } from '../admin/gitDeployments.js'
+import { installCallbackQuery, manifestCallbackQuery } from '../admin/githubApps.js'
+import { alertsQuery, hostQuery } from '../admin/metrics.js'
+import { metricsQuery } from '../admin/standaloneContainers.js'
+import { logQuery } from '../admin/logs.js'
+import { GIT_PROVIDER_IDS } from '../gitProviders/types.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -90,15 +109,44 @@ import {
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
+  updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { createKvNamespaceInput } from '../admin/services/kv.js'
+import { createK2StreamInput, updateK2StreamInput } from '../admin/services/k2.js'
+import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
   patchQueueInput,
+  queueAckInput,
+  queueConsumerHttpInput,
+  queuePullInput,
   sendQueueMessagesInput,
 } from '../admin/services/queues.js'
-import { createR2BucketInput } from '../admin/services/r2.js'
+import {
+  createR2BucketInput,
+  probeR2BucketInput,
+  r2OpsInput,
+  testR2BackendInput,
+} from '../admin/services/r2.js'
+import { cellOpsInput, d1OpsInput } from '../admin/ops.js'
+import { publishCellInput } from '../admin/publications.js'
+import { assetDigest, assetManifestDocument } from '../admin/assets.js'
+import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
+import { createPgTenantInput, patchPgTenantInput } from '../admin/services/pg.js'
+import { createVectorizeIndexInput } from '../admin/services/vectorize.js'
+import { createR2BucketDomainInput, putR2PublicAccessInput } from '../admin/r2Public.js'
+import { cronRunInput } from '../admin/cronRun.js'
+import { cachePurgeInput } from '../admin/services/cache.js'
+import { browserRunQuickActionInput, QUICK_ACTIONS } from '../admin/browserRun.js'
+import { MAX_BROWSER_RUN_EXPIRY_SECONDS } from '../browserRunPayload.js'
+import {
+  connectBody,
+  installStartBody,
+  manifestStartBody,
+  rotateKeyBody,
+} from '../admin/githubApps.js'
+import { installationBody } from '../admin/gitDeployments.js'
+import { deploySourceInput } from '../admin/workerVersionSchemas.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
 import {
   backupSettingsInput,
@@ -109,7 +157,14 @@ import {
   volumeRestoreApplyInput,
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
-import { deployBody, versionBody } from '../admin/workers.js'
+import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
+import { putFlagshipAppInput } from '../admin/flagship.js'
+import { putSecretsStoreSecretInput } from '../admin/secretsStore.js'
+import { createWorkerApiTokenInput } from '../admin/workerTokens.js'
+import { createDoClassInput, doMigrationInput } from '../admin/doClasses.js'
+import { browserBindingInput } from '../admin/browserRun.js'
+import { workerEnvironmentInput } from '../admin/environments.js'
+import { maintenancePruneInput } from '../admin/logs.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
@@ -274,6 +329,20 @@ const SessionPrincipal = z.looseObject({
   login: z.string(),
 })
 
+const Invite = z.looseObject({
+  id: z.string(),
+  email: z.string(),
+  platformRole: z.enum(['admin', 'member']),
+  teamId: z.string().nullable(),
+  teamRole: z.enum(['deployer', 'viewer']).nullable(),
+  status: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+  createdBy: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  acceptedBy: z.string().nullable(),
+  acceptedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+})
 const User = z.looseObject({
   login: z.string(),
   email: z.string().nullable(),
@@ -341,6 +410,7 @@ export const StepUpPolicy = named(
   z.looseObject({
     preset: z.enum([...STEP_UP_PRESETS, 'custom']),
     requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    requireEnrollmentMin: z.enum(['off', 'admin']),
     signInRequired: z.boolean(),
     graceMinutes: z.number().int(),
     memberBearerAllowed: z.boolean(),
@@ -349,7 +419,8 @@ export const StepUpPolicy = named(
     updatedBy: z.string().nullable(),
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
-    'whose modes match exactly, otherwise `custom`.'
+    'whose modes match exactly, otherwise `custom`. `requireEnrollmentMin` is the lowest ' +
+    '`requireEnrollment` this installation accepts: `admin` once first-run setup has completed.'
 )
 
 export const AlertRule = named(
@@ -507,6 +578,11 @@ const BackupableVolume = named(
     containerName: z.string(),
     name: z.string(),
     sizeGb: z.number(),
+    usedBytes: z
+      .number()
+      .nullable()
+      .describe('Bytes in use on disk as last reported by the cell; null before the first report.'),
+    usedBytesAt: timestamp,
     mountPath: z.string().nullable(),
     templateId: z.string().nullable(),
     deleted: z.boolean(),
@@ -691,6 +767,106 @@ export const D1Database = named(
     cluster_id: z.string(),
     name: z.string(),
     created_at: z.string(),
+  })
+)
+
+export const K2Stream = named(
+  'K2Stream',
+  z.looseObject({
+    stream_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    created_at: z.string(),
+  })
+)
+
+export const VectorizeIndex = named(
+  'VectorizeIndex',
+  z.looseObject({
+    index_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    dimensions: z.number().int(),
+    metric: z.enum(['cosine', 'euclidean', 'dot-product']),
+    created_at: z.string(),
+  })
+)
+
+export const PgTenant = named(
+  'PgTenant',
+  z.looseObject({
+    pg_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    endpoint: z.string(),
+    tenant_slug: z.string(),
+    read_only: z.boolean(),
+    created_at: z.string(),
+    credentialConfigured: z.boolean(),
+  }),
+  'Tenant-controlled PostgreSQL configuration. The credential token itself is write-only.'
+)
+
+export const WorkerApiToken = named(
+  'WorkerApiToken',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    scopes: z.array(z.enum(['logs:read', 'metrics:read', 'code:deploy'])),
+    createdAt: z.string(),
+    expiresAt: z.string(),
+    revokedAt: timestamp,
+  }),
+  'Per-worker API token metadata. The token plaintext and hash are never returned.'
+)
+
+const DoMigrationClass = z.looseObject({
+  workerId: z.string(),
+  className: z.string(),
+  uniqueKey: z.string().nullable(),
+  enableSql: z.boolean(),
+  transferFromWorkerId: z.string().nullable(),
+})
+
+export const RetentionReport = named(
+  'RetentionReport',
+  z.looseObject({
+    gitStageLogsDeleted: z.number().int(),
+    logsDeleted: z.number().int(),
+    d1OpsDeleted: z.number().int(),
+    cellOpsDeleted: z.number().int(),
+    expiredD1OpsDeleted: z.number().int(),
+    expiredCellOpsDeleted: z.number().int(),
+    browserRunTokensScrubbed: z.number().int(),
+    resourceHistoryDeleted: z.number().int(),
+    metricsDeleted: z.number().int(),
+    assetManifestsDeleted: z.number().int(),
+    assetObjectsDeleted: z.number().int(),
+    browserArtifactsDeleted: z.number().int(),
+    d1TransferArtifactsDeleted: z.number().int(),
+    containerUploadsDeleted: z.number().int(),
+    containerUploadObjectsDeleted: z.number().int(),
+    publicationsDeleted: z.number().int(),
+    publicationsTruncated: z.boolean(),
+    versionsDeleted: z.number().int(),
+    bundleObjectsDeleted: z.number().int(),
+    gitDeploymentsDeleted: z.number().int(),
+    gitWebhookDeliveriesDeleted: z.number().int(),
+    d1QueryBucketsDeleted: z.number().int(),
+    d1QueryShapesDeleted: z.number().int(),
+    truncated: z.boolean(),
+    truncatedTables: z.array(z.string()),
+    auditEventsDeleted: z.number().int(),
+    trafficMinuteDeleted: z.number().int(),
+    trafficDayDeleted: z.number().int(),
+    buildImagesDeleted: z.number().int(),
+    buildImagesAlreadyGone: z.number().int(),
+    buildImageDeleteFailures: z.number().int(),
+    imageBuildsDeleted: z.number().int(),
+    buildStageLogsDeleted: z.number().int(),
   })
 )
 
@@ -959,6 +1135,15 @@ export const ContainerSecretReveal = named(
     'This response carries secret material and is never cached.'
 )
 
+export const ContainerPostgresTlsCa = named(
+  'ContainerPostgresTlsCa',
+  z.looseObject({
+    fileName: z.string().describe('Suggested PEM file name.'),
+    pem: z.string().describe('PEM-encoded platform PostgreSQL CA certificate.'),
+  }),
+  'Downloadable CA bundle for verified public PostgreSQL template connections.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -1190,60 +1375,76 @@ const CatalogTemplateFeatures = z.looseObject({
   multiService: z.boolean(),
 })
 
+const CatalogRecipeDetail = z.looseObject({
+  image: z.string(),
+  ports: z.array(
+    z.looseObject({
+      name: z.string(),
+      containerPort: z.number().int(),
+      protocol: z.enum(['http', 'tcp']).optional(),
+    })
+  ),
+  volumes: z.array(
+    z.looseObject({
+      name: z.string(),
+      mountPath: z.string(),
+      readOnly: z.boolean(),
+      sizeGb: z.number().int(),
+    })
+  ),
+  autoDomain: z.boolean(),
+  domainRequests: z.array(
+    z.looseObject({
+      requestedHost: z.string(),
+      portName: z.string(),
+      path: z.string().optional(),
+    })
+  ),
+  settings: z.array(
+    z.looseObject({
+      key: z.string(),
+      kind: z.enum(['env', 'secret']),
+      sensitive: z.boolean(),
+      required: z.boolean(),
+      inputPlaceholder: z.boolean(),
+      generated: z.boolean(),
+      editable: z
+        .boolean()
+        .describe(
+          'False for values derived from the selected template domain, or shared with other services of a stack; they cannot be overridden.'
+        ),
+      defaultValue: z
+        .string()
+        .nullable()
+        .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+    })
+  ),
+})
+
 export const CatalogTemplateDetail = named(
   'CatalogTemplateDetail',
   CatalogTemplateSummary.extend({
     verificationEvidence: z.array(z.unknown()),
     features: CatalogTemplateFeatures,
     diagnostics: z.array(CatalogTemplateReason),
-    recipe: z
+    recipe: CatalogRecipeDetail.optional().describe(
+      'Present for single-service `compatible-current` templates; stack templates carry `stack` instead.'
+    ),
+    stack: z
       .looseObject({
-        image: z.string(),
-        ports: z.array(
-          z.looseObject({
-            name: z.string(),
-            containerPort: z.number().int(),
-            protocol: z.enum(['http', 'tcp']).optional(),
-          })
-        ),
-        volumes: z.array(
-          z.looseObject({
-            name: z.string(),
-            mountPath: z.string(),
-            readOnly: z.boolean(),
-            sizeGb: z.number().int(),
-          })
-        ),
-        autoDomain: z.boolean(),
-        domainRequests: z.array(
-          z.looseObject({
-            requestedHost: z.string(),
-            portName: z.string(),
-            path: z.string().optional(),
-          })
-        ),
-        settings: z.array(
+        services: z.array(
           z.looseObject({
             key: z.string(),
-            kind: z.enum(['env', 'secret']),
-            sensitive: z.boolean(),
-            required: z.boolean(),
-            inputPlaceholder: z.boolean(),
-            generated: z.boolean(),
-            editable: z
-              .boolean()
-              .describe(
-                'False for values derived from the selected template domain; change the domain instead.'
-              ),
-            defaultValue: z
-              .string()
-              .nullable()
-              .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+            primary: z.boolean(),
+            dependsOn: z.array(z.string()),
+            recipe: CatalogRecipeDetail,
           })
         ),
       })
       .optional()
-      .describe('Present only for `compatible-current` templates.'),
+      .describe(
+        'Present only for multi-service `compatible-current` templates, in bundle order. Each service recipe follows the single-service detail shape; settings embedding a shared or serviceHost token are `editable: false`.'
+      ),
   }),
   'Catalog detail with the public settings schema. Secret values and concrete generated helper output are never served.'
 )
@@ -1423,6 +1624,33 @@ export const ContainerExec = named(
   'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
 )
 
+export const ContainerMigrationPublicTcpPlan = named(
+  'ContainerMigrationPublicTcpPlan',
+  z.looseObject({
+    ports: z
+      .array(
+        z.looseObject({
+          portName: z.string(),
+          sourceHostPort: z.number().int().min(1024).max(65535),
+          targetHostPort: z
+            .number()
+            .int()
+            .min(1024)
+            .max(65535)
+            .optional()
+            .describe(
+              'Target host port in the reviewed plan. Missing only on legacy plans written before target ports were bound into confirmation.'
+            ),
+          allowCidrs: z.array(z.string()),
+        })
+      )
+      .optional(),
+    sourceAddress: z.string().nullable().optional(),
+    targetAddress: z.string().nullable().optional(),
+  }),
+  'Planned public TCP endpoint mapping for a container migration. Current plans include the exact target host port for every exposure; the cutover transaction recomputes this mapping under the target allocation lock and requires reconfirmation if it changed.'
+)
+
 export const ContainerMigration = named(
   'ContainerMigration',
   z.looseObject({
@@ -1440,11 +1668,11 @@ export const ContainerMigration = named(
     envSnapshotId: z.string().nullable(),
     sourceCommit: z.string().nullable(),
     callerKey: z.string(),
-    publicTcpPlan: z.looseObject({}),
+    publicTcpPlan: ContainerMigrationPublicTcpPlan,
     endpointDiffDigest: z
       .string()
       .describe(
-        'Digest of the planned public TCP endpoint diff; a cutover confirmation must send this exact value.'
+        'Digest of the planned public TCP endpoint diff, including the target host-port mapping; a cutover confirmation must send this exact value.'
       ),
     confirmationDigest: z.string().nullable(),
     cutoverMode: z
@@ -1542,6 +1770,168 @@ export const GitConnection = named(
     bindings: z.number().int().optional(),
   }),
   'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
+)
+
+export const GitHubApp = named(
+  'GitHubApp',
+  z.looseObject({
+    appId: z.string(),
+    slug: z.string().nullable(),
+    ownerLogin: z.string().nullable(),
+    ownerType: z.string().nullable(),
+    credentialSource: z.string(),
+    status: z.string(),
+    hasPrivateKey: z.boolean(),
+    hasWebhookSecret: z.boolean(),
+    hasClientSecret: z.boolean(),
+    clientId: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'A plane-managed GitHub App. Credential material is write-only: only presence flags are returned.'
+)
+
+export const GitHubInstallation = named(
+  'GitHubInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    appSlug: z.string().nullable().optional(),
+    appOwnerLogin: z.string().nullable().optional(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+    privateKeySecretRef: z.string().nullable(),
+    webhookSecretRef: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    bindings: z.number().int().optional(),
+  }),
+  'A registered GitHub App installation. Secret references are external credential pointers, never secret material.'
+)
+
+export const GitDeploymentEvent = named(
+  'GitDeploymentEvent',
+  z.looseObject({
+    eventId: z.number().int(),
+    deploymentId: z.string(),
+    state: z.string(),
+    step: z.string(),
+    message: z.string().nullable(),
+    logRef: z.string().nullable(),
+    metadata: z.looseObject({}),
+    createdAt: timestamp,
+  }),
+  'One state transition of a git deployment job.'
+)
+
+export const GitCommitStatus = named(
+  'GitCommitStatus',
+  z.looseObject({
+    statusId: z.string(),
+    externalId: z.string(),
+    provider: z.string(),
+    context: z.string(),
+    state: z.string(),
+    description: z.string(),
+    targetUrl: z.string().nullable(),
+    status: z.string(),
+    attempts: z.number().int(),
+    maxAttempts: z.number().int(),
+    lastError: z.string().nullable(),
+    lastStatusCode: z.number().int().nullable(),
+    deliveredAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One durable commit-status outbox row: the desired forge status and its delivery state. ' +
+    '`deliveredAt` is null until the delivery succeeds.'
+)
+
+export const WorkerGitDeployment = named(
+  'WorkerGitDeployment',
+  z.looseObject({
+    deploymentId: z.string(),
+    bindingId: z.string().nullable(),
+    provider: z.enum(GIT_PROVIDER_IDS),
+    deliveryId: z.string(),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    target: z.looseObject({
+      type: z.enum(['worker', 'app']),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.string().nullable(),
+    workerName: z.string().nullable(),
+    containerId: z.string().nullable(),
+    containerName: z.string().nullable(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    ref: z.string(),
+    commitSha: z.string(),
+    beforeCommitSha: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    commitMessage: z.string().nullable(),
+    commitAuthorLogin: z.string().nullable(),
+    rootDirectory: z.string(),
+    installCommand: z.string().nullable(),
+    buildCommand: z.string().nullable(),
+    strategy: z.string().nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
+    imageBuildId: z.string().nullable(),
+    containerDeploymentId: z.string().nullable(),
+    status: z.enum(GIT_DEPLOYMENT_STATUSES),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    artifactDigest: z.string().nullable(),
+    versionId: z.string().nullable(),
+    planeRevision: z.number().int().nullable(),
+    logRef: z.string().nullable(),
+    metadata: z.looseObject({}),
+    runnerId: z.string().nullable(),
+    attemptCount: z.number().int().nonnegative(),
+    supersededByDeploymentId: z.string().nullable(),
+    supersedeRequestedAt: timestamp,
+    leaseExpiresAt: timestamp,
+    heartbeatAt: timestamp,
+    cancelRequestedAt: timestamp,
+    createdAt: timestamp,
+    claimedAt: timestamp,
+    finishedAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One Worker git deployment job as mapped by `mapGitDeployment`.'
+)
+
+export const Workflow = named(
+  'Workflow',
+  z.looseObject({
+    workflow_id: z.string(),
+    worker_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    class_name: z.string(),
+    binding: z.string().nullable(),
+    unique_key: z.string().nullable(),
+    limits_steps: z.number().int().nullable(),
+    service_worker_id: z.string().nullable(),
+    success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    concurrency_limit: z.number().int().nullable(),
+    created_at: z.string(),
+    config_etag: z.string(),
+  }),
+  'One declared Workflow of a Worker (the `plane_workflows` row).'
 )
 
 export const GitDetectionPreview = named(
@@ -1782,12 +2172,229 @@ export const Preview = named(
   'A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head.'
 )
 
+export const OperationRecord = named(
+  'OperationRecord',
+  z.looseObject({
+    id: z.string(),
+    seq: z.number().int(),
+    databaseId: z.string().nullable(),
+    workerId: z.string().nullable(),
+    resourceKey: z.string().nullable(),
+    kind: z.string(),
+    status: z.string(),
+    result: z.unknown(),
+    error: z.string().nullable(),
+    expiresAt: timestamp,
+    createdAt: z.string(),
+  }),
+  'One asynchronous cell or D1 operation row as listed by the per-resource operation history endpoints.'
+)
+
+export const Cell = named(
+  'Cell',
+  z.looseObject({
+    cellId: z.string(),
+    clusterId: z.string(),
+    revision: z.number(),
+    capabilities: z.looseObject({}).nullable(),
+    status: z.string().optional(),
+    endpoints: z.array(z.string()).nullable().optional(),
+    endpointsUpdatedAt: timestamp.optional(),
+    workerCount: z.number().int().optional(),
+    publicationCount: z.number().int().optional(),
+    d1Ops: z.number().int().optional(),
+    cellOps: z.number().int().optional(),
+    latestRevision: z.number().nullable().optional(),
+  }),
+  'A cell (edge node cluster) with its publication revision and optional fleet counts.'
+)
+
+export const Publication = named(
+  'Publication',
+  z.looseObject({
+    revision: z.number().int(),
+    ackStatus: z.string(),
+    issuedAt: z.string(),
+    expiresAt: z.string(),
+    cause: z.string(),
+    publishedById: z.string().nullable(),
+    publishedBySource: z.string().nullable(),
+    workerId: z.string().nullable(),
+    versionId: z.string().nullable(),
+    payloadDigest: z.string(),
+    ackReason: z.string().nullable(),
+    ackTenantFailures: z.array(
+      z.looseObject({
+        tenant: z.string(),
+        code: z.string(),
+        detail: z.string().nullable().optional(),
+      })
+    ),
+  }),
+  'One signed cell publication row in the operator-facing history.'
+)
+
+export const PublicationDetail = named(
+  'PublicationDetail',
+  z.looseObject({
+    id: z.string(),
+    cellId: z.string(),
+    revision: z.number().int(),
+    payloadDigest: z.string(),
+    envelopeDigest: z.string(),
+    clusterId: z.string(),
+    envelope: z.unknown(),
+    publishedById: z.string().nullable(),
+    publishedBySource: z.string(),
+    issuedAt: z.string(),
+    expiresAt: z.string(),
+    workerId: z.string().nullable(),
+    versionId: z.string().nullable(),
+    cause: z.string(),
+    ackStatus: z.string(),
+    ackedAt: timestamp,
+    ackRevision: z.number().int().nullable(),
+    ackEnvelopeDigest: z.string().nullable(),
+    ackReason: z.string().nullable(),
+    ackTenantFailures: z.array(z.looseObject({})).nullable(),
+  }),
+  'Full detail of one signed cell publication, including the signed envelope and the cell ack verdict.'
+)
+
+export const BoundWorker = named(
+  'BoundWorker',
+  z.looseObject({
+    workerId: z.string(),
+    name: z.string(),
+    teamId: z.string(),
+    active: z.boolean(),
+    bindingNames: z.array(z.string()),
+  }),
+  'A Worker binding one resource on one of its versions, with whether the ACTIVE version is among them.'
+)
+
+export const LogEntry = named(
+  'LogEntry',
+  z.looseObject({
+    id: z.string(),
+    workerId: z.string(),
+    bootId: z.string(),
+    seq: z.number(),
+    tsMs: z.number(),
+    level: z.string(),
+    kind: z.string(),
+    message: z.string(),
+    outcome: z.string().nullable(),
+    status: z.number().nullable(),
+    code: z.string().nullable(),
+    truncated: z.boolean(),
+  }),
+  'One ingested log row. Ids are decimal strings because they exceed the safe integer range.'
+)
+
+export const LogPage = named(
+  'LogPage',
+  z.looseObject({
+    logs: z.array(LogEntry),
+    hasMore: z.boolean(),
+    nextCursor: z.string().nullable(),
+  }),
+  'One page of the cell log store.'
+)
+
+export const MetricsAggregate = named(
+  'MetricsAggregate',
+  z.looseObject({
+    windowMs: z.number(),
+    requests: z.number(),
+    errors: z.number(),
+    serverErrors: z.number(),
+    exceptions: z.number(),
+    requestBytes: z.number(),
+    responseBytes: z.number(),
+    inflight: z.number(),
+    cpuMs: z.number().nullable(),
+    coldStarts: z.number().nullable(),
+    hibernatedTenants: z.number().nullable(),
+    launches: z
+      .looseObject({ ready: z.number().nullable(), failed: z.number().nullable() })
+      .nullable(),
+    latency: z.looseObject({
+      p50: z.number().nullable(),
+      p99: z.number().nullable(),
+    }),
+    durationCount: z.number(),
+    durationSumSeconds: z.number(),
+    lastEventAt: z.string().nullable(),
+    source: z.string(),
+    note: z.string(),
+    workers: z.array(
+      z.looseObject({
+        workerId: z.string(),
+        requests: z.number(),
+        errors: z.number(),
+        serverErrors: z.number(),
+        exceptions: z.number(),
+        requestBytes: z.number(),
+        responseBytes: z.number(),
+        latency: z.looseObject({
+          p50: z.number().nullable(),
+          p99: z.number().nullable(),
+        }),
+        inflight: z.number(),
+      })
+    ),
+  }),
+  'Request/error/latency/CPU counters aggregated over a window. Values the runtime cannot measure are null with an explicit note, never fabricated.'
+)
+
+export const MetricSeries = named(
+  'MetricSeries',
+  z.looseObject({
+    metric: z.string(),
+    labels: z.record(z.string(), z.string()),
+    points: z.array(
+      z.looseObject({
+        t: z.number(),
+        v: z.number().nullable(),
+      })
+    ),
+  }),
+  'One metric time series with its label set.'
+)
+
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
 const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']) })
+const cellAsyncOp = z.looseObject({ opId: z.string(), channel: z.literal('cell') })
+const purgePendingOp = z.looseObject({
+  opId: z.string(),
+  seq: z.number().int(),
+  channel: z.literal('cell'),
+  status: z.literal('PURGE_PENDING'),
+})
 const teamQuery = z.object({
   teamId: z.string().optional().describe('Only return resources owned by this team.'),
 })
+
+/** Lenient millisecond window read as a string: non-numeric or out-of-range
+ * values clamp into [1000, 30 days] instead of rejecting, default 24h. */
+const windowMsQuery = z
+  .string()
+  .max(32)
+  .optional()
+  .describe('Window length in milliseconds (clamped to 1s-30d, default 24h).')
+const workerIdQuery = z
+  .string()
+  .min(1)
+  .max(128)
+  .optional()
+  .describe('Restrict the read to one worker id.')
+const historyQuery = z
+  .enum(['1h', '24h', '7d'])
+  .optional()
+  .describe('Presence switches the response to the resource history series of this period.')
+const opStatusQuery = z.string().max(64).optional().describe('Filter to one operation status.')
 
 export interface OperationContract {
   summary?: string
@@ -1800,8 +2407,15 @@ export interface OperationContract {
   rawBody?: { contentType: string; description?: string }
   /** The handler accepts an empty body (`readJsonOrEmpty`). */
   bodyOptional?: boolean
-  /** The `data` member of the success envelope. */
-  response: z.ZodType
+  /** The `data` member of the success envelope. Required unless `opaque` is set. */
+  response?: z.ZodType
+  /**
+   * Opaque success payload instead of the JSON `{data}` envelope: a binary
+   * download or attachment, a redirect with no response body, or a raw
+   * unenveloped document. `contentType` is the emitted content type (binary
+   * unless it is `application/json`); omit it for a bare redirect.
+   */
+  opaque?: { contentType?: string; description: string }
   /** Primary success status (default 200). */
   status?: number
   /** Further success statuses that return the same envelope. */
@@ -1812,6 +2426,7 @@ export interface OperationContract {
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
+const T = '/api/v1/cells/:cellId/teams/:teamId'
 const GitSourceInstallation = named(
   'GitSourceInstallation',
   z.looseObject({
@@ -1930,6 +2545,25 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   // ------------------------------------------------------------- backups
+  'POST /api/v1/backups': {
+    summary: 'Enqueue a system backup',
+    description:
+      'Backups are serialized infrastructure work. A second trigger while one is pending or running answers 409 `OF_BACKUP_BUSY`; the returned job starts in `pending` state.',
+    body: createBackupJobInput,
+    bodyOptional: true,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      kind: z.enum(['manual', 'scheduled', 'pre-upgrade']),
+      status: z.literal('pending'),
+    }),
+  },
+  'DELETE /api/v1/backups/:id': {
+    summary: 'Delete a finished system backup',
+    description:
+      'A backup with an artifact becomes a deletion tombstone for the backup-runner, which unlinks the local and offsite copies; a pending or running job answers 409 `OF_BACKUP_ACTIVE`.',
+    response: deleted,
+  },
   'GET /api/v1/system/settings': {
     summary: 'Read system settings (admin only)',
     response: settingsResponse,
@@ -2063,6 +2697,44 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a user-defined metric alert rule',
     description: 'Open alerts of the rule resolve on the next evaluation round.',
     response: z.looseObject({ deleted: z.literal(true) }),
+  },
+  // -------------------------------------------------- system administration
+  'POST /api/v1/maintenance/prune': {
+    summary: 'Prune retention-controlled plane state now',
+    description:
+      'Runs the bounded retention sweep immediately with optional one-off limits. This is an operator maintenance hook, not a resource lifecycle operation.',
+    body: maintenancePruneInput,
+    bodyOptional: true,
+    response: RetentionReport,
+  },
+  'POST /api/v1/system/advisories/:id/dismiss': {
+    summary: 'Dismiss a system release advisory for the caller',
+    response: z.looseObject({ advisoryId: z.string(), dismissed: z.literal(true) }),
+  },
+  'DELETE /api/v1/system/advisories/:id/dismiss': {
+    summary: 'Clear a system release advisory dismissal for the caller',
+    response: z.looseObject({ advisoryId: z.string(), dismissed: z.literal(false) }),
+  },
+  'POST /api/v1/system/update/start': {
+    summary: 'Authorize the start of an installation update',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-start policy was satisfied; the actual update is performed by the console/updater path.',
+    response: z.looseObject({ authorized: z.literal(true) }),
+  },
+  'POST /api/v1/edge/tokens': {
+    summary: 'Mint an edge-router token',
+    description:
+      'Master administrator access only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.',
+    status: 201,
+    response: z.looseObject({
+      token: z.string(),
+      tokenHash: z.string(),
+      createdAt: z.string(),
+    }),
+  },
+  'DELETE /api/v1/edge/tokens/:tokenHash': {
+    summary: 'Revoke an edge-router token by hash',
+    response: deleted,
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
@@ -2289,6 +2961,34 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a worker',
     response: deletedWithRevision,
   },
+  [`PUT ${W}/environment`]: {
+    summary: 'Assign a Worker to a project environment',
+    description:
+      'Moves the Worker under a project/environment pair used by projects, previews and container grouping. The assignment is catalog-only and does not publish a cell revision.',
+    body: workerEnvironmentInput,
+    response: z.looseObject({
+      project: z.string(),
+      environment: z.string(),
+    }),
+  },
+  [`DELETE ${W}/environment`]: {
+    summary: 'Remove a Worker from its project environment',
+    response: z.looseObject({ removed: z.literal(true) }),
+  },
+  [`POST ${W}/api-tokens`]: {
+    summary: 'Create a per-worker API token',
+    description:
+      'Master administrator access only. The plaintext token is returned once; the stored record exposes only metadata, never the token hash.',
+    body: createWorkerApiTokenInput,
+    status: 201,
+    response: z.looseObject({ token: z.string(), record: WorkerApiToken }),
+  },
+  [`DELETE ${W}/api-tokens/:tokenId`]: {
+    summary: 'Revoke a per-worker API token',
+    description:
+      'Revocation is immediate for control-plane authentication; in-flight deployment transactions re-check the stored grant before committing.',
+    response: z.looseObject({ record: WorkerApiToken }),
+  },
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
     response: z.looseObject({ versions: z.array(WorkerVersion) }),
@@ -2312,6 +3012,84 @@ export const contracts: Record<string, OperationContract> = {
       activated: z.boolean(),
       revision,
     }),
+  },
+  [`POST ${W}/deploy-source`]: {
+    summary: 'Deploy raw module sources',
+    description:
+      'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
+      'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
+      'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
+      'and cannot be combined with `vars`. Member and worker-token ' +
+      'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
+      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+    body: deploySourceInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      version: z.union([WorkerVersion, z.looseObject({ versionId: z.string() })]),
+      created: z.boolean(),
+      activated: z.boolean(),
+      revision,
+      bundleDigest: z.string(),
+    }),
+  },
+  [`POST ${W}/template-deployment`]: {
+    summary: 'Deploy a Worker created from a template',
+    description:
+      'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+    body: templateDeploymentBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ versionId: z.string(), revision }),
+  },
+  [`POST ${W}/assets/objects`]: {
+    summary: 'Upload one static-asset object for a Worker',
+    description:
+      'Raw object bytes; the plane hashes them, stores them under the team quota and answers with the ' +
+      'digest and byte count. Objects are team-scoped; the Worker only attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB), addressed by their SHA-256 digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`POST ${W}/assets/manifests`]: {
+    summary: 'Upload a static-asset manifest for a Worker',
+    description:
+      'Raw manifest JSON bytes validated against the asset manifest schema (schemaVersion 1, file list ' +
+      'with path/sha256/size/mime). Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB)',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/objects/:digest`]: {
+    summary: 'Upload one static-asset object by digest',
+    description:
+      'Raw object bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'The team must have a Worker on the cell, which attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/manifests/:digest`]: {
+    summary: 'Upload a static-asset manifest by digest',
+    description:
+      'Raw manifest JSON bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
   },
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
@@ -2413,6 +3191,83 @@ export const contracts: Record<string, OperationContract> = {
     body: defaultHostnameInput,
     response: z.looseObject({ hostname: z.string(), enabled: z.boolean(), revision }),
   },
+  // --------------------------------------------------------- cells/releases
+  'POST /api/v1/cells': {
+    summary: 'Register a cell',
+    body: createCellInput,
+    status: 201,
+    response: z.looseObject({ cellId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId': {
+    summary: 'Delete a cell and its cell-local resource catalog',
+    description:
+      'Refuses 409 `OF_CELL_NOT_EMPTY` while live standalone containers remain. The delete is transactional across the control-plane catalog; cell-local runtime data does not migrate.',
+    response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/endpoint': {
+    summary: 'Set the edge endpoints of a cell',
+    description:
+      'Operator-authored `host:port` entries used by the edge router. The plane validates shape only; reachability is verified by real traffic.',
+    body: cellEndpointsInput,
+    response: z.looseObject({
+      cellId: z.string(),
+      endpoints: z.array(z.string()),
+      updatedAt: z.string(),
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/endpoint': {
+    summary: 'Delete the edge endpoints of a cell',
+    response: z.looseObject({ deleted: z.boolean() }),
+  },
+  'PUT /api/v1/cells/:cellId/status': {
+    summary: 'Set the placement lifecycle status of a cell',
+    description:
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.',
+    body: cellStatusInput,
+    response: z.looseObject({
+      cellId: z.string(),
+      status: z.enum(['ACTIVE', 'DRAINING']),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/publish': {
+    summary: 'Publish a signed desired-state revision for a cell',
+    body: publishCellInput,
+    bodyOptional: true,
+    status: 201,
+    response: z.looseObject({ revision: z.number().int() }),
+  },
+  'PUT /api/v1/cells/:cellId/bundles/:digest': {
+    summary: 'Upload a verified runtime bundle object',
+    description:
+      'Raw binary body addressed by its sha256 digest. The bundle must be the canonical self-verifying runtime stored document (or the legacy raw digest form accepted for old management clients).',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description:
+        'Runtime bundle bytes; the digest path parameter is verified against the content.',
+    },
+    status: 201,
+    response: z.looseObject({ digest: z.string(), bytes: z.number().int() }),
+  },
+  'POST /api/v1/cells/:cellId/cell-ops': {
+    summary: 'Submit a generic asynchronous cell operation',
+    description:
+      'Only workflow and manual cron kinds are accepted on this generic channel. Resource-scoped kinds must use their dedicated resource endpoint, which injects tenant and resource scope server-side; payload scope keys are rejected here.',
+    body: cellOpsInput,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/analytics/query': {
+    summary: 'Submit an Analytics Engine SQL query',
+    description:
+      'Asynchronous: the plane constructs the tenant-scoped payload and the cell executes it. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: analyticsQueryInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
   // -------------------------------------------------------------- storage
   'GET /api/v1/cells/:cellId/kv/namespaces': {
     summary: 'List KV namespaces',
@@ -2429,6 +3284,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a KV namespace',
     response: deleted,
   },
+  'POST /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
+    summary: 'Run a KV data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and namespace scope and encodes text values for the ' +
+      'cell. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: kvOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
   'GET /api/v1/cells/:cellId/r2/buckets': {
     summary: 'List R2 buckets',
     query: teamQuery,
@@ -2439,6 +3303,74 @@ export const contracts: Record<string, OperationContract> = {
     body: createR2BucketInput,
     status: 201,
     response: z.looseObject({ bucket: R2Bucket }),
+  },
+  'POST /api/v1/cells/:cellId/r2/backend-tests': {
+    summary: 'Test an R2 proxy backend without attaching a bucket',
+    description:
+      'Creates a ten-minute temporary mount and queues a probe. The response prefix is the isolated probe namespace; remote credentials are write-only.',
+    body: testR2BackendInput,
+    status: 202,
+    response: z.looseObject({ opId: z.string(), prefix: z.string() }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/probe': {
+    summary: 'Queue a probe of an R2 proxy backend',
+    description:
+      'Optionally stages replacement credentials for the probe. Credentials are write-only; a successful probe promotes them to the mount.',
+    body: probeR2BucketInput,
+    status: 202,
+    response: z.looseObject({ queued: z.literal(true), opId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
+    summary: 'Delete an R2 bucket',
+    description:
+      'A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.',
+    status: 200,
+    alsoStatus: [202],
+    response: z.union([deleted, cellAsyncOp]),
+  },
+  'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access': {
+    summary: 'Enable or disable public access to an R2 bucket',
+    description:
+      'The plane reconciles the hidden read-only serving Worker and its hostname claims in the same transaction. Disabling keeps the worker row and claims so re-enabling does not race hostname ownership.',
+    body: putR2PublicAccessInput,
+    response: z.looseObject({ enabled: z.boolean() }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains': {
+    summary: 'Attach a public hostname to an R2 bucket',
+    description:
+      'Omitting `hostname` uses the automatic bucket name under the default Worker domain. Operator-supplied names start PENDING behind the `_openflare.<host>` TXT challenge; re-posting the same name refreshes that challenge with 200.',
+    body: createR2BucketDomainInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.enum(['PENDING', 'VERIFIED']),
+      kind: z.enum(['CUSTOM', 'MANAGED']),
+      verification: z
+        .looseObject({ name: z.string(), value: z.string(), expiresAt: z.string() })
+        .optional(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname/verify': {
+    summary: 'Verify an R2 bucket public hostname TXT challenge',
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.literal('VERIFIED'),
+      revision,
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname': {
+    summary: 'Detach a public hostname from an R2 bucket',
+    response: deleted,
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
+    summary: 'Run an R2 data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and bucket scope and encodes the payload for the cell. ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: r2OpsInput,
+    status: 202,
+    response: asyncOp,
   },
   'GET /api/v1/cells/:cellId/d1/databases': {
     summary: 'List D1 databases',
@@ -2457,12 +3389,39 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a D1 database',
     response: z.looseObject({ database: D1Database }),
   },
+  'PATCH /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Rename a D1 database',
+    description:
+      'Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateD1DatabaseInput,
+    response: z.looseObject({ database: D1Database }),
+  },
+  'DELETE /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Delete a D1 database',
+    description:
+      'Asynchronous storage purge. The catalog row is retired after the cell acknowledges the drop; a referenced database or pending work answers 409.',
+    status: 202,
+    response: purgePendingOp,
+  },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
     description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1-ops': {
+    summary: 'Submit a low-level D1 operation',
+    description:
+      'Asynchronous `EXECUTE`, `MIGRATIONS_APPLY` or `PROMOTE` operation against the database named in ' +
+      'the body. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: d1OpsInput,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('d1'),
+    }),
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
     summary: 'Convert streamed CSV into a D1 SQL import asset',
@@ -2520,11 +3479,268 @@ export const contracts: Record<string, OperationContract> = {
     body: patchQueueInput,
     response: z.looseObject({ queue: Queue }),
   },
+  'PATCH /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Rename a K2 stream',
+    description:
+      'Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateK2StreamInput,
+    response: z.looseObject({ stream: K2Stream }),
+  },
+  'DELETE /api/v1/cells/:cellId/queues/:queueId': {
+    summary: 'Delete a queue',
+    description:
+      'Asynchronous storage purge. Worker bindings, Worker consumers and HTTP dead-letter references must be removed first.',
+    status: 202,
+    response: purgePendingOp,
+  },
+  'POST /api/v1/cells/:cellId/k2/streams': {
+    summary: 'Create a K2 stream',
+    description: 'Idempotent on `(teamId, name)`: an existing stream returns 200.',
+    body: createK2StreamInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ stream: K2Stream }),
+  },
+  'DELETE /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Delete a K2 stream',
+    description: 'Asynchronous storage purge. A stream referenced by a Worker version answers 409.',
+    status: 202,
+    response: purgePendingOp,
+  },
+  'POST /api/v1/cells/:cellId/pg': {
+    summary: 'Create a tenant-controlled PostgreSQL configuration',
+    description:
+      'The endpoint must be a public http(s) URL without embedded credentials, query or fragment, and must resolve only to globally routable addresses. `token` is write-only and is never returned.',
+    body: createPgTenantInput,
+    status: 201,
+    response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'PATCH /api/v1/cells/:cellId/pg/:pgId': {
+    summary: 'Update a tenant-controlled PostgreSQL configuration',
+    description:
+      'At least one field is required. Changing any field bumps the credential version so cells re-resolve the configuration; the token itself is rotated only through the credential endpoint.',
+    body: patchPgTenantInput,
+    response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'DELETE /api/v1/cells/:cellId/pg/:pgId': {
+    summary: 'Delete a tenant-controlled PostgreSQL configuration',
+    response: deleted,
+  },
+  'POST /api/v1/cells/:cellId/vectorize/indexes': {
+    summary: 'Create a Vectorize index',
+    description:
+      'Idempotent on `(teamId, name)` only when dimensions and metric match; those properties are immutable. A matching existing index returns 200.',
+    body: createVectorizeIndexInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ index: VectorizeIndex }),
+  },
+  'DELETE /api/v1/cells/:cellId/vectorize/indexes/:indexId': {
+    summary: 'Delete a Vectorize index',
+    description:
+      'Asynchronous storage purge. A referenced index or a cell without Vectorize purge support answers 409.',
+    status: 202,
+    response: purgePendingOp,
+  },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
     body: sendQueueMessagesInput,
     status: 202,
     response: asyncOp.extend({ messages: z.number().int() }),
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/consumer/http': {
+    summary: 'Configure the HTTP pull consumer of a queue',
+    description:
+      'Enables or disables HTTP pull consumption and its dead-letter settings. Asynchronous: poll ' +
+      '`GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_HTTP_CONFIG`) for the result.',
+    body: queueConsumerHttpInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/pull': {
+    summary: 'Pull messages from a queue over HTTP',
+    description:
+      'Asynchronous lease request: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_PULL`) for the ' +
+      'leased messages and their receipts.',
+    body: queuePullInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack': {
+    summary: 'Acknowledge or retry pulled queue messages',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_ACK`) for the result. Receipts ' +
+      'come from a pull; `retries` entries may carry a `delay_seconds` back-off.',
+    body: queueAckInput,
+    status: 202,
+    response: asyncOp,
+  },
+  [`POST ${W}/durable-object-classes`]: {
+    summary: 'Declare a Durable Object class for a Worker',
+    description:
+      'Writes the control-plane class declaration and publishes the cell revision when signing is configured. `transferFromWorkerId` moves ownership of an existing SQLite class key.',
+    body: createDoClassInput,
+    status: 201,
+    response: z.looseObject({
+      className: z.string(),
+      uniqueKey: z.string(),
+      enableSql: z.boolean(),
+      transferFromWorkerId: z.string().nullable(),
+      revision,
+    }),
+  },
+  [`DELETE ${W}/durable-object-classes/:className`]: {
+    summary: 'Remove a Durable Object class declaration',
+    description:
+      'Only unbound classes can be removed. Deleting the declaration does not delete stored Durable Object data.',
+    response: deletedWithRevision,
+  },
+  [`POST ${W}/durable-object-classes/migrations`]: {
+    summary: 'Apply a Durable Object class migration',
+    description:
+      'The migration changes the control-plane class declaration catalog, publishes the cell when signing is configured and returns that revision. Stale active-version concurrency answers 409.',
+    body: doMigrationInput,
+    response: z.looseObject({ applied: z.literal(true), revision }),
+  },
+  [`POST ${W}/durable-object-classes/migrations/preview`]: {
+    summary: 'Preview a Durable Object migration',
+    description:
+      'Read-only validation and normalization. The digest identifies the exact before/after catalog transition; no version or publication is written.',
+    body: doMigrationInput,
+    response: z.looseObject({
+      digest: z.string(),
+      before: z.array(DoMigrationClass),
+      after: z.array(DoMigrationClass),
+    }),
+  },
+  [`POST ${W}/browser-binding`]: {
+    summary: 'Attach or remove the singleton Browser binding',
+    description:
+      'Clones the active immutable version with only the BROWSER binding changed. No-op requests return 200 with `changed: false`; a newly created clone returns 201, while an idempotent reused clone returns 200.',
+    body: browserBindingInput,
+    status: 200,
+    alsoStatus: [201],
+    response: z.looseObject({
+      version: WorkerVersion,
+      created: z.boolean(),
+      activated: z.boolean(),
+      revision,
+      changed: z.boolean(),
+      browserBinding: z
+        .looseObject({
+          name: z.string(),
+          type: z.literal('BROWSER'),
+          resourceId: z.string(),
+          permissionRead: z.boolean().optional(),
+          permissionWrite: z.boolean().optional(),
+        })
+        .nullable(),
+    }),
+  },
+  [`POST ${W}/workflows`]: {
+    summary: 'Declare a Workflow for a Worker',
+    description:
+      'Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker ' +
+      'definition) cannot be combined with `defaultRetention`. The response carries the stored row and ' +
+      'an `ETag` header with its `config_etag`.',
+    body: createWorkflowInput,
+    status: 201,
+    response: z.looseObject({ workflow: Workflow, revision }),
+  },
+  [`POST ${W}/workflows/:workflowName/ops`]: {
+    summary: 'Run a Workflow operation',
+    description:
+      'Asynchronous instance operation (`WF_CREATE`, `WF_GET`, `WF_ACTION`, `WF_EVENT` or `WF_DELETE`). ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: workflowOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
+  [`DELETE ${W}/workflows/:workflowName`]: {
+    summary: 'Delete a Workflow declaration',
+    description:
+      'Removes the declaration and publishes a revision. The runtime retains already-created instances according to its own lifecycle rules.',
+    response: deletedWithRevision,
+  },
+  // ------------------------------------------------------- flagship/store
+  'PUT /api/v1/cells/:cellId/teams/:teamId/flagship/apps/:appId': {
+    summary: 'Store the configuration of a flagship application',
+    body: putFlagshipAppInput,
+    status: 201,
+    response: z.looseObject({ appId: z.string() }),
+  },
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/flagship/apps/:appId': {
+    summary: 'Delete the configuration of a flagship application',
+    response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/teams/:teamId/secrets-store/:storeId/:secretName': {
+    summary: 'Store a team secrets-store secret',
+    description:
+      'Secret values are encrypted at rest, write-only, and never returned. The response carries the versioned etag used for optimistic concurrency headers.',
+    body: putSecretsStoreSecretInput,
+    response: z.looseObject({
+      storeId: z.string(),
+      secretName: z.string(),
+      etag: z.string(),
+    }),
+  },
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/secrets-store/:storeId/:secretName': {
+    summary: 'Delete a team secrets-store secret',
+    response: deleted,
+  },
+  // ---------------------------------------------------------- manual actions
+  [`POST ${W}/cron/run`]: {
+    summary: 'Run a cron trigger now',
+    description:
+      'Exactly one of `scheduleId` (a trigger on the active version) or `expression` (an ad-hoc test ' +
+      'schedule) is required. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. ' +
+      'Without `expiresAt` the manual run expires after ten minutes.',
+    body: cronRunInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/cache/purge': {
+    summary: 'Purge Workers Cache entries',
+    description:
+      'Exactly one of `workerName`, `tags`, `pathPrefix` or `all: true` selects the purge scope. ' +
+      'Asynchronous: poll the cell ops for the `CACHE_PURGE` result.',
+    body: cachePurgeInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+      status: z.literal('PURGE_PENDING'),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner': {
+    summary: 'Provision the Browser Run runner for a team',
+    description:
+      'Creates or redeploys the platform-managed runner Worker inside the team tenant with its own ' +
+      'singleton BROWSER binding and sealed runner token. The token is never returned.',
+    response: z.looseObject({
+      workerId: z.string(),
+      name: z.string(),
+      host: z.string(),
+      versionId: z.string(),
+      revision,
+      actions: z.array(z.enum(QUICK_ACTIONS)),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/quick-actions/:action': {
+    summary: 'Run a Browser Run quick action',
+    description:
+      'Enqueues one `content`, `screenshot` or `pdf` capture through the team runner bridge. Exactly ' +
+      `one of \`input.url\` (http/https) or \`input.html\` is required. \`expiresAt\` may be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} ` +
+      'seconds in the future. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: browserRunQuickActionInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      channel: z.literal('cell'),
+      action: z.enum(QUICK_ACTIONS),
+      runner: z.string(),
+    }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive': {
     summary: 'List Hyperdrive configurations',
@@ -2709,6 +3925,22 @@ export const contracts: Record<string, OperationContract> = {
       }),
     ]),
   },
+  // ------------------------------------------------------------- CLI auth
+  'POST /api/v1/cli-auth/approve': {
+    summary: 'Approve a CLI browser-login challenge',
+    description:
+      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+    body: cliAuthApproveInput,
+    response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
+  },
+  'POST /api/v1/cli-auth/exchange': {
+    summary: 'Exchange a CLI login code for an API key',
+    description:
+      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.',
+    body: cliAuthExchangeInput,
+    response: z.looseObject({ token: z.string(), keyId: z.string(), expiresAt: z.string() }),
+    public: true,
+  },
   'GET /api/v1/auth/member-api-keys': {
     summary: 'List the calling member’s API keys',
     response: z.looseObject({
@@ -2877,6 +4109,15 @@ export const contracts: Record<string, OperationContract> = {
       sessionsRevoked: z.number().int(),
     }),
   },
+  'DELETE /api/v1/members/:login': {
+    summary: 'Revoke a member principal',
+    description:
+      'Revokes the member credential, disables the matching member user, revokes its member API keys and ends its console sessions. Team grant rows remain as audit/history state.',
+    response: z.looseObject({
+      login: z.string(),
+      memberApiKeysRevoked: z.number().int(),
+    }),
+  },
   // ---------------------------------------------------------------- users
   'GET /api/v1/users': {
     summary: 'List console users',
@@ -2887,7 +4128,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/users': {
     summary: 'Create a console user',
     description:
-      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters and not contain the login (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
+      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters, not a common or predictable password (keyboard runs, repeats, common words with digits added), and not contain the login or the mailbox of the email (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
     body: createUserInput,
     status: 201,
     response: User,
@@ -2900,14 +4141,25 @@ export const contracts: Record<string, OperationContract> = {
   'PATCH /api/v1/users/:login': {
     summary: 'Change a console user',
     description:
-      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin is not supported yet (409 OF_ROLE_KIND_CHANGE). Audited as `user.update`.",
+      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin needs the user to have a password (409 OF_PASSWORD_REQUIRED) and is refused for the `admin` user (409 OF_USER_LOGIN_RESERVED); it ends the user's sessions and the access tied to its old role (the same keys and grants as disabling, and its team grants when promoted), keeps its second factors and gives a new member principal a fresh random credential. Audited as `user.update`.",
     body: updateUserInput,
     response: User,
+  },
+  'POST /api/v1/users/:login/rename': {
+    summary: 'Rename a console user',
+    description:
+      "Any signed-in user may rename itself; renaming another user needs an owner or admin, and an owner for an owner or admin (403 OF_USERS_OWNER_REQUIRED). The old login is retired and never handed out again; a login that is or was in use, `admin` and `master` are refused (409 OF_USER_EXISTS), and the `admin` user cannot be renamed (409 OF_USER_LOGIN_RESERVED). Second factors, team grants, member API keys and MCP grants follow the user. Its sessions end, except the caller's own on a self-rename (`sessionContinues`). Audited as `user.rename`.",
+    body: renameUserInput,
+    response: z.looseObject({
+      user: User,
+      sessionsRevoked: z.number().int(),
+      sessionContinues: z.boolean(),
+    }),
   },
   'POST /api/v1/auth/password': {
     summary: 'Set or change your own password',
     description:
-      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
+      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included) and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
     body: changePasswordInput,
     response: z.looseObject({ changed: z.literal(true), sessionsRevoked: z.number().int() }),
   },
@@ -2917,9 +4169,123 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/auth/profile': {
     summary: 'Change your own email or display name',
-    description: 'Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN).',
+    description:
+      "Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN). Changing `email` (setting, replacing or clearing it) needs `currentPassword`: the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member). While the user has no password, a second-factor confirmation within the step-up policy's grace minutes also suffices. Without either, 403 OF_REAUTH_REQUIRED; a wrong `currentPassword` is 401 OF_REAUTH_FAILED and counts against the same buckets as `POST /api/v1/auth/password` (429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After; failures audited as `auth.reauth.failed`). Changing only `displayName`, or sending the current email again, needs no proof and ignores `currentPassword`. An email change spends the user's open self-service password reset links (links an owner or admin generated stay) and, with SMTP and CONSOLE_PUBLIC_ORIGIN configured, emails a notice to the old address. Audited as `user.profile.update`.",
     body: updateProfileInput,
     response: User,
+  },
+  // ------------------------------------------------- invitations and resets
+  'POST /api/v1/invites': {
+    summary: 'Invite someone to become a console user',
+    description:
+      'Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.',
+    body: createInviteInput,
+    status: 201,
+    response: z.looseObject({
+      invite: Invite,
+      token: z.string(),
+      url: z.string().nullable().describe('Absolute link when CONSOLE_PUBLIC_ORIGIN is set.'),
+      path: z.string().describe('Console page path of the link.'),
+      emailSent: z.boolean(),
+    }),
+  },
+  'GET /api/v1/invites': {
+    summary: 'List invitations',
+    description: 'Owner or admin only. The newest 200, any status.',
+    response: z.looseObject({ invites: z.array(Invite) }),
+  },
+  'DELETE /api/v1/invites/:id': {
+    summary: 'Revoke an invitation',
+    description:
+      'Owner or admin only; an admin invitation needs an owner. Only a pending invitation can be revoked (409 OF_INVITE_NOT_PENDING). Audited as `invite.revoke`.',
+    response: z.looseObject({ invite: Invite }),
+  },
+  'POST /api/v1/invites/inspect': {
+    summary: 'Describe an invitation by its token',
+    description:
+      'Unauthenticated. 404 OF_INVITE_INVALID for an unknown, used, revoked or expired token; failures are limited per client address (429 OF_RATE_LIMITED with Retry-After). `existingUser` means the email already has a user, which signs in and accepts with `POST /api/v1/auth/invites/accept`.',
+    body: inspectInviteInput,
+    public: true,
+    response: z.looseObject({
+      email: z.string(),
+      platformRole: z.enum(['admin', 'member']),
+      teamId: z.string().nullable(),
+      teamName: z.string().nullable(),
+      teamRole: z.enum(['deployer', 'viewer']).nullable(),
+      invitedBy: z.string(),
+      expiresAt: z.string(),
+      existingUser: z.boolean(),
+    }),
+  },
+  'POST /api/v1/invites/accept': {
+    summary: 'Accept an invitation as a new console user',
+    description:
+      "Unauthenticated. Creates the user with the invitation's email and role, the chosen login and password, and for a member the invitation's team grant; then sign in with `POST /api/v1/auth/sign-in`. The token works once (404 OF_INVITE_INVALID otherwise, limited per client address like inspect). Taken, retired or reserved logins are refused (409 OF_USER_EXISTS), as is an email that meanwhile has a user (409 OF_USER_EMAIL_TAKEN); weak passwords 400 OF_PASSWORD_WEAK. Audited as `invite.accept`.",
+    body: acceptInviteInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User }),
+  },
+  'POST /api/v1/auth/invites/accept': {
+    summary: 'Accept an invitation as your existing member user',
+    description:
+      "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+    body: acceptInviteAsUserInput,
+    response: z.looseObject({ teamId: z.string(), teamRole: z.enum(['deployer', 'viewer']) }),
+  },
+  'POST /api/v1/auth/password-reset': {
+    summary: 'Ask for a password reset link by email',
+    description:
+      'Unauthenticated. Always 202, whether or not the address has a user. With SMTP and CONSOLE_PUBLIC_ORIGIN configured (`emailDelivery`), the enabled user that owns the address gets a single-use `ofr_` link valid for one hour. Requests are limited per client address (429 OF_RATE_LIMITED with Retry-After) and per email address (silently: no further email).',
+    body: requestPasswordResetInput,
+    status: 202,
+    public: true,
+    response: z.looseObject({ accepted: z.literal(true), emailDelivery: z.boolean() }),
+  },
+  'POST /api/v1/auth/password-reset/complete': {
+    summary: 'Set a new password with a reset link',
+    description:
+      "Unauthenticated. Sets the password of the link's user and ends every session it has (for an owner or admin also the `ofk_` API keys its sessions minted; for a member its credential-derived MCP grants). Second factors stay. The link and the user's other open links stop working. 404 OF_PASSWORD_RESET_INVALID for an unknown, used or expired link or a disabled user, limited per client address (429 OF_RATE_LIMITED); weak passwords 400 OF_PASSWORD_WEAK. Audited as `auth.password_reset.completed`.",
+    body: completePasswordResetInput,
+    public: true,
+    response: z.looseObject({ login: z.string(), sessionsRevoked: z.number().int() }),
+  },
+  'POST /api/v1/users/:login/password-reset-link': {
+    summary: 'Generate a password reset link for a console user',
+    description:
+      'Owner or admin only; an owner or admin target needs an owner (403 OF_USERS_OWNER_REQUIRED). For installations without SMTP: hand the single-use link over yourself. It is valid for 24 hours and returned once. Disabled users are refused (409 OF_USER_DISABLED). Audited as `user.password_reset_link`.',
+    status: 201,
+    response: z.looseObject({
+      login: z.string(),
+      token: z.string(),
+      url: z.string().nullable(),
+      path: z.string(),
+      expiresAt: z.string(),
+    }),
+  },
+  'GET /api/v1/setup': {
+    summary: 'Whether first-run setup is open',
+    description:
+      'Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is.',
+    public: true,
+    response: z.looseObject({ required: z.boolean() }),
+  },
+  'POST /api/v1/setup/verify': {
+    summary: 'Check a first-run setup token',
+    description:
+      'Unauthenticated. Changes nothing but the failure budget: wrong tokens answer 401 OF_SETUP_TOKEN_INVALID and count against one installation-wide budget of 5, after which setup locks for 15 minutes (429 OF_RATE_LIMITED with Retry-After). 404 OF_SETUP_CLOSED once setup is not open. Wrong tokens are audited as `setup.token_rejected`.',
+    body: verifySetupInput,
+    public: true,
+    response: z.looseObject({ valid: z.literal(true) }),
+  },
+  'POST /api/v1/setup/complete': {
+    summary: 'Finish first-run setup',
+    description:
+      'Unauthenticated; the setup token is checked as in `POST /api/v1/setup/verify`. Gives the owner (login `admin`) its email, password and optional display name, and optionally creates the first team (409 OF_TEAM_EXISTS if the id is taken). When the step-up policy did not ask anyone to enroll a second factor, owners and admins now must. Setup then closes for good; sign in with `POST /api/v1/auth/sign-in`. Weak passwords 400 OF_PASSWORD_WEAK. Audited as `setup.complete`.',
+    body: completeSetupInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User, team: Team.nullable() }),
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
@@ -2931,7 +4297,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/audit-events': {
     summary: 'Report a console-side audit event',
-    description: 'Master token only. Restricted to `console.*` and `update.*` actions.',
+    description:
+      'Master bearer token only (console sessions are refused). Restricted to `console.*` and `update.*` actions.',
     body: reportAuditEventInput,
     status: 201,
     response: z.looseObject({ recorded: z.literal(true) }),
@@ -2960,7 +4327,9 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
       'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
-      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+      'are rejected with 400, and so is `requireEnrollment: off` once first-run setup has ' +
+      'completed (`OF_STEP_UP_ENROLLMENT_FLOOR`). Audited as `auth.policy.updated` with a ' +
+      'before/after diff.',
     body: stepUpPolicyUpdateInput,
     response: StepUpPolicy,
   },
@@ -2972,7 +4341,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/git-deploy/connections': {
     summary: 'Create a GitLab/Gitea connection',
     description:
-      'A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.',
+      'Master token only. A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.',
     body: createGitConnectionInput,
     status: 201,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
@@ -2983,9 +4352,60 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/git-deploy/connections/:connectionId': {
     summary: 'Update a GitLab/Gitea connection',
-    description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
+    description:
+      'Master token only. With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  // ---------------------------------------------------------- GitHub Apps
+  'POST /api/v1/git-deploy/github-app/manifest': {
+    summary: 'Start creating a GitHub App from a manifest',
+    description:
+      'Master token only. Returns the GitHub App creation form action URL and fields, including the ' +
+      'single-use `state` bound to this session. `organization` is required for an organization-owned App.',
+    body: manifestStartBody,
+    response: z.looseObject({
+      actionUrl: z.string(),
+      fields: z.looseObject({ manifest: z.string(), state: z.string() }),
+    }),
+  },
+  'POST /api/v1/git-deploy/github-app/connect': {
+    summary: 'Connect an existing GitHub App',
+    description:
+      'Master token only. Verifies the uploaded private key with GitHub (`GET /app`) and seals all ' +
+      'credentials; the response carries only presence flags. `privateKeyPem`, `webhookSecret` and ' +
+      '`clientSecret` are write-only inputs and are never returned.',
+    body: connectBody,
+    status: 201,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'PUT /api/v1/git-deploy/github-app/:appId/key': {
+    summary: 'Replace the private key of a GitHub App',
+    description:
+      'Master token only. The new key must belong to the stored App (same slug and owner). ' +
+      '`privateKeyPem` is a write-only input and is never returned.',
+    body: rotateKeyBody,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'POST /api/v1/git-deploy/github-app/installations/start': {
+    summary: 'Start installing a GitHub App',
+    description:
+      'Master token only. Re-verifies the stored App identity, then returns the GitHub installation ' +
+      'URL carrying a single-use `state` bound to this session and App.',
+    body: installStartBody,
+    response: z.looseObject({ url: z.string() }),
+  },
+  'PUT /api/v1/git-deploy/installations/:installationId': {
+    summary: 'Create or update a GitHub App installation',
+    description:
+      'Upserts the installation record. For a legacy installation the caller must supply ' +
+      '`privateKeySecretRef` and `webhookSecretRef` (external credential pointers, never secret ' +
+      'material); a managed-App installation keeps its credentials in the App record. Returns 201 on ' +
+      'create and 200 on update.',
+    body: installationBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ installation: GitHubInstallation }),
   },
   'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
     summary: 'Preview app build detection for a GitHub repository',
@@ -3019,7 +4439,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}`]: {
     summary: 'Create a global notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -3039,7 +4460,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a global webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${GN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a global webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${GN}/:channelId/test`]: {
@@ -3062,7 +4490,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}`]: {
     summary: 'Create a team notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -3082,7 +4511,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a team webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${TN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a team webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${TN}/:channelId/test`]: {
@@ -3135,6 +4571,30 @@ export const contracts: Record<string, OperationContract> = {
       outcome: z.string(),
       deploymentId: z.string().nullable(),
       preview: Preview.nullable(),
+    }),
+  },
+  [`POST ${W}/git-deploy/redeploy`]: {
+    summary: 'Redeploy the newest known commit of a Worker',
+    description:
+      'Queues one git deployment of the newest commit already recorded for the current repository and ' +
+      'branch binding, using the current binding settings. Every older queued job is superseded. A branch ' +
+      'head is not fetched again, so a moved branch cannot change what is redeployed.',
+    status: 201,
+    response: z.looseObject({
+      job: WorkerGitDeployment,
+      supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
+  [`POST ${W}/git-deploy/jobs/:jobId/cancel`]: {
+    summary: 'Cancel a Worker git deployment job',
+    description:
+      'A queued job becomes `CANCELED` (200); a running job only gets a cancellation request ' +
+      '(`CANCEL_REQUESTED`, 202) and stays non-terminal until the runner reports its outcome.',
+    status: 200,
+    alsoStatus: [202],
+    response: z.looseObject({
+      outcome: z.enum(['CANCELED', 'CANCEL_REQUESTED']),
+      job: WorkerGitDeployment,
     }),
   },
   // ------------------------------------------------ standalone app previews
@@ -3213,14 +4673,14 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
-    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    summary: 'Preview app build detection for a team-bound GitHub App installation',
     description:
       'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
       'the installation, with no clone, checkout or build job, and returns the same result as the ' +
       'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
-      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
-      'one this team already binds, is accepted; one another team has claimed is ' +
-      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+      'discovery authorization and requires the team to bind the installation already; an ' +
+      'installation the team does not bind, whether unclaimed or claimed only by another team, is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED` before GitHub is called.',
     query: appGitDetectionPreviewQuery,
     response: GitDetectionPreview,
   },
@@ -3277,7 +4737,10 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the ' +
       'Dockerfile from the context root. No archive is extracted to disk, and no build job runs. ' +
-      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.',
+      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`. ' +
+      'Previews are bounded process-wide and per principal and team: excess concurrent previews answer ' +
+      '`429 OF_BUILD_CONTEXT_DETECTION_BUSY`, a preview that exceeds the plane deadline answers ' +
+      '`504 OF_BUILD_CONTEXT_TIMEOUT`, and disconnecting the client cancels the inspection.',
     response: ContainerUploadDetectionPreview,
   },
   // ----------------------------------------------------------- containers
@@ -3355,7 +4818,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
     summary: 'Deploy a reviewed compose file',
     description:
-      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.',
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. A durable deploy intent records the planned names before the first create. If a plane restart interrupts the loop, retrying the same revision adopts the services tagged with that intent instead of reporting `OF_COMPOSE_NAME_CONFLICT`, and creates only the missing ones. A same-name container from another deployment still conflicts. Within one live request, when a later service fails, services this request created are deleted newest first and the original error is returned. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed; an abandoned intent is marked interrupted and rolled back after a grace period by the job sweeper.',
     body: composeDeployInput,
     status: 201,
     response: z.looseObject({
@@ -3416,9 +4879,31 @@ export const contracts: Record<string, OperationContract> = {
         ),
       revision,
       generatedSecrets: z
-        .array(z.looseObject({ name: z.string(), value: z.string() }))
+        .array(
+          z.looseObject({
+            name: z.string(),
+            value: z.string(),
+            service: z
+              .string()
+              .optional()
+              .describe('Stack template creates only: the stack service key owning the entry.'),
+          })
+        )
         .optional()
         .describe('Template creates only: generated passwords, returned once.'),
+      services: z
+        .array(
+          z.looseObject({
+            key: z.string(),
+            name: z.string(),
+            container: Container,
+            deployment: ContainerDeployment,
+          })
+        )
+        .optional()
+        .describe(
+          'Stack template creates only: every created service, dependencies first. The top-level container and deployment are the primary service.'
+        ),
       connection: z
         .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
         .nullable()
@@ -3431,6 +4916,56 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ container: Container }),
   },
 
+  [`POST ${C}/:name/restart`]: {
+    summary: 'Restart a standalone container',
+    description:
+      'Redeploys the exact current specification as a fresh desired deployment. The response container is re-read after the transaction so its state reflects the restart.',
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/domains`]: {
+    summary: 'Attach a custom domain to a standalone container port',
+    description:
+      'The named port must be an HTTP port. New claims start PENDING with a `_openflare.<host>` TXT challenge; an unverified squatted claim can produce a caller-specific preemption challenge instead.',
+    body: domainEntry,
+    status: 201,
+    response: z.looseObject({
+      hostname: z.string(),
+      portName: z.string(),
+      status: z.enum(['PENDING', 'VERIFIED']),
+      preemption: z
+        .boolean()
+        .optional()
+        .describe(
+          'True when this response is a competing challenge for a hostname still held by another unverified pending claim.'
+        ),
+      verification: z
+        .looseObject({ name: z.string(), value: z.string(), expiresAt: z.string() })
+        .optional(),
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/domains/:hostname/verify`]: {
+    summary: 'Verify a standalone container custom domain TXT challenge',
+    response: z.looseObject({
+      hostname: z.string(),
+      status: z.literal('VERIFIED'),
+      revision,
+    }),
+  },
+  [`DELETE ${C}/:name/domains/:hostname`]: {
+    summary: 'Detach a custom domain from a standalone container',
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/postgres-tls-ca`]: {
+    summary: 'Download the PostgreSQL template CA bundle',
+    description:
+      'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
+    response: ContainerPostgresTlsCa,
+  },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',
     description:
@@ -3671,7 +5206,9 @@ export const contracts: Record<string, OperationContract> = {
       'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
       '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
       '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
-      'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
+      'hostnames exist, and have no same-name container or source service-binding consumer. Public TCP ' +
+      'exposures must also fit the target pool after active and cooling-down allocations; otherwise the ' +
+      'request answers 409 `OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the ' +
       'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
       '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
       'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
@@ -3684,7 +5221,7 @@ export const contracts: Record<string, OperationContract> = {
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
       '`manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP ' +
-      'address changes, and the acknowledgement field is accepted only for automatic cutover. ' +
+      'address or host-port mapping changes, and the acknowledgement field is accepted only for automatic cutover. ' +
       '`sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same ' +
       'target and cutover configuration resumes an already-existing migration with 200 and ' +
       '`resumed: true`; reusing the key for different inputs answers 409 ' +
@@ -3725,12 +5262,1737 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${C}/:name/migrations/:migrationId/confirm-cutover`]: {
     summary: 'Confirm cutover of a container migration awaiting confirmation',
     description:
-      'Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when ' +
-      '`endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. ' +
-      'When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The ' +
-      'placement transaction itself is executed by the migration driver.',
+      'Enters `cutover` only from `awaiting-cutover` and only when `endpointDiffDigest` equals the ' +
+      'digest of the planned endpoint diff returned by the get operation. When the public TCP address ' +
+      'or host-port mapping changes, `acknowledgeEndpointChange: true` is also required. The placement ' +
+      'transaction itself is executed by the migration driver; before changing ownership it recomputes ' +
+      'the target allocation, and a stale mapping refreshes the plan, returns the migration to ' +
+      '`awaiting-cutover`, and requires confirmation of the new digest.',
     body: confirmContainerMigrationCutoverInput,
     response: z.looseObject({ migration: ContainerMigration }),
+  },
+  // ------------------------------------------------------------ cells
+  'GET /api/v1/cells': {
+    summary: 'List cells',
+    response: z.looseObject({ cells: z.array(Cell) }),
+  },
+  'GET /api/v1/cells/:cellId': {
+    summary: 'Get a cell with fleet counts and the latest publication marker',
+    response: z.looseObject({
+      cellId: z.string(),
+      clusterId: z.string(),
+      revision: z.number(),
+      capabilities: z.looseObject({}).nullable(),
+      status: z.string().optional(),
+      endpoints: z.array(z.string()).nullable().optional(),
+      endpointsUpdatedAt: timestamp.optional(),
+      workerCount: z.number().int(),
+      publicationCount: z.number().int(),
+      d1Ops: z.number().int(),
+      cellOps: z.number().int(),
+      latestRevision: z.number().nullable(),
+      latestPublication: z
+        .looseObject({
+          revision: z.number(),
+          ack_status: z.string(),
+          issued_at: z.string(),
+          expires_at: z.string(),
+        })
+        .nullable(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/publications': {
+    summary: 'List the signed publication history of a cell',
+    query: z.object({
+      limit: z
+        .string()
+        .max(16)
+        .optional()
+        .describe('Page size; non-numeric or out-of-range values clamp into 1-200, default 50.'),
+      workerId: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe('Filter to publications caused by one worker deploy.'),
+      before: z
+        .string()
+        .max(24)
+        .optional()
+        .describe('Only return revisions below this one (positive integer).'),
+      includeSystem: z
+        .enum(['true'])
+        .optional()
+        .describe('`true` includes system renewal re-signings hidden by default.'),
+    }),
+    description:
+      'Newest first. System renewal re-signings are hidden unless `includeSystem=true`; ' +
+      '`workerId` filters to one Worker and `before` pages backwards by revision.',
+    response: z.looseObject({
+      publications: z.array(Publication),
+      nextCursor: z.number().int().nullable(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/publications/:revision': {
+    summary: 'Get one signed cell publication with its envelope and ack state',
+    response: z.looseObject({ publication: PublicationDetail }),
+  },
+  'GET /api/v1/cells/:cellId/hostnames/external': {
+    summary: 'List verified external custom hostnames routed at a cell',
+    query: z.object({
+      limit: z
+        .string()
+        .regex(/^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$/)
+        .optional()
+        .describe(
+          'Page size; must be an integer between 1 and 500. Omitting both `limit` and `cursor` returns the full list.'
+        ),
+      cursor: z
+        .string()
+        .max(253)
+        .optional()
+        .describe('Hostnames strictly after this one (must be a valid hostname).'),
+    }),
+    description:
+      'Single-label subdomains of the platform default Worker domain are wildcard-covered and ' +
+      'omitted. Without `limit`/`cursor` the full list is returned; otherwise pages of up to 500 ' +
+      'carry a `nextCursor`.',
+    response: z.looseObject({
+      hostnames: z.array(z.string()),
+      nextCursor: z.string().nullable().optional(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/bundles/:digest': {
+    summary: 'Download a bundle object by digest',
+    opaque: {
+      contentType: 'application/octet-stream',
+      description: 'The raw bundle bytes stored under this SHA-256 digest.',
+    },
+  },
+  'GET /api/v1/cells/:cellId/logs': {
+    summary: 'Query the ingested log store of a cell',
+    query: logQuery,
+    response: LogPage,
+  },
+  'GET /api/v1/cells/:cellId/d1-ops': {
+    summary: 'List D1 channel operations of a cell',
+    query: z.object({ status: opStatusQuery }),
+    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/cell-ops': {
+    summary: 'List cell channel operations of a cell',
+    query: z.object({ status: opStatusQuery }),
+    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/do-alarms': {
+    summary: 'Read the durable-object alarm snapshot a cell pushed',
+    description:
+      'A known cell that has not pushed a snapshot yet answers an empty one with `updatedAt: null`. ' +
+      'The snapshot payload is cell-reported and not re-validated field by field.',
+    response: z.looseObject({
+      updatedAt: timestamp,
+      snapshot: z.looseObject({
+        entries: z.array(z.unknown()),
+        unknown: z.array(z.unknown()),
+        truncated: z.array(z.unknown()),
+        observed: z.array(z.unknown()),
+      }),
+    }),
+  },
+  // ------------------------------------------------- container instances
+  'GET /api/v1/cells/:cellId/containers': {
+    summary: 'List container declarations on a cell (Worker DO containers and standalone apps)',
+    query: z.object({
+      kind: z
+        .enum(['worker', 'standalone'])
+        .optional()
+        .describe('Restrict to worker-declared or standalone containers.'),
+      teamId: teamQuery.shape.teamId,
+    }),
+    description:
+      '`teamId` filters by owner and `kind` to `worker` or `standalone`. Worker-backed rows are ' +
+      'container declarations of the ACTIVE version; live instance counts are not reported yet, ' +
+      'so `instances` is always null.',
+    response: z.looseObject({
+      containers: z.array(
+        z.looseObject({
+          kind: z.enum(['worker', 'standalone']),
+          name: z.string(),
+          className: z.string().optional(),
+          schedulingPolicy: z.string().optional(),
+          image: z.string().nullable(),
+          status: z.string(),
+          hostnames: z.array(
+            z.looseObject({ hostname: z.string(), portName: z.string(), status: z.string() })
+          ),
+          projectName: z.string().nullable(),
+          environmentName: z.string().nullable(),
+          containerId: z.string().optional(),
+          teamId: z.string(),
+          workerId: z.string().optional(),
+          workerName: z.string().optional(),
+          versionId: z.string().optional(),
+          registryCredential: z.boolean().optional(),
+          namedImages: z
+            .array(
+              z.looseObject({
+                name: z.string(),
+                image: z.string(),
+                registryCredential: z.boolean(),
+              })
+            )
+            .optional(),
+          instance: z.string().nullable().optional(),
+          maxInstances: z.number().nullable().optional(),
+          instances: z.null(),
+          runtime: z.string().nullable().optional(),
+          updatedAt: z.string().nullable().optional(),
+          git: z
+            .looseObject({
+              repository: z.string(),
+              branch: z.string(),
+              status: z.string(),
+            })
+            .nullable()
+            .optional(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/containers/:className': {
+    summary: 'Get one Worker-declared container class with its declaration history',
+    query: z.object({
+      workerId: z
+        .string()
+        .max(256)
+        .optional()
+        .describe(
+          'Disambiguate to the containers of one worker (`team:name`) when several declare the class.'
+        ),
+    }),
+    description:
+      '`workerId` (team:name) disambiguates when several Workers on the cell declare the same ' +
+      'class name; without it several matches are a 409.',
+    response: z.looseObject({
+      container: z.looseObject({
+        className: z.string(),
+        schedulingPolicy: z.string(),
+        image: z.string().nullable(),
+        registryCredential: z.boolean(),
+        namedImages: z.array(
+          z.looseObject({ name: z.string(), image: z.string(), registryCredential: z.boolean() })
+        ),
+        instance: z.string().nullable(),
+        maxInstances: z.number().nullable(),
+        workerId: z.string(),
+        workerName: z.string(),
+        teamId: z.string(),
+        versionId: z.string(),
+        activatedVersionCreatedAt: z.string().nullable(),
+        instances: z.null(),
+      }),
+      durableObjectClass: z.looseObject({
+        className: z.string(),
+        enableSql: z.boolean().nullable(),
+      }),
+      history: z.array(
+        z.looseObject({
+          versionId: z.string(),
+          status: z.string(),
+          active: z.boolean(),
+          createdAt: z.string().nullable(),
+          container: z.looseObject({}).nullable(),
+        })
+      ),
+    }),
+  },
+  // ---------------------------------------------------------- services
+  'GET /api/v1/cells/:cellId/services': {
+    summary: 'Catalog the resources a cell owns, each with its binding template',
+    query: teamQuery,
+    description:
+      'One catalog for "what does this cell own?" used by the console and CLI to assemble ' +
+      'Worker bindings without knowing every resource table. `teamId` filters by owner.',
+    response: z.looseObject({
+      d1: z.array(
+        z.looseObject({
+          databaseId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          binding: z.looseObject({
+            type: z.literal('D1'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      r2: z.array(
+        z.looseObject({
+          bucketName: z.string(),
+          bucketId: z.string(),
+          teamId: z.string(),
+          binding: z.looseObject({
+            type: z.literal('R2'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      kv: z.array(
+        z.looseObject({
+          namespaceId: z.string(),
+          title: z.string(),
+          teamId: z.string(),
+          binding: z.looseObject({
+            type: z.literal('KV'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      queues: z.array(
+        z.looseObject({
+          queueId: z.string(),
+          name: z.string(),
+          teamId: z.string(),
+          deliveryDelaySeconds: z.number().nullable(),
+          binding: z.looseObject({
+            type: z.literal('QUEUE'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+            deliveryDelaySeconds: z.number().optional(),
+          }),
+        })
+      ),
+      workflows: z.array(
+        z.looseObject({
+          workflowId: z.string(),
+          bindingName: z.string().nullable(),
+          configEtag: z.string(),
+          limitsSteps: z.number().nullable(),
+          serviceWorkerId: z.string().nullable(),
+          workerId: z.string(),
+          name: z.string(),
+          className: z.string(),
+          teamId: z.string(),
+          successRetentionMs: z.number().nullable(),
+          errorRetentionMs: z.number().nullable(),
+          concurrencyLimit: z.number().nullable(),
+        })
+      ),
+      hyperdrive: z.array(
+        z.looseObject({
+          hyperdriveId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          origin: z.string(),
+          caching: z.boolean(),
+          credentialConfigured: z.boolean(),
+          binding: z.looseObject({
+            type: z.literal('HYPERDRIVE'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      vectorize: z.array(
+        z.looseObject({
+          indexId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          dimensions: z.number(),
+          metric: z.string(),
+          binding: z.looseObject({
+            type: z.literal('VECTORIZE'),
+            resourceId: z.string(),
+            indexName: z.string(),
+            dimensions: z.number(),
+            metric: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      k2: z.array(
+        z.looseObject({
+          streamId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          binding: z.looseObject({
+            type: z.literal('K2'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+      pg: z.array(
+        z.looseObject({
+          pgId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          endpoint: z.string(),
+          tenantSlug: z.string(),
+          readOnly: z.boolean(),
+          credentialConfigured: z.boolean(),
+          binding: z.looseObject({
+            type: z.literal('PG'),
+            resourceId: z.string(),
+            permissionRead: z.boolean(),
+            permissionWrite: z.boolean(),
+          }),
+        })
+      ),
+    }),
+  },
+  // ---------------------------------------------------- resource reads
+  'GET /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
+    summary: 'List operations of one KV namespace',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
+    summary: 'List operations of one R2 bucket',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/ops': {
+    summary: 'List operations of one D1 database',
+    description:
+      'TIME_TRAVEL rows additionally carry their server-validated restore target as `payload`; ' +
+      'EXECUTE and MIGRATIONS_APPLY payloads hold user SQL and stay server-side.',
+    response: z.looseObject({
+      ops: z.array(
+        z.looseObject({
+          id: z.string(),
+          seq: z.number().int(),
+          databaseId: z.string().nullable(),
+          workerId: z.string().nullable(),
+          resourceKey: z.string().nullable(),
+          kind: z.string(),
+          status: z.string(),
+          result: z.unknown(),
+          error: z.string().nullable(),
+          expiresAt: timestamp,
+          createdAt: z.string(),
+          payload: z.looseObject({}).nullable().optional(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/migrations': {
+    summary: 'List applied migrations of one D1 database',
+    response: z.looseObject({
+      migrations: z.array(
+        z.looseObject({
+          name: z.string(),
+          opId: z.string().nullable(),
+          appliedAt: z.string(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/migrations/status': {
+    summary: 'Read the migration ledger of one D1 database',
+    response: z.looseObject({
+      applied: z.array(
+        z.looseObject({
+          name: z.string(),
+          opId: z.string().nullable(),
+          appliedAt: z.string(),
+        })
+      ),
+      pending: z.array(OperationRecord),
+      failed: z.array(OperationRecord),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/workers': {
+    summary: 'List Workers binding one D1 database',
+    response: z.looseObject({ workers: z.array(BoundWorker) }),
+  },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/promotions': {
+    summary: 'List writer promotions of one D1 database',
+    response: z.looseObject({
+      writer: z.looseObject({
+        epoch: z.number().int(),
+        addr: z.string().nullable(),
+        lsn: z.number().nullable(),
+        updatedAt: timestamp,
+      }),
+      promotions: z.array(OperationRecord),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers': {
+    summary: 'List Workers binding one Hyperdrive',
+    response: z.looseObject({ workers: z.array(BoundWorker) }),
+  },
+  'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/binding': {
+    summary: 'Read the binding template and credential presence of one Hyperdrive',
+    description:
+      'The binding carries only a server-minted identity; credential material is write-only ' +
+      'and reaches cells exclusively through the render-inputs channel.',
+    response: z.looseObject({
+      binding: z.looseObject({
+        type: z.literal('HYPERDRIVE'),
+        resourceId: z.string(),
+      }),
+      credentialConfigured: z.boolean(),
+      credentialNote: z.string(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/pg': {
+    summary: 'List PostgreSQL tenants of a cell',
+    query: teamQuery,
+    response: z.looseObject({ pgTenants: z.array(PgTenant) }),
+  },
+  'GET /api/v1/cells/:cellId/pg/:pgId': {
+    summary: 'Get one PostgreSQL tenant',
+    response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'GET /api/v1/cells/:cellId/pg/:pgId/binding': {
+    summary: 'Read the binding template and credential presence of one PostgreSQL tenant',
+    response: z.looseObject({
+      binding: z.looseObject({
+        type: z.literal('PG'),
+        resourceId: z.string(),
+      }),
+      credentialConfigured: z.boolean(),
+      credentialNote: z.string(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams': {
+    summary: 'List K2 streams of a cell',
+    query: teamQuery,
+    response: z.looseObject({ streams: z.array(K2Stream) }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Get one K2 stream',
+    response: z.looseObject({ stream: K2Stream }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/binding': {
+    summary: 'Read the binding template of one K2 stream',
+    response: z.looseObject({
+      binding: z.looseObject({
+        type: z.literal('K2'),
+        resourceId: z.string(),
+        permissionRead: z.boolean(),
+        permissionWrite: z.boolean(),
+      }),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/vectorize/indexes': {
+    summary: 'List Vectorize indexes of a cell',
+    query: teamQuery,
+    response: z.looseObject({ indexes: z.array(VectorizeIndex) }),
+  },
+  'GET /api/v1/cells/:cellId/vectorize/indexes/:indexId/binding': {
+    summary: 'Read the binding template of one Vectorize index',
+    response: z.looseObject({
+      binding: z.looseObject({
+        type: z.literal('VECTORIZE'),
+        resourceId: z.string(),
+        indexName: z.string(),
+        dimensions: z.number(),
+        metric: z.string(),
+        permissionRead: z.boolean(),
+        permissionWrite: z.boolean(),
+      }),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/analytics/ops': {
+    summary: 'List Analytics Engine query operations of a cell',
+    query: z.object({ teamId: teamQuery.shape.teamId }),
+    description: '`teamId` filters to one team; at most 100 rows, newest first.',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/analytics/ops/:opId': {
+    summary: 'Poll one Analytics Engine query operation',
+    response: z.looseObject({ op: OperationRecord }),
+  },
+  'GET /api/v1/cells/:cellId/teams/:teamId/cache/purges': {
+    summary: 'List cache purge operations of a team',
+    query: z.object({
+      workerName: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+        .optional()
+        .describe('Filter to purges targeting one worker.'),
+    }),
+    description:
+      '`workerName` filters to purges targeting one Worker. `target` is the validated purge ' +
+      'payload the operation was enqueued with.',
+    response: z.looseObject({
+      purges: z.array(
+        z.looseObject({
+          id: z.string(),
+          seq: z.number().int(),
+          databaseId: z.string().nullable(),
+          workerId: z.string().nullable(),
+          resourceKey: z.string().nullable(),
+          kind: z.string(),
+          status: z.string(),
+          result: z.unknown(),
+          error: z.string().nullable(),
+          expiresAt: timestamp,
+          createdAt: z.string(),
+          target: z.looseObject({}).nullable(),
+        })
+      ),
+    }),
+  },
+  // ------------------------------------------------------- worker reads
+  [`GET ${W}/limits`]: {
+    summary: 'Read the effective resource limits of a Worker',
+    description:
+      'One row per quota dimension: the recorded override or default, whether the cell ' +
+      'advertises the capability the override needs, and the publication state of the active version.',
+    response: z.looseObject({
+      activeVersionId: z.string().nullable(),
+      workerStatus: z.string(),
+      publication: z.looseObject({ revision: z.string(), ackStatus: z.string() }).nullable(),
+      limits: z.array(
+        z.looseObject({
+          key: z.string(),
+          min: z.number(),
+          max: z.number(),
+          defaultValue: z.number(),
+          value: z.number().nullable(),
+          source: z.enum(['unrecorded', 'default', 'no_budget', 'override']),
+          required: z.array(z.string()),
+          support: z.enum(['not_required', 'unreported', 'supported', 'unsupported']),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/dependencies`]: {
+    summary: 'List cross-Worker dependencies of a Worker',
+    response: z.looseObject({
+      workerId: z.string(),
+      dependencies: z.array(
+        z.looseObject({
+          direction: z.enum(['outbound', 'inbound']),
+          workerId: z.string(),
+          name: z.string(),
+          teamId: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          binding: z.string(),
+          entrypoint: z.string().nullable(),
+          versionId: z.string().nullable(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/worker-compatibility': {
+    summary: 'Read the workerd compatibility policy of the plane',
+    description:
+      'The pinned workerd version, the maximum compatibility date and flags budget, the ' +
+      'tenant-settable compatibility flags and the conflicting flag pairs.',
+    response: z.looseObject({
+      workerdVersion: z.string(),
+      maxDate: z.string(),
+      maxFlags: z.number().int(),
+      flags: z.array(z.string()),
+      conflicts: z.array(z.array(z.string())),
+    }),
+  },
+  'GET /api/v1/cron/preview': {
+    summary: 'Preview the next firing times of a cron expression',
+    query: z.object({
+      expression: z.string().describe('A valid cron expression; invalid expressions are a 400.'),
+    }),
+    response: z.looseObject({ times: z.array(z.number()) }),
+  },
+  [`GET ${W}/versions/:versionId/source`]: {
+    summary: 'Read the editable module sources of one version',
+    description:
+      'The runtime stored bundle is verified before unpacking; a bundle without editable module ' +
+      'sources is a 422, one over the 10 MiB editor limit a 413. `config` holds the version ' +
+      'configuration the editor pre-fills and is omitted for member credentials.',
+    response: z.looseObject({
+      mainModule: z.string(),
+      modules: z.array(z.unknown()),
+      config: z.looseObject({}).optional(),
+    }),
+  },
+  [`GET ${W}/durable-objects`]: {
+    summary: 'List the durable-object classes and bindings of a Worker',
+    response: z.looseObject({
+      versionId: z.string().nullable(),
+      classes: z.array(
+        z.looseObject({
+          className: z.string(),
+          uniqueKey: z.string(),
+          enableSql: z.boolean(),
+          transferFromWorkerId: z.string().nullable(),
+        })
+      ),
+      bindings: z.array(z.unknown()),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/durable-object-classes': {
+    summary: 'List durable-object classes declared on a cell',
+    query: teamQuery,
+    response: z.looseObject({
+      classes: z.array(
+        z.looseObject({
+          className: z.string(),
+          enableSql: z.boolean(),
+          workerId: z.string(),
+          teamId: z.string(),
+          workerName: z.string(),
+          workerActive: z.boolean(),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/durable-object-classes`]: {
+    summary: 'List durable-object classes declared by a Worker',
+    response: z.looseObject({
+      classes: z.array(
+        z.looseObject({
+          className: z.string(),
+          uniqueKey: z.string(),
+          enableSql: z.boolean(),
+          transferFromWorkerId: z.string().nullable(),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/durable-object-classes/migrations`]: {
+    summary: 'List durable-object migrations of a Worker',
+    query: z.object({
+      before: z
+        .string()
+        .regex(/^[1-9][0-9]{0,17}$/)
+        .optional()
+        .describe('Only return migrations with an id below this cursor.'),
+    }),
+    description:
+      'Newest first, at most 50 per page; pass the cursor as `before` for the next page. ' +
+      '`changes` is the migration plan object recorded at enqueue.',
+    response: z.looseObject({
+      migrations: z.array(
+        z.looseObject({
+          id: z.string(),
+          workerId: z.string(),
+          changes: z.looseObject({}),
+          revision: z.string(),
+          createdAt: z.string(),
+          ackStatus: z.string().nullable(),
+          ackReason: z.string().nullable(),
+        })
+      ),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  [`GET ${W}/deployment-state`]: {
+    summary: 'Read the deployment convergence state of a Worker',
+    query: z.object({
+      revision: z
+        .string()
+        .regex(/^[1-9][0-9]*$/)
+        .optional()
+        .describe('Report the publication row of exactly this revision (404 when unknown).'),
+    }),
+    description:
+      'With `revision`, the publication row of exactly that revision (404 when unknown); ' +
+      'without it, `publication` is null and only the active version is reported.',
+    response: z.looseObject({
+      workerId: z.string(),
+      activeVersionId: z.string().nullable(),
+      publication: z
+        .looseObject({
+          revision: z.number().int(),
+          ackStatus: z.string(),
+          publishedById: z.string().nullable(),
+        })
+        .nullable(),
+    }),
+  },
+  [`GET ${W}/api-tokens`]: {
+    summary: 'List worker-scoped API tokens',
+    description: 'Master-only. Token hashes and plaintexts are never returned.',
+    response: z.looseObject({
+      tokens: z.array(
+        z.looseObject({
+          id: z.string(),
+          label: z.string(),
+          scopes: z.array(z.string()),
+          createdAt: timestamp,
+          expiresAt: timestamp,
+          revokedAt: timestamp,
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/environment`]: {
+    summary: 'Read the project environment membership view of a Worker',
+    description:
+      'Compatibility view predating project environments: every Worker of the same project ' +
+      'across its environments, with bindings, variables and secret keys. A Worker without a ' +
+      'project reads `project: null, environment: null` and no members.',
+    response: z.looseObject({
+      project: z.string().nullable(),
+      environment: z.string().nullable(),
+      members: z.array(
+        z.looseObject({
+          name: z.string(),
+          cellId: z.string(),
+          environment: z.string(),
+          activeVersionId: z.string().nullable(),
+          bindings: z.array(z.unknown()),
+          jsonVars: z.record(z.string(), z.unknown()),
+          vars: z.record(z.string(), z.string()),
+          secretKeys: z.array(z.string()),
+          hostnames: z.array(z.string()),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/assets/manifests/:digest`]: {
+    summary: 'Read one static-asset manifest of a Worker',
+    response: assetManifestDocument,
+  },
+  [`GET ${W}/usage/series`]: {
+    summary: 'Read the metered usage time series of a Worker',
+    query: z.object({
+      metric: z
+        .enum(['traffic', 'latency'])
+        .optional()
+        .describe('`latency` returns the request-latency series instead of the traffic counters.'),
+      windowMs: windowMsQuery,
+    }),
+    description:
+      'Per-minute meter rollups folded into window steps. With `metric=latency` the response ' +
+      'is the request-latency series instead of the traffic counters.',
+    response: z.union([
+      z.looseObject({
+        windowMs: z.number(),
+        stepMs: z.number(),
+        source: z.string(),
+        points: z.array(
+          z.looseObject({
+            startMs: z.number(),
+            requests: z.number(),
+            errors: z.number(),
+            responseBytes: z.number(),
+            cronInvocations: z.number(),
+            subrequests: z.record(z.string(), z.number()),
+          })
+        ),
+      }),
+      z.looseObject({
+        windowMs: z.number(),
+        stepMs: z.number(),
+        source: z.string(),
+        points: z.array(z.looseObject({})),
+      }),
+    ]),
+  },
+  'GET /api/v1/cells/:cellId/metrics': {
+    summary: 'Read aggregated request metrics of a cell',
+    query: z.object({ workerId: workerIdQuery, windowMs: windowMsQuery }),
+    description:
+      'Counters come from the periodic cell report, falling back to ingested logs when no ' +
+      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read.',
+    response: MetricsAggregate,
+  },
+  [`GET ${W}/metrics`]: {
+    summary: 'Read aggregated request metrics of a Worker',
+    query: z.object({ windowMs: windowMsQuery }),
+    response: MetricsAggregate,
+  },
+  // ---------------------------------------------------- workflow reads
+  [`GET ${W}/workflows`]: {
+    summary: 'List workflows owned by a Worker',
+    response: z.looseObject({
+      workflows: z.array(
+        z.looseObject({
+          workflow_id: z.string(),
+          worker_id: z.string(),
+          team_id: z.string(),
+          cluster_id: z.string(),
+          name: z.string(),
+          class_name: z.string(),
+          binding: z.string().nullable(),
+          unique_key: z.string().nullable(),
+          limits_steps: z.number().int().nullable(),
+          service_worker_id: z.string().nullable(),
+          // bigint columns arrive as decimal strings through the pg driver.
+          success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+          error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+          concurrency_limit: z.number().int().nullable(),
+          created_at: z.string(),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/workflows/:workflowName/instances`]: {
+    summary: 'List observed instances of one workflow',
+    query: z.object({
+      status: z.string().max(64).optional().describe('Filter to one instance status.'),
+    }),
+    description:
+      'Logical instance ids observed in successful operations, newest first (at most 100); ' +
+      '`status` filters to one instance status.',
+    response: z.looseObject({
+      instances: z.array(
+        z.looseObject({
+          id: z.string(),
+          status: z.string().nullable(),
+          lastSeen: z.string(),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/workflows/:workflowName/ops`]: {
+    summary: 'List operations of one workflow',
+    response: z.looseObject({ ops: z.array(OperationRecord) }),
+  },
+  'GET /api/v1/cells/:cellId/workflows/:name/instances': {
+    summary: 'List workflow instances reported on a cell',
+    query: z.object({ workerId: workerIdQuery }),
+    description:
+      'Instance ids are the engine class-dir file stems the runtime reported; before the ' +
+      'first snapshot the list is empty and the note says so.',
+    response: z.looseObject({
+      workflow: z.string(),
+      instances: z.array(
+        z.looseObject({ id: z.string(), bytes: z.number(), workerId: z.string() })
+      ),
+      total: z.number(),
+      storageBytes: z.number(),
+      truncated: z.boolean(),
+      sampledAt: z.string().nullable(),
+      waiting: z.boolean(),
+      note: z.string(),
+    }),
+  },
+  // -------------------------------------------------------- stats reads
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/stats': {
+    summary: 'Read statistics of one D1 database',
+    query: z.object({
+      history: historyQuery,
+      queryHistory: z
+        .enum(['1h', '24h', '7d'])
+        .optional()
+        .describe('Presence switches the response to the query-metrics series of this period.'),
+    }),
+    description:
+      'Size/table counts come from the data-plane snapshot (null with an explanatory note ' +
+      'until the runtime reports), operation counts from the control-plane ledger. With ' +
+      '`history` the response is the resource history series; with `queryHistory` (1h/24h/7d) ' +
+      'the query-metrics series.',
+    response: z.looseObject({
+      databaseId: z.string().optional(),
+      ops: z.number().optional(),
+      pendingOps: z.number().optional(),
+      failedOps: z.number().optional(),
+      lastOpAt: z.string().nullable().optional(),
+      pendingMigrations: z.number().optional(),
+      sizeBytes: z.number().nullable().optional(),
+      pageCount: z.number().nullable().optional(),
+      pageSize: z.number().nullable().optional(),
+      tableCount: z.number().nullable().optional(),
+      tables: z.array(z.unknown()).nullable().optional(),
+      indexCount: z.number().nullable().optional(),
+      userVersion: z.number().nullable().optional(),
+      queries24h: z.looseObject({}).nullable().optional(),
+      sampledAt: z.string().nullable().optional(),
+      note: z.string().optional(),
+      windowMs: z.number().optional(),
+      stepMs: z.number().optional(),
+      source: z.string().optional(),
+      sinceMs: z.number().optional(),
+      untilMs: z.number().optional(),
+      points: z.array(z.looseObject({})).optional(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/r2/buckets/:bucketName/stats': {
+    summary: 'Read statistics of one R2 bucket',
+    query: z.object({
+      history: historyQuery,
+      refresh: z
+        .string()
+        .max(16)
+        .optional()
+        .describe(
+          '`refresh=1` re-scans the object counts through a cell op instead of reading the last scan.'
+        ),
+
+      waitMs: z
+        .string()
+        .max(16)
+        .optional()
+        .describe('With `refresh`, wait up to this many milliseconds for the scan to finish.'),
+    }),
+    description:
+      'Object/size counts come from a bounded on-demand scan (cached; `refresh=1` re-scans, ' +
+      '`waitMs` waits for the scan operation). With `history` the response is the resource ' +
+      'history series instead.',
+    response: z.looseObject({
+      bucketName: z.string().optional(),
+      ops: z.number().optional(),
+      pendingOps: z.number().optional(),
+      failedOps: z.number().optional(),
+      classAOps: z.number().optional(),
+      classBOps: z.number().optional(),
+      lastOpAt: z.string().nullable().optional(),
+      objects: z.number().nullable().optional(),
+      sizeBytes: z.number().nullable().optional(),
+      truncated: z.boolean().nullable().optional(),
+      sampledAt: z.string().nullable().optional(),
+      stale: z.boolean().nullable().optional(),
+      pending: z.boolean().optional(),
+      error: z.string().nullable().optional(),
+      note: z.string().optional(),
+      windowMs: z.number().optional(),
+      stepMs: z.number().optional(),
+      points: z.array(z.looseObject({})).optional(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/queues/:queueId/stats': {
+    summary: 'Read statistics of one queue',
+    query: z.object({ history: historyQuery }),
+    description:
+      'Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker ' +
+      'lists from ACTIVE version bindings. With `history` the response is the resource history series.',
+    response: z.looseObject({
+      queueId: z.string().optional(),
+      deliveryDelaySeconds: z.number().nullable().optional(),
+      consumers: z.number().optional(),
+      producers: z.number().optional(),
+      consumerWorkers: z
+        .array(
+          z.looseObject({
+            workerId: z.string(),
+            teamId: z.string(),
+            name: z.string(),
+            maxBatchSize: z.number().nullable().optional(),
+            maxBatchTimeoutMs: z.number().nullable().optional(),
+            maxRetries: z.number().nullable().optional(),
+            retryDelaySeconds: z.number().nullable().optional(),
+            maxConcurrency: z.number().nullable().optional(),
+            deadLetterQueueId: z.string().nullable().optional(),
+          })
+        )
+        .optional(),
+      producerWorkers: z
+        .array(
+          z.looseObject({
+            workerId: z.string(),
+            teamId: z.string(),
+            name: z.string(),
+            bindings: z.array(z.string()),
+          })
+        )
+        .optional(),
+      backlog: z.number().nullable().optional(),
+      backlogBytes: z.number().nullable().optional(),
+      visible: z.number().nullable().optional(),
+      inFlight: z.number().nullable().optional(),
+      delayed: z.number().nullable().optional(),
+      oldestMessageAgeMs: z.number().nullable().optional(),
+      deadLetterDepth: z.number().nullable().optional(),
+      delivered: z.number().nullable().optional(),
+      sampledAt: z.string().nullable().optional(),
+      note: z.string().optional(),
+      windowMs: z.number().optional(),
+      stepMs: z.number().optional(),
+      points: z.array(z.looseObject({})).optional(),
+    }),
+  },
+  [`GET ${W}/workflows/:workflowName/stats`]: {
+    summary: 'Read statistics of one workflow',
+    query: z.object({ history: historyQuery }),
+    description:
+      'Instance storage and engine states come from the class directory snapshot (null with ' +
+      'an explanatory note until reported). With `history` the response is the resource history series.',
+    response: z.looseObject({
+      workflow: z.string().optional(),
+      className: z.string().optional(),
+      ops: z.number().optional(),
+      pendingOps: z.number().optional(),
+      failedOps: z.number().optional(),
+      instances: z.number().nullable().optional(),
+      storageBytes: z.number().nullable().optional(),
+      truncated: z.boolean().nullable().optional(),
+      sampledAt: z.string().nullable().optional(),
+      runningInstances: z.number().nullable().optional(),
+      waitingInstances: z.number().nullable().optional(),
+      completedInstances: z.number().nullable().optional(),
+      erroredInstances: z.number().nullable().optional(),
+      note: z.string().optional(),
+      windowMs: z.number().optional(),
+      stepMs: z.number().optional(),
+      points: z.array(z.looseObject({})).optional(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/durable-objects/:className/stats': {
+    summary: 'Read statistics of one durable-object class',
+    query: z.object({ history: historyQuery, workerId: workerIdQuery }),
+    description:
+      'Instance/storage gauges come from the data-plane snapshot. `workerId` narrows to one ' +
+      'declaring Worker; with `history` the response is the resource history series.',
+    response: z.looseObject({
+      className: z.string().optional(),
+      workers: z.number().optional(),
+      bindings: z.number().optional(),
+      declarations: z
+        .array(z.looseObject({ workerId: z.string(), active: z.boolean() }))
+        .optional(),
+      bindingRefs: z
+        .array(
+          z.looseObject({
+            workerId: z.string(),
+            name: z.string(),
+            classWorkerId: z.string(),
+          })
+        )
+        .optional(),
+      instances: z.number().nullable().optional(),
+      activeInstances: z.number().nullable().optional(),
+      storageBytes: z.number().nullable().optional(),
+      truncated: z.boolean().optional(),
+      sampledAt: z.string().nullable().optional(),
+      note: z.string().optional(),
+      windowMs: z.number().optional(),
+      stepMs: z.number().optional(),
+      points: z.array(z.looseObject({})).optional(),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/durable-objects/:className/instances': {
+    summary: 'List instances of one durable-object class',
+    query: z.object({ workerId: workerIdQuery }),
+    description:
+      'Instance ids are the class-dir sqlite stems the runtime reported; before the first ' +
+      'snapshot the list is empty and the note says so.',
+    response: z.looseObject({
+      className: z.string(),
+      instances: z.array(
+        z.looseObject({ id: z.string(), bytes: z.number(), workerId: z.string() })
+      ),
+      total: z.number(),
+      storageBytes: z.number(),
+      truncated: z.boolean(),
+      sampledAt: z.string().nullable(),
+      waiting: z.boolean(),
+      note: z.string(),
+    }),
+  },
+  // --------------------------------------------------------- usage reads
+  'GET /api/v1/cells/:cellId/usage': {
+    summary: 'Read metered usage totals of a cell over a window',
+    query: z.object({ teamId: teamQuery.shape.teamId, windowMs: windowMsQuery }),
+    description:
+      'Per-minute meter rollups summed over `windowMs` (default 24h, capped at 30d); ' +
+      '`teamId` filters to one team.',
+    response: z.looseObject({
+      windowMs: z.number(),
+      batches: z.number(),
+      entries: z.number(),
+      oldestWindow: z.string().nullable(),
+      newestWindow: z.string().nullable(),
+      workers: z.array(
+        z.looseObject({
+          workerId: z.string(),
+          requests: z.string(),
+          errors: z.string(),
+          requestBytes: z.string(),
+          responseBytes: z.string(),
+          cronInvocations: z.string(),
+          subrequests: z.record(z.string(), z.string()),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/teams/:teamId/usage': {
+    summary: 'Read metered usage and quota status of a team for one UTC month',
+    query: z.object({
+      month: z
+        .string()
+        .regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/)
+        .optional()
+        .describe(
+          'UTC month in YYYY-MM; must not be in the future. Defaults to the current month.'
+        ),
+    }),
+    description:
+      '`month` selects a current or past UTC month (YYYY-MM). Usage counts come from the ' +
+      'per-minute meter rollups and tenant CPU samples; `status` compares the running total ' +
+      'against the team quota and is null for past months or missing limits.',
+    response: z.looseObject({
+      teamId: z.string(),
+      month: z.string(),
+      start: z.string(),
+      end: z.string(),
+      asOf: z.string(),
+      requests: z.looseObject({
+        used: z.string().nullable(),
+        limit: z.string().nullable(),
+        status: z.enum(['over', 'at_limit', 'near', 'below']).nullable(),
+        firstSample: z.string().nullable(),
+        lastSample: z.string().nullable(),
+      }),
+      cpuMs: z.looseObject({
+        used: z.string().nullable(),
+        limit: z.string().nullable(),
+        status: z.enum(['over', 'at_limit', 'near', 'below']).nullable(),
+        firstSample: z.string().nullable(),
+        lastSample: z.string().nullable(),
+      }),
+      currentWorkers: z.looseObject({
+        used: z.number().nullable(),
+        limit: z.string().nullable(),
+        status: z.enum(['over', 'at_limit', 'near', 'below']).nullable(),
+      }),
+      workers: z.array(
+        z.looseObject({
+          cellId: z.string(),
+          workerId: z.string(),
+          requests: z.string(),
+          errors: z.string(),
+          responseBytes: z.string(),
+          cronInvocations: z.string(),
+        })
+      ),
+      subrequests: z.record(z.string(), z.string()),
+    }),
+  },
+  // ------------------------------------------------------- host metrics
+  'GET /api/v1/metrics/host': {
+    summary: 'Read host machine and plane job metrics',
+    description:
+      'Master-only. CPU/memory/disk ratios plus plane table growth and job histograms per ' +
+      'node (and cell). `node`, `from`, `to` and `step` narrow the read; spans are capped at 365 days.',
+    query: hostQuery,
+    response: z.looseObject({
+      nodes: z.array(z.string()),
+      series: z.array(MetricSeries),
+    }),
+  },
+  'GET /api/v1/metrics/alerts': {
+    summary: 'List metric alert states',
+    description:
+      'The master principal reads every alert; a member credential reads only alerts of its ' +
+      'teams. `state=all` includes resolved alerts.',
+    query: alertsQuery,
+    response: z.looseObject({
+      alerts: z.array(
+        z.looseObject({
+          rule: z.string(),
+          subject: z.string(),
+          teamId: z.string().nullable(),
+          state: z.string(),
+          startedAt: z.number(),
+          detail: z.string().nullable(),
+        })
+      ),
+    }),
+  },
+  // -------------------------------------------------------- browser run
+  'GET /api/v1/cells/:cellId/browser-run': {
+    summary: 'Read the Browser Run capability inventory of a cell',
+    description:
+      'Workers whose ACTIVE version binds the browser, the runner support matrix and honest ' +
+      'per-feature support notes. Unsupported features say so instead of being hidden.',
+    response: z.looseObject({
+      cellId: z.string(),
+      capability: z.boolean(),
+      capabilitiesKnown: z.boolean(),
+      engine: z.string(),
+      bindingResourceId: z.string(),
+      runnerName: z.string(),
+      totals: z.looseObject({
+        workers: z.number().int(),
+        bindings: z.number().int(),
+      }),
+      workers: z.array(
+        z.looseObject({
+          workerId: z.string(),
+          teamId: z.string(),
+          name: z.string(),
+          compatibilityDate: z.string(),
+          activeVersionId: z.string(),
+          hostnames: z.array(z.string()),
+          bindings: z.array(
+            z.looseObject({
+              name: z.string(),
+              resourceId: z.string(),
+            })
+          ),
+        })
+      ),
+      support: z.looseObject({
+        browserSessions: z.looseObject({ status: z.string(), note: z.string() }),
+        quickActions: z.looseObject({ status: z.string(), note: z.string() }),
+        runs: z.looseObject({ status: z.string(), note: z.string() }),
+        liveSessions: z.looseObject({ status: z.string(), note: z.string() }),
+      }),
+    }),
+  },
+  [`GET ${T}/browser-run/runs`]: {
+    summary: 'List control-plane Browser Run quick-action operations of a team',
+    description:
+      'Summaries only: captured content stays in the operation result or its artifact. ' +
+      'Tenant Workers opening CDP sessions themselves are not inventoried.',
+    response: z.looseObject({
+      scope: z.string(),
+      runs: z.array(
+        z.looseObject({
+          id: z.string(),
+          status: z.string(),
+          action: z.string().nullable(),
+          runner: z.string(),
+          host: z.string().nullable(),
+          input: z.looseObject({}).nullable(),
+          result: z
+            .looseObject({
+              contentType: z.string().nullable(),
+              encoding: z.string().nullable(),
+              bytes: z.number(),
+              sha256: z.string().nullable(),
+              artifact: z.boolean(),
+            })
+            .nullable(),
+          error: z.string().nullable(),
+          createdAt: z.string(),
+          expiresAt: timestamp,
+        })
+      ),
+    }),
+  },
+  [`GET ${T}/browser-run/runs/:opId/artifact`]: {
+    summary: 'Download the captured artifact of a Browser Run operation',
+    description:
+      'Explicitly resolves the digest-checked artifact reference of a completed run; inline ' +
+      'results are a 409. The response is an attachment so captured markup can never execute ' +
+      'as same-origin console content.',
+    opaque: {
+      contentType: 'application/octet-stream',
+      description:
+        'The captured bytes as an attachment. The content type is the one the runner recorded ' +
+        '(text/html, image/png or application/pdf); the octet-stream type here is the safe ' +
+        'download default.',
+    },
+  },
+  // ------------------------------------------------------------ git reads
+  'GET /api/v1/git-deploy/installations': {
+    summary: 'List registered git installations',
+    response: z.looseObject({ installations: z.array(GitHubInstallation) }),
+  },
+  'GET /api/v1/git-deploy/installations/:installationId': {
+    summary: 'Get one registered git installation',
+    response: z.looseObject({ installation: GitHubInstallation }),
+  },
+  'GET /api/v1/git-deploy/available-installations': {
+    summary: 'List GitHub App installations available for registration',
+    description:
+      'Read through the managed App credential or the trusted runner catalog; the response ' +
+      'carries only public installation account fields, never secret material.',
+    query: gitSourceInstallationsQuery,
+    response: z.looseObject({
+      installations: z.array(GitSourceInstallation),
+      nextPage: z.number().nullable(),
+    }),
+  },
+  'GET /api/v1/git-deploy/installations/:installationId/catalog': {
+    summary: 'List repositories or branches visible to one installation',
+    description:
+      'Without `repositoryId` the repositories of the installation; with it, the branches ' +
+      'of that repository. Read through the trusted runner catalog with a short-lived ' +
+      'installation token, so installation credentials never enter the plane response.',
+    query: gitSourceCatalogQuery,
+    response: z.union([
+      z.looseObject({
+        repositories: z.array(GitSourceRepository),
+        nextPage: z.number().nullable(),
+      }),
+      z.looseObject({
+        branches: z.array(GitSourceBranch),
+        nextPage: z.number().nullable(),
+      }),
+    ]),
+  },
+  [`GET ${W}/git-deploy/jobs`]: {
+    summary: 'List git deployment jobs of a Worker',
+    description:
+      'Newest first. `status` and `commit` (hex prefix) filter, `before` pages backwards by ' +
+      'deployment id, `limit` caps the page at 100.',
+    query: listJobsQuery,
+    response: z.looseObject({
+      jobs: z.array(WorkerGitDeployment),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  [`GET ${W}/git-deploy/jobs/:jobId`]: {
+    summary: 'Get one git deployment job with its events and commit statuses',
+    response: z.looseObject({
+      job: WorkerGitDeployment,
+      events: z.array(GitDeploymentEvent),
+      commitStatuses: z.array(GitCommitStatus),
+      commitStatusSummary: z.looseObject({
+        total: z.number().int(),
+        pending: z.number().int(),
+        sending: z.number().int(),
+        delivered: z.number().int(),
+        failed: z.number().int(),
+      }),
+    }),
+  },
+  [`GET ${W}/git-deploy/jobs/:jobId/logs`]: {
+    summary: 'List captured stage logs of one git deployment job',
+    response: z.looseObject({
+      logs: z.array(
+        z.looseObject({
+          attempt: z.number().int(),
+          stage: z.string(),
+          truncated: z.boolean(),
+          createdAt: z.string(),
+          bytes: z.number().int(),
+        })
+      ),
+    }),
+  },
+  [`GET ${W}/git-deploy/jobs/:jobId/logs/:attempt/:stage`]: {
+    summary: 'Read one captured stage log of a git deployment job',
+    response: z.looseObject({
+      log: z.looseObject({
+        attempt: z.number().int(),
+        stage: z.string(),
+        truncated: z.boolean(),
+        createdAt: z.string(),
+        bytes: z.number().int(),
+        stdout: z.string(),
+        stderr: z.string(),
+      }),
+    }),
+  },
+  'GET /api/v1/git-deploy/github-app': {
+    summary: 'List managed GitHub Apps',
+    description: 'Master-only. Responses carry presence flags for credentials, never material.',
+    response: z.looseObject({ apps: z.array(GitHubApp) }),
+  },
+  'GET /api/v1/git-deploy/github-app/manifest/callback': {
+    summary: 'GitHub App manifest conversion callback',
+    description:
+      'The browser return target of the manifest flow: converts the code, stores the App and ' +
+      'redirects to the console settings. Errors are the standard JSON error envelope.',
+    query: manifestCallbackQuery,
+    status: 302,
+    opaque: {
+      description:
+        'A 302 redirect to the console git settings page with the creation marker; no response body.',
+    },
+  },
+  'GET /api/v1/git-deploy/github-app/install/callback': {
+    summary: 'GitHub App installation callback',
+    description:
+      'The browser return target of the installation flow: registers the installation and ' +
+      'redirects to the console settings. Errors are the standard JSON error envelope.',
+    query: installCallbackQuery,
+    status: 302,
+    opaque: {
+      description:
+        'A 302 redirect to the console git settings page with the installation marker; no response body.',
+    },
+  },
+  // ---------------------------------------------------- container reads
+  [`GET ${C}/:name/deployments/:deploymentId/dockerfile`]: {
+    summary: 'Download the effective Dockerfile of one container deployment',
+    opaque: {
+      contentType: 'text/plain',
+      description:
+        'The effective Dockerfile text as an attachment. 404 until the image build has ' +
+        'reported one.',
+    },
+  },
+  [`GET ${C}/:name/logs`]: {
+    summary: 'Query the ingested logs of one container',
+    query: logQuery,
+    response: LogPage,
+  },
+  [`GET ${C}/:name/domains`]: {
+    summary: 'List the custom domains of one container',
+    response: z.looseObject({
+      domains: z.array(
+        z.looseObject({
+          hostname: z.string(),
+          portName: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          preemption: z.boolean().optional(),
+          verification: z
+            .looseObject({
+              name: z.string(),
+              value: z.string(),
+              expiresAt: timestamp,
+            })
+            .optional(),
+          tlsStatus: z.string().nullable().optional(),
+          tlsError: z.string().nullable().optional(),
+          tlsErrorKind: z.string().nullable().optional(),
+          tlsCheckedAt: timestamp.optional(),
+          certExpiresAt: timestamp.optional(),
+          tlsActionRequired: z.boolean().optional(),
+          tlsNextRetryAt: timestamp.optional(),
+          tlsStale: z.boolean().optional(),
+        })
+      ),
+    }),
+  },
+  [`GET ${C}/:name/metrics`]: {
+    summary: 'Read container CPU/memory/restart metrics series',
+    description:
+      'Cell-scoped like the route: while a container moves between cells both cells report it ' +
+      'under the same id and summing them double-counts. `cpu_cores` derives from the counter ' +
+      'at the reporting step size; `instance` filters to one instance.',
+    query: metricsQuery,
+    response: z.looseObject({
+      instances: z.array(z.string()),
+      series: z.array(MetricSeries),
+    }),
+  },
+  // --------------------------------------------------------- misc reads
+  'GET /api/v1/identity/workers': {
+    summary: 'List the Workers and teams a member credential may see',
+    description:
+      'The first-union read a member credential performs after enrollment: every ACTIVE ' +
+      'Worker it may manage and every team it belongs to.',
+    response: z.looseObject({
+      workers: z.array(
+        z.looseObject({
+          workerId: z.string(),
+          name: z.string(),
+          cellId: z.string(),
+          teamId: z.string(),
+          role: z.string(),
+        })
+      ),
+      teams: z.array(
+        z.looseObject({
+          teamId: z.string(),
+          role: z.string(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/members': {
+    summary: 'List team member grants',
+    description:
+      'Master-only. `grants` maps team ids to roles; a member without grants stays listed ' +
+      'with an empty object.',
+    response: z.looseObject({
+      members: z.array(
+        z.looseObject({
+          login: z.string(),
+          revokedAt: timestamp,
+          grants: z.record(z.string(), z.string()),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph': {
+    summary: 'Read the dependency graph of one environment',
+    description:
+      'Worker nodes with SERVICE-binding edges, extended by graph contributors (for example ' +
+      'containers) with further node kinds. Node and edge shapes depend on the contributor ' +
+      'that emitted them beyond the common worker shape.',
+    response: z.looseObject({
+      project: z.string(),
+      environment: z.string(),
+      environmentId: z.string(),
+      egressMode: z.string().nullable(),
+      nodes: z.array(z.looseObject({ kind: z.string(), id: z.string() })),
+      edges: z.array(
+        z.looseObject({
+          from: z.string(),
+          to: z.string(),
+          kind: z.string(),
+          binding: z.string().optional(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/enrollment-info': {
+    summary: 'Read the enrollment signing key of the plane',
+    description:
+      '503 when enrollment signing is not configured. The key is the plane public key a ' +
+      'member enrollment is verified against.',
+    response: z.looseObject({
+      signingKeyId: z.string(),
+      signingPublicKey: z.string(),
+    }),
+  },
+  'GET /api/v1/edge/tokens': {
+    summary: 'List edge token metadata',
+    description: 'Master-only. Token hashes and plaintexts are never returned.',
+    response: z.looseObject({
+      tokens: z.array(
+        z.looseObject({
+          tokenHash: z.string(),
+          createdAt: z.string(),
+        })
+      ),
+    }),
+  },
+  // --------------------------------------------------------- backup reads
+  'GET /api/v1/backups': {
+    summary: 'List backup executions',
+    description:
+      'Master-only operator surface over the backup job queue and history, newest first ' +
+      '(at most 200). Upload entries record the endpoint they targeted with userinfo masked.',
+    response: z.looseObject({
+      backups: z.array(
+        z.looseObject({
+          id: z.string(),
+          kind: z.string(),
+          status: z.string(),
+          requestedAt: timestamp,
+          startedAt: timestamp,
+          finishedAt: timestamp,
+          artifactFile: z.string().nullable(),
+          artifactBytes: z.number().nullable(),
+          artifactSha256: z.string().nullable(),
+          encrypted: z.boolean().nullable(),
+          uploads: z.array(z.unknown()),
+          error: z.string().nullable(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/backups/:id': {
+    summary: 'Get one backup execution',
+    response: z.looseObject({
+      backup: z.looseObject({
+        id: z.string(),
+        kind: z.string(),
+        status: z.string(),
+        requestedAt: timestamp,
+        startedAt: timestamp,
+        finishedAt: timestamp,
+        artifactFile: z.string().nullable(),
+        artifactBytes: z.number().nullable(),
+        artifactSha256: z.string().nullable(),
+        encrypted: z.boolean().nullable(),
+        uploads: z.array(z.unknown()),
+        error: z.string().nullable(),
+      }),
+    }),
+  },
+  'GET /api/v1/backups/:id/download': {
+    summary: 'Download one backup archive',
+    description:
+      'Master-only. Streaming archive bytes of a completed backup; incomplete or missing ' +
+      'archives are a 409.',
+    opaque: {
+      contentType: 'application/octet-stream',
+      description:
+        'The backup archive bytes as an attachment. Encrypted (.age) archives are served as ' +
+        'application/octet-stream, plaintext archives as application/gzip; the octet-stream ' +
+        'entry here is the safe download default both share.',
+    },
+  },
+  // --------------------------------------------------------- system reads
+  'GET /api/v1/system/advisories': {
+    summary: 'Read operator advisories for the installed revision',
+    description:
+      'Evaluates the signed security/maintenance advisory feed against the installed version ' +
+      'and digests, applying operator dismissals. Without a configured feed the status is ' +
+      '`unavailable` with a null feed block.',
+    response: z.looseObject({
+      status: z.enum(['ok', 'warn', 'error', 'unavailable']),
+      error: z.string().nullable(),
+      feed: z
+        .looseObject({
+          url: z.string(),
+          fetchedAt: timestamp,
+          publishedAt: timestamp,
+          sha256: z.string(),
+          signatureVerified: z.boolean(),
+        })
+        .nullable(),
+      installedVersion: z.string().nullable(),
+      installedDigests: z.array(z.string()),
+      advisories: z.array(
+        z.looseObject({
+          id: z.string(),
+          severity: z.string(),
+          title: z.string(),
+          summary: z.string(),
+          url: z.string().nullable(),
+          publishedAt: z.string(),
+          affects: z.looseObject({}),
+          action: z.string().nullable(),
+          matchingDigest: z.string().nullable(),
+          dismissed: z.boolean(),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/openapi.json': {
+    summary: 'The OpenAPI document of this API',
+    description:
+      'The generated OpenAPI 3.1 document, including per-operation credential scopes and ' +
+      'machine-enforcement metadata.',
+    opaque: {
+      contentType: 'application/json',
+      description: 'The OpenAPI document itself.',
+    },
+  },
+  // ----------------------------------------------------- misc team reads
+  [`GET ${T}/flagship/apps`]: {
+    summary: 'List Flagship app configurations of a team',
+    response: z.looseObject({
+      apps: z.array(
+        z.looseObject({
+          appId: z.string(),
+          config: z.unknown(),
+          updatedAt: z.string(),
+        })
+      ),
+    }),
+  },
+  [`GET ${T}/secrets-store`]: {
+    summary: 'List Secrets Store entries of a team',
+    description:
+      'Master-only. `workers` are the ids of Workers whose ACTIVE version binds the entry; ' +
+      'the secret value itself is never returned.',
+    response: z.looseObject({
+      secrets: z.array(
+        z.looseObject({
+          store_id: z.string(),
+          secret_name: z.string(),
+          updated_at: z.string(),
+          workers: z.array(z.string()),
+        })
+      ),
+    }),
+  },
+  [`GET ${T}/secrets-store/:storeId/:secretName/references`]: {
+    summary: 'List the Workers and versions referencing one Secrets Store entry',
+    description:
+      'Master-only. Read-modify-write clients pass `etag` as If-Match on update; `versionCount` ' +
+      'counts every version binding the entry, `selected` whether the ACTIVE version is one.',
+    response: z.looseObject({
+      etag: z.string().nullable(),
+      workers: z.array(
+        z.looseObject({
+          workerId: z.string(),
+          name: z.string(),
+          cellId: z.string(),
+          status: z.string(),
+          selected: z.boolean(),
+          versionCount: z.number().int(),
+        })
+      ),
+    }),
   },
   // ------------------------------------------------------- certificates
   'GET /api/v1/certificates': {

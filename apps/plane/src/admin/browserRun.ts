@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
+import { buildRuntimeBundle, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
@@ -9,6 +9,7 @@ import {
   BROWSER_RUN_TOKEN_VAR,
   browserRunRunnerSource,
 } from './browserRunner.js'
+import { uploadPlaneBundle } from './bundles.js'
 import { requireApiKeyOp } from './apiKeys.js'
 import {
   browserRunArtifactRef,
@@ -39,13 +40,22 @@ import {
 } from './workers.js'
 
 const RUNNER_COMPATIBILITY_DATE = '2025-01-01'
-const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
+export const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
 const RUNNER_BUNDLE = buildRuntimeBundle({
   mainModule: 'main.js',
   modules: [{ name: 'main.js', type: 'esModule', text: browserRunRunnerSource }],
   compatibilityDate: RUNNER_COMPATIBILITY_DATE,
   compatibilityFlags: [],
 })
+
+export const browserBindingInput = z
+  .object({
+    action: z.enum(['upsert', 'remove']),
+    name: key.default('BROWSER'),
+    activate: z.boolean().default(true),
+    publish: z.boolean().default(true),
+  })
+  .strict()
 
 type BrowserBindingRow = {
   name?: unknown
@@ -90,17 +100,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/browser-binding', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
-    const body = parse(
-      z
-        .object({
-          action: z.enum(['upsert', 'remove']),
-          name: key.default('BROWSER'),
-          activate: z.boolean().default(true),
-          publish: z.boolean().default(true),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(browserBindingInput, await readJson(c))
     const [worker] = await rows(
       deps,
       'select id, active_version_id, status from plane_workers where id=$1 and cluster_id=$2',
@@ -243,6 +243,44 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
 }
 
 /**
+ * Quick-action request shape. The `expiresAt` distance bound depends on the
+ * request time, so the handler checks it after parsing (see the quick-action
+ * route) instead of baking a captured `now` into a schema refinement.
+ */
+export const browserRunQuickActionInput = z
+  .object({
+    input: z
+      .object({
+        url: z.string().url().max(2048).optional(),
+        html: z
+          .string()
+          .min(1)
+          .max(128 * 1024)
+          .optional(),
+        timeout: z.number().int().min(1000).max(25000).optional(),
+        waitForTimeout: z.number().int().min(0).max(5000).optional(),
+        viewport: z.record(z.string(), z.unknown()).optional(),
+        screenshotOptions: z.record(z.string(), z.unknown()).optional(),
+        pdfOptions: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .refine((input) => Boolean(input.url) !== Boolean(input.html), {
+        message: 'exactly one of url or html is required',
+      })
+      .refine((input) => {
+        if (!input.url) return true
+        try {
+          const protocol = new URL(input.url).protocol
+          return protocol === 'http:' || protocol === 'https:'
+        } catch {
+          return false
+        }
+      }, 'url must be http or https'),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
+/**
  * Browser Run is not a resource table in Cloudflare's model: an account
  * attaches the name-only browser binding to a Worker, and sessions/actions are
  * usage of that binding. These routes expose that model honestly and use the
@@ -334,12 +372,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     const host = runnerHost(id)
     const bundle = RUNNER_BUNDLE
     const bytes = new Uint8Array(bundle.bytes)
-    await deps.store.registerBundleObject({
-      digest: bundle.digest,
-      bytes: bytes.byteLength,
-      createdById: 'plane-api',
-    })
-    await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
+    await uploadPlaneBundle(deps, bundle.digest, bytes, { requireRuntimeBundle: true })
 
     const versionInput: VersionBody = {
       versionId: `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
@@ -608,44 +641,16 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'Unsupported Browser Run action')
     }
     const nowSeconds = Math.floor(Date.now() / 1000)
-    const body = parse(
-      z
-        .object({
-          input: z
-            .object({
-              url: z.string().url().max(2048).optional(),
-              html: z
-                .string()
-                .min(1)
-                .max(128 * 1024)
-                .optional(),
-              timeout: z.number().int().min(1000).max(25000).optional(),
-              waitForTimeout: z.number().int().min(0).max(5000).optional(),
-              viewport: z.record(z.string(), z.unknown()).optional(),
-              screenshotOptions: z.record(z.string(), z.unknown()).optional(),
-              pdfOptions: z.record(z.string(), z.unknown()).optional(),
-            })
-            .strict()
-            .refine((input) => Boolean(input.url) !== Boolean(input.html), {
-              message: 'exactly one of url or html is required',
-            })
-            .refine((input) => {
-              if (!input.url) return true
-              try {
-                const protocol = new URL(input.url).protocol
-                return protocol === 'http:' || protocol === 'https:'
-              } catch {
-                return false
-              }
-            }, 'url must be http or https'),
-          expiresAt: opExpiresAt.refine(
-            (value) => value === undefined || value <= nowSeconds + MAX_BROWSER_RUN_EXPIRY_SECONDS,
-            { message: `expiresAt must be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} seconds away` }
-          ),
-        })
-        .strict(),
-      await readJson(c, 256 * 1024)
-    )
+    const body = parse(browserRunQuickActionInput, await readJson(c, 256 * 1024))
+    if (
+      body.expiresAt !== undefined &&
+      body.expiresAt > nowSeconds + MAX_BROWSER_RUN_EXPIRY_SECONDS
+    ) {
+      throw new OfControlError(
+        400,
+        `expiresAt must be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} seconds away`
+      )
+    }
     requireApiKeyOp(c, { channel: 'cell', kind: 'BROWSER_RUN' })
     if (body.input.url) {
       await assertBrowserRunQuickActionUrl(body.input.url, deps.browserRunDnsLookup)

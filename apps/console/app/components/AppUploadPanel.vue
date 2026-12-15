@@ -43,6 +43,7 @@ import {
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
 import { formatBytes } from '~/utils/format'
+import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 
 const props = withDefaults(
   defineProps<{
@@ -62,6 +63,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   created: [name: string, teamId: string]
   deployed: [deploymentId: string]
+  'busy-change': [busy: boolean]
+  'packed-context-change': [packed: boolean]
 }>()
 
 const cliCommand = computed(() =>
@@ -174,18 +177,21 @@ async function pack(input: UploadSource) {
       ...(props.maxUploadBytes !== undefined ? { maxUploadBytes: props.maxUploadBytes } : {}),
       excludeSecrets: !includeSecrets.value,
     }
+    let nextPacked: PackedBuildContext
     if ('items' in input) {
-      packed.value = await packDroppedBuildContext(input.items, options)
+      nextPacked = await packDroppedBuildContext(input.items, options)
     } else if (
       input.files.length === 1 &&
       isBuildContextArchive(input.files[0]!.path ?? input.files[0]!.name ?? '')
     ) {
-      packed.value = await packBuildContextArchive(input.files[0]!, options)
+      nextPacked = await packBuildContextArchive(input.files[0]!, options)
     } else {
-      packed.value = await packBuildContextFiles(input.files, options)
+      nextPacked = await packBuildContextFiles(input.files, options)
     }
+    if (disposed) return
+    packed.value = nextPacked
     packing.value = false
-    await analyze(packed.value)
+    await analyze(nextPacked)
   } catch (error) {
     packError.value = packingErrorMessage(error)
   } finally {
@@ -211,6 +217,9 @@ function reset() {
   portEdited.value = false
   uploadProgress.value = null
   submitError.value = null
+  pollError.value = null
+  pollFailures = 0
+  lastPollOkAt.value = null
 }
 
 async function onItems(items: DataTransferItemLike[]) {
@@ -229,6 +238,7 @@ onMounted(() => {
 /* ---------- create form ---------- */
 const draftName = ref('')
 const port = ref(8080)
+const fieldErrors = reactive({ name: '', port: '' })
 
 const detectedPort = computed(() => plan.value?.port ?? plan.value?.detection?.port ?? null)
 
@@ -248,21 +258,29 @@ watch(
 )
 
 function onPortInput() {
+  fieldErrors.port = ''
   portEdited.value = true
   if (plan.value?.strategy !== 'generated') return
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535) return
   overrides.value = { ...overrides.value, port: port.value }
 }
 
-function formError(): string | null {
-  if (props.mode !== 'create') return null
+function validateCreateFields(): boolean {
+  fieldErrors.name = ''
+  fieldErrors.port = ''
+  if (props.mode !== 'create') return true
   const name = draftName.value.trim()
   if (!DNS_LABEL.test(name))
-    return 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-  if (isReservedAppName(name)) return `"${name}" is reserved by the console; pick another name.`
+    fieldErrors.name = 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+  else if (isReservedAppName(name))
+    fieldErrors.name = `"${name}" is reserved by the console; pick another name.`
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535)
-    return 'Container port must be between 1 and 65535.'
-  return null
+    fieldErrors.port = 'Container port must be between 1 and 65535.'
+  return !fieldErrors.name && !fieldErrors.port
+}
+
+async function focusInvalidCreateField() {
+  await focusControlById(fieldErrors.name ? 'app-upload-name' : 'app-upload-port')
 }
 
 /* ---------- upload and build ---------- */
@@ -289,8 +307,12 @@ interface UploadResult {
 const result = ref<UploadResult | null>(null)
 const TERMINAL = new Set(['ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED'])
 const terminal = computed(() => !!result.value && TERMINAL.has(result.value.status))
+const pollError = ref<string | null>(null)
+const pollRefreshing = ref(false)
+const lastPollOkAt = ref<number | null>(null)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollAttempts = 0
+let pollFailures = 0
 let disposed = false
 
 function stopPolling() {
@@ -300,35 +322,89 @@ function stopPolling() {
   }
 }
 
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+
 function schedulePoll() {
   stopPolling()
-  if (disposed || !result.value || terminal.value || pollAttempts++ > 240) return
+  if (disposed || !result.value || terminal.value || pollError.value || isHidden()) return
+  if (pollAttempts++ > 240) {
+    pollError.value = 'Stopped checking the build status after repeated polls.'
+    return
+  }
   pollTimer = setTimeout(() => {
     pollTimer = null
-    void pollStatus()
-      .catch(() => undefined)
-      .then(() => schedulePoll())
+    void pollStatus().then(() => schedulePoll())
   }, 2500)
 }
 
-async function pollStatus() {
+/** One status read. A failure is recorded (and stops automatic polling) so
+ *  the panel can say the shown status is stale instead of freezing on
+ *  BUILDING with no sign anything is wrong. Returns whether it succeeded. */
+async function pollStatus(): Promise<boolean> {
   const current = result.value
-  if (!current) return
-  const res = await consoleApi<{ deployments: StandaloneDeployment[] }>(
-    `${standaloneApiPath(props.cell, props.teamId, current.name)}/deployments`
-  )
-  const found = (res.deployments ?? []).find((d) => d.deploymentId === current.deploymentId)
-  if (!found || disposed) return
-  result.value = {
-    ...current,
-    status: found.status ?? current.status,
-    error: found.error ?? null,
+  if (!current) return false
+  try {
+    const res = await consoleApi<{ deployments: StandaloneDeployment[] }>(
+      `${standaloneApiPath(props.cell, props.teamId, current.name)}/deployments`
+    )
+    const found = (res.deployments ?? []).find((d) => d.deploymentId === current.deploymentId)
+    if (disposed) return false
+    if (!found) throw new Error('the deployment is not in the deployments list yet')
+    result.value = {
+      ...current,
+      status: found.status ?? current.status,
+      error: found.error ?? null,
+    }
+    pollError.value = null
+    pollFailures = 0
+    lastPollOkAt.value = Date.now()
+    return true
+  } catch (error) {
+    if (disposed) return false
+    pollFailures++
+    pollError.value =
+      `Could not refresh the build status (${error instanceof Error ? error.message : String(error)}).` +
+      ' Showing the last known status.' +
+      (pollFailures > 1 ? ` (${pollFailures} consecutive failures)` : '')
+    return false
   }
 }
+
+async function refreshStatusManually() {
+  if (pollRefreshing.value || disposed) return
+  pollRefreshing.value = true
+  try {
+    if (await pollStatus()) {
+      // A successful manual check re-arms automatic polling, including
+      // after the attempt cap stopped it.
+      pollAttempts = 0
+      schedulePoll()
+    }
+  } finally {
+    pollRefreshing.value = false
+  }
+}
+
+// Pause polling while the tab is hidden; resume (with a fresh check) when it
+// becomes visible again, unless a poll failure already stopped automatic
+// polling for the operator to retry manually.
+function onUploadVisibilityChange() {
+  if (isHidden()) {
+    stopPolling()
+    return
+  }
+  if (!disposed && result.value && !terminal.value && !pollError.value) void refreshStatusManually()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onUploadVisibilityChange)
 
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onUploadVisibilityChange)
+  if (uploadBusy.value) emit('busy-change', false)
+  if (packedContextActive.value) emit('packed-context-change', false)
 })
 
 function uploadErrorMessage(error: unknown): string {
@@ -381,9 +457,9 @@ async function submit() {
       'Build detection is still running; wait for the result before uploading.'
     return
   }
-  const invalid = formError()
-  if (invalid) {
-    submitError.value = invalid
+  if (!validateCreateFields()) {
+    submitError.value = null
+    await focusInvalidCreateField()
     return
   }
   const name = props.mode === 'create' ? draftName.value.trim() : (props.appName ?? '')
@@ -395,6 +471,9 @@ async function submit() {
   submitError.value = null
   uploadProgress.value = 0
   pollAttempts = 0
+  pollFailures = 0
+  pollError.value = null
+  lastPollOkAt.value = null
   const containerPath = standaloneApiPath(props.cell, props.teamId)
   const appPath = standaloneApiPath(props.cell, props.teamId, name)
   try {
@@ -405,6 +484,7 @@ async function submit() {
         uploadProgress.value = Math.round(fraction * 100)
       }
     )
+    if (disposed) return
     const source = buildSource(upload.uploadId)
     const body =
       props.mode === 'create'
@@ -420,6 +500,7 @@ async function submit() {
       props.mode === 'create' ? containerPath : `${appPath}/deployments`,
       { method: 'POST', body }
     )
+    if (disposed) return
     const deployment = started.deployment
     if (!deployment) throw new Error('the plane did not return a deployment')
     const containerName = started.container?.name ?? name
@@ -442,11 +523,36 @@ async function submit() {
     schedulePoll()
   } catch (error) {
     uploadProgress.value = null
-    submitError.value = uploadErrorMessage(error)
+    const message = uploadErrorMessage(error)
+    const status = (error as { status?: number } | null | undefined)?.status
+    const code = (error as { code?: string } | null | undefined)?.code
+    const field = serverErrorField(message, [
+      ['port', ['containerport', 'container port', 'ports.0']],
+      ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],
+    ] as const)
+    const lowerMessage = message.toLowerCase()
+    const serverField = lowerMessage.includes('configured default domain')
+      ? null
+      : code === 'OF_CONTAINER_EXISTS' || lowerMessage.includes('non-reserved name')
+        ? 'name'
+        : field
+    if (props.mode === 'create' && serverField && isFieldValidationStatus(status)) {
+      fieldErrors[serverField] = message
+      submitError.value = null
+      await focusInvalidCreateField()
+    } else submitError.value = message
   } finally {
     submitting.value = false
   }
 }
+
+const uploadBusy = computed(() => packing.value || submitting.value)
+watch(uploadBusy, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
+const packedContextActive = computed(() => packed.value !== null && result.value === null)
+watch(packedContextActive, (active) => emit('packed-context-change', active), {
+  immediate: true,
+  flush: 'sync',
+})
 
 const secretLabel = computed(
   () => packed.value?.secretFiles.map((file) => file.path).join(', ') ?? ''
@@ -547,20 +653,28 @@ const secretLabel = computed(
         <label class="csf-f">
           <span class="csf-l">Name</span>
           <input
+            id="app-upload-name"
             v-model="draftName"
             class="inp mono"
             placeholder="api"
             aria-label="App name"
             spellcheck="false"
             data-upload-name
+            :aria-invalid="fieldErrors.name ? 'true' : undefined"
+            :aria-describedby="fieldErrors.name ? 'app-upload-name-error' : undefined"
+            @input="fieldErrors.name = ''"
           />
-          <span class="csf-hint"
+          <span v-if="fieldErrors.name" id="app-upload-name-error" class="csf-error" role="alert">{{
+            fieldErrors.name
+          }}</span>
+          <span v-else class="csf-hint"
             >Lowercase DNS label; also the app's hostname inside its environment.</span
           >
         </label>
         <label class="csf-f" style="max-width: 160px">
           <span class="csf-l">Container port</span>
           <input
+            id="app-upload-port"
             v-model.number="port"
             class="inp mono"
             type="number"
@@ -568,9 +682,14 @@ const secretLabel = computed(
             max="65535"
             aria-label="Container port"
             data-upload-port
+            :aria-invalid="fieldErrors.port ? 'true' : undefined"
+            :aria-describedby="fieldErrors.port ? 'app-upload-port-error' : undefined"
             @input="onPortInput"
           />
-          <span class="csf-hint">Served over HTTP on the first port.</span>
+          <span v-if="fieldErrors.port" id="app-upload-port-error" class="csf-error" role="alert">{{
+            fieldErrors.port
+          }}</span>
+          <span v-else class="csf-hint">Served over HTTP on the first port.</span>
         </label>
       </div>
       <p v-else class="csf-hint">
@@ -651,8 +770,32 @@ const secretLabel = computed(
         <template v-else-if="result.status === 'FAILED'"
           >The build failed; the stage logs below keep the output.</template
         >
+        <template v-else-if="pollError">This status may be out of date.</template>
         <template v-else>The status and stage logs update as the build runs.</template>
       </p>
+      <UiBanner
+        v-if="pollError && !terminal"
+        tone="warn"
+        icon="warn"
+        role="alert"
+        data-upload-poll-error
+      >
+        <span>
+          {{ pollError }}
+          <span v-if="lastPollOkAt" class="muted"
+            >Last successful check {{ new Date(lastPollOkAt).toLocaleTimeString() }}.</span
+          >
+        </span>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="pollRefreshing"
+          data-upload-refresh-status
+          @click="refreshStatusManually"
+        >
+          {{ pollRefreshing ? 'Refreshing…' : 'Refresh status' }}
+        </UiButton>
+      </UiBanner>
       <div v-if="result.error" role="alert" class="aup-error" data-upload-build-error>
         <strong v-if="result.error.code">{{ result.error.code }}</strong>
         <span v-if="result.error.code && result.error.message">: </span>{{ result.error.message }}

@@ -93,13 +93,16 @@ describe('Pull request previews panel', () => {
       preview(3, 'CLOSED'),
     ])
     const panel = await open()
-    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=100')
+    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=200')
     expect(panel.findAll('tr[data-preview]').map((r) => r.attributes('data-preview'))).toEqual([
       '7',
       '9',
     ])
     expect(panel.text()).toContain('pr-7--shop.preview.test')
     expect(panel.text()).toContain('pr-<n>--shop.preview.test')
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('2 shown · 3 fetched')
+    expect(count).not.toContain('server limit')
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
   })
@@ -151,6 +154,18 @@ describe('Pull request previews panel', () => {
     await panel.get('input[name="approvalLabel"]').setValue('  ')
     await panel.get('form').trigger('submit')
     await flushPromises()
+    // Shortening the lifetime (7d -> 3d) warns and confirms before saving.
+    expect(panel.text()).toContain('shortens the preview lifetime')
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === base + '/preview-settings' &&
+          (options as { method?: string } | undefined)?.method === 'PUT'
+      )
+    ).toBe(false)
+    expect(panel.findAll('button').some((b) => b.text() === 'Confirm save')).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
     expect(api).toHaveBeenCalledWith(base + '/preview-settings', {
       method: 'PUT',
       body: {
@@ -163,5 +178,119 @@ describe('Pull request previews panel', () => {
       },
     })
     expect(panel.text()).toContain('Saved')
+  })
+
+  it('confirms before reloading or closing dirty preview settings', async () => {
+    respond([])
+    const panel = await open()
+    const confirmDialog = vi.fn().mockReturnValue(false)
+    Object.defineProperty(window, 'confirm', {
+      configurable: true,
+      writable: true,
+      value: confirmDialog,
+    })
+    const settingsGets = () =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === base + '/preview-settings' &&
+          !(options as { method?: string } | undefined)?.method
+      ).length
+
+    await panel.get('input[name="ttl"]').setValue(3)
+    const getsBefore = settingsGets()
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect(settingsGets()).toBe(getsBefore)
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
+
+    const details = panel.get('details')
+    const summary = details.get('summary')
+    const declinedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
+    summary.element.dispatchEvent(declinedClose)
+    expect(declinedClose.defaultPrevented).toBe(true)
+    expect(confirmDialog).toHaveBeenCalled()
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
+    confirmDialog.mockReturnValue(true)
+    const acceptedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
+    summary.element.dispatchEvent(acceptedClose)
+    expect(acceptedClose.defaultPrevented).toBe(true)
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
+
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    confirmDialog.mockReturnValue(false)
+    await panel.get('input[name="ttl"]').setValue(3)
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
+    confirmDialog.mockReturnValue(true)
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
+    confirmDialog.mockReset()
+  })
+
+  it('rejects an out-of-range lifetime on its field without saving', async () => {
+    respond([])
+    const panel = await open()
+    const ttl = panel.get('input[name="ttl"]')
+    await ttl.setValue(91)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(ttl.attributes('aria-invalid')).toBe('true')
+    expect(panel.text()).toContain('Lifetime must be a whole number between 1 and 90 days')
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === base + '/preview-settings' && (options as { method?: string })?.method === 'PUT'
+      )
+    ).toBe(false)
+  })
+
+  it('reports how many previews a disabling save tore down', async () => {
+    respond([preview(7, 'ACTIVE')])
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path === base + '/preview-settings')
+        return options.method === 'PUT'
+          ? { settings: { ...settings, enabled: false }, tornDown: 2 }
+          : { settings }
+      if (path.startsWith(base + '/previews?')) return { previews: [] }
+      throw new Error('unexpected ' + path)
+    })
+    const panel = await open()
+    await panel.get('input[name="enabled"]').setValue(false)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.text()).toContain('turns previews off')
+    expect(panel.findAll('button').some((b) => b.text() === 'Confirm save')).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.text().replace(/\s+/g, ' ')).toContain('Saved — 2 previews torn down')
+    // Editing the form afterwards invalidates the stale saved/teardown note.
+    await panel.get('input[name="ttl"]').setValue(5)
+    expect(panel.text()).not.toContain('previews torn down')
+  })
+
+  it('states the fetched count and warns when the server-side list limit is full', async () => {
+    respond(Array.from({ length: 200 }, (_, index) => preview(index + 1, 'ACTIVE')))
+    const panel = await open()
+
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('200 shown · 200 fetched')
+    expect(count).toContain('200-preview server limit is reached')
+    expect(count).toContain('older previews may be missing')
   })
 })

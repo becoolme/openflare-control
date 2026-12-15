@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{
   cell: string
   bucket: string
@@ -7,6 +9,7 @@ const props = defineProps<{
    *  taken before it no longer reflects the bucket. */
   changedAt?: number
 }>()
+const { t } = useI18n()
 const path = computed(
   () =>
     '/api/v1/cells/' +
@@ -49,30 +52,31 @@ const outdated = computed(
 </script>
 
 <template>
-  <section class="card pnl" aria-label="Bucket statistics">
+  <section class="card pnl" :aria-label="t('r2Stats.aria')">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Bucket statistics</h3
+      ><h3 class="pnl-t">{{ t('r2Stats.title') }}</h3
       ><div class="pnl-acts"
         ><UiButton size="sm" :disabled="busy" @click="load(true)">{{
-          busy ? 'Loading…' : 'Scan bucket'
+          busy ? t('common.loading') : t('r2Stats.scan')
         }}</UiButton></div
       ></header
     >
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt" class="r2s-line">
-        {{ stats.truncated ? 'At least ' : '' }}<UiNum :value="stats.objects" /> objects ·
-        {{ stats.truncated ? 'at least ' : '' }}<UiNum :value="stats.sizeBytes" kind="bytes" /> ·
+        {{ stats.truncated ? t('r2Stats.atLeast') : '' }}<UiNum :value="stats.objects" />
+        {{ t('r2Stats.objects') }} · {{ stats.truncated ? t('r2Stats.atLeast') : ''
+        }}<UiNum :value="stats.sizeBytes" kind="bytes" />
+        ·
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
-        <UiBadge v-if="stats.stale" tone="warn">Stale</UiBadge>
+        <UiBadge v-if="stats.stale" tone="warn">{{ t('r2Stats.stale') }}</UiBadge>
       </p>
-      <p v-else class="pnl-empty">No sample yet</p>
-      <p v-if="outdated && !busy" role="status" class="pnl-note"
-        >Objects changed since this sample — scan the bucket to update it.</p
-      >
-      <p v-if="stats.pending" role="status" class="pnl-note">Scan pending on cell</p>
+      <p v-else class="pnl-empty">{{ t('r2Stats.noSample') }}</p>
+      <p v-if="outdated && !busy" role="status" class="pnl-note">{{ t('r2Stats.outdated') }}</p>
+      <p v-if="stats.pending" role="status" class="pnl-note">{{ t('r2Stats.pending') }}</p>
       <p class="pnl-note"
-        >Management operations · 24h · Class A <UiNum :value="stats.classAOps" /> · Class B
+        >{{ t('r2Stats.managementOps') }} · 24h · {{ t('r2Stats.classA') }}
+        <UiNum :value="stats.classAOps" /> · {{ t('r2Stats.classB') }}
         <UiNum :value="stats.classBOps"
       /></p>
     </template>

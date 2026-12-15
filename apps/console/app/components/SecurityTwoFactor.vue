@@ -14,9 +14,11 @@ import {
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
   type PasskeyItem,
   type PasskeyStatus,
 } from '~/utils/passkeys'
+import { useI18n } from '~/composables/useI18n'
 
 interface MfaStatus {
   totp: { enrolled: boolean; confirmedAt: string | null; pendingExpiresAt: string | null }
@@ -36,6 +38,7 @@ type Gated =
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
+const { t } = useI18n()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
@@ -98,14 +101,26 @@ async function run(action: () => Promise<void>) {
     error.value =
       e instanceof ConsoleApiError || e instanceof PasskeyRequestError
         ? e.message
-        : passkeyErrorMessage(e)
+        : passkeyErrorMessage(e, t)
   } finally {
     busy.value = false
   }
 }
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await reload()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (!legacyBasicAuth.value) await run(reload)
+  if (!legacyBasicAuth.value) await loadInitial()
 })
 
 function closeForms() {
@@ -252,7 +267,7 @@ function submitGated() {
   return run(async () => {
     const body =
       method.value === 'passkey'
-        ? await passkeyProof('step_up')
+        ? await passkeyProof('step_up', undefined, t)
         : { method: method.value, code: code.value.trim() }
     let message: string
     if (action.kind === 'regenerate') {
@@ -332,7 +347,17 @@ const proofLabel: Record<ProofMethod, string> = {
       >Set up a passkey or an authenticator app to continue. The security policy requires a second
       factor for this account; the rest of the console is unavailable until one is on.</UiBanner
     >
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error" role="alert"
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
+    >
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!status && !error" :lines="2" />
 
@@ -377,7 +402,7 @@ const proofLabel: Record<ProofMethod, string> = {
           v-if="passkeyAvailability && !passkeyAvailability.ok"
           class="pnl-note"
           data-test="passkey-unavailable"
-          >{{ passkeyAvailability.message }}</p
+          >{{ passkeyAvailability ? passkeySupportText(passkeyAvailability, t) : '' }}</p
         >
         <p v-else-if="passkeyLimit" class="pnl-note"
           >You have the maximum of {{ status.passkeys?.max }} passkeys. Remove one to add
@@ -443,12 +468,18 @@ const proofLabel: Record<ProofMethod, string> = {
               >
             </div>
             <div v-if="renaming !== pk.id && !busyForm" class="pnl-acts"
-              ><UiButton size="sm" :disabled="busy" @click="openRename(pk)">Rename</UiButton
+              ><UiButton
+                size="sm"
+                :disabled="busy"
+                :aria-label="`Rename passkey ${pk.nickname}`"
+                @click="openRename(pk)"
+                >Rename</UiButton
               ><UiButton
                 size="sm"
                 class="danger"
                 data-test="passkey-remove"
                 :disabled="busy"
+                :aria-label="`Remove passkey ${pk.nickname}`"
                 @click="openGated({ kind: 'remove-passkey', passkey: pk })"
                 >Remove</UiButton
               ></div
@@ -469,6 +500,7 @@ const proofLabel: Record<ProofMethod, string> = {
               class="danger"
               data-test="mfa-remove"
               :disabled="busy"
+              aria-label="Remove authenticator app"
               @click="openGated({ kind: 'remove-totp' })"
               >Remove</UiButton
             ><UiButton

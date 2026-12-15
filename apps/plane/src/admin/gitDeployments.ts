@@ -41,7 +41,7 @@ import {
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import { mintInstallationToken } from '../gitProviders/githubAppApi.js'
-import { isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
+import { GIT_STALE_DEPLOYMENT_SQL, isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
 import { assertGitConnectionOwnedByTeam } from '../gitConnectionOwnership.js'
 import {
   assertGitHubInstallationOwnedByTeam,
@@ -101,7 +101,7 @@ const metadata = z
   .optional()
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 
-const installationBody = z
+export const installationBody = z
   .object({
     appId: z.string().regex(/^[0-9]{1,39}$/),
     accountLogin: z.string().min(1).max(100),
@@ -291,7 +291,7 @@ const failBody = z
   })
   .strict()
 
-const listJobsQuery = z
+export const listJobsQuery = z
   .object({
     commit: z
       .string()
@@ -420,6 +420,7 @@ const bindingSelect = `
          and lower(d.repo_owner)=lower(b.repo_owner)
          and lower(d.repo_name)=lower(b.repo_name)
          and d.branch=b.branch
+         and not ${GIT_STALE_DEPLOYMENT_SQL}
        order by d.created_at desc, d.deployment_id desc
        limit 1
     ) latest on true

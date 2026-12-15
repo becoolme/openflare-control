@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The signed-in principal's console sessions: where they are signed in,
  *  revoke any one of them, or sign out everywhere else. */
+import { nextTick, watch } from 'vue'
 import type { ConsoleSessionInfo } from '~/composables/useConsoleAuth'
 
 const { legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
@@ -27,12 +28,36 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await reload()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (!legacyBasicAuth.value) await run(reload)
+  if (!legacyBasicAuth.value) await loadInitial()
 })
 
 const others = computed(() => sessions.value.filter((s) => !s.current).length)
+// Revoking down to zero other sessions disarms the sign-out-everywhere
+// confirmation instead of leaving it armed for a future session.
+watch(others, (count) => {
+  if (count === 0 && confirmOthers.value) {
+    // Only take focus back when it is inside the disappearing bar.
+    const bar = document.querySelector('[aria-label="Confirm sign out other sessions"]')
+    const focusInBar = bar?.contains(document.activeElement) ?? false
+    confirmOthers.value = false
+    if (focusInBar) void restoreOthersFocus()
+    else revokeOthersTrigger = null
+  }
+})
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 function device(ua: string | null) {
   if (!ua) return 'Unknown client'
@@ -59,15 +84,85 @@ function device(ua: string | null) {
   return [browser, os].filter(Boolean).join(' on ') || ua.slice(0, 60)
 }
 
-function revoke(id: string) {
-  return run(async () => {
+const confirmRevoke = ref('')
+const confirmOthers = ref(false)
+// Arming a per-session revoke replaces its button with the confirmation bar,
+// destroying the focused element; the row survives the swap, so remember it
+// and refocus the re-rendered Revoke button inside it on cancel. The
+// sign-out-others trigger stays in the header, so its element can be kept
+// directly.
+let armedRevokeRow: HTMLElement | null = null
+const feedbackEl = ref<HTMLElement | null>(null)
+let revokeOthersTrigger: HTMLElement | null = null
+function eventTrigger(event: MouseEvent) {
+  return (
+    (event.currentTarget as HTMLElement | null) ??
+    (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  )
+}
+function armRevoke(event: MouseEvent, id: string) {
+  armedRevokeRow = eventTrigger(event)?.closest<HTMLElement>('[data-session]') ?? null
+  confirmRevoke.value = id
+}
+watch(confirmRevoke, async (id) => {
+  if (!id) return
+  await nextTick()
+  // Only the armed row renders a confirm button, so the document-wide query
+  // is a safe fallback when the row capture failed.
+  ;(
+    armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-session"]') ??
+    document.querySelector<HTMLElement>('[data-test="confirm-revoke-session"]')
+  )?.focus()
+})
+async function restoreRevokeFocus() {
+  await nextTick()
+  const row = armedRevokeRow
+  armedRevokeRow = null
+  const button = row?.isConnected
+    ? row.querySelector<HTMLElement>('[data-test="revoke-session"]')
+    : null
+  if (button) return button.focus()
+  // A successful revoke removes the row's Revoke button (or the whole row),
+  // so land on the outcome message instead of letting focus fall to <body>.
+  feedbackEl.value?.focus()
+}
+function cancelRevoke() {
+  if (busy.value) return
+  confirmRevoke.value = ''
+  void restoreRevokeFocus()
+}
+async function revoke(id: string) {
+  confirmRevoke.value = ''
+  await run(async () => {
     await consoleApi(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
     note.value = 'Session revoked.'
     await reload()
   })
+  await restoreRevokeFocus()
 }
-function revokeOthers() {
-  return run(async () => {
+function armRevokeOthers(event: MouseEvent) {
+  revokeOthersTrigger = eventTrigger(event)
+  confirmOthers.value = true
+}
+watch(confirmOthers, async (armed) => {
+  if (!armed) return
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="confirm-revoke-others"]')?.focus()
+})
+async function restoreOthersFocus() {
+  await nextTick()
+  const trigger = revokeOthersTrigger
+  revokeOthersTrigger = null
+  if (trigger?.isConnected) trigger.focus()
+}
+function cancelRevokeOthers() {
+  if (busy.value) return
+  confirmOthers.value = false
+  void restoreOthersFocus()
+}
+async function revokeOthers() {
+  confirmOthers.value = false
+  await run(async () => {
     const result = await consoleApi<{ revoked: number }>('/api/v1/auth/sessions/revoke-others', {
       method: 'POST',
     })
@@ -77,6 +172,7 @@ function revokeOthers() {
         : `Signed out ${result.revoked} other sessions.`
     await reload()
   })
+  await restoreOthersFocus()
 }
 </script>
 
@@ -90,13 +186,48 @@ function revokeOthers() {
           size="sm"
           data-test="revoke-others"
           :disabled="busy || others === 0"
-          @click="revokeOthers"
+          @click="armRevokeOthers"
           >Sign out other sessions</UiButton
         ></div
       ></header
     >
-    <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
-    <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
+    <div
+      v-if="confirmOthers && others > 0"
+      class="pnl-note"
+      role="group"
+      aria-label="Confirm sign out other sessions"
+      @keydown.esc.prevent="cancelRevokeOthers"
+    >
+      Sign out all {{ others }} other session{{ others === 1 ? '' : 's' }}? This browser stays
+      signed in.
+      <UiButton
+        size="sm"
+        class="danger"
+        data-test="confirm-revoke-others"
+        :disabled="busy"
+        @click="revokeOthers"
+        >Confirm sign out</UiButton
+      >
+      <UiButton size="sm" :disabled="busy" @click="cancelRevokeOthers">Cancel</UiButton>
+    </div>
+    <p
+      v-if="error"
+      ref="feedbackEl"
+      tabindex="-1"
+      class="pnl-note"
+      role="alert"
+      style="color: var(--err)"
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
+    >
+    <p v-else-if="note" ref="feedbackEl" tabindex="-1" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
     <div v-else-if="loaded" style="overflow-x: auto">
       <table class="tbl" style="width: 100%; min-width: 560px">
@@ -114,16 +245,30 @@ function revokeOthers() {
             <td class="mono">{{ s.ip ?? '—' }}</td>
             <td>{{ when(s.createdAt) }}</td>
             <td>{{ when(s.lastSeenAt) }}</td>
-            <td style="text-align: right"
-              ><UiButton
-                v-if="!s.current"
+            <td style="text-align: right; white-space: nowrap">
+              <span v-if="!s.current && confirmRevoke === s.id" @keydown.esc.prevent="cancelRevoke">
+                <UiButton
+                  size="sm"
+                  class="danger"
+                  data-test="confirm-revoke-session"
+                  :disabled="busy"
+                  :aria-label="`Confirm revoke ${device(s.userAgent)} session`"
+                  :title="`Revoke the ${device(s.userAgent)} session signed in at ${when(s.createdAt)}?`"
+                  @click="revoke(s.id)"
+                  >Confirm revoke</UiButton
+                >
+                <UiButton size="sm" :disabled="busy" @click="cancelRevoke">Cancel</UiButton>
+              </span>
+              <UiButton
+                v-else-if="!s.current"
                 size="sm"
                 data-test="revoke-session"
                 :disabled="busy"
-                @click="revoke(s.id)"
+                :aria-label="`Revoke ${device(s.userAgent)} session signed in at ${when(s.createdAt)}`"
+                @click="armRevoke($event, s.id)"
                 >Revoke</UiButton
-              ></td
-            >
+              >
+            </td>
           </tr>
         </tbody>
       </table>

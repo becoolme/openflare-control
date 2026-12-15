@@ -26,6 +26,12 @@ describe('console passwords', () => {
     expect(await verifyPassword('anything', 'plain')).toBe(false)
     expect(await verifyPassword('anything', 'scrypt$40$8$1$AAAA$AAAA')).toBe(false)
     expect(await verifyPassword('anything', 'bcrypt$10$abc')).toBe(false)
+    // Well formed, but scrypt would need more than its memory cap: a failed
+    // check, not a thrown error.
+    const salt = 'A'.repeat(22)
+    const key = 'A'.repeat(43)
+    expect(await verifyPassword('anything', ['scrypt', 16, 8, 1, salt, key].join('$'))).toBe(false)
+    expect(await verifyPassword('anything', ['scrypt', 20, 8, 1, salt, key].join('$'))).toBe(false)
     await expect(burnPasswordCheck('anything')).resolves.toBeUndefined()
   })
 

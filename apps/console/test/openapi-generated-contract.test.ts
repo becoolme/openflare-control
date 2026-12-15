@@ -36,7 +36,7 @@ const mappedConsoleTypes = new Set(
  */
 const consoleOnlyTypes = {
   // Cell-wide aggregates and page view models assembled by the Console.
-  aggregates: ['CellInfo', 'WorkerDetail', 'ServiceCatalog'],
+  aggregates: ['CellInfo', 'CellPublicTcpCapability', 'WorkerDetail', 'ServiceCatalog'],
   // Git-deploy jobs and installation records publish no component schemas;
   // preview rows and settings are mapped above.
   gitDeploy: [
@@ -47,6 +47,8 @@ const consoleOnlyTypes = {
     'GitProviderId',
     'GitTargetType',
     'GitTargetInfo',
+    'GitConnectionCreateInput',
+    'GitConnectionPatchInput',
     'GitRepositoryBindingInfo',
     'GitDeploymentBuildLogTail',
     'GitDeploymentJobMetadata',

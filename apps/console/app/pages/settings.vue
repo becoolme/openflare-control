@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import {
   ConsoleApiError,
+  apiCreateGitConnection,
+  apiGitConnection,
+  apiGitConnections,
   apiGitHubApps,
   apiGitInstallations,
+  apiPatchGitConnection,
   apiPutGitInstallation,
   apiStartUpdate,
   apiSwitchEdgeMode,
@@ -11,6 +15,7 @@ import {
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitConnectionInfo,
   type GitHubAppInfo,
   type GitInstallationInfo,
   type GitInstallationStatus,
@@ -21,10 +26,22 @@ import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
+  focusControlById,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+import {
+  type GitConnectionDraft,
   type GitInstallationDraft,
   gitInstallationInputFrom,
+  gitInstallationValidationKey,
+  normalizeGitConnectionCreateDraft,
+  normalizeGitConnectionPatchDraft,
   normalizeGitInstallationDraft,
-  validateGitInstallationDraft,
+  validateGitConnectionDraftFields,
+  validateGitInstallationDraftFields,
+  type GitConnectionValidationField,
+  type GitInstallationValidationField,
 } from '~/utils/gitDeploy'
 
 definePageMeta({
@@ -64,7 +81,6 @@ const gitInstallationsError = ref<string | null>(null)
 const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
-const gitInstallationFormError = ref<string | null>(null)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
@@ -73,6 +89,17 @@ const gitInstallationForm = reactive<GitInstallationDraft>({
   accountLogin: '',
   accountType: 'Organization',
   status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+const gitInstallationFieldErrors = reactive<
+  Record<GitInstallationValidationField, string>
+>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: '',
+  status: '',
   privateKeySecretRef: '',
   webhookSecretRef: '',
 })
@@ -88,19 +115,53 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
 }
 
+function clearGitInstallationFieldErrors() {
+  for (const field of Object.keys(gitInstallationFieldErrors) as GitInstallationValidationField[])
+    gitInstallationFieldErrors[field] = ''
+}
+
+function gitInstallationFieldId(field: GitInstallationValidationField): string {
+  return `git-installation-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitInstallationFieldOrder: GitInstallationValidationField[] = [
+  'installationId',
+  'appId',
+  'accountLogin',
+  'accountType',
+  'status',
+  'privateKeySecretRef',
+  'webhookSecretRef',
+]
+
+async function focusGitInstallationInvalid() {
+  const field = gitInstallationFieldOrder.find((name) => gitInstallationFieldErrors[name])
+  if (field) await focusControlById(gitInstallationFieldId(field))
+}
+
+function validateGitInstallationForm(): boolean {
+  clearGitInstallationFieldErrors()
+  const errors = validateGitInstallationDraftFields(gitInstallationForm)
+  for (const [field, error] of Object.entries(errors)) {
+    gitInstallationFieldErrors[field as GitInstallationValidationField] = t(
+      gitInstallationValidationKey(error)
+    )
+  }
+  return !gitInstallationFieldOrder.some((field) => gitInstallationFieldErrors[field])
+}
+
 async function refreshGitInstallations() {
   gitInstallationsError.value = null
   gitInstallationsActionError.value = null
+  gitInstallationsUnavailable.value = false
+  gitInstallationsLoading.value = true
   try {
     const data = await apiGitInstallations()
     gitInstallations.value = data.installations
     gitInstallationsUnavailable.value = false
   } catch (error) {
-    gitInstallations.value = []
-    if (
-      error instanceof ConsoleApiError &&
-      (error.status === 404 || [0, 502, 503].includes(error.status))
-    ) {
+    if (error instanceof ConsoleApiError && error.status === 404) {
+      gitInstallations.value = []
       gitInstallationsUnavailable.value = true
     } else {
       gitInstallationsError.value = error instanceof Error ? error.message : String(error)
@@ -126,40 +187,68 @@ async function refreshGitHubApps() {
 function openGitInstallationAdd() {
   fillGitInstallationForm()
   gitInstallationEditing.value = false
-  gitInstallationFormError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
   gitInstallationDialogOpen.value = true
 }
 
 function openGitInstallationEdit(installation: GitInstallationInfo) {
   fillGitInstallationForm(installation)
   gitInstallationEditing.value = true
-  gitInstallationFormError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
   gitInstallationDialogOpen.value = true
 }
 
 function closeGitInstallationDialog() {
   gitInstallationDialogOpen.value = false
-  gitInstallationFormError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
 }
 
 async function saveGitInstallation() {
   gitInstallationFormActionError.value = null
-  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
-  if (gitInstallationFormError.value) return
+  if (!validateGitInstallationForm()) {
+    await focusGitInstallationInvalid()
+    return
+  }
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
   const editing = gitInstallationEditing.value
   const saved = await gitInstallationAction.run(
     () => apiPutGitInstallation(normalized.installationId, normalized.input),
-    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+    {
+      success: editing
+        ? t('settings.githubInstallationUpdated')
+        : t('settings.githubInstallationRegistered'),
+    }
   )
   if (saved !== undefined) {
     closeGitInstallationDialog()
     await refreshGitInstallations()
   } else {
-    gitInstallationFormActionError.value = gitInstallationAction.errorDetail.value
+    const detail = gitInstallationAction.errorDetail.value
+    const message = detail?.message ?? gitInstallationAction.error.value ?? ''
+    const conflict = detail?.code === 'OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
+    const field = conflict
+      ? 'privateKeySecretRef'
+      : message.includes('privateKeySecretRef and webhookSecretRef')
+        ? 'privateKeySecretRef'
+        : serverErrorField(message, [
+            ['privateKeySecretRef', ['privatekeysecretref', 'private key']],
+            ['webhookSecretRef', ['webhooksecretref', 'webhook secret']],
+            ['installationId', ['installationid', 'installation id', 'installation']],
+            ['appId', ['appid', 'app id']],
+            ['accountLogin', ['accountlogin', 'account login']],
+            ['accountType', ['accounttype', 'account type']],
+            ['status', ['status']],
+          ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitInstallationFieldErrors[field] = message
+      gitInstallationFormActionError.value = null
+      await focusGitInstallationInvalid()
+    } else {
+      gitInstallationFormActionError.value = detail
+    }
   }
 }
 
@@ -177,18 +266,202 @@ async function transitionGitInstallation(
       ),
     {
       success:
-        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+        target === 'ACTIVE'
+          ? t('settings.githubInstallationActivated')
+          : t('settings.githubInstallationSuspended'),
     }
   )
   if (updated !== undefined) await refreshGitInstallations()
   else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
 }
 
+/* Self-hosted forge connections. The item read is intentional: edit always
+ * re-reads the row so the form is not built from a stale list projection. */
+const gitConnections = ref<GitConnectionInfo[]>([])
+const gitConnectionsLoading = ref(true)
+const gitConnectionsError = ref<string | null>(null)
+const gitConnectionsActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionDialogOpen = ref(false)
+const gitConnectionEditingId = ref<string | null>(null)
+const gitConnectionFormError = ref<string | null>(null)
+const gitConnectionFormActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionAction = useAction()
+const gitConnectionItemLoading = ref(false)
+const gitConnectionWebhookSecret = ref<string | null>(null)
+const gitConnectionWebhookSecretPath = ref<string | null>(null)
+const gitConnectionForm = reactive<GitConnectionDraft>({
+  provider: 'gitlab',
+  displayName: '',
+  baseUrl: '',
+  tokenUsername: '',
+  accessToken: '',
+  status: 'ACTIVE',
+  rotateWebhookSecret: false,
+})
+const gitConnectionFieldErrors = reactive<Record<GitConnectionValidationField, string>>({
+  provider: '',
+  displayName: '',
+  baseUrl: '',
+  accessToken: '',
+  tokenUsername: '',
+  status: '',
+})
+
+function fillGitConnectionForm(connection?: GitConnectionInfo) {
+  gitConnectionForm.provider = connection?.provider ?? 'gitlab'
+  gitConnectionForm.displayName = connection?.displayName ?? ''
+  gitConnectionForm.baseUrl = connection?.baseUrl ?? ''
+  gitConnectionForm.tokenUsername = connection?.tokenUsername ?? ''
+  gitConnectionForm.accessToken = ''
+  gitConnectionForm.status = connection?.status ?? 'ACTIVE'
+  gitConnectionForm.rotateWebhookSecret = false
+}
+
+function clearGitConnectionFieldErrors() {
+  for (const field of Object.keys(gitConnectionFieldErrors) as GitConnectionValidationField[])
+    gitConnectionFieldErrors[field] = ''
+}
+
+function gitConnectionFieldId(field: GitConnectionValidationField): string {
+  return `git-connection-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitConnectionFieldOrder: GitConnectionValidationField[] = [
+  'provider',
+  'displayName',
+  'baseUrl',
+  'tokenUsername',
+  'status',
+  'accessToken',
+]
+
+async function focusGitConnectionInvalid() {
+  const field = gitConnectionFieldOrder.find((name) => gitConnectionFieldErrors[name])
+  if (field) await focusControlById(gitConnectionFieldId(field))
+}
+
+function validateGitConnectionForm(mode: 'create' | 'edit'): boolean {
+  clearGitConnectionFieldErrors()
+  gitConnectionFormError.value = null
+  Object.assign(gitConnectionFieldErrors, validateGitConnectionDraftFields(gitConnectionForm, mode))
+  return !gitConnectionFieldOrder.some((field) => gitConnectionFieldErrors[field])
+}
+
+async function refreshGitConnections() {
+  gitConnectionsError.value = null
+  gitConnectionsActionError.value = null
+  try {
+    const data = await apiGitConnections()
+    gitConnections.value = data.connections
+  } catch (error) {
+    gitConnections.value = []
+    gitConnectionsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitConnectionsLoading.value = false
+  }
+}
+
+function openGitConnectionAdd() {
+  fillGitConnectionForm()
+  gitConnectionEditingId.value = null
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
+  gitConnectionDialogOpen.value = true
+}
+
+async function openGitConnectionEdit(connection: GitConnectionInfo) {
+  if (gitConnectionItemLoading.value) return
+  gitConnectionItemLoading.value = true
+  gitConnectionsActionError.value = null
+  try {
+    const fresh = await apiGitConnection(connection.connectionId)
+    fillGitConnectionForm(fresh.connection)
+    gitConnectionEditingId.value = connection.connectionId
+    gitConnectionFormError.value = null
+    gitConnectionFormActionError.value = null
+    gitConnectionDialogOpen.value = true
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    gitConnectionsActionError.value =
+      error instanceof ConsoleApiError
+        ? { message, code: error.code, status: error.status, errorId: error.errorId }
+        : { message }
+    toasts.err(message)
+  } finally {
+    gitConnectionItemLoading.value = false
+  }
+}
+
+function closeGitConnectionDialog() {
+  gitConnectionDialogOpen.value = false
+  gitConnectionForm.accessToken = ''
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
+}
+
+async function saveGitConnection() {
+  gitConnectionFormActionError.value = null
+  const editingId = gitConnectionEditingId.value
+  if (!validateGitConnectionForm(editingId ? 'edit' : 'create')) {
+    await focusGitConnectionInvalid()
+    return
+  }
+  const editing = Boolean(editingId)
+  const saved = await gitConnectionAction.run(
+    () =>
+      editingId
+        ? apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))
+        : apiCreateGitConnection(normalizeGitConnectionCreateDraft(gitConnectionForm)),
+    { success: editing ? 'git connection updated' : 'git connection created' }
+  )
+  if (saved !== undefined) {
+    closeGitConnectionDialog()
+    if (saved.webhookSecret) {
+      gitConnectionWebhookSecret.value = saved.webhookSecret
+      gitConnectionWebhookSecretPath.value = saved.connection.webhookPath
+    }
+    await refreshGitConnections()
+  } else {
+    const detail = gitConnectionAction.errorDetail.value
+    const message = detail?.message ?? gitConnectionAction.error.value ?? ''
+    const field = serverErrorField(message, [
+      ['displayName', ['displayname', 'display name']],
+      ['tokenUsername', ['tokenusername', 'token username']],
+      ['accessToken', ['accesstoken', 'access token']],
+      ['baseUrl', ['baseurl', 'base url']],
+      ['provider', ['provider']],
+      ['status', ['status']],
+    ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitConnectionFieldErrors[field] = message
+      gitConnectionFormActionError.value = null
+      gitConnectionFormError.value = null
+      await focusGitConnectionInvalid()
+    } else {
+      gitConnectionFormActionError.value = detail
+    }
+  }
+}
+
+function dismissGitConnectionWebhookSecret() {
+  gitConnectionWebhookSecret.value = null
+  gitConnectionWebhookSecretPath.value = null
+}
+
+const gitConnectionsDisplayError = computed(
+  () => gitConnectionsActionError.value?.message ?? gitConnectionsError.value
+)
+const gitConnectionFormDisplayError = computed(
+  () => gitConnectionFormActionError.value?.message ?? gitConnectionFormError.value
+)
+
 const gitInstallationsDisplayError = computed(
-  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+  () => gitInstallationsActionError.value?.message ?? null
 )
 const gitInstallationFormDisplayError = computed(
-  () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
+  () => gitInstallationFormActionError.value?.message ?? null
 )
 
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
@@ -307,7 +580,7 @@ async function submitChannelSwitch() {
   try {
     await apiSwitchUpdateChannel(target)
     channelSwitchOpen.value = false
-    toasts.ok(`update channel switched to ${target}`)
+    toasts.ok(t('settings.channelSwitched', { target }))
     await refreshStatus()
     await checkUpdates(true)
   } catch (error) {
@@ -335,8 +608,8 @@ const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
   edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
 )
 const edgeModeLabel = computed(() => {
-  if (!edgeMode.value?.available) return 'unavailable'
-  if (!edgeModeCurrent.value) return 'unknown'
+  if (!edgeMode.value?.available) return t('common.unavailable')
+  if (!edgeModeCurrent.value) return t('settings.unknownWord')
   return edgeModeCurrent.value
 })
 
@@ -353,9 +626,9 @@ const scaleSwitchError = ref<string | null>(null)
 const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
 const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
 const scaleZeroLabel = computed(() => {
-  if (!scaleZero.value?.available) return 'unavailable'
-  if (scaleZero.value.enabled === null) return 'unknown'
-  return scaleZero.value.enabled ? 'enabled' : 'disabled'
+  if (!scaleZero.value?.available) return t('common.unavailable')
+  if (scaleZero.value.enabled === null) return t('settings.unknownWord')
+  return scaleZero.value.enabled ? t('overview.enabled') : t('settings.disabledWord')
 })
 
 function openScaleSwitch() {
@@ -374,7 +647,7 @@ async function submitScaleSwitch() {
     const started = await apiSwitchScaleZero(target)
     job.value = started.job
     scaleSwitchOpen.value = false
-    toasts.ok(`scale-to-zero ${expected} started`)
+    toasts.ok(target ? t('settings.scaleEnableStarted') : t('settings.scaleDisableStarted'))
     void pollJob(started.job.id)
   } catch (error) {
     scaleSwitchError.value = error instanceof Error ? error.message : String(error)
@@ -399,7 +672,7 @@ async function submitEdgeSwitch() {
     const started = await apiSwitchEdgeMode(target)
     job.value = started.job
     edgeSwitchOpen.value = false
-    toasts.ok(`edge mode switch to ${target} started`)
+    toasts.ok(t('settings.edgeSwitchStarted', { target }))
     void pollJob(started.job.id)
   } catch (error) {
     edgeSwitchError.value = error instanceof Error ? error.message : String(error)
@@ -430,11 +703,37 @@ const progress = computed(() => {
 })
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTick: (() => Promise<void>) | null = null
+let pollingJobId: string | null = null
+let inFlightJobId: string | null = null
 let disposed = false
-function stopPolling() {
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function clearPollTimer() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
 }
+function stopPolling() {
+  clearPollTimer()
+  pollTick = null
+  pollingJobId = null
+}
+function schedulePollTick() {
+  clearPollTimer()
+  if (disposed || !pollTick || isHidden()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    if (pollTick) void pollTick()
+  }, 1500)
+}
+function onPollVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && pollTick && pollingJobId && inFlightJobId !== pollingJobId) void pollTick()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onPollVisibilityChange)
 
 async function refreshStatus() {
   loadError.value = null
@@ -463,7 +762,7 @@ async function checkUpdates(silent = false) {
   try {
     await apiUpdateCheck()
     await refreshStatus()
-    if (!silent) toasts.ok('release check complete')
+    if (!silent) toasts.ok(t('settings.releaseCheckComplete'))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     checkError.value = message
@@ -488,7 +787,7 @@ async function submitUpdate() {
     const started = await apiStartUpdate(target)
     job.value = started.job
     confirmOpen.value = false
-    toasts.ok(`update to ${target} started`)
+    toasts.ok(t('settings.updateStarted', { version: target }))
     void pollJob(started.job.id)
   } catch (error) {
     upgradeError.value = error instanceof Error ? error.message : String(error)
@@ -499,25 +798,30 @@ async function submitUpdate() {
 }
 
 async function pollJob(jobId: string) {
+  if (pollingJobId === jobId && pollTick) return
   stopPolling()
+  pollingJobId = jobId
   const tick = async () => {
-    if (disposed) return
+    if (disposed || pollingJobId !== jobId || isHidden() || inFlightJobId === jobId) return
+    inFlightJobId = jobId
     try {
       const found = await apiUpdateJob(jobId)
       // A request in flight at unmount must not touch page state or schedule
-      // the next tick: that is how polling used to outlive the page.
-      if (disposed) return
+      // the next tick: that is how polling used to outlive the page. If the tab
+      // has since hidden, discard this result and fetch fresh state on return.
+      if (disposed || pollingJobId !== jobId || isHidden()) return
+      if (inFlightJobId === jobId) inFlightJobId = null
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
         // edge-mode jobs are not platform upgrades: nothing was updated, so
         // the toast and the celebration must name the switch instead.
         if (found.job.kind === 'edge-mode') {
-          toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+          toasts.ok(t('settings.edgeSwitched', { target: found.job.edgeModeTarget ?? '' }))
         } else if (found.job.kind === 'scale-zero') {
-          toasts.ok(`scale-to-zero ${found.job.scaleZeroTarget ? 'enabled' : 'disabled'}`)
+          toasts.ok(found.job.scaleZeroTarget ? t('settings.scaleNowEnabled') : t('settings.scaleNowDisabled'))
         } else {
-          toasts.ok(`platform updated to ${found.job.targetVersion}`)
+          toasts.ok(t('settings.platformUpdated', { version: found.job.targetVersion ?? '' }))
         }
         maybeCelebrateUpdate(found.job)
         stopPolling()
@@ -527,21 +831,35 @@ async function pollJob(jobId: string) {
       if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
         toasts.err(
           found.job.error ??
-            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : found.job.kind === 'scale-zero' ? 'scale-to-zero switch' : 'update'} ${found.job.status.toLowerCase()}`
+            t('settings.jobFailed', {
+              label:
+                found.job.kind === 'edge-mode'
+                  ? t('settings.edgeModeSwitchLabel')
+                  : found.job.kind === 'scale-zero'
+                    ? t('settings.scaleZeroSwitchLabel')
+                    : t('settings.updateLabel'),
+              status:
+                found.job.status === 'INTERRUPTED'
+                  ? t('settings.interruptedWord')
+                  : t('settings.failedWord'),
+            })
         )
         stopPolling()
         await refreshStatus()
         return
       }
     } catch (error) {
-      if (disposed) return
+      if (disposed || pollingJobId !== jobId) return
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null
     }
-    if (disposed) return
-    pollTimer = setTimeout(tick, 1500)
+    if (disposed || pollingJobId !== jobId) return
+    schedulePollTick()
   }
+  pollTick = tick
   void tick()
 }
 
@@ -594,13 +912,14 @@ function reloadConsole() {
 onMounted(async () => {
   void refreshGitHubApps()
   void refreshGitInstallations()
+  void refreshGitConnections()
   void refreshAdvisories()
   const appMarker = route.query.githubApp
   if (typeof appMarker === 'string') {
-    if (appMarker === 'created') toasts.ok('GitHub App created')
-    else if (appMarker === 'installed') toasts.ok('GitHub App installed')
-    else if (appMarker === 'requested') toasts.ok('Installation requested; an owner must approve it')
-    else toasts.err(`GitHub App setup failed: ${appMarker}`)
+    if (appMarker === 'created') toasts.ok(t('settings.githubAppCreated'))
+    else if (appMarker === 'installed') toasts.ok(t('settings.githubAppInstalled'))
+    else if (appMarker === 'requested') toasts.ok(t('settings.githubAppRequested'))
+    else toasts.err(t('settings.githubAppFailed', { marker: appMarker }))
     const query = { ...route.query }
     delete query.githubApp
     void router.replace({ query })
@@ -617,6 +936,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onPollVisibilityChange)
 })
 </script>
 
@@ -624,7 +945,7 @@ onBeforeUnmount(() => {
   <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Platform</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('settings.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
           {{ t('settings.subtitle') }}
@@ -728,14 +1049,14 @@ onBeforeUnmount(() => {
       <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
-            Update channel <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
+            {{ t('settings.updateChannel') }} <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 680px">
             <template v-if="updateChannelCurrent === 'rc'">
-              rc discovery is enabled for deployments already pinned to an rc release. Stable and rc trains are never mixed automatically.
+              {{ t('settings.channelRcHint') }}
             </template>
             <template v-else>
-              Only strict stable releases are discovered. Opt into rc discovery only when dogfooding prerelease update trains.
+              {{ t('settings.channelStableHint') }}
             </template>
           </div>
         </div>
@@ -745,7 +1066,7 @@ onBeforeUnmount(() => {
           :disabled="jobActive || channelSwitching"
           @click="openChannelSwitch"
         >
-          <UiIcon name="redo" />Switch to {{ updateChannelTarget }}
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: updateChannelTarget }) }}
         </UiButton>
       </div>
 
@@ -791,13 +1112,13 @@ onBeforeUnmount(() => {
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 640px">
             <template v-if="edgeModeCurrent === 'proxied'">
-              Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.
+              {{ t('settings.edgeProxiedHint') }}
             </template>
             <template v-else-if="edgeModeCurrent === 'dns-only'">
-              Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.
+              {{ t('settings.edgeDnsOnlyHint') }}
             </template>
             <template v-else>
-              The edge mode could not be determined from the deployment environment.
+              {{ t('settings.edgeUnknownHint') }}
             </template>
           </div>
         </div>
@@ -807,7 +1128,7 @@ onBeforeUnmount(() => {
           :disabled="jobActive || edgeSwitching"
           @click="openEdgeSwitch"
         >
-          <UiIcon name="redo" />Switch to {{ edgeTargetMode }}
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: edgeTargetMode }) }}
         </UiButton>
       </div>
 
@@ -815,7 +1136,7 @@ onBeforeUnmount(() => {
         <div style="display: flex; align-items: center; gap: 8px">
           <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
           <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
-          <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
+          <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeSwitchingTo', { target: edgeModeJob.edgeModeTarget ?? '', step: edgeModeJob.step }) }}</span>
         </div>
         <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
         <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
@@ -832,17 +1153,17 @@ onBeforeUnmount(() => {
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
             <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
-            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">idle {{ Math.round(scaleZero.idleMs / 60000) }}m</span>
+            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">{{ t('settings.idleMinutes', { minutes: Math.round(scaleZero.idleMs / 60000) }) }}</span>
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 680px">
             <template v-if="scaleZero?.enabled">
-              Idle tenants hibernate and their workerd processes exit; HTTP, cron, queue and alarm traffic wakes them on demand. Workflow tenants never sleep, and active requests or pending waitUntil work fail closed and keep a tenant resident.
+              {{ t('settings.scaleEnabledHint') }}
             </template>
             <template v-else-if="scaleZero?.enabled === false">
-              Tenant workerd processes stay resident even when idle. Enable scale-to-zero to reclaim memory on this cell at the cost of a cold-start wake after the idle timeout.
+              {{ t('settings.scaleDisabledHint') }}
             </template>
             <template v-else>
-              The scale-to-zero state could not be determined from the deployment environment.
+              {{ t('settings.scaleUnknownHint') }}
             </template>
           </div>
           <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
@@ -853,19 +1174,47 @@ onBeforeUnmount(() => {
           :disabled="jobActive || scaleSwitching"
           @click="openScaleSwitch"
         >
-          <UiIcon name="redo" />{{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }}
+          <UiIcon name="redo" />{{ scaleZeroTarget ? t('common.enable') : t('common.disable') }}
         </UiButton>
       </div>
 
       <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; gap: 8px">
           <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
-          <span class="muted" style="font-size: 12.5px">{{ scaleZeroJob.scaleZeroTarget ? 'enabling' : 'disabling' }} scale-to-zero · step {{ scaleZeroJob.step }}</span>
+          <span class="muted" style="font-size: 12.5px">{{ t(scaleZeroJob.scaleZeroTarget ? 'settings.scaleSwitchingEnable' : 'settings.scaleSwitchingDisable', { step: scaleZeroJob.step }) }}</span>
         </div>
         <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
         <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
       </div>
     </section>
+
+    <GitConnections
+      v-model:provider="gitConnectionForm.provider"
+      v-model:display-name="gitConnectionForm.displayName"
+      v-model:base-url="gitConnectionForm.baseUrl"
+      v-model:token-username="gitConnectionForm.tokenUsername"
+      v-model:access-token="gitConnectionForm.accessToken"
+      v-model:status="gitConnectionForm.status"
+      v-model:rotate-webhook-secret="gitConnectionForm.rotateWebhookSecret"
+      :connections="gitConnections"
+      :loading="gitConnectionsLoading"
+      :error="gitConnectionsDisplayError"
+      :error-code="gitConnectionsActionError?.code ?? null"
+      :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
+      :dialog-open="gitConnectionDialogOpen"
+      :editing="Boolean(gitConnectionEditingId)"
+      :form-error="gitConnectionFormDisplayError"
+      :form-error-code="gitConnectionFormActionError?.code ?? null"
+      :field-errors="gitConnectionFieldErrors"
+      :webhook-secret="gitConnectionWebhookSecret"
+      :webhook-secret-path="gitConnectionWebhookSecretPath"
+      @add="openGitConnectionAdd"
+      @edit="openGitConnectionEdit"
+      @cancel="closeGitConnectionDialog"
+      @save="saveGitConnection"
+      @dismiss-secret="dismissGitConnectionWebhookSecret"
+      @clear-field="gitConnectionFieldErrors[$event] = ''"
+    />
 
     <GitInstallations
       v-model:installation-id="gitInstallationForm.installationId"
@@ -879,17 +1228,21 @@ onBeforeUnmount(() => {
       :loading="gitInstallationsLoading"
       :unavailable="gitInstallationsUnavailable"
       :error="gitInstallationsDisplayError"
+      :load-error="gitInstallationsError"
       :error-code="gitInstallationsActionError?.code ?? null"
       :pending="gitInstallationAction.pending.value"
       :dialog-open="gitInstallationDialogOpen"
       :editing="gitInstallationEditing"
       :form-error="gitInstallationFormDisplayError"
       :form-error-code="gitInstallationFormActionError?.code ?? null"
+      :field-errors="gitInstallationFieldErrors"
       @add="openGitInstallationAdd"
       @edit="openGitInstallationEdit"
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"
       @transition="transitionGitInstallation"
+      @refresh="refreshGitInstallations"
+      @clear-field="gitInstallationFieldErrors[$event] = ''"
     />
 
     <GitHubAppSettings
@@ -919,7 +1272,7 @@ onBeforeUnmount(() => {
           </div>
     </UiDialog>
 
-      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert @close="confirmOpen = false">
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert :static="starting" @close="!starting && (confirmOpen = false)">
       <div class="dlg-h">
             {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
           </div>
@@ -928,8 +1281,8 @@ onBeforeUnmount(() => {
               {{ t('settings.upgradeBody') }}
             </p>
             <div v-if="upgradeReleaseNotes.length" class="update-notes">
-              <div class="update-notes-label">Included in this upgrade</div>
-              <div class="update-notes-scroll" tabindex="0" aria-label="Included update entries">
+              <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
+              <div class="update-notes-scroll" tabindex="0" :aria-label="t('settings.updateNotesAria')">
                 <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
                   <div class="update-notes-version">
                     <span class="mono">{{ notesVersion.version }}</span>
@@ -938,7 +1291,7 @@ onBeforeUnmount(() => {
                   <ul v-if="notesVersion.entries.length">
                     <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
                   </ul>
-                  <p v-else class="update-notes-empty">The changelog entry for this version has no summary bullets.</p>
+                  <p v-else class="update-notes-empty">{{ t('settings.updateNotesEmpty') }}</p>
                 </section>
               </div>
             </div>
@@ -952,7 +1305,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="starting" @click="!starting && (confirmOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
               </UiButton>
@@ -960,21 +1313,21 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="channelSwitchOpen" label="Switch update channel" width="500px" alert @close="channelSwitchOpen = false">
+      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert :static="channelSwitching" @close="!channelSwitching && (channelSwitchOpen = false)">
       <div class="dlg-h">
-        Switch update channel to {{ updateChannelTarget }}?
+        {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
       </div>
       <form class="dlg-body" @submit.prevent="submitChannelSwitch">
         <p class="muted" style="font-size: 13px; margin: 0">
           <template v-if="updateChannelTarget === 'rc'">
-            rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
+            {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span> {{ t('settings.channelRcBodyAfter') }}
           </template>
           <template v-else>
-            Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
+            {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span> {{ t('settings.channelStableBodyAfter') }}
           </template>
         </p>
         <label>
-          <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
+          <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ updateChannelTarget }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
           <input
             v-model="channelSwitchText"
             :placeholder="updateChannelTarget"
@@ -983,30 +1336,30 @@ onBeforeUnmount(() => {
         </label>
         <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="channelSwitching" @click="!channelSwitching && (channelSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
-            {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
+            {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
           </UiButton>
         </div>
       </form>
     </UiDialog>
 
-      <UiDialog :open="scaleSwitchOpen" label="Switch scale-to-zero" width="500px" alert @close="scaleSwitchOpen = false">
+      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert :static="scaleSwitching" @close="!scaleSwitching && (scaleSwitchOpen = false)">
       <div class="dlg-h">
-            {{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }} tenant scale-to-zero?
+            {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
           </div>
           <form class="dlg-body" @submit.prevent="submitScaleSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
-              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">of-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
+              {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span>{{ t('settings.scaleBodyAfter') }}
             </p>
             <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
-              After enabling, tenants idle for <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.
+              {{ t('settings.scaleEnabledAfterBefore') }} <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> {{ t('settings.scaleEnabledAfterAfter') }}
             </p>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.
+              {{ t('settings.scaleDisabledAfter') }}
             </p>
             <label>
-              <span class="muted">Type <span class="mono">{{ scaleZeroTargetLabel }}</span> to confirm</span>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ scaleZeroTargetLabel }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
               <input
                 v-model="scaleSwitchText"
                 :placeholder="scaleZeroTargetLabel"
@@ -1015,36 +1368,36 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="scaleSwitching" @click="!scaleSwitching && (scaleSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
-                {{ scaleSwitching ? 'Starting…' : scaleZeroTargetLabel === 'enable' ? 'Enable scale-to-zero' : 'Disable scale-to-zero' }}
+                {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
               </UiButton>
             </div>
           </form>
     </UiDialog>
 
-      <UiDialog :open="edgeSwitchOpen" label="Switch edge mode" width="500px" alert @close="edgeSwitchOpen = false">
+      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert :static="edgeSwitching" @close="!edgeSwitching && (edgeSwitchOpen = false)">
       <div class="dlg-h">
-            Switch edge mode to {{ edgeTargetMode }}?
+            {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
           </div>
           <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
-              The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
+              {{ t('settings.edgeBodyBefore') }} <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
             </p>
             <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
-              After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
+              {{ t('settings.edgeProxiedAfter') }}
             </p>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
+              {{ t('settings.edgeDnsOnlyAfter') }}
             </p>
             <p
               v-if="edgeTargetMode === 'proxied'"
               style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
             >
-              Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be <strong>Full</strong> or <strong>Full (strict)</strong>. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.
+              {{ t('settings.edgePreflightBefore') }} <strong>Full</strong> {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>. {{ t('settings.edgePreflightAfter') }}
             </p>
             <label>
-              <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ edgeTargetMode }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
               <input
                 v-model="edgeSwitchText"
                 :placeholder="edgeTargetMode"
@@ -1053,9 +1406,9 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="edgeSwitching" @click="!edgeSwitching && (edgeSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
-                {{ edgeSwitching ? 'Starting…' : 'Switch edge mode' }}
+                {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
               </UiButton>
             </div>
           </form>

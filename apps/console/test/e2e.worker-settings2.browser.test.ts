@@ -192,6 +192,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // Discard changes restores a removed key
       await panel.getByRole('button', { name: 'Remove BETA' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove BETA' }).click()
       await rowText('BETA').waitFor({ state: 'detached' })
       await discard.click()
       await rowText('BETA').waitFor()
@@ -209,6 +210,8 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await panel.getByRole('button', { name: 'Save version' }).click()
       const alert = panel.getByRole('alert').filter({ hasText: /Active version changed/ })
       await alert.waitFor()
+      // Reloading over the unsaved local edit asks before discarding it.
+      page.once('dialog', (d) => void d.accept())
       await alert.getByRole('button', { name: 'Reload variables' }).click()
       await alert.waitFor({ state: 'detached' })
       await expect
@@ -384,6 +387,9 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await card.getByRole('button', { name: 'Edit', exact: true }).click()
       expect(await card.getByLabel('Project').inputValue()).toBe('shop')
       await card.getByRole('button', { name: 'Unlink Worker' }).click()
+      await card.getByText('Unlink this worker from shop/staging?').waitFor()
+      expect((await ok('GET', wpath(here) + '/environment')).project).toBe('shop')
+      await card.getByRole('button', { name: 'Confirm unlink' }).click()
       await card.getByRole('button', { name: 'Assign environment' }).waitFor()
       expect(await card.getByText('shop / staging').count()).toBe(0)
       expect((await ok('GET', wpath(here) + '/environment')).project).toBeNull()
@@ -562,12 +568,14 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       // path prefix: Cancel first, then Confirm
       await mode.selectOption('pathPrefix')
       await expect.poll(() => cache.getByRole('textbox', { name: 'tags' }).count()).toBe(0)
-      await cache.getByRole('textbox', { name: 'pathPrefix' }).fill('/assets/')
+      await cache.getByRole('textbox', { name: 'Path prefix to purge' }).fill('/assets/')
       const beforeCancel = seen()
       await purgeButton.click()
       await cache.getByRole('button', { name: 'Cancel' }).click()
       await purgeButton.waitFor()
-      expect(await cache.getByRole('textbox', { name: 'pathPrefix' }).inputValue()).toBe('/assets/')
+      expect(await cache.getByRole('textbox', { name: 'Path prefix to purge' }).inputValue()).toBe(
+        '/assets/'
+      )
       expect(
         Number(
           (

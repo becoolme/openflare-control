@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useI18n } from '~/composables/useI18n'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
+  DNS_LABEL,
+  ENV_KEY,
   IMAGE_BUILD_SETTINGS_PATH,
   NEW_APP_PAGE,
   appUploadCommand,
@@ -12,12 +17,18 @@ import {
   createPayload,
   emptyCreateDraft,
   hostnameText,
+  isReservedAppName,
+  mountPathError,
   projectsApiPath,
   standaloneApiPath,
   standalonePath,
   appCatalogApiPath,
   catalogDraftErrors,
+  catalogContainerNames,
+  catalogDomainRequests,
   catalogDraftFor,
+  catalogIsStack,
+  catalogRecipeGroups,
   catalogPayload,
   emptyCatalogDraft,
   splitCatalogSettings,
@@ -25,6 +36,8 @@ import {
   templateErrors,
   templatePayload,
   templatesApiPath,
+  validHostnameText,
+  volumeSizeError as volumeSizeProblem,
   type AppCatalogResponse,
   type CatalogDraft,
   type CatalogTemplateDetail,
@@ -84,18 +97,32 @@ const action = useAction()
  * plane-wide flag once instead of guessing from the cell capabilities: the
  * build pipeline is a plane feature, not something a cell reports.
  */
-const { data: buildSettings } = useLazyAsyncData(
-  () => 'image-build-settings',
-  async () => {
-    try {
-      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
-    } catch {
-      return null
-    }
-  }
+const {
+  data: buildSettings,
+  pending: buildSettingsPending,
+  error: buildSettingsError,
+  refresh: refreshBuildSettings,
+} = useLazyAsyncData(
+  () => 'image-build-settings:new',
+  () => consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
-const buildsKnown = computed(() => buildSettings.value !== undefined)
+const buildsKnown = computed(
+  () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
+)
+
+function requestErrorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = String((error as { message: unknown }).message)
+    if (message) return message
+  }
+  return fallback
+}
+const buildSettingsErrorMessage = computed(() =>
+  buildSettingsError.value
+    ? requestErrorMessage(buildSettingsError.value, 'request failed')
+    : null
+)
 
 /* ---------- browser upload ----------
  * The Upload card accepts a drop directly. Opening the panel on the same page
@@ -105,6 +132,10 @@ const buildsKnown = computed(() => buildSettings.value !== undefined)
 const uploadOpen = ref(route.query.source === 'upload')
 const uploadItems = ref<readonly DataTransferItemLike[] | null>(null)
 const uploadFiles = ref<readonly BuildContextFileInput[] | null>(null)
+const uploadBusy = ref(false)
+const uploadPackedContext = ref(false)
+const gitImportBusy = ref(false)
+const composeImportBusy = ref(false)
 
 function openUpload() {
   if (!buildsEnabled.value) return
@@ -126,14 +157,34 @@ function pickedFiles(files: BuildContextFileInput[]) {
 }
 
 function closeUpload() {
+  if (uploadBusy.value) return
+  if (
+    uploadPackedContext.value &&
+    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
+  )
+    return
   uploadOpen.value = false
   uploadItems.value = null
   uploadFiles.value = null
+  uploadPackedContext.value = false
   if (route.query.source === 'upload') {
     const { source: _source, ...query } = route.query
     void router.replace({ path: NEW_APP_PAGE, query })
   }
 }
+
+function leaveCreateFlow() {
+  if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
+    return false
+  if (
+    uploadOpen.value &&
+    uploadPackedContext.value &&
+    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
+  )
+    return false
+}
+onBeforeRouteLeave(leaveCreateFlow)
+onBeforeRouteUpdate(leaveCreateFlow)
 
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
@@ -152,19 +203,23 @@ const unsupported = ref(false)
 const errors = computed(() => createErrors(draft))
 
 /* ---------- project / environment ---------- */
-const { data: projectData } = useLazyAsyncData(
+const {
+  data: projectData,
+  pending: projectsPending,
+  error: projectsError,
+  refresh: refreshProjects,
+} = useLazyAsyncData(
   () => `projects:${team.value}`,
   async () => {
-    if (!team.value) return [] as ProjectInfo[]
-    try {
-      return (await consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(team.value))).projects ?? []
-    } catch {
-      return [] as ProjectInfo[]
-    }
+    if (!team.value) return null
+    return (await consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(team.value))).projects ?? []
   },
   { watch: [team] }
 )
 const projectList = computed(() => projectData.value ?? [])
+const projectsErrorMessage = computed(() =>
+  projectsError.value ? requestErrorMessage(projectsError.value, 'request failed') : null
+)
 const projectMode = ref<'auto' | 'existing' | 'new'>('auto')
 const existingProject = computed(() => projectList.value.find((p) => p.name === draft.project) ?? null)
 const environmentOptions = computed(() => existingProject.value?.environments?.map((e) => e.name) ?? [])
@@ -197,21 +252,25 @@ function addVolume() {
 
 /* ---------- templates ---------- */
 const mode = ref<'template' | 'catalog' | 'custom'>('template')
-const { data: templateData, pending: templatesPending } = useLazyAsyncData(
+const {
+  data: templateData,
+  pending: templatesPending,
+  error: templatesError,
+  refresh: refreshTemplates,
+} = useLazyAsyncData(
   () => `container-templates:${activeCell.value}:${team.value}`,
   async () => {
     if (!activeCell.value || !team.value) return null
-    try {
-      return await consoleApi<{ templates: ContainerTemplateInfo[]; publicTcp: boolean }>(
-        templatesApiPath(activeCell.value, team.value)
-      )
-    } catch {
-      return null
-    }
+    return await consoleApi<{ templates: ContainerTemplateInfo[]; publicTcp: boolean }>(
+      templatesApiPath(activeCell.value, team.value)
+    )
   },
   { watch: [activeCell, team] }
 )
 const templates = computed(() => templateData.value?.templates ?? [])
+const templatesErrorMessage = computed(() =>
+  templatesError.value ? requestErrorMessage(templatesError.value, 'request failed') : null
+)
 const tdraft = reactive<TemplateDraft>({
   name: '',
   project: '',
@@ -280,9 +339,9 @@ const {
   { watch: [activeCell, team] }
 )
 watch(
-  [templateData, templatesPending, appCatalogData, appCatalogPending],
-  ([official, officialPending, catalog, catalogPending]) => {
-    if (officialPending || catalogPending || mode.value !== 'template') return
+  [templateData, templatesPending, templatesError, appCatalogData, appCatalogPending],
+  ([official, officialPending, officialError, catalog, catalogPending]) => {
+    if (officialPending || officialError || catalogPending || mode.value !== 'template') return
     if (official === null && catalog && catalog.templates.length > 0) mode.value = 'catalog'
     else if (official === null && (catalog?.templates?.length ?? 0) === 0)
       mode.value = 'custom'
@@ -399,19 +458,30 @@ watch(
 )
 
 const catalogErrs = computed(() => catalogDraftErrors(ddraft, selectedCatalogTemplate.value))
-const catalogPortsByName = computed(
-  () => new Map((selectedCatalogTemplate.value?.recipe?.ports ?? []).map((port) => [port.name, port]))
-)
+const catalogStack = computed(() => catalogIsStack(selectedCatalogTemplate.value))
 const catalogShowAdvanced = ref(false)
-const catalogSettingsSplit = computed(() =>
-  splitCatalogSettings(selectedCatalogTemplate.value?.recipe?.settings ?? [])
+/** One entry per service (a single null-key entry for ordinary templates) with
+ * its settings split and the draft objects its inputs bind to. */
+const catalogGroups = computed(() =>
+  catalogRecipeGroups(selectedCatalogTemplate.value).map((group) => {
+    const split = splitCatalogSettings(group.recipe.settings)
+    const input = group.key ? ddraft.services[group.key] : undefined
+    return {
+      ...group,
+      portsByName: new Map(group.recipe.ports.map((port) => [port.name, port])),
+      advancedSettings: split.advanced,
+      visibleSettings: catalogShowAdvanced.value ? [...split.primary, ...split.advanced] : split.primary,
+      values: group.key ? (input?.values ?? {}) : ddraft.settings,
+      sizes: group.key ? (input?.volumes ?? {}) : ddraft.volumes,
+      domainRequests: catalogDomainRequests(selectedCatalogTemplate.value).filter(
+        (request) => request.service === group.key
+      ),
+    }
+  })
 )
-const catalogPrimarySettings = computed(() => catalogSettingsSplit.value.primary)
-const catalogAdvancedSettings = computed(() => catalogSettingsSplit.value.advanced)
-const catalogVisibleSettings = computed(() =>
-  catalogShowAdvanced.value
-    ? [...catalogPrimarySettings.value, ...catalogAdvancedSettings.value]
-    : catalogPrimarySettings.value
+const catalogHasDomains = computed(() => catalogDomainRequests(selectedCatalogTemplate.value).length > 0)
+const catalogContainerNameList = computed(() =>
+  catalogContainerNames(ddraft.name || selectedCatalogTemplate.value?.id || '', selectedCatalogTemplate.value)
 )
 const catalogOptionalDiagnostics = computed(() =>
   (selectedCatalogTemplate.value?.diagnostics ?? []).filter((reason) => reason.optional === true)
@@ -424,7 +494,10 @@ function catalogSettingPlaceholder(setting: {
   editable: boolean
   defaultValue: string | null
 }): string {
-  if (!setting.editable) return 'Set automatically from the selected domain mode'
+  if (!setting.editable)
+    return catalogStack.value
+      ? tr('apps.catalog.stack.lockedPlaceholder')
+      : 'Set automatically from the selected domain mode'
   if (setting.generated) return 'Generated automatically when blank'
   if (setting.inputPlaceholder) return setting.required ? 'Required' : 'Blank unless configured'
   if (setting.defaultValue) return `Default: ${setting.defaultValue}`
@@ -434,11 +507,24 @@ function catalogSettingPlaceholder(setting: {
 
 interface TemplateCreated {
   container: StandaloneContainer & { name: string; teamId: string }
-  generatedSecrets?: { name: string; value: string }[]
+  generatedSecrets?: { name: string; value: string; service?: string }[]
+  /** Present for stack templates: every created service, primary included. */
+  services?: { key: string; name: string }[]
   connection?: TemplateConnection | null
 }
 const created = ref<TemplateCreated | null>(null)
 const { copy } = useCopy()
+const { t: tr } = useI18n()
+
+/** Generated secrets grouped by service; ordinary templates form one unnamed group. */
+const createdSecretGroups = computed(() => {
+  const groups = new Map<string, { name: string; value: string }[]>()
+  for (const secret of created.value?.generatedSecrets ?? []) {
+    const key = secret.service ?? ''
+    groups.set(key, [...(groups.get(key) ?? []), secret])
+  }
+  return [...groups].map(([service, secrets]) => ({ service, secrets }))
+})
 
 const createdHostnames = computed(() =>
   (created.value?.container.hostnames ?? []).map((entry) => hostnameText(entry))
@@ -449,7 +535,14 @@ async function submitCatalog() {
   serverError.value = null
   unsupported.value = false
   const detail = selectedCatalogTemplate.value
-  if (catalogErrs.value.length || !activeCell.value || !team.value || !detail) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (catalogErrs.value.length || !detail) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -478,7 +571,14 @@ async function submitCatalog() {
 async function submitTemplate() {
   submitted.value = true
   serverError.value = null
-  if (templateErrs.value.length || !activeCell.value || !team.value) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (templateErrs.value.length) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -499,7 +599,14 @@ async function submit() {
   if (mode.value === 'catalog') return submitCatalog()
   submitted.value = true
   serverError.value = null
-  if (errors.value.length || !activeCell.value || !team.value) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (errors.value.length) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const body = createPayload(draft)
@@ -518,6 +625,128 @@ async function submit() {
 const activeErrors = computed(() =>
   mode.value === 'template' ? templateErrs.value : mode.value === 'catalog' ? catalogErrs.value : errors.value
 )
+
+/* ---------- field-level validation ---------- */
+const createForm = useTemplateRef<HTMLFormElement>('createForm')
+function shown(error: string): string {
+  return submitted.value ? error : ''
+}
+function dnsNameError(value: string): string {
+  if (!DNS_LABEL.test(value))
+    return 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+  return isReservedAppName(value) ? `"${value}" is reserved by the console; pick another name.` : ''
+}
+const projectError = computed(() =>
+  draft.project && !DNS_LABEL.test(draft.project) ? 'Project name must be a lowercase DNS label.' : ''
+)
+const environmentError = computed(() =>
+  draft.environment && !DNS_LABEL.test(draft.environment)
+    ? 'Environment name must be a lowercase DNS label.'
+    : ''
+)
+const templateDatabaseError = computed(() =>
+  tdraft.templateId !== 'redis' && !/^[a-z_][a-z0-9_]{0,62}$/.test(tdraft.database)
+    ? 'Database name must start with a letter or "_"; use lowercase letters, digits and "_".'
+    : ''
+)
+const templateVolumeError = computed(() =>
+  (tdraft.templateId !== 'redis' || tdraft.persistence) &&
+  (!Number.isInteger(tdraft.volumeGb) || tdraft.volumeGb < 1 || tdraft.volumeGb > 100)
+    ? 'Volume size must be between 1 and 100 GB.'
+    : ''
+)
+function customDomainError(index: number): string {
+  const domain = draft.domains[index]
+  if (!domain) return ''
+  const host = domain.hostname.trim().toLowerCase()
+  if (!validHostnameText(host)) return 'Enter a valid fully qualified hostname.'
+  if (draft.domains.some((other, otherIndex) => otherIndex < index && other.hostname.trim().toLowerCase() === host))
+    return 'This domain is listed twice.'
+  return ''
+}
+function customDomainPortError(index: number): string {
+  const domain = draft.domains[index]
+  if (!domain) return ''
+  const port = draft.ports.find((p) => p.name === domain.portName)
+  if (!port) return 'Choose an exposed port.'
+  if (port.protocol === 'tcp') return 'Choose an HTTP port.'
+  return ''
+}
+function envNameError(index: number): string {
+  const entry = draft.env[index]
+  if (!entry) return ''
+  if (!ENV_KEY.test(entry.name))
+    return 'Use a letter or underscore first, then letters, digits and underscores.'
+  if (draft.env.some((other, otherIndex) => otherIndex < index && other.name === entry.name))
+    return 'This variable is defined twice.'
+  return ''
+}
+function envValueError(index: number): string {
+  const entry = draft.env[index]
+  return entry?.secret && !entry.value ? 'Enter a value for this secret.' : ''
+}
+function volumeNameError(index: number): string {
+  const volume = draft.volumes[index]
+  if (!volume) return ''
+  if (!DNS_LABEL.test(volume.name)) return 'Use a lowercase DNS label.'
+  if (draft.volumes.some((other, otherIndex) => otherIndex < index && other.name === volume.name))
+    return 'This volume is defined twice.'
+  return ''
+}
+function volumeMountError(index: number): string {
+  const volume = draft.volumes[index]
+  if (!volume) return ''
+  const error = mountPathError(volume.mountPath)
+  if (error) return error
+  if (
+    draft.volumes.some(
+      (other, otherIndex) => otherIndex < index && other.mountPath === volume.mountPath
+    )
+  )
+    return 'Another volume already mounts here.'
+  return ''
+}
+function volumeSizeError(index: number): string {
+  return volumeSizeProblem(draft.volumes[index]?.sizeGb) ?? ''
+}
+/** DOM-id-safe suffix for catalog field errors; stack services prefix their key. */
+function catalogDomId(...parts: Array<string | null | undefined>): string {
+  return parts.filter(Boolean).join('-').replace(/[^A-Za-z0-9_-]/g, '-')
+}
+function catalogDomainError(draftKey: string): string {
+  const host = (ddraft.domains[draftKey] ?? '').trim().toLowerCase()
+  if (!validHostnameText(host)) return 'Enter a valid fully qualified hostname.'
+  if (
+    catalogDomainRequests(selectedCatalogTemplate.value).some(
+      (request) =>
+        request.draftKey !== draftKey &&
+        (ddraft.domains[request.draftKey] ?? '').trim().toLowerCase() === host
+    )
+  )
+    return 'This hostname is used for another port.'
+  return ''
+}
+function catalogVolumeError(group: { sizes: Record<string, number> }, name: string): string {
+  const size = group.sizes[name]
+  return typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100
+    ? 'Enter a whole number from 1 to 100 GB.'
+    : ''
+}
+function catalogSettingError(
+  group: { values: Record<string, string>; recipe: { settings: Array<{ key: string; required?: boolean; editable: boolean; generated?: boolean }> } },
+  key: string
+): string {
+  const setting = group.recipe.settings.find((entry) => entry.key === key)
+  return setting?.required && setting.editable && !setting.generated && (group.values[key] ?? '') === ''
+    ? 'This setting is required.'
+    : ''
+}
+async function focusFirstInvalid() {
+  await nextTick()
+  createForm.value
+    ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    ?.focus()
+}
 </script>
 
 <template>
@@ -527,7 +756,7 @@ const activeErrors = computed(() =>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
         <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
-        <template v-else-if="source === 'github'">Import a repository, review the build detection and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source === 'github'">Import a repository, preview detection when available, and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
@@ -549,6 +778,10 @@ const activeErrors = computed(() =>
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before uploading a project.
       </UiBanner>
+      <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+        Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+      </UiBanner>
       <AppUploadPanel
         v-else-if="buildsEnabled"
         :cell="activeCell"
@@ -557,6 +790,8 @@ const activeErrors = computed(() =>
         :max-upload-bytes="buildSettings?.maxUploadBytes"
         :initial-items="uploadItems"
         :initial-files="uploadFiles"
+        @busy-change="uploadBusy = $event"
+        @packed-context-change="uploadPackedContext = $event"
       />
       <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
@@ -564,7 +799,7 @@ const activeErrors = computed(() =>
         Use <span class="mono" data-upload-command>{{ uploadCommand }}</span> once an operator enables builds.
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" data-upload-back @click="closeUpload">Back</UiButton>
+        <UiButton variant="secondary" type="button" data-upload-back :disabled="uploadBusy" @click="closeUpload">Back</UiButton>
       </div>
     </section>
 
@@ -577,10 +812,15 @@ const activeErrors = computed(() =>
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before importing a repository.
       </UiBanner>
+      <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+        Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+      </UiBanner>
       <AppGitImport
         v-else-if="buildsEnabled"
         :cell="activeCell"
         :team-id="team"
+        @busy-change="gitImportBusy = $event"
       />
       <p v-else-if="!buildsKnown" class="csf-hint" data-git-build-checking>Checking image build availability…</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
@@ -588,7 +828,7 @@ const activeErrors = computed(() =>
         GitHub imports are refused until an operator enables builds.
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="gitImportBusy">Back</UiButton>
       </div>
     </section>
 
@@ -603,13 +843,13 @@ const activeErrors = computed(() =>
       </NuxtLink>
       <article
         class="card nc-src nc-upload"
-        :data-builds="buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
+        :data-builds="buildSettingsErrorMessage ? 'error' : buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
         data-upload-card
       >
         <div class="nc-upload-top">
           <UiIcon name="upload" />
           <span style="font-weight: 600">Upload a project</span>
-          <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
+          <UiBadge v-if="buildsKnown && !buildSettingsErrorMessage" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
             {{ buildsEnabled ? 'available' : 'disabled' }}
           </UiBadge>
         </div>
@@ -618,7 +858,12 @@ const activeErrors = computed(() =>
           the console packs the build context, uploads it with progress and shows the build logs.
           Larger projects can use the CLI command below.
         </span>
+        <UiBanner v-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
+          Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
+        </UiBanner>
         <AppUploadDropZone
+          v-if="!buildSettingsErrorMessage"
           compact
           :disabled="!buildsEnabled"
           @items="droppedItems"
@@ -628,7 +873,10 @@ const activeErrors = computed(() =>
           <code class="mono" data-upload-command>{{ uploadCommand }}</code>
           <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
         </div>
-        <p v-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+        <p v-if="buildSettingsErrorMessage" class="csf-hint">
+          Uploads stay closed until availability is known.
+        </p>
+        <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
         <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
           Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>). The command is shown for reference but will be refused until an operator enables builds.
         </p>
@@ -647,20 +895,39 @@ const activeErrors = computed(() =>
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before reviewing a compose file.
       </UiBanner>
-      <ComposeImportReview v-else :cell="activeCell" :team="team" />
+      <ComposeImportReview v-else :cell="activeCell" :team="team" @busy-change="composeImportBusy = $event" />
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="composeImportBusy">Back</UiButton>
       </div>
     </section>
 
     <section v-else-if="created" class="card csf-sec" data-template-created>
       <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
       <UiBanner v-if="created.generatedSecrets?.length" tone="warn" icon="lock" role="status">Generated secrets are shown <b>only once</b>. Copy them now — afterwards they can only be replaced, not read.</UiBanner>
-      <div class="nc-kv">
-        <div v-for="sec in created.generatedSecrets ?? []" :key="sec.name" data-generated-secret>
-          <span class="muted mono">{{ sec.name }}</span>
-          <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+      <div v-if="created.services?.length" data-created-apps>
+        <div class="ch-h"><span class="t">{{ tr('apps.catalog.stack.createdApps') }}</span></div>
+        <div class="nc-kv">
+          <div v-for="svc in created.services" :key="svc.key" :data-created-app="svc.name">
+            <span class="mono">{{ svc.name }}</span><span class="muted mono">{{ svc.key }}</span>
+          </div>
         </div>
+      </div>
+      <div class="nc-kv">
+        <template v-for="group in createdSecretGroups" :key="group.service">
+          <div v-if="group.service" class="muted" :data-generated-service="group.service" style="margin-top: 6px">
+            {{ tr('apps.catalog.stack.generatedFor', { service: group.service }) }}
+            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
+              <span class="muted mono">{{ sec.name }}</span>
+              <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+            </div>
+          </div>
+          <template v-else>
+            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
+              <span class="muted mono">{{ sec.name }}</span>
+              <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+            </div>
+          </template>
+        </template>
         <template v-if="created.connection">
           <div data-connection="internal">
             <span class="muted">Internal URL</span>
@@ -681,7 +948,7 @@ const activeErrors = computed(() =>
       <div style="display: flex; justify-content: flex-end"><UiButton variant="primary" type="button" @click="router.push(standalonePath(created.container))">{{ created.generatedSecrets?.length ? "I've saved it — open app" : 'Open app' }}</UiButton></div>
     </section>
 
-    <form v-else style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
+    <form v-else ref="createForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
       <UiSegmented v-if="templateData || appCatalogData" role="group" aria-label="Create from">
         <UiSegment :pressed="mode === 'template'" @click="mode = 'template'">From template</UiSegment>
         <UiSegment v-if="appCatalogError || (appCatalogData?.templates?.length ?? 0) > 0" :pressed="mode === 'catalog'" @click="mode = 'catalog'">App catalog</UiSegment>
@@ -691,7 +958,23 @@ const activeErrors = computed(() =>
         <div class="ch-h"><span class="t">Basics</span></div>
         <div class="csf-row csf-row-top">
           <label v-if="mode === 'custom'" class="csf-f"><span class="csf-l">Name</span>
-            <input v-model="draft.name" class="inp mono" placeholder="api" aria-label="Name" autofocus spellcheck="false" />
+            <input
+              v-model="draft.name"
+              class="inp mono"
+              placeholder="api"
+              aria-label="Name"
+              autofocus
+              spellcheck="false"
+              :aria-invalid="!!shown(dnsNameError(draft.name))"
+              :aria-describedby="shown(dnsNameError(draft.name)) ? 'app-custom-name-error' : undefined"
+            />
+            <span
+              v-if="shown(dnsNameError(draft.name))"
+              id="app-custom-name-error"
+              class="csf-error"
+              role="alert"
+              >{{ shown(dnsNameError(draft.name)) }}</span
+            >
             <span class="csf-hint">Lowercase DNS label; also the app's hostname inside its environment.</span>
           </label>
           <label class="csf-f"><span class="csf-l">Team</span>
@@ -714,21 +997,49 @@ const activeErrors = computed(() =>
               <option v-for="p in projectList" :key="p.name" :value="p.name">{{ p.name }}</option>
             </UiSelect>
           </label>
-          <label v-else-if="projectMode === 'new'" class="csf-f">Project name<input v-model="draft.project" class="inp mono" placeholder="my-app" aria-label="Project name" /></label>
+          <label v-else-if="projectMode === 'new'" class="csf-f">Project name<input
+              v-model="draft.project"
+              class="inp mono"
+              placeholder="my-app"
+              aria-label="Project name"
+              :aria-invalid="!!shown(projectError)"
+              :aria-describedby="shown(projectError) ? 'app-project-error' : undefined"
+            />
+            <span v-if="shown(projectError)" id="app-project-error" class="csf-error" role="alert">{{ shown(projectError) }}</span>
+          </label>
           <label v-if="projectMode !== 'auto'" class="csf-f">Environment
             <UiSelect v-if="projectMode === 'existing' && environmentOptions.length" v-model="draft.environment" aria-label="Environment">
               <option v-for="e in environmentOptions" :key="e" :value="e">{{ e }}</option>
             </UiSelect>
-            <input v-else v-model="draft.environment" class="inp mono" placeholder="production" aria-label="Environment" />
+            <input
+              v-else
+              v-model="draft.environment"
+              class="inp mono"
+              placeholder="production"
+              aria-label="Environment"
+              :aria-invalid="!!shown(environmentError)"
+              :aria-describedby="shown(environmentError) ? 'app-environment-error' : undefined"
+            />
+            <span v-if="shown(environmentError)" id="app-environment-error" class="csf-error" role="alert">{{ shown(environmentError) }}</span>
           </label>
         </div>
+        <UiBanner v-if="projectsErrorMessage" tone="err" icon="warn" role="alert" data-projects-error>
+          Projects could not be loaded: {{ projectsErrorMessage }}
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="projectsPending" @click="retryKeepingFocus('data-projects-error', refreshProjects)">Retry</UiButton>
+        </UiBanner>
+        <p v-else-if="projectsPending" class="csf-hint">Loading projects…</p>
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the app are created for it.</p>
       </section>
 
       <template v-if="mode === 'template'">
         <section class="card csf-sec">
           <div class="ch-h"><span class="t">Template</span><span class="muted" style="font-size: 12px">official images · pinned to a major version, resolved to a digest at deploy</span></div>
-          <div class="nc-tpl-grid">
+          <p v-if="templatesPending && !templateData" class="csf-hint">Loading templates…</p>
+          <UiBanner v-if="templatesErrorMessage" tone="err" icon="warn" role="alert" data-templates-error>
+            Templates could not be loaded: {{ templatesErrorMessage }}
+            <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="templatesPending" @click="retryKeepingFocus('data-templates-error', refreshTemplates)">Retry</UiButton>
+          </UiBanner>
+          <div v-if="templates.length" class="nc-tpl-grid">
             <button
               v-for="t in templates"
               :key="t.id"
@@ -746,12 +1057,22 @@ const activeErrors = computed(() =>
               <span v-if="!t.available" class="dim" style="font-size: 12px">This cell does not support TCP ports yet.</span>
             </button>
           </div>
+          <p v-else-if="!templatesPending && !templatesErrorMessage" class="csf-hint">No official templates are available for this cell.</p>
         </section>
         <section v-if="selectedTemplate" class="card csf-sec">
           <div class="ch-h"><span class="t">{{ selectedTemplate.name }} settings</span></div>
           <div class="csf-row csf-row-top">
             <label class="csf-f"><span class="csf-l">Name</span>
-              <input v-model="tdraft.name" class="inp mono" :placeholder="selectedTemplate.id" aria-label="Template app name" spellcheck="false" />
+              <input
+                v-model="tdraft.name"
+                class="inp mono"
+                :placeholder="selectedTemplate.id"
+                aria-label="Template app name"
+                spellcheck="false"
+                :aria-invalid="!!shown(dnsNameError(tdraft.name))"
+                :aria-describedby="shown(dnsNameError(tdraft.name)) ? 'app-template-name-error' : undefined"
+              />
+              <span v-if="shown(dnsNameError(tdraft.name))" id="app-template-name-error" class="csf-error" role="alert">{{ shown(dnsNameError(tdraft.name)) }}</span>
               <span class="csf-hint">Other services connect to <span class="mono">{{ tdraft.name || selectedTemplate.id }}.internal:{{ selectedTemplate.port.containerPort }}</span>.</span>
             </label>
             <label class="csf-f" style="max-width: 160px"><span class="csf-l">Version</span>
@@ -763,9 +1084,29 @@ const activeErrors = computed(() =>
           <p v-if="selectedVersion?.note" class="csf-hint" data-version-note>{{ selectedVersion.note }}</p>
           <p class="csf-hint">Image <span class="mono">{{ selectedVersion?.image }}</span> — the latest {{ tdraft.major }}.x at deploy time. Minor updates stay within {{ tdraft.major }}; a new major needs a new app and a dump/restore.</p>
           <div class="csf-row">
-            <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input v-model="tdraft.database" class="inp mono" aria-label="Database" spellcheck="false" /></label>
+            <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input
+                v-model="tdraft.database"
+                class="inp mono"
+                aria-label="Database"
+                spellcheck="false"
+                :aria-invalid="!!shown(templateDatabaseError)"
+                :aria-describedby="shown(templateDatabaseError) ? 'app-template-database-error' : undefined"
+              />
+              <span v-if="shown(templateDatabaseError)" id="app-template-database-error" class="csf-error" role="alert">{{ shown(templateDatabaseError) }}</span>
+            </label>
             <label v-if="selectedTemplate.id === 'redis'" class="csf-check" style="padding-bottom: 8px"><input v-model="tdraft.persistence" type="checkbox" aria-label="Persistence" /> persist to disk (AOF)</label>
-            <label v-if="selectedTemplate.id !== 'redis' || tdraft.persistence" class="csf-f" style="max-width: 140px">Volume (GB)<input v-model.number="tdraft.volumeGb" class="inp mono" type="number" min="1" max="100" aria-label="Volume size" /></label>
+            <label v-if="selectedTemplate.id !== 'redis' || tdraft.persistence" class="csf-f" style="max-width: 140px">Volume (GB)<input
+                v-model.number="tdraft.volumeGb"
+                class="inp mono"
+                type="number"
+                min="1"
+                max="100"
+                aria-label="Volume size"
+                :aria-invalid="!!shown(templateVolumeError)"
+                :aria-describedby="shown(templateVolumeError) ? 'app-template-volume-error' : undefined"
+              />
+              <span v-if="shown(templateVolumeError)" id="app-template-volume-error" class="csf-error" role="alert">{{ shown(templateVolumeError) }}</span>
+            </label>
           </div>
           <p class="csf-hint">A strong password is generated and shown once after creation. Internal only by default.</p>
         </section>
@@ -818,12 +1159,15 @@ const activeErrors = computed(() =>
                 @click="pickCatalogTemplate(t)"
               >
                 <span style="display: flex; justify-content: space-between; gap: 8px; align-items: center">
-                  <span style="font-weight: 600">{{ t.name }}</span>
-                  <UiBadge :tone="catalogStatusMeta(t).tone">{{ catalogStatusMeta(t).label }}</UiBadge>
+                  <span style="font-weight: 600; min-width: 0">{{ t.name }}</span>
+                  <span style="display: flex; flex: none; gap: 6px; align-items: center">
+                    <UiBadge v-if="t.multiService" tone="info" data-catalog-stack-badge>{{ tr('apps.catalog.stack.badge', { count: t.serviceCount }) }}</UiBadge>
+                    <UiBadge :tone="catalogStatusMeta(t).tone">{{ catalogStatusMeta(t).label }}</UiBadge>
+                  </span>
                 </span>
                 <span class="muted" style="font-size: 12.5px">{{ t.description || t.id }}</span>
                 <span class="dim mono" style="font-size: 11.5px">
-                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }} · verification {{ t.verification }}
+                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template><template v-if="!t.multiService"> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }}</template> · verification {{ t.verification }}
                 </span>
                 <span v-if="!t.available && t.reasons[0]" class="dim" style="font-size: 12px">{{ t.reasons[0].message }}</span>
               </button>
@@ -852,7 +1196,7 @@ const activeErrors = computed(() =>
               Boot-verified: the pinned image was started, probed and restarted successfully in a real container environment. Unsupported templates are visible but cannot be created.
             </UiBanner>
             <div class="nc-kv" style="margin-top: 10px">
-              <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ selectedCatalogTemplate.recipe?.image ?? '—' }}</span></div>
+              <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ catalogGroups.find((group) => group.primary)?.recipe.image ?? '—' }}</span></div>
               <div><span class="muted">Template id</span><span class="mono">{{ selectedCatalogTemplate.id }}</span></div>
               <div><span class="muted">Runtime verification</span><span class="mono">{{ selectedCatalogTemplate.verification }}</span></div>
             </div>
@@ -862,7 +1206,7 @@ const activeErrors = computed(() =>
               </UiBanner>
             </div>
 
-            <section v-if="selectedCatalogTemplate.recipe?.ports.length" style="margin-top: 14px" data-catalog-ports>
+            <section v-if="!catalogStack && selectedCatalogTemplate.recipe?.ports.length" class="csf-sub" data-catalog-ports>
               <div class="ch-h"><span class="t">Ports</span></div>
               <div class="nc-kv">
                 <div v-for="port in selectedCatalogTemplate.recipe.ports" :key="port.name">
@@ -875,7 +1219,7 @@ const activeErrors = computed(() =>
               </p>
             </section>
 
-            <template v-if="!selectedCatalogTemplate.available || !selectedCatalogTemplate.recipe">
+            <template v-if="!selectedCatalogTemplate.available || !catalogGroups.length">
               <h3 style="margin: 14px 0 6px; font-size: 14px">Why it cannot be created</h3>
               <ul class="nc-cat-reasons" data-catalog-reasons>
                 <li v-for="reason in (selectedCatalogTemplate.diagnostics ?? selectedCatalogTemplate.reasons).slice(0, 8)" :key="`${reason.code}:${reason.service ?? ''}:${reason.directive ?? ''}`">
@@ -889,20 +1233,31 @@ const activeErrors = computed(() =>
             <template v-else>
               <div class="csf-row csf-row-top" style="margin-top: 14px">
                 <label class="csf-f"><span class="csf-l">Name</span>
-                  <input v-model="ddraft.name" class="inp mono" :placeholder="selectedCatalogTemplate.id" aria-label="Catalog app name" spellcheck="false" />
-                  <span class="csf-hint">Other services connect to <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.</span>
+                  <input
+                    v-model="ddraft.name"
+                    class="inp mono"
+                    :placeholder="selectedCatalogTemplate.id"
+                    aria-label="Catalog app name"
+                    spellcheck="false"
+                    :aria-invalid="!!shown(dnsNameError(ddraft.name))"
+                    :aria-describedby="shown(dnsNameError(ddraft.name)) ? 'app-catalog-name-error' : undefined"
+                  />
+                  <span v-if="shown(dnsNameError(ddraft.name))" id="app-catalog-name-error" class="csf-error" role="alert">{{ shown(dnsNameError(ddraft.name)) }}</span>
+                  <span v-if="catalogStack" class="csf-hint" data-catalog-container-names>{{ tr('apps.catalog.stack.containerNames', { count: catalogContainerNameList.length, names: catalogContainerNameList.join(', ') }) }}</span>
+                  <span v-else class="csf-hint">Other services connect to <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.</span>
                 </label>
                 <label class="csf-f" style="max-width: 190px"><span class="csf-l">Instance</span>
                   <UiSelect v-model="ddraft.instancePreset" aria-label="Catalog instance size">
                     <option value="template">Template default</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id">{{ preset.label }} · {{ preset.instance.memoryMib }} MiB</option>
                   </UiSelect>
+                  <span v-if="catalogStack" class="csf-hint" data-catalog-instance-hint>{{ tr('apps.catalog.stack.instanceHint') }}</span>
                 </label>
               </div>
 
-              <section style="margin-top: 14px" data-catalog-domains>
+              <section class="csf-sub" data-catalog-domains>
                 <div class="ch-h"><span class="t">Domains</span></div>
-                <template v-if="selectedCatalogTemplate.recipe.domainRequests.length">
+                <template v-if="catalogHasDomains">
                   <UiSelect v-model="ddraft.domainMode" aria-label="Catalog domain mode">
                     <option value="auto">Automatic managed hostnames</option>
                     <option value="custom">Custom hostnames</option>
@@ -914,11 +1269,25 @@ const activeErrors = computed(() =>
                   <p v-else-if="ddraft.domainMode === 'internal'" class="csf-hint">
                     Reachable only inside its environment. Host-dependent settings use <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.
                   </p>
-                  <div v-else>
-                    <div v-for="request in selectedCatalogTemplate.recipe.domainRequests" :key="request.portName" class="csf-row" :data-catalog-domain="request.portName">
+                  <div v-else-if="!catalogStack" class="csf-sub">
+                    <div v-for="request in catalogGroups[0]?.domainRequests ?? []" :key="request.draftKey" class="csf-row" :data-catalog-domain="request.portName">
                       <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
-                        <input v-model="ddraft.domains[request.portName]" class="inp mono" placeholder="app.example.com" :aria-label="`Hostname for ${request.portName}`" spellcheck="false" />
-                        <span class="csf-hint">Routes to container port {{ catalogPortsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
+                        <input
+                          v-model="ddraft.domains[request.draftKey]"
+                          class="inp mono"
+                          placeholder="app.example.com"
+                          :aria-label="`Hostname for ${request.portName}`"
+                          spellcheck="false"
+                          :aria-invalid="!!shown(catalogDomainError(request.draftKey))"
+                          :aria-describedby="shown(catalogDomainError(request.draftKey)) ? `catalog-domain-${catalogDomId(request.draftKey)}-error` : undefined"
+                        />
+                        <span
+                          v-if="shown(catalogDomainError(request.draftKey))"
+                          :id="`catalog-domain-${catalogDomId(request.draftKey)}-error`"
+                          class="csf-error"
+                          role="alert"
+                        >{{ shown(catalogDomainError(request.draftKey)) }}</span>
+                        <span class="csf-hint">Routes to container port {{ catalogGroups[0]?.portsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
                       </label>
                     </div>
                   </div>
@@ -926,45 +1295,116 @@ const activeErrors = computed(() =>
                 <p v-else class="csf-hint">This template does not declare a public HTTP domain.</p>
               </section>
 
-              <section v-if="selectedCatalogTemplate.recipe.volumes.length" style="margin-top: 14px" data-catalog-volumes>
-                <div class="ch-h"><span class="t">Volumes</span></div>
-                <div v-for="volume in selectedCatalogTemplate.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
-                  <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
-                  <label class="csf-f" style="max-width: 130px"><span class="csf-l">Size (GB)</span>
-                    <input v-model.number="ddraft.volumes[volume.name]" class="inp mono" type="number" min="1" max="100" :aria-label="`Volume ${volume.name} size`" />
-                  </label>
-                </div>
-              </section>
-
-              <section style="margin-top: 14px" data-catalog-settings>
-                <div class="ch-h"><span class="t">Settings</span><span class="muted" style="font-size: 12px">blank keeps the template default or generated value</span></div>
-                <p v-if="!catalogVisibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
-                <div v-for="setting in catalogVisibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
-                  <label class="csf-f">
-                    <span class="csf-l" style="display: flex; gap: 6px; align-items: center">
-                      <span class="mono">{{ setting.key }}</span>
-                      <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
-                      <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
-                      <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
-                      <UiBadge v-if="setting.inputPlaceholder" :tone="setting.required ? 'warn' : 'neu'">{{ setting.required ? 'required' : 'blank default' }}</UiBadge>
+              <section
+                v-for="group in catalogGroups"
+                :key="group.key ?? ''"
+                :data-catalog-service="group.key ?? undefined"
+                :class="group.key ? 'card csf-sec' : undefined"
+                :style="group.key ? 'margin-top: 14px' : undefined"
+              >
+                <template v-if="group.key">
+                  <div class="ch-h">
+                    <span class="t mono">{{ group.key }}</span>
+                    <span style="display: flex; gap: 6px; align-items: center">
+                      <UiBadge v-if="group.primary" tone="info">{{ tr('apps.catalog.stack.primary') }}</UiBadge>
+                      <span v-if="group.dependsOn.length" class="muted" style="font-size: 12px">{{ tr('apps.catalog.stack.dependsOn', { services: group.dependsOn.join(', ') }) }}</span>
                     </span>
-                    <input
-                      v-model="ddraft.settings[setting.key]"
-                      class="inp mono"
-                      :type="setting.sensitive ? 'password' : 'text'"
-                      autocomplete="off"
-                      spellcheck="false"
-                      :placeholder="catalogSettingPlaceholder(setting)"
-                      :disabled="!setting.editable"
-                      :aria-label="`Setting ${setting.key}`"
-                    />
-                  </label>
-                </div>
-                <div v-if="catalogAdvancedSettings.length" style="margin-top: 8px">
-                  <UiButton variant="secondary" size="sm" type="button" @click="catalogShowAdvanced = !catalogShowAdvanced">
-                    {{ catalogShowAdvanced ? 'Hide' : 'Show' }} advanced settings ({{ catalogAdvancedSettings.length }})
-                  </UiButton>
-                </div>
+                  </div>
+                  <div class="nc-kv">
+                    <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ group.recipe.image }}</span></div>
+                    <div v-for="port in group.recipe.ports" :key="port.name">
+                      <span class="mono">{{ port.name }}</span>
+                      <span class="muted mono">{{ port.containerPort }} · {{ port.protocol ?? 'http' }}</span>
+                    </div>
+                  </div>
+                  <div v-if="ddraft.domainMode === 'custom'">
+                    <div v-for="request in group.domainRequests" :key="request.draftKey" class="csf-row" :data-catalog-domain="request.draftKey">
+                      <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
+                        <input
+                          v-model="ddraft.domains[request.draftKey]"
+                          class="inp mono"
+                          placeholder="app.example.com"
+                          :aria-label="`Hostname for ${group.key} ${request.portName}`"
+                          spellcheck="false"
+                          :aria-invalid="!!shown(catalogDomainError(request.draftKey))"
+                          :aria-describedby="shown(catalogDomainError(request.draftKey)) ? `catalog-domain-${catalogDomId(request.draftKey)}-error` : undefined"
+                        />
+                        <span
+                          v-if="shown(catalogDomainError(request.draftKey))"
+                          :id="`catalog-domain-${catalogDomId(request.draftKey)}-error`"
+                          class="csf-error"
+                          role="alert"
+                        >{{ shown(catalogDomainError(request.draftKey)) }}</span>
+                        <span class="csf-hint">Routes to container port {{ group.portsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
+                      </label>
+                    </div>
+                  </div>
+                </template>
+
+                <section v-if="group.recipe.volumes.length" class="csf-sub" data-catalog-volumes>
+                  <div class="ch-h"><span class="t">Volumes</span></div>
+                  <div v-for="volume in group.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
+                    <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
+                    <label class="csf-f" style="max-width: 130px"><span class="csf-l">Size (GB)</span>
+                      <input
+                        v-model.number="group.sizes[volume.name]"
+                        class="inp mono"
+                        type="number"
+                        min="1"
+                        max="100"
+                        :aria-label="`Volume ${volume.name} size`"
+                        :aria-invalid="!!shown(catalogVolumeError(group, volume.name))"
+                        :aria-describedby="shown(catalogVolumeError(group, volume.name)) ? `catalog-volume-${catalogDomId(group.key, volume.name)}-error` : undefined"
+                      />
+                      <span
+                        v-if="shown(catalogVolumeError(group, volume.name))"
+                        :id="`catalog-volume-${catalogDomId(group.key, volume.name)}-error`"
+                        class="csf-error"
+                        role="alert"
+                      >{{ shown(catalogVolumeError(group, volume.name)) }}</span>
+                    </label>
+                  </div>
+                </section>
+
+                <section class="csf-sub" data-catalog-settings>
+                  <div class="ch-h"><span class="t">Settings</span><span class="muted" style="font-size: 12px">blank keeps the template default or generated value</span></div>
+                  <p v-if="!group.visibleSettings.length" class="csf-hint">This template has no editable environment settings.</p>
+                  <div v-for="setting in group.visibleSettings" :key="setting.key" class="csf-row csf-row-top" :data-catalog-setting="setting.key">
+                    <label class="csf-f">
+                      <span class="csf-l" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+                        <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ setting.key }}</span>
+                        <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
+                        <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
+                        <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
+                        <UiBadge v-if="setting.inputPlaceholder" :tone="setting.required ? 'warn' : 'neu'">{{ setting.required ? 'required' : 'blank default' }}</UiBadge>
+                      </span>
+                      <input
+                        v-model="group.values[setting.key]"
+                        class="inp mono"
+                        :type="setting.sensitive ? 'password' : 'text'"
+                        autocomplete="off"
+                        spellcheck="false"
+                        :placeholder="catalogSettingPlaceholder(setting)"
+                        :disabled="!setting.editable"
+                        :readonly="!setting.editable"
+                        :aria-label="`Setting ${setting.key}`"
+                        :aria-invalid="!!shown(catalogSettingError(group, setting.key))"
+                        :aria-describedby="shown(catalogSettingError(group, setting.key)) ? `catalog-setting-${catalogDomId(group.key, setting.key)}-error` : undefined"
+                      />
+                      <span
+                        v-if="shown(catalogSettingError(group, setting.key))"
+                        :id="`catalog-setting-${catalogDomId(group.key, setting.key)}-error`"
+                        class="csf-error"
+                        role="alert"
+                      >{{ shown(catalogSettingError(group, setting.key)) }}</span>
+                    </label>
+                  </div>
+                  <div v-if="group.advancedSettings.length">
+                    <UiButton variant="secondary" size="sm" type="button" @click="catalogShowAdvanced = !catalogShowAdvanced">
+                      {{ catalogShowAdvanced ? 'Hide' : 'Show' }} advanced settings ({{ group.advancedSettings.length }})
+                    </UiButton>
+                  </div>
+                </section>
               </section>
             </template>
           </template>
@@ -972,7 +1412,7 @@ const activeErrors = computed(() =>
       </template>
 
       <template v-else-if="mode === 'custom'">
-      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" />
+      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" :show-errors="submitted" />
 
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Domains</span></div>
@@ -984,12 +1424,30 @@ const activeErrors = computed(() =>
         <p v-if="draft.domainMode === 'auto'" class="csf-hint">Served at <span class="mono" data-domain-preview>{{ domainPreview }}</span> on the first port.</p>
         <p v-else-if="draft.domainMode === 'none'" class="csf-hint">Reachable only from Workers and containers in the same environment (labelled <b>Internal</b>).</p>
         <template v-else>
+          <p v-if="submitted && !draft.domains.length" class="csf-error" role="alert">
+            Add a domain or pick another domain option.
+          </p>
           <div v-for="(d, i) in draft.domains" :key="i" class="csf-row">
-            <label class="csf-f">Hostname<input v-model="d.hostname" class="inp mono" placeholder="api.example.com" :aria-label="`Domain ${i + 1}`" /></label>
+            <label class="csf-f">Hostname<input
+                v-model="d.hostname"
+                class="inp mono"
+                placeholder="api.example.com"
+                :aria-label="`Domain ${i + 1}`"
+                :aria-invalid="!!shown(customDomainError(i))"
+                :aria-describedby="shown(customDomainError(i)) ? `custom-domain-${i}-error` : undefined"
+              />
+              <span v-if="shown(customDomainError(i))" :id="`custom-domain-${i}-error`" class="csf-error" role="alert">{{ shown(customDomainError(i)) }}</span>
+            </label>
             <label class="csf-f">Port
-              <UiSelect v-model="d.portName" :aria-label="`Domain ${i + 1} port`">
+              <UiSelect
+                v-model="d.portName"
+                :aria-label="`Domain ${i + 1} port`"
+                :aria-invalid="!!shown(customDomainPortError(i))"
+                :aria-describedby="shown(customDomainPortError(i)) ? `custom-domain-${i}-port-error` : undefined"
+              >
                 <option v-for="p in draft.ports" :key="p.name" :value="p.name">{{ p.name }}</option>
               </UiSelect>
+              <span v-if="shown(customDomainPortError(i))" :id="`custom-domain-${i}-port-error`" class="csf-error" role="alert">{{ shown(customDomainPortError(i)) }}</span>
             </label>
             <UiButton variant="secondary" size="sm" type="button" @click="draft.domains.splice(i, 1)">Remove</UiButton>
           </div>
@@ -1001,8 +1459,27 @@ const activeErrors = computed(() =>
         <div class="ch-h"><span class="t">Environment variables &amp; secrets</span></div>
         <p v-if="!draft.env.length" class="csf-hint">No variables. Secrets are write-only and can be mounted as files under <span class="mono">/run/secrets</span>.</p>
         <div v-for="(e, i) in draft.env" :key="i" class="csf-row" :data-env-row="e.secret ? 'secret' : 'var'">
-          <label class="csf-f">{{ e.secret ? 'Secret' : 'Variable' }}<input v-model="e.name" class="inp mono" placeholder="KEY" :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} name`" /></label>
-          <label class="csf-f">Value<input v-model="e.value" class="inp mono" :type="e.secret ? 'password' : 'text'" autocomplete="off" :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} value`" /></label>
+          <label class="csf-f">{{ e.secret ? 'Secret' : 'Variable' }}<input
+              v-model="e.name"
+              class="inp mono"
+              placeholder="KEY"
+              :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} name`"
+              :aria-invalid="!!shown(envNameError(i))"
+              :aria-describedby="shown(envNameError(i)) ? `env-${i}-name-error` : undefined"
+            />
+            <span v-if="shown(envNameError(i))" :id="`env-${i}-name-error`" class="csf-error" role="alert">{{ shown(envNameError(i)) }}</span>
+          </label>
+          <label class="csf-f">Value<input
+              v-model="e.value"
+              class="inp mono"
+              :type="e.secret ? 'password' : 'text'"
+              autocomplete="off"
+              :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} value`"
+              :aria-invalid="!!shown(envValueError(i))"
+              :aria-describedby="shown(envValueError(i)) ? `env-${i}-value-error` : undefined"
+            />
+            <span v-if="shown(envValueError(i))" :id="`env-${i}-value-error`" class="csf-error" role="alert">{{ shown(envValueError(i)) }}</span>
+          </label>
           <label v-if="e.secret" class="csf-check" style="padding-bottom: 8px"><input v-model="e.asFile" type="checkbox" :aria-label="`Mount ${e.name || 'secret'} as file`" /> as file</label>
           <UiButton variant="secondary" size="sm" type="button" @click="draft.env.splice(i, 1)">Remove</UiButton>
         </div>
@@ -1015,9 +1492,35 @@ const activeErrors = computed(() =>
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Volumes</span><span class="muted" style="font-size: 12px">retained when the app is deleted, unless purged</span></div>
         <div v-for="(v, i) in draft.volumes" :key="i" class="csf-row" data-volume-row>
-          <label class="csf-f">Name<input v-model="v.name" class="inp mono" :aria-label="`Volume ${i + 1} name`" /></label>
-          <label class="csf-f">Mount path<input v-model="v.mountPath" class="inp mono" :aria-label="`Volume ${i + 1} mount path`" /></label>
-          <label class="csf-f" style="max-width: 110px">Size (GB)<input v-model.number="v.sizeGb" class="inp mono" type="number" min="1" :aria-label="`Volume ${i + 1} size`" /></label>
+          <label class="csf-f">Name<input
+              v-model="v.name"
+              class="inp mono"
+              :aria-label="`Volume ${i + 1} name`"
+              :aria-invalid="!!shown(volumeNameError(i))"
+              :aria-describedby="shown(volumeNameError(i)) ? `volume-${i}-name-error` : undefined"
+            />
+            <span v-if="shown(volumeNameError(i))" :id="`volume-${i}-name-error`" class="csf-error" role="alert">{{ shown(volumeNameError(i)) }}</span>
+          </label>
+          <label class="csf-f">Mount path<input
+              v-model="v.mountPath"
+              class="inp mono"
+              :aria-label="`Volume ${i + 1} mount path`"
+              :aria-invalid="!!shown(volumeMountError(i))"
+              :aria-describedby="shown(volumeMountError(i)) ? `volume-${i}-mount-error` : undefined"
+            />
+            <span v-if="shown(volumeMountError(i))" :id="`volume-${i}-mount-error`" class="csf-error" role="alert">{{ shown(volumeMountError(i)) }}</span>
+          </label>
+          <label class="csf-f" style="max-width: 110px">Size (GB)<input
+              v-model.number="v.sizeGb"
+              class="inp mono"
+              type="number"
+              min="1"
+              :aria-label="`Volume ${i + 1} size`"
+              :aria-invalid="!!shown(volumeSizeError(i))"
+              :aria-describedby="shown(volumeSizeError(i)) ? `volume-${i}-size-error` : undefined"
+            />
+            <span v-if="shown(volumeSizeError(i))" :id="`volume-${i}-size-error`" class="csf-error" role="alert">{{ shown(volumeSizeError(i)) }}</span>
+          </label>
           <label class="csf-check" style="padding-bottom: 8px"><input v-model="v.readOnly" type="checkbox" :aria-label="`Volume ${i + 1} read-only`" /> read-only</label>
           <UiButton variant="secondary" size="sm" type="button" @click="draft.volumes.splice(i, 1)">Remove</UiButton>
         </div>
@@ -1030,9 +1533,10 @@ const activeErrors = computed(() =>
         <li v-for="e in activeErrors" :key="e">{{ e }}</li>
       </ul>
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
+      <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
+        <span v-if="!activeCell || !team" class="muted" role="status">Select a cell and team first</span>
+        <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="action.pending.value">Cancel</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeCell || !team">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>
   </div>
@@ -1051,6 +1555,16 @@ const activeErrors = computed(() =>
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+/* Values (image refs, template ids) can be long single tokens: let the value
+   shrink and wrap instead of pushing past the card edge. */
+.nc-kv > div > :first-child {
+  flex: none;
+}
+.nc-kv > div > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 .nc-src-grid {
   display: grid;
@@ -1103,6 +1617,10 @@ const activeErrors = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* Grid item: without min-width the card grows to its longest token, and
+     catalog descriptions carry unbreakable URLs / connection strings. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 12px 14px;
   text-align: left;
   cursor: pointer;

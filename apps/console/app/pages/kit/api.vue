@@ -16,6 +16,9 @@ const { activeCell, refresh } = useCellSelection()
 const rows = ref<Row[]>([])
 const pending = ref(true)
 const error = ref<string | null>(null)
+const probedAt = ref<Date | null>(null)
+const probedCell = ref<string | null>(null)
+let runSeq = 0
 
 async function probe(path: string, fields: string[] = []): Promise<Row['status']> {
   try {
@@ -27,16 +30,20 @@ async function probe(path: string, fields: string[] = []): Promise<Row['status']
 }
 
 async function run() {
+  const seq = ++runSeq
   pending.value = true
   error.value = null
   try {
     await refresh()
+    if (seq !== runSeq) return
     const cell = activeCell.value
     if (!cell) {
       rows.value = []
+      probedAt.value = new Date()
+      probedCell.value = null
       return
     }
-    const base = `/api/v1/cells/${cell}`
+    const base = `/api/v1/cells/${encodeURIComponent(cell)}`
     const [dbs, buckets, queues, catalog] = await Promise.all([
       consoleApi<{ databases: { database_id: string }[] }>(`${base}/d1/databases`),
       consoleApi<{ buckets: { bucket_name: string }[] }>(`${base}/r2/buckets`),
@@ -47,7 +54,7 @@ async function run() {
       ['Cells', '/api/v1/cells', 'list/select cells'],
       ['Teams + quotas', '/api/v1/teams', 'list/create/get/patch/delete'],
       ['Workers', `${base}/workers`, 'list/create/get/patch/delete'],
-      ['D1 databases', `${base}/d1/databases`, 'list/create; query/migrations enqueue'],
+      ['D1 databases', `${base}/d1/databases`, 'list/create/rename; query/migrations enqueue'],
       ['R2 buckets', `${base}/r2/buckets`, 'list/create; object ops via cell-ops'],
       ['KV namespaces', `${base}/kv/namespaces`, 'list/create; data ops via cell-ops'],
       ['Queues', `${base}/queues`, 'list/create/patch delay'],
@@ -108,15 +115,24 @@ async function run() {
         note: 'team/quotas exist; user identity/auth profile is still static',
       }
     )
+    if (seq !== runSeq) return
     rows.value = out
+    probedAt.value = new Date()
+    probedCell.value = cell
   } catch (e) {
+    if (seq !== runSeq) return
     rows.value = []
     error.value = e instanceof Error ? e.message : String(e)
+    probedAt.value = new Date()
+    probedCell.value = activeCell.value || null
   } finally {
-    pending.value = false
+    if (seq === runSeq) pending.value = false
   }
 }
 
+watch(activeCell, () => {
+  void run()
+})
 onMounted(run)
 </script>
 
@@ -133,6 +149,15 @@ onMounted(run)
       </p>
     </div>
 
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="run()">
+        {{ pending ? 'Probing…' : 'Refresh' }}
+      </UiButton>
+      <span v-if="probedAt" class="muted" style="font-size: 12.5px">
+        Last probed {{ probedAt.toLocaleString() }}<template v-if="probedCell"> for cell <span class="mono">{{ probedCell }}</span></template>
+      </span>
+    </div>
+
     <section class="card" style="padding: 0">
       <table class="tbl">
         <thead>
@@ -141,6 +166,7 @@ onMounted(run)
         <tbody>
           <tr v-if="pending"><td colspan="4" class="muted" style="padding: 18px">Probing…</td></tr>
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="run()">Retry</UiButton></td></tr>
+          <tr v-else-if="!activeCell"><td colspan="4" class="muted" style="padding: 18px">Select a cell to probe its API coverage; no endpoints were checked.</td></tr>
           <tr v-for="row in rows" :key="row.feature + row.endpoint">
             <td><div class="nm">{{ row.feature }}</div></td>
             <td class="mono" style="font-size: 12px">{{ row.endpoint }}</td>

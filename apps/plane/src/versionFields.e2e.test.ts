@@ -1324,4 +1324,467 @@ maybe('version-scoped fields', () => {
       manual.body.data.version.versionId
     )
   })
+
+  it('deploys the r2 and analytics-engine templates with capability, conflict and replay fences', async () => {
+    const target = 'tpl2-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + owner + '/workers/'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates2' })
+    await store.recordCellCapabilities(target, { cron: true, assets: true })
+    const create = (body: Record<string, unknown>) => call('POST', root + '/workers', body)
+
+    // A cell lacking the capability refuses before any Worker row exists.
+    for (const [name, template, missing] of [
+      ['files', 'r2', 'r2'],
+      ['metrics', 'analytics-engine', 'analyticsEngine'],
+    ] as const) {
+      const refused = await create({ teamId: owner, name, creationKey: randomUUID(), template })
+      expect(refused.status).toBe(409)
+      expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+      expect(refused.body.error.message).toContain(missing)
+      expect((await call('GET', path + name)).status).toBe(404)
+    }
+
+    // The r2 bucket name is `<worker>-bucket` (63 max), so the Worker name caps at 56.
+    const tooLong = await create({
+      teamId: owner,
+      name: 'a'.repeat(57),
+      creationKey: randomUUID(),
+      template: 'r2',
+    })
+    expect(tooLong.status).toBe(400)
+    expect(tooLong.body.error.message).toContain('56')
+
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      r2: true,
+      analyticsEngine: true,
+    })
+
+    // R2: template-deployment provisions the bucket and replays exactly once.
+    const filesKey = randomUUID()
+    const files = await create({
+      teamId: owner,
+      name: 'files',
+      creationKey: filesKey,
+      template: 'r2',
+    })
+    expect(files.status).toBe(201)
+    const filesAttempt = files.body.data.worker.pendingTemplate.attemptId
+    const finishFiles = () =>
+      call('POST', path + 'files/template-deployment', { attemptId: filesAttempt })
+    const deployed = await finishFiles()
+    expect(deployed.status).toBe(201)
+    const receipt = deployed.body.data
+    const resumed = await create({
+      teamId: owner,
+      name: 'files',
+      creationKey: filesKey,
+      template: 'r2',
+    })
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.data.worker.activeVersionId).toBe(receipt.versionId)
+    expect(resumed.body.data.worker.pendingTemplate).toBeUndefined()
+    expect((await finishFiles()).body.data).toEqual(receipt)
+    const buckets = await pool.query(
+      'select bucket_id, team_id, cluster_id, shared_storage from plane_r2_buckets where bucket_name=$1',
+      ['files-bucket']
+    )
+    expect(buckets.rowCount).toBe(1)
+    expect(buckets.rows[0]).toMatchObject({
+      team_id: owner,
+      cluster_id: target,
+      shared_storage: true,
+    })
+    const filesDetail = (await call('GET', path + 'files')).body.data
+    expect(filesDetail.worker.activeVersionId).toBe(receipt.versionId)
+    expect(filesDetail.versions).toHaveLength(1)
+    expect(filesDetail.versions[0].bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'BUCKET', type: 'R2', resourceId: 'files-bucket' }),
+      ])
+    )
+    const filesSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, receipt.revision]
+    )
+    const filesWorkers = filesSnapshot.rows[0].envelope.payload.tenants.flatMap(
+      (t: any) => t.workers
+    )
+    expect(filesWorkers.find((w: any) => w.workerId === owner + ':files').bindings).toContainEqual(
+      expect.objectContaining({ type: 'r2', bucket: buckets.rows[0].bucket_id })
+    )
+
+    // A pre-existing bucket with the derived name conflicts and rolls back;
+    // freeing the name lets the same attempt deploy with a fresh bucket id.
+    const takenBucket = await call('POST', root + '/r2/buckets', {
+      teamId: owner,
+      bucketName: 'taken-bucket',
+    })
+    expect(takenBucket.status).toBe(201)
+    const taken = await create({
+      teamId: owner,
+      name: 'taken',
+      creationKey: randomUUID(),
+      template: 'r2',
+    })
+    expect(taken.status).toBe(201)
+    const takenAttempt = taken.body.data.worker.pendingTemplate.attemptId
+    const blocked = await call('POST', path + 'taken/template-deployment', {
+      attemptId: takenAttempt,
+    })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    const takenDetail = (await call('GET', path + 'taken')).body.data
+    expect(takenDetail.worker.activeVersionId).toBeNull()
+    expect(takenDetail.worker.pendingTemplate.attemptId).toBe(takenAttempt)
+    expect((await call('DELETE', root + '/r2/buckets/taken-bucket')).status).toBe(200)
+    expect(
+      (await call('POST', path + 'taken/template-deployment', { attemptId: takenAttempt })).status
+    ).toBe(201)
+    const takenRows = await pool.query(
+      'select bucket_id from plane_r2_buckets where bucket_name=$1',
+      ['taken-bucket']
+    )
+    expect(takenRows.rowCount).toBe(1)
+    expect(takenRows.rows[0].bucket_id).not.toBe(takenBucket.body.data.bucket.bucket_id)
+
+    // Analytics Engine: no row to provision; the dataset name is the binding.
+    const metricsKey = randomUUID()
+    const metrics = await create({
+      teamId: owner,
+      name: 'metrics',
+      creationKey: metricsKey,
+      template: 'analytics-engine',
+    })
+    expect(metrics.status).toBe(201)
+    const metricsAttempt = metrics.body.data.worker.pendingTemplate.attemptId
+    const metricsResumed = await create({
+      teamId: owner,
+      name: 'metrics',
+      creationKey: metricsKey,
+      template: 'analytics-engine',
+    })
+    expect(metricsResumed.body.data.worker.pendingTemplate.attemptId).toBe(metricsAttempt)
+    const finishMetrics = () =>
+      call('POST', path + 'metrics/template-deployment', { attemptId: metricsAttempt })
+    const aeDeployed = await finishMetrics()
+    expect(aeDeployed.status).toBe(201)
+    const aeReceipt = aeDeployed.body.data
+    expect((await finishMetrics()).body.data).toEqual(aeReceipt)
+    const metricsDetail = (await call('GET', path + 'metrics')).body.data
+    expect(metricsDetail.versions).toHaveLength(1)
+    expect(metricsDetail.versions[0].bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'ANALYTICS',
+          type: 'ANALYTICS_ENGINE',
+          resourceId: 'metrics',
+        }),
+      ])
+    )
+    const aeSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, aeReceipt.revision]
+    )
+    const aeWorkers = aeSnapshot.rows[0].envelope.payload.tenants.flatMap((t: any) => t.workers)
+    expect(aeWorkers.find((w: any) => w.workerId === owner + ':metrics').bindings).toContainEqual(
+      expect.objectContaining({ type: 'analyticsEngine', dataset: 'metrics' })
+    )
+  })
+
+  it('deploys the workflow and queue templates with capability, conflict and replay fences', async () => {
+    const target = 'tpl3-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + owner + '/workers/'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates3' })
+    await store.recordCellCapabilities(target, { cron: true, assets: true })
+    const create = (body: Record<string, unknown>) => call('POST', root + '/workers', body)
+
+    // A cell lacking the capability refuses before any Worker row exists.
+    const refusedWorkflow = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: randomUUID(),
+      template: 'workflow',
+    })
+    expect(refusedWorkflow.status).toBe(409)
+    expect(refusedWorkflow.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refusedWorkflow.body.error.message).toContain('workflows')
+    expect((await call('GET', path + 'orders')).status).toBe(404)
+    const refusedQueue = await create({
+      teamId: owner,
+      name: 'jobs',
+      creationKey: randomUUID(),
+      template: 'queue',
+    })
+    expect(refusedQueue.status).toBe(409)
+    expect(refusedQueue.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refusedQueue.body.error.message).toContain('d1')
+    expect(refusedQueue.body.error.message).toContain('queue')
+    expect((await call('GET', path + 'jobs')).status).toBe(404)
+
+    // The queue name is `<worker>-queue` (63 max), so the Worker name caps at 57.
+    const tooLong = await create({
+      teamId: owner,
+      name: 'a'.repeat(58),
+      creationKey: randomUUID(),
+      template: 'queue',
+    })
+    expect(tooLong.status).toBe(400)
+    expect(tooLong.body.error.message).toContain('57')
+
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      d1: true,
+      queue: true,
+      workflows: true,
+    })
+
+    // Queue: a pre-existing queue with the derived name conflicts and rolls
+    // back; freeing the name lets the same attempt deploy exactly one queue,
+    // bound as producer and registered as consumer on the first version.
+    const takenQueue = await call('POST', root + '/queues', {
+      teamId: owner,
+      name: 'taken-queue',
+    })
+    expect(takenQueue.status).toBe(201)
+    const takenKey = randomUUID()
+    const taken = await create({
+      teamId: owner,
+      name: 'taken',
+      creationKey: takenKey,
+      template: 'queue',
+    })
+    expect(taken.status).toBe(201)
+    const takenAttempt = taken.body.data.worker.pendingTemplate.attemptId
+    const finishTaken = () =>
+      call('POST', path + 'taken/template-deployment', { attemptId: takenAttempt })
+    const blockedTaken = await finishTaken()
+    expect(blockedTaken.status).toBe(409)
+    expect(blockedTaken.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    const takenPending = (await call('GET', path + 'taken')).body.data
+    expect(takenPending.worker.activeVersionId).toBeNull()
+    expect(takenPending.worker.pendingTemplate.attemptId).toBe(takenAttempt)
+    await pool.query('update plane_queues set name=$1 where queue_id=$2', [
+      'moved-taken-queue',
+      takenQueue.body.data.queue.queue_id,
+    ])
+    const deployedTaken = await finishTaken()
+    expect(deployedTaken.status).toBe(201)
+    const takenReceipt = deployedTaken.body.data
+    expect((await finishTaken()).body.data).toEqual(takenReceipt)
+    const resumedTaken = await create({
+      teamId: owner,
+      name: 'taken',
+      creationKey: takenKey,
+      template: 'queue',
+    })
+    expect(resumedTaken.status).toBe(200)
+    expect(resumedTaken.body.data.worker.activeVersionId).toBe(takenReceipt.versionId)
+    const provisionedQueues = () =>
+      pool.query(
+        'select queue_id from plane_queues where team_id=$1 and cluster_id=$2 and name=$3',
+        [owner, target, 'taken-queue']
+      )
+    const takenQueues = await provisionedQueues()
+    expect(takenQueues.rowCount).toBe(1)
+    expect(takenQueues.rows[0].queue_id).not.toBe(takenQueue.body.data.queue.queue_id)
+    const takenDetail = (await call('GET', path + 'taken')).body.data
+    expect(takenDetail.versions).toHaveLength(1)
+    expect(takenDetail.versions[0].bindings).toEqual([
+      expect.objectContaining({
+        name: 'QUEUE',
+        type: 'QUEUE',
+        resourceId: takenQueues.rows[0].queue_id,
+      }),
+    ])
+    expect(takenDetail.queueConsumers).toEqual([
+      expect.objectContaining({
+        queueId: takenQueues.rows[0].queue_id,
+        queueName: 'taken-queue',
+      }),
+    ])
+    const takenSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, takenReceipt.revision]
+    )
+    const takenWorkers = takenSnapshot.rows[0].envelope.payload.tenants.flatMap(
+      (t: any) => t.workers
+    )
+    const takenWire = takenWorkers.find((w: any) => w.workerId === owner + ':taken')
+    expect(takenWire.bindings).toContainEqual(
+      expect.objectContaining({
+        type: 'queue',
+        name: 'QUEUE',
+        queueId: takenQueues.rows[0].queue_id,
+      })
+    )
+    expect(takenWire.queueConsumers).toEqual([
+      expect.objectContaining({
+        queueId: takenQueues.rows[0].queue_id,
+        queueName: 'taken-queue',
+      }),
+    ])
+
+    // Workflow: a conflicting manual declaration blocks the template
+    // deployment; removing it lets the same attempt declare exactly one
+    // workflow, published with the first version.
+    const ordersKey = randomUUID()
+    const orders = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: ordersKey,
+      template: 'workflow',
+    })
+    expect(orders.status).toBe(201)
+    const ordersAttempt = orders.body.data.worker.pendingTemplate.attemptId
+    const finishOrders = () =>
+      call('POST', path + 'orders/template-deployment', { attemptId: ordersAttempt })
+    const manual = await call('POST', path + 'orders/workflows', {
+      name: 'order-workflow',
+      className: 'OtherFlow',
+      binding: 'OTHER',
+    })
+    expect(manual.status).toBe(201)
+    const blockedOrders = await finishOrders()
+    expect(blockedOrders.status).toBe(409)
+    expect(blockedOrders.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    const ordersPending = (await call('GET', path + 'orders')).body.data
+    expect(ordersPending.worker.activeVersionId).toBeNull()
+    expect(ordersPending.worker.pendingTemplate.attemptId).toBe(ordersAttempt)
+    expect((await call('DELETE', path + 'orders/workflows/order-workflow')).status).toBe(200)
+    const deployedOrders = await finishOrders()
+    expect(deployedOrders.status).toBe(201)
+    const ordersReceipt = deployedOrders.body.data
+    expect((await finishOrders()).body.data).toEqual(ordersReceipt)
+    const resumedOrders = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: ordersKey,
+      template: 'workflow',
+    })
+    expect(resumedOrders.status).toBe(200)
+    expect(resumedOrders.body.data.worker.activeVersionId).toBe(ordersReceipt.versionId)
+    const workflowRows = await pool.query(
+      `select name, class_name, binding, unique_key, service_worker_id
+         from plane_workflows where worker_id=$1 order by name`,
+      [owner + ':orders']
+    )
+    expect(workflowRows.rowCount).toBe(1)
+    expect(workflowRows.rows[0]).toMatchObject({
+      name: 'order-workflow',
+      class_name: 'OrderWorkflow',
+      binding: 'ORDER_WORKFLOW',
+      service_worker_id: null,
+    })
+    expect(workflowRows.rows[0].unique_key).toMatch(/^[0-9a-f]{64}$/)
+    const listedWorkflows = (await call('GET', path + 'orders/workflows')).body.data.workflows
+    expect(listedWorkflows).toEqual([
+      expect.objectContaining({
+        name: 'order-workflow',
+        class_name: 'OrderWorkflow',
+        binding: 'ORDER_WORKFLOW',
+      }),
+    ])
+    const ordersDetail = (await call('GET', path + 'orders')).body.data
+    expect(ordersDetail.versions).toHaveLength(1)
+    expect(ordersDetail.versions[0].bindings).toEqual([])
+    const ordersSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, ordersReceipt.revision]
+    )
+    const ordersWorkers = ordersSnapshot.rows[0].envelope.payload.tenants.flatMap(
+      (t: any) => t.workers
+    )
+    const ordersWire = ordersWorkers.find((w: any) => w.workerId === owner + ':orders')
+    expect(ordersWire.workflows).toEqual([
+      expect.objectContaining({
+        name: 'order-workflow',
+        binding: 'ORDER_WORKFLOW',
+        className: 'OrderWorkflow',
+        uniqueKey: workflowRows.rows[0].unique_key,
+      }),
+    ])
+
+    // Workflow: another Worker's cross-Worker declaration targeting this
+    // Worker under the same workflow name also conflicts, while an identical
+    // manual declaration is adopted instead of duplicated.
+    const invoices = await create({
+      teamId: owner,
+      name: 'invoices',
+      creationKey: randomUUID(),
+      template: 'workflow',
+    })
+    expect(invoices.status).toBe(201)
+    const invoicesAttempt = invoices.body.data.worker.pendingTemplate.attemptId
+    const finishInvoices = () =>
+      call('POST', path + 'invoices/template-deployment', { attemptId: invoicesAttempt })
+    expect((await call('POST', root + '/workers', { teamId: owner, name: 'other' })).status).toBe(
+      201
+    )
+    await pool.query(
+      `insert into plane_workflows
+       (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key,service_worker_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        'wf-cross-' + suffix,
+        owner + ':other',
+        owner,
+        target,
+        'order-workflow',
+        'OrderWorkflow',
+        'OTHER',
+        sha256(owner + ':other:workflow:order-workflow'),
+        owner + ':invoices',
+      ]
+    )
+    const blockedCross = await finishInvoices()
+    expect(blockedCross.status).toBe(409)
+    expect(blockedCross.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    await pool.query('delete from plane_workflows where workflow_id=$1', ['wf-cross-' + suffix])
+    // The same applies to this Worker's own cross-Worker declaration: the
+    // template promises its own OrderWorkflow, so it conflicts rather than
+    // adopting a declaration that resolves to another Worker.
+    await pool.query(
+      `insert into plane_workflows
+       (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key,service_worker_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        'wf-self-cross-' + suffix,
+        owner + ':invoices',
+        owner,
+        target,
+        'order-workflow',
+        'OrderWorkflow',
+        'ORDER_WORKFLOW',
+        sha256(owner + ':invoices:workflow:order-workflow'),
+        owner + ':other',
+      ]
+    )
+    const blockedSelfCross = await finishInvoices()
+    expect(blockedSelfCross.status).toBe(409)
+    expect(blockedSelfCross.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    await pool.query('delete from plane_workflows where workflow_id=$1', [
+      'wf-self-cross-' + suffix,
+    ])
+    const identical = await call('POST', path + 'invoices/workflows', {
+      name: 'order-workflow',
+      className: 'OrderWorkflow',
+      binding: 'ORDER_WORKFLOW',
+    })
+    expect(identical.status).toBe(201)
+    expect((await finishInvoices()).status).toBe(201)
+    const invoiceRows = await pool.query(
+      'select count(*)::int as n from plane_workflows where worker_id=$1',
+      [owner + ':invoices']
+    )
+    expect(invoiceRows.rows[0].n).toBe(1)
+  })
 })

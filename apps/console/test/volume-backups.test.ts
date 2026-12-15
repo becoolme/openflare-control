@@ -171,9 +171,14 @@ describe('volume backup helpers', () => {
     )
     expect(bad.body).toBeNull()
     expect(bad.errors).toHaveLength(4)
-    expect(policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v']).errors).toEqual([
-      'Daily hour must be 0–23 (UTC).',
-    ])
+    expect(bad.fieldErrors).toEqual({
+      intervalHours: 'Interval must be 1–720 hours.',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
+    const badDaily = policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v'])
+    expect(badDaily.errors).toEqual(['Daily hour must be 0–23 (UTC).'])
+    expect(badDaily.fieldErrors).toEqual({ dailyAtUtc: 'Daily hour must be 0–23 (UTC).' })
   })
 
   it('validates system settings, blank meaning the env default', () => {
@@ -191,9 +196,13 @@ describe('volume backup helpers', () => {
       retentionCount: 14,
       retentionDays: 30,
     })
-    expect(
-      settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 }).errors
-    ).toHaveLength(3)
+    const invalid = settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 })
+    expect(invalid.errors).toHaveLength(3)
+    expect(invalid.fieldErrors).toEqual({
+      scheduleHours: 'Interval must be 0–720 hours (0 turns scheduled backups off).',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
   })
 
   it('builds staged prepare and apply commands only for intact successful backups', () => {
@@ -265,17 +274,22 @@ beforeEach(() => {
     // through consoleApi; refresh re-runs the fetcher.
     useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
       const data = shallowRef<unknown>(null)
+      const pending = ref(false)
       const error = ref<Error | null>(null)
       const refresh = async () => {
+        pending.value = true
+        error.value = null
         try {
           data.value = await fn()
         } catch (e) {
           error.value = e as Error
+        } finally {
+          pending.value = false
         }
       }
       void refresh()
       asyncData.set(key, data)
-      return { data, pending: ref(false), error, refresh }
+      return { data, pending, error, refresh }
     },
     consoleApi: api,
   }))
@@ -418,6 +432,93 @@ describe('Backups → Apps', () => {
       destinationId: null,
     })
     expect(w.find('[data-policy-form]').exists()).toBe(false)
+  })
+
+  it('attaches policy validation errors to their fields and focuses the first one', async () => {
+    api.mockImplementation(async () => listing([volume()]))
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await flushPromises()
+
+    await w.get('input[aria-label="Interval hours"]').setValue(0)
+    await w.get('input[aria-label="Keep count"]').setValue(0)
+    await w.get('input[aria-label="Keep days"]').setValue(-1)
+    const policyForm = w.get('[data-policy-form]')
+    expect(policyForm.attributes('novalidate')).toBeDefined()
+    await policyForm.trigger('submit')
+    await flushPromises()
+
+    const interval = w.get('input[aria-label="Interval hours"]')
+    const keepCount = w.get('input[aria-label="Keep count"]')
+    const keepDays = w.get('input[aria-label="Keep days"]')
+    expect(interval.attributes('aria-invalid')).toBe('true')
+    expect(interval.attributes('aria-describedby')).toBe('volume-policy-interval-error')
+    expect(w.get('#volume-policy-interval-error').text()).toContain('1–720 hours')
+    expect(keepCount.attributes('aria-invalid')).toBe('true')
+    expect(keepCount.attributes('aria-describedby')).toBe('volume-policy-retention-count-error')
+    expect(w.get('#volume-policy-retention-count-error').text()).toContain('1–1000')
+    expect(keepDays.attributes('aria-invalid')).toBe('true')
+    expect(keepDays.attributes('aria-describedby')).toBe('volume-policy-retention-days-error')
+    expect(w.get('#volume-policy-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(interval.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+
+    await w.get('select[aria-label="Schedule kind"]').setValue('daily')
+    await w.get('input[aria-label="Daily hour UTC"]').setValue(24)
+    await policyForm.trigger('submit')
+    await flushPromises()
+    const daily = w.get('input[aria-label="Daily hour UTC"]')
+    expect(daily.attributes('aria-invalid')).toBe('true')
+    expect(daily.attributes('aria-describedby')).toBe('volume-policy-daily-error')
+    expect(w.get('#volume-policy-daily-error').text()).toContain('0–23')
+    expect(focused[1]).toBe(daily.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
+  })
+
+  it('removes a policy only after confirming the volume count', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) =>
+      opts?.method === 'DELETE' ? {} : listing([volume({ policy })])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Remove policy')!
+      .trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+      )
+    ).toBe(false)
+    expect(w.text()).toContain('Remove the backup policy from 1 volume?')
+    expect(w.text()).toContain('existing backups are kept')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Confirm remove policy')!
+      .trigger('click')
+    await flushPromises()
+    const del = api.mock.calls.find(
+      ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+    )!
+    expect(JSON.parse(del[1].body)).toEqual({ volumeIds: ['vol_pg'] })
   })
 
   it('surfaces a refused run with its error', async () => {
@@ -651,17 +752,41 @@ describe('Backups → System settings', () => {
     })
   })
 
-  it('refuses out-of-range values without calling the API', async () => {
+  it('attaches out-of-range values to their fields without calling the API', async () => {
     api.mockResolvedValue({
       settings: { scheduleHours: null, retentionCount: null, retentionDays: null, updatedAt: null },
     })
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
     const w = mountIt(BackupSystemSettings)
     await flushPromises()
+    await w.get('input[aria-label="Schedule interval hours"]').setValue(721)
     await w.get('input[aria-label="Retention count"]').setValue(0)
-    await w.get('[data-backup-settings] form').trigger('submit')
+    await w.get('input[aria-label="Retention days"]').setValue(3651)
+    const settingsForm = w.get('[data-backup-settings] form')
+    expect(settingsForm.attributes('novalidate')).toBeDefined()
+    await settingsForm.trigger('submit')
     await flushPromises()
-    expect(w.get('[role="alert"]').text()).toContain('Keep count must be 1–1000.')
+
+    const schedule = w.get('input[aria-label="Schedule interval hours"]')
+    const count = w.get('input[aria-label="Retention count"]')
+    const days = w.get('input[aria-label="Retention days"]')
+    expect(schedule.attributes('aria-invalid')).toBe('true')
+    expect(schedule.attributes('aria-describedby')).toBe('backup-schedule-hours-error')
+    expect(w.get('#backup-schedule-hours-error').text()).toContain('0–720 hours')
+    expect(count.attributes('aria-invalid')).toBe('true')
+    expect(count.attributes('aria-describedby')).toBe('backup-retention-count-error')
+    expect(w.get('#backup-retention-count-error').text()).toContain('1–1000')
+    expect(days.attributes('aria-invalid')).toBe('true')
+    expect(days.attributes('aria-describedby')).toBe('backup-retention-days-error')
+    expect(w.get('#backup-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(schedule.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
   })
 })
 
@@ -687,6 +812,7 @@ describe('backups page tabs', () => {
     expect(w.find('[data-system-tab]').exists()).toBe(true)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Offsite destinations')
+    expect(w.text()).toContain('System snapshots, app volumes and off-site destinations')
     expect(w.text()).toContain('Back up now')
   })
 
@@ -777,6 +903,172 @@ describe('backups page tabs', () => {
     expect(w.find('[data-system-tab]').exists()).toBe(false)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Back up now')
+  })
+
+  it('keeps the empty destination message hidden while the first request loads', async () => {
+    route.query = { tab: 'destinations' }
+    const response = deferred<{ destinations: unknown[] }>()
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      return response.promise
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('No offsite destinations')
+    response.resolve({ destinations: [] })
+    await flushPromises()
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('distinguishes a destination load failure from an empty list and retries it', async () => {
+    route.query = { tab: 'destinations' }
+    let destinationFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      destinationFetches += 1
+      if (destinationFetches === 1) throw new Error('destination service unavailable')
+      return { destinations: [] }
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.text()).toContain('Offsite destinations could not be loaded')
+    expect(w.text()).toContain('destination service unavailable')
+    expect(w.text()).not.toContain('No offsite destinations')
+
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(destinationFetches).toBe(2)
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('edits a destination in place, sending only changed fields and omitting a blank secret key', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest1',
+      name: 'offsite',
+      endpoint: 'https://acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    let current = { ...dest }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path === '/api/v1/backup-destinations' && opts?.method === 'PATCH') return {}
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        current = { ...current, ...JSON.parse(opts.body!) }
+        return { destination: current }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [current] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    const row = () => w.get('[data-destination-row]')
+    expect(row().text()).toContain('offsite')
+
+    const field = (label: string) =>
+      w
+        .findAll('label.control-field')
+        .find((l) => l.text().startsWith(label))!
+        .get('input')
+    const openEdit = async () => {
+      await row()
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')!
+        .trigger('click')
+      await flushPromises()
+    }
+    const patches = () =>
+      api.mock.calls.filter((c) => c[1]?.method === 'PATCH') as Array<[string, { body: string }]>
+    const submitDestForm = async (ww: ReturnType<typeof page>) => {
+      await ww.get('form').trigger('submit')
+    }
+
+    // Endpoint-only edit: the blank secret key and every unchanged field are
+    // omitted, so the stored secret and endpoint survive the round-trip.
+    await openEdit()
+    expect((field('Endpoint').element as HTMLInputElement).value).toBe(dest.endpoint)
+    expect((field('Name').element as HTMLInputElement).value).toBe('offsite')
+    expect((field('Access key').element as HTMLInputElement).value).toBe('AKIAFAKE')
+    expect((field('Secret key').element as HTMLInputElement).value).toBe('')
+    expect(w.get('input[aria-label="Secret key"]').attributes('required')).toBeUndefined()
+    expect(w.text()).toContain('Leave blank to keep the current secret key.')
+    await field('Endpoint').setValue('https://other.r2.cloudflarestorage.com')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(1)
+    expect(patches()[0]![0]).toBe('/api/v1/backup-destinations/dest1')
+    expect(JSON.parse(patches()[0]![1].body)).toEqual({
+      endpoint: 'https://other.r2.cloudflarestorage.com',
+    })
+    expect(current.endpoint).toBe('https://other.r2.cloudflarestorage.com')
+    expect(w.find('form').exists()).toBe(false)
+    expect(row().text()).toContain('https://other.r2.cloudflarestorage.com')
+
+    // Secret-only edit: a typed secret is sent, everything else omitted.
+    await openEdit()
+    await field('Secret key').setValue('rotated-secret')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(2)
+    expect(JSON.parse(patches()[1]![1].body)).toEqual({ secretKey: 'rotated-secret' })
+
+    // Saving with no changes makes no PATCH call.
+    await openEdit()
+    await submitDestForm(w)
+    await flushPromises()
+    expect(w.text()).toContain('No changes to save.')
+    expect(patches()).toHaveLength(2)
+  })
+
+  it('does not re-submit a masked legacy endpoint when editing other fields', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest-legacy',
+      name: 'legacy',
+      // The API masks userinfo in legacy endpoints; sending this value back
+      // as-is would be rejected for embedding credentials.
+      endpoint: 'https://***@acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        return { destination: { ...dest, ...JSON.parse(opts.body!) } }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [dest] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    await w
+      .get('[data-destination-row]')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await flushPromises()
+    const bucket = w
+      .findAll('label.control-field')
+      .find((l) => l.text().startsWith('Bucket'))!
+      .get('input')
+    await bucket.setValue('bk-renamed')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH') as
+      [string, { body: string }] | undefined
+    expect(patch).toBeDefined()
+    expect(JSON.parse(patch![1].body)).toEqual({ bucket: 'bk-renamed' })
   })
 
   it('switches to the apps tab from ?tab=apps', async () => {

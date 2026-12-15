@@ -144,6 +144,16 @@ alter table plane_backup_jobs add column if not exists uploads jsonb not null de
 -- by the job sweeper instead of staying 'running' (and blocking enqueue).
 alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
 alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
+-- Lease-expiry reconciliation (#1773): a claim increments attempt_count, a
+-- first lease expiry requeues the job (bounded by BACKUP_MAX_ATTEMPTS), and a
+-- done report that arrives after requeue/terminal reap but inside the late
+-- grace window records its artifact flagged late instead of being fenced out.
+alter table plane_backup_jobs add column if not exists attempt_count int not null default 0;
+alter table plane_backup_jobs add column if not exists late boolean not null default false;
+alter table plane_backup_jobs add column if not exists requeued_at timestamptz;
+-- Rows already running when the column was added were claimed once already;
+-- starting them at zero would grant them an extra requeue beyond the bound.
+update plane_backup_jobs set attempt_count=1 where attempt_count=0 and status='running';
 -- Backups are serialized infrastructure work: at most one job may be pending or
 -- running. Both enqueue paths insert straight into this table, so this partial
 -- unique index — not a check-then-insert read — is what makes enqueue
@@ -230,6 +240,59 @@ insert into plane_users (login, platform_role)
 insert into plane_users (login, platform_role, disabled_at)
   select login, 'member', revoked_at from plane_members
   on conflict (login) do nothing;
+-- Logins a renamed user gave up. They are never handed out again, so a new
+-- user cannot pass for the old one in audit history or shared links.
+create table if not exists plane_retired_logins (
+  login text primary key,
+  renamed_to text not null,
+  retired_at timestamptz not null default now()
+);
+-- Invitations to become a console user (admin/invites.ts). Only the SHA-256
+-- of the `ofi_` token is stored; the link is shown once. Accepting creates
+-- the user with the invite's email and role (and, for a member, the team
+-- grant), or adds the team grant to the existing member user that owns the
+-- email. Single use; expires after seven days; an owner or admin can revoke
+-- it.
+create table if not exists plane_invites (
+  id text primary key,
+  token_hash text not null unique,
+  email text not null,
+  platform_role text not null check (platform_role in ('admin','member')),
+  team_id text references plane_teams(team_id) on delete cascade,
+  team_role text check (team_role in ('deployer','viewer')),
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  accepted_by text,
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  check ((team_id is null) = (team_role is null)),
+  check (team_id is null or platform_role = 'member')
+);
+create index if not exists plane_invites_created on plane_invites(created_at desc);
+-- Password reset links (admin/passwordResets.ts): the SHA-256 of an `ofr_`
+-- token. Self-service links (`created_by` null) last an hour, links an owner
+-- or admin generates 24 hours. Using one sets the password and ends every
+-- session of the user; it also spends the user's other open links.
+create table if not exists plane_password_resets (
+  token_hash text primary key,
+  login text not null references plane_users(login) on update cascade on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index if not exists plane_password_resets_login on plane_password_resets(login);
+-- First-run setup (admin/setup.ts). One row: the installation-wide budget of
+-- wrong setup tokens (5, then a 15-minute lock) and when setup completed.
+-- Once `completed_at` is set, setup never opens again.
+create table if not exists plane_setup_state (
+  id smallint primary key default 1 check (id = 1),
+  failures integer not null default 0,
+  locked_until timestamptz,
+  completed_at timestamptz,
+  completed_by text
+);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display
@@ -318,6 +381,11 @@ create table if not exists plane_mfa_recovery_codes (
   created_at timestamptz not null default now(),
   primary key (principal_kind, login, code_hash)
 );
+-- The principal a code's hash was computed for (the hash input includes
+-- kind and login). Null means the row's own (principal_kind, login); a
+-- rekey records the old pair here before moving the row.
+alter table plane_mfa_recovery_codes add column if not exists hash_kind text;
+alter table plane_mfa_recovery_codes add column if not exists hash_login text;
 -- Passkeys (WebAuthn credentials) registered as a second factor; a
 -- principal may hold several. `id` is the public handle used by the API;
 -- `credential_id` (base64url) and `public_key` (COSE) come from the
@@ -340,6 +408,12 @@ create table if not exists plane_mfa_passkeys (
 );
 create index if not exists plane_mfa_passkeys_principal
   on plane_mfa_passkeys(principal_kind, login, created_at);
+-- The WebAuthn user handle (base64url) the passkey was created with. It is
+-- derived from the principal at registration and stored, so renaming a user
+-- or moving it between principal kinds keeps its passkeys working. Rows from
+-- before this column carry null: their handle is still derived from the
+-- current (kind, login), and a rekey fills it in before moving them.
+alter table plane_mfa_passkeys add column if not exists user_handle text;
 -- Names identify who holds a passkey (the admin identity is shared), so
 -- they are unique per principal.
 create unique index if not exists plane_mfa_passkeys_nickname
@@ -388,6 +462,27 @@ create table if not exists plane_team_members (
   role text not null check (role in ('viewer','deployer')),
   primary key (login,team_id)
 );
+
+-- Renaming a user renames its member principal; its team grants and member
+-- API keys follow.
+do $$
+declare fk record;
+begin
+  for fk in
+    select c.conname, c.conrelid::regclass as tbl
+      from pg_constraint c
+     where c.contype = 'f'
+       and c.confrelid = 'plane_members'::regclass
+       and c.conrelid in ('plane_team_members'::regclass, 'plane_member_api_keys'::regclass)
+       and c.confupdtype <> 'c'
+  loop
+    execute format('alter table %s drop constraint %I', fk.tbl, fk.conname);
+    execute format(
+      'alter table %s add constraint %I foreign key (login) references plane_members(login) on update cascade',
+      fk.tbl, fk.conname
+    );
+  end loop;
+end $$;
 
 create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
@@ -809,6 +904,14 @@ create index if not exists plane_git_deployments_lease_expiry
 -- second pending deployment for the worker.
 create unique index if not exists plane_git_deployments_worker_commit_queued
   on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
+-- Push ordering (ancestor-or-equal and exact-redelivery checks) is scoped by
+-- binding and ref; these indexes keep those lookups off full history scans.
+create index if not exists plane_git_deployments_binding_ref_commit
+  on plane_git_deployments (binding_id, ref, commit_sha);
+create index if not exists plane_git_deployments_binding_ref_before
+  on plane_git_deployments (binding_id, ref, before_commit_sha);
+create index if not exists plane_git_deployments_binding_ref_created
+  on plane_git_deployments (binding_id, ref, created_at desc, deployment_id desc);
 
 -- State transitions carry bounded metadata. Stage captures are stored separately.
 -- Changed-file routing: a service may add repository-relative globs beyond its
@@ -1116,6 +1219,7 @@ create table if not exists plane_cell_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
+create index if not exists plane_cell_ops_cell on plane_cell_ops (cell_id, id);
 
 -- Earliest delivery time for a retried op. `expires_at` is a deadline (an op
 -- past it is no longer delivered), so a requeue that must back off needs its
@@ -1414,6 +1518,16 @@ create table if not exists plane_d1_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
+create index if not exists plane_d1_ops_cell on plane_d1_ops (cell_id, id);
+-- First-offer stamp for the cell pull below, mirroring plane_cell_ops: an
+-- expired PENDING op that was never offered can never be acked, so the job
+-- sweeper expires it instead of leaving it PENDING until retention reaps
+-- the row. Delivered ops keep the late-ack grace path.
+alter table plane_d1_ops add column if not exists delivered_at timestamptz;
+create index if not exists plane_d1_ops_pending_undelivered
+  on plane_d1_ops (expires_at) where status='PENDING' and delivered_at is null;
+create index if not exists plane_cell_ops_pending_undelivered
+  on plane_cell_ops (expires_at) where status='PENDING' and delivered_at is null;
 
 -- Same observability provenance as plane_cell_ops. D1 uses its own legacy op
 -- channel, but the management activity view must treat both channels alike.
@@ -2123,6 +2237,39 @@ create unique index if not exists plane_containers_environment_name
 create unique index if not exists plane_containers_team_cell_name
   on plane_containers(team_id, cluster_id, name) where deleted_at is null;
 create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+
+-- Compose deploy intent (issue #1775). Compose services still commit one by
+-- one, but the natural intent key (cell/team/revision), the planned service
+-- names and per-service completion survive a plane restart. Containers carry
+-- the intent id so a retry can distinguish its own partial stack from an
+-- unrelated name collision, and the startup/job reconciler can visibly
+-- interrupt and eventually roll back an abandoned attempt.
+create table if not exists plane_compose_deploy_intents (
+  intent_id text primary key,
+  team_id text not null,
+  cell_id text not null,
+  project_name text not null,
+  environment_name text not null,
+  revision text not null,
+  status text not null
+    check (status in ('deploying','deployed','interrupted','failed','rolled_back')),
+  planned_names jsonb not null,
+  completed_names jsonb not null default '[]'::jsonb,
+  error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  interrupted_at timestamptz,
+  completed_at timestamptz
+);
+create index if not exists plane_compose_deploy_intents_scope
+  on plane_compose_deploy_intents(team_id, cell_id, revision);
+create index if not exists plane_compose_deploy_intents_recovery
+  on plane_compose_deploy_intents(status, updated_at)
+  where status in ('deploying','interrupted','failed');
+alter table plane_containers add column if not exists compose_intent_id text
+  references plane_compose_deploy_intents(intent_id) on delete set null;
+create index if not exists plane_containers_compose_intent
+  on plane_containers(compose_intent_id) where compose_intent_id is not null;
 -- A soft-deleted container is retention/backup state and can outlive the
 -- project environment it belonged to (notably the volume-backup policy that
 -- must keep pruning archives after the volume itself is purged). Environment
@@ -3130,6 +3277,14 @@ begin
      or (old.state = 'deploying' and new.state = 'verifying')
      or (old.state = 'verifying' and new.state = 'awaiting-cutover')
      or (old.state = 'awaiting-cutover' and new.state = 'cutover')
+     -- Endpoint-plan invalidation happens before the point-of-no-return
+     -- placement commit. It may return cutover to awaiting confirmation only
+     -- before source retention is armed and only when the same update clears
+     -- the stale confirmation digest.
+     or (old.state = 'cutover' and new.state = 'awaiting-cutover'
+         and old.confirmation_digest is not null and new.confirmation_digest is null
+         and old.source_cleanup_state = 'pending' and new.source_cleanup_state = 'pending'
+         and old.source_retain_until is null and new.source_retain_until is null)
      or (old.state = 'cutover' and new.state = 'done')
      or (old.state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
          and new.state = 'rolling-back')
@@ -4028,6 +4183,10 @@ create index if not exists plane_git_previews_team
 create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
   where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
+-- Tombstone lookups consult the latest row per (binding, pull request),
+-- including terminal rows the live-only unique index does not cover.
+create index if not exists plane_git_previews_binding_pr_created
+  on plane_git_previews (binding_id, pr_number, created_at desc);
 
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed
@@ -4283,6 +4442,9 @@ create table if not exists plane_volume_backups (
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
+  destination_endpoint text,
+  destination_bucket text,
+  destination_region text,
   object_key text,
   upload_id text,
   upload_completed_at timestamptz,
@@ -4297,12 +4459,20 @@ create table if not exists plane_volume_backups (
 );
 -- The cell declares bytes/sha256/part-count when it OPENS the multipart
 -- upload; complete and the op ack must agree with the declaration, and the
--- completed object is independently measured (HeadObject) before the backup
--- may finish. Without the persisted declaration the cell controlled every
--- value the plane recorded.
+-- completed object is independently measured (HeadObject size/ETag and a
+-- streamed SHA-256 over its bytes) before the backup may finish. Without
+-- the persisted declaration the cell controlled every value the plane
+-- recorded.
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
+-- Where the object was actually written (endpoint/bucket/region at upload
+-- start). Retention and failed-upload release compare it with the live
+-- destination row: a destination re-pointed after the upload must not
+-- redirect deletion to a bucket the object was never written to.
+alter table plane_volume_backups add column if not exists destination_endpoint text;
+alter table plane_volume_backups add column if not exists destination_bucket text;
+alter table plane_volume_backups add column if not exists destination_region text;
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.
@@ -5062,4 +5232,17 @@ create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
   payload text not null
+);
+
+-- Singleton platform CA for verified public PostgreSQL template endpoints.
+-- private_key is encrypted with the plane secrets cipher; certificate_pem is
+-- public and is served as the downloadable client CA bundle.
+create table if not exists plane_postgres_tls_ca (
+  id text primary key,
+  certificate_pem text not null,
+  private_key text not null,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );

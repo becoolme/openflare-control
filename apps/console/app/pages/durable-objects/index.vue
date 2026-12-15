@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DoStatsInfo } from '../../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { errorMessage, splitWorkerId } from '~/utils/durableObjects'
 import { workerPath } from '~/utils/workerPath'
 definePageMeta({
@@ -9,6 +10,7 @@ definePageMeta({
 /** Per-class stats requests are capped; beyond it the totals are marked partial. */
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,
@@ -23,12 +25,14 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 const classes = computed(() => data.value?.classes ?? [])
 const keyOf = (c: { workerId: string; className: string }) => c.workerId + ':' + c.className
 const statsByClass = ref<Record<string, DoStatsInfo>>({})
+const failedStats = ref<Record<string, boolean>>({})
 const statsLoading = ref(false)
 let statsSeq = 0
 async function loadStats() {
   const seq = ++statsSeq
   if (!activeCell.value) {
     statsByClass.value = {}
+    failedStats.value = {}
     statsLoading.value = false
     return
   }
@@ -52,9 +56,15 @@ async function loadStats() {
     string,
     DoStatsInfo
   >
+  failedStats.value = Object.fromEntries(
+    entries.filter(([, v]) => !v).map(([k]) => [k, true])
+  )
 }
 // A cell switch must not show the previous cell's numbers while the new ones load.
-watch(activeCell, () => (statsByClass.value = {}))
+watch(activeCell, () => {
+  statsByClass.value = {}
+  failedStats.value = {}
+})
 watch([activeCell, classes], loadStats, { immediate: true })
 
 /** Totals over the classes that reported; `reported < classes` marks them partial. */
@@ -104,22 +114,22 @@ const workerLink = (id: string) => {
       <div class="do-head">
         <div>
           <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-            ><ResourceBindingChip kind="do" />Storage &amp; Databases</div
+            ><ResourceBindingChip kind="do" />{{ t('doList.eyebrow') }}</div
           >
           <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em"
-            >Durable Objects</h1
+            >{{ t('doList.title') }}</h1
           >
           <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"
-            >Declare and migrate classes in Worker settings.</p
+            >{{ t('doList.subtitle') }}</p
           >
         </div>
         <div class="do-acts">
           <UiButton variant="secondary" :disabled="pending || statsLoading" @click="refreshAll()"
-            >Refresh</UiButton
+            >{{ t('common.refresh') }}</UiButton
           >
-          <UiButton to="/do-alarms" variant="secondary"><UiIcon name="clock" />Alarms</UiButton>
+          <UiButton to="/do-alarms" variant="secondary"><UiIcon name="clock" />{{ t('doList.alarms') }}</UiButton>
           <UiButton to="/workers" variant="primary"
-            ><UiIcon name="plus" />Deploy via a worker</UiButton
+            ><UiIcon name="plus" />{{ t('doList.deployViaWorker') }}</UiButton
           >
         </div>
       </div>
@@ -127,26 +137,26 @@ const workerLink = (id: string) => {
       <UiError v-if="error" :message="errorMessage(error)" />
 
       <div class="do-metrics">
-        <UiMetricCard label="Classes"
+        <UiMetricCard :label="t('doList.classes')"
           ><template #value>{{ classes.length }}</template
-          ><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard
         >
-        <UiMetricCard label="Instances"
+        <UiMetricCard :label="t('doList.instances')"
           ><template #value><UiNum :value="totalsReady ? totals.instances : null" /></template
           ><UiMetricFoot
-            ><UiNum :value="totalsReady ? totals.storage : null" kind="bytes" /> on disk<span
+            ><UiNum :value="totalsReady ? totals.storage : null" kind="bytes" /> {{ t('doList.onDisk') }}<span
               v-if="partial"
-              title="Some classes have no instance report yet or exceed the per-page stats limit"
+              :title="t('doList.partialTitle')"
             >
-              · partial ({{ totals.reported }} of {{ classes.length }} classes)</span
+              · {{ t('doList.partial', { reported: totals.reported, total: classes.length }) }}</span
             ></UiMetricFoot
           ></UiMetricCard
         >
-        <UiMetricCard label="Storage"
+        <UiMetricCard :label="t('doList.storage')"
           ><template #value
             ><UiNum :value="totalsReady ? totals.storage : null" kind="bytes" /></template
           ><UiMetricFoot>{{
-            partial ? 'reported class dirs only' : 'all declared class dirs'
+            partial ? t('doList.reportedDirsOnly') : t('doList.allDeclaredDirs')
           }}</UiMetricFoot></UiMetricCard
         >
       </div>
@@ -168,8 +178,8 @@ const workerLink = (id: string) => {
             <input
               v-model="query"
               type="search"
-              placeholder="Filter by class or worker…"
-              aria-label="Filter classes"
+              :placeholder="t('doList.filterPlaceholder')"
+              :aria-label="t('doList.filterAria')"
               style="
                 background: none;
                 border: none;
@@ -183,26 +193,31 @@ const workerLink = (id: string) => {
           </div>
           <div style="flex: 1"></div>
           <span class="muted" style="font-size: 12.5px"
-            >{{ filtered.length }} of {{ classes.length }}</span
+            >{{ t('doList.filteredCount', { filtered: filtered.length, total: classes.length }) }}</span
           >
         </div>
         <div class="do-scroll">
           <table class="tbl">
             <thead
               ><tr
-                ><th>Class</th><th>Worker</th><th>Bindings</th><th>Storage backend</th
-                ><th style="text-align: right">Instances</th
-                ><th style="text-align: right">Storage</th><th>Sampled</th><th></th></tr
+                ><th>{{ t('doList.class') }}</th
+                ><th>{{ t('secretReferences.worker') }}</th
+                ><th>{{ t('doList.bindings') }}</th
+                ><th>{{ t('doList.storageBackend') }}</th
+                ><th style="text-align: right">{{ t('doList.instances') }}</th
+                ><th style="text-align: right">{{ t('doList.storage') }}</th
+                ><th>{{ t('doList.sampled') }}</th
+                ><th></th></tr
             ></thead>
             <tbody>
-              <UiSkeletonRows v-if="pending && !data" :cols="8" label="Loading classes…" />
+              <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('doList.loading')" />
               <tr v-else-if="error"
                 ><td colspan="8" class="muted" style="padding: 18px"
-                  >Classes could not be loaded.</td
+                  >{{ t('doList.loadError') }}</td
                 ></tr
               >
               <tr v-else-if="classes.length === 0"
-                ><td colspan="8" class="muted" style="padding: 18px">No declared classes.</td></tr
+                ><td colspan="8" class="muted" style="padding: 18px">{{ t('doList.empty') }}</td></tr
               >
               <tr v-for="c in filtered" :key="keyOf(c)">
                 <td
@@ -220,8 +235,8 @@ const workerLink = (id: string) => {
                   <UiBadge
                     v-if="c.workerActive === false"
                     tone="warn"
-                    title="The Worker is paused or has no deployed version"
-                    >inactive</UiBadge
+                    :title="t('doList.inactiveTitle')"
+                    >{{ t('doList.inactive') }}</UiBadge
                   ></td
                 >
                 <td class="num dim">{{ statsByClass[keyOf(c)]?.bindings ?? '—' }}</td>
@@ -239,7 +254,9 @@ const workerLink = (id: string) => {
                     ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString()
                     : statsLoading
                       ? '…'
-                      : 'waiting'
+                      : failedStats[keyOf(c)]
+                        ? t('doList.statsUnavailable')
+                        : t('doList.waiting')
                 }}</td>
                 <td style="text-align: right"
                   ><NuxtLink :to="detailPath(c)" aria-hidden="true" tabindex="-1"
@@ -250,9 +267,17 @@ const workerLink = (id: string) => {
           </table>
         </div>
         <div class="do-foot muted">
-          <span>{{ filtered.length }} class{{ filtered.length === 1 ? '' : 'es' }}</span>
+          <span>{{
+            t(filtered.length === 1 ? 'doList.footerCountOne' : 'doList.footerCount', {
+              count: filtered.length,
+            })
+          }}</span>
           <span v-if="classes.length > STATS_LIMIT"
-            >Stats shown for the first {{ STATS_LIMIT }} classes.</span
+            >{{ t('doList.statsLimit', { count: STATS_LIMIT }) }}</span
+          >
+          <span v-if="Object.keys(failedStats).length"
+            >Stats unavailable for {{ Object.keys(failedStats).length }} class(es) — use Refresh
+            to retry.</span
           >
         </div>
       </section>

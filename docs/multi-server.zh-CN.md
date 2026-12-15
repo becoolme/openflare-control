@@ -1,6 +1,6 @@
 # 多服务器部署设计（multi-server）
 
-> 状态：**设计提案，未实现**。本文档基于 `feat/one-click-install` 分支的架构事实写成，
+> 状态：**第一期已实现**（as-built 见 §12，真机演练见 §12.7）。本文档最初基于 `feat/one-click-install` 分支的架构事实写成，
 > 描述如何把单机 all-in-one 扩展为「一个管理节点 + 多个 cell 节点」的部署形态。
 >
 > 明确的前置决策（2026-12，与项目所有者确认）：**第一期不做按资源自动选择服务器**。
@@ -456,6 +456,79 @@ TLS shim 不可行除非削弱运行时）、OS 级 preflight，仍是真双机 
 节点数据面别名冲突（`of-sql.openflare.svc`/`silo.openflare.svc` 硬编码于共享模板）
 以 per-netns extra_hosts 遮蔽解决，与 containers overlay 同一手法。
 
-drill-only 清单（colo001 重装 Ubuntu 24.04 后 + 第二台 VM）：
-install-node.sh 全链路（含 docker 安装探测）、真实 HTTPS enrollment、
+drill-only 清单：install-node.sh 全链路（含 docker 安装探测）、真实 HTTPS enrollment、
 防火墙/NAT/overlay 网络现实、证书校验行为（tls-edge lane 的 pebble 可覆盖大半）。
+前三项现由 §12.7 的真机演练脚本覆盖；跨物理机的 NAT/overlay 与 VM 级 OS preflight
+（`--vm`）仍待第二台机器。
+
+### 12.7 真机多节点演练（`scripts/drill-multi-node.sh`，2026-12-15）
+
+在一台已装好的 all-in-one 管理节点上，以 root 运行：
+
+```bash
+sudo bash scripts/drill-multi-node.sh [--plane-url https://<api-host>] [--repo <checkout>] [--vm] [--keep]
+sudo bash scripts/drill-multi-node.sh --cleanup   # 清理 --keep 留下的资源
+```
+
+远端节点是同机的 LXD 系统容器（`--vm` 换成 VM）：独立网络命名空间、独立 dockerd、
+LXD 网桥上的独立 IP。与 compose lane 不同，这里**不做任何镜像/替身**：
+`enroll-node.sh` 与 `install-node.sh` 原样执行，cell 经真实公网 HTTPS 拉取，
+分区是 `DOCKER-USER` 里的真实丢包。plane 侧步骤（`scripts/drill-multi-node.mjs`）
+在 plane 容器内用 admin token 调 API。15 步依次为：preflight、network、launch、
+provision、enroll、install、heartbeat、deploy（APPLIED ack + 经 edge 出 200）、
+host-metrics（Hosts 节点列表出现该节点）、partition（edge 应答 5xx，新 deploy 不被 ack）、
+heal（恢复后收敛）、revoke（轮换 token：旧 token 401，最后快照继续服务）、
+reprovision（写入新 token 后收敛）、reboot（重启后免重新 enrollment 回归）、cleanup。
+任一步失败即跳过后续，报告与节点 compose 日志落在 `/var/tmp/of-drill/<时间戳>/`。
+
+**前置条件**
+
+- 必须开启 `OPENFLARE_API_HOST`（`ofctl config set OPENFLARE_API_HOST <host>`）：
+  console 域名**不**代理 `/api/internal`（未认证访问回 `401 OF_SESSION_REQUIRED`），
+  远端节点只能走这条 opt-in 的 plane API 路由。preflight 会比对公网 URL 与 plane
+  loopback 对同一未认证 pull 请求的应答（错误码 + 状态码），不一致即拒绝并提示。
+- 该域名不能有 AAAA 记录：`install-node.sh` 对 IPv6 plane 主机报 `E_IPV6_UNSUPPORTED`。
+- Rust cell 二进制只信 webpki 根证书，plane URL 必须是公开签发的证书，不能用自签 CA。
+- `--repo` 应与管理节点版本一致（节点模板须匹配其镜像）。
+
+**演练发现并已修复的问题**
+
+| 问题                                                                                                                | 影响                                                                  | 修复                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `install-node.sh` 只 `mkdir -p` 共享 run 目录（0755），cell-controller 要求 `[[pods]].dir`（`pod-delivery`）为 0700 | 所有远端节点 cell-controller 反复拒绝 pod-0 目录（健康检查仍绿）      | 与 all-in-one `init-cell` 一致地 `chmod 700` `pod-delivery`/`render-inputs`/`listeners`；测试锁定两边目录清单一致 |
+| node compose 的 cell-controller 未挂载 of-host 数据目录，而共享配置 `[objstore.fs] root = "/host-data/objstore"`    | 所有远端节点 objstore 初始化失败，AE_QUERY 被静默禁用（健康检查仍绿） | 与 all-in-one 一致地把 of-host 的 `/data` 只读挂到 `/host-data`；测试锁定挂载源与只读                             |
+| 首次启动时 controller 可能先于 of-host 创建 `objstore/`，在只读挂载上 mkdir 失败（EROFS）                           | 同上，且重启后才恢复                                                  | 与 `init-cell` 一致，安装器预建 `data/objstore` 并把 `data`、`data/objstore` 收紧到 0700；测试锁定                |
+| 演练脚本自身：partition 步客户端 30s 超时短于 cell-router 升级 hold（默认 60s，黑洞连接在 hold 到期后才回 503）     | 误报 FAIL                                                             | 读取 router 的 `EDGE_UPSTREAM_HOLD_MS`，按 hold + 30s 等待                                                        |
+
+前三项都不让任何健康检查变红，因此演练在 heartbeat 步额外检查节点 controller 启动日志
+（`objstore init failed`、`dir: mode … != 0700`），出现即判 FAIL。
+
+**观察到、不在本仓库修复的问题**：runtime 仓库 of-container-agent 的租户隔离规则
+所有权解析期望 `-i <bridge>` 在 `-d <cidr>` 之前，而 `iptables -S` 输出顺序相反，
+deny 规则永远不被识别为自有、每轮被重复插入（测试环境 `DOCKER-USER` 累积约 6.5 万条，
+列表一次约 10s）。另行在 runtime 仓库修复。
+
+**结果**
+
+v0.17.0 管理节点 + Ubuntu 24.04 LXD 容器节点，打上上述修复后完整跑一遍（不带 `--keep`）：
+
+| 步骤         | 结果 | 秒  | 关键观测                                                  |
+| ------------ | ---- | --- | --------------------------------------------------------- |
+| preflight    | PASS | 1   | 公网 plane URL 与 loopback 应答一致                       |
+| network      | PASS | 11  |                                                           |
+| launch       | PASS | 47  |                                                           |
+| provision    | PASS | 66  |                                                           |
+| enroll       | PASS | 4   | admin API 交叉验证 endpoint                               |
+| install      | PASS | 79  | 经公网 HTTPS 拉取                                         |
+| heartbeat    | PASS | 34  | controller 启动日志无缺陷                                 |
+| deploy       | PASS | 17  | 远端 cell 16s 内 APPLIED，经 edge 出 200                  |
+| host-metrics | PASS | 6   | Hosts 节点列表出现该节点                                  |
+| partition    | PASS | 110 | edge 在 62.6s（hold 60s）回 503；新 revision 保持 PENDING |
+| heal         | PASS | 19  | 恢复后 7s APPLIED                                         |
+| revoke       | PASS | 47  | 旧 token 401，最后快照继续服务                            |
+| reprovision  | PASS | 23  | 新 token 写入后 10s APPLIED                               |
+| reboot       | PASS | 55  | 重启后免重新 enrollment 回归服务                          |
+| cleanup      | PASS | 46  | cell、team、实例、防火墙规则全部清除                      |
+
+修复前同环境的失败依次为：network（脚本自身 pipefail）、install（误用 console 域名）、
+controller pod 目录 0755、partition（hold 等待不足）、objstore 首启竞态。

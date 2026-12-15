@@ -10,10 +10,13 @@ process.env.OPENFLARE_APP_CATALOG_FILE =
   new URL('../test-fixtures/app-catalog.v1.json', import.meta.url).pathname
 
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
+  OfControlError,
   signAndRecordCellPublication,
   OF_MAX_CONTAINER_DELETIONS,
   type BundleStore,
@@ -33,7 +36,15 @@ import {
 import type { TlsProbeResult } from './tlsProbe.js'
 import { auditContainerTls } from './containerTlsAudit.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import {
+  certificateCoversNames,
+  inspectPostgresServerCertificate,
+  issuePostgresServerCertificate,
+  postgresCertificateMatchesPrivateKey,
+} from './postgresTls.js'
+import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
+import { resetCatalogCacheForTests } from './appCatalog.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -67,6 +78,11 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  // One-shot hook run inside image resolution: lets a test change grants
+  // after admission but before the mutation transaction begins.
+  let resolveHook: (() => Promise<void>) | null = null
+  /** Images whose digest resolution fails, to inject a failure inside create. */
+  const failingImages = new Set<string>()
   const tlsProbeResults = new Map<string, TlsProbeResult>()
   const dnsTxt = new Map<string, string[][]>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
@@ -163,6 +179,13 @@ maybe('standalone containers e2e', () => {
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
+        if (resolveHook) {
+          const hook = resolveHook
+          resolveHook = null
+          await hook()
+        }
+        if (failingImages.has(image))
+          throw new OfControlError(422, `Image '${image}' could not be resolved`)
         return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
       },
     })
@@ -745,6 +768,54 @@ maybe('standalone containers e2e', () => {
       env: [{ name: 'STILL', value: 'here' }],
     })
     expect(restored.status).toBe(200)
+
+    // Stopping keeps the same deployment; starting it again re-runs the
+    // retained spec and must re-prove the credential scope like rollback
+    // and retained-image patches do.
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerStoppedState":true}'::jsonb
+        where cell_id=$1`,
+      [cell2]
+    )
+    expect((await call('POST', `${base2}/credroll/stop`)).status).toBe(200)
+
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+    const blockedStart = await call('POST', `${base2}/credroll/start`)
+    expect(blockedStart.status).toBe(422)
+    expect(blockedStart.body.error?.code ?? blockedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_SCOPE'
+    )
+    const stoppedRow = (
+      await pool.query('select status from plane_containers where team_id=$1 and name=$2', [
+        team2,
+        'credroll',
+      ])
+    ).rows[0]
+    expect(stoppedRow.status).toBe('STOPPED')
+
+    // A credential deleted after admission fails the same check on start.
+    await pool.query('delete from plane_registry_credentials where credential_ref=$1', [ref])
+    const deletedStart = await call('POST', `${base2}/credroll/start`)
+    expect(deletedStart.status).toBe(422)
+    expect(deletedStart.body.error?.code ?? deletedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
+    )
+
+    // Restoring a credential that covers the image lets the container
+    // start again — the check is against the live row, not a snapshot.
+    await pool.query(
+      `insert into plane_registry_credentials
+         (credential_ref, team_id, name, registry, username, password, repository_prefix)
+       values ($1,$2,'narrow-me','ghcr.io','bot',$3,'acme/')`,
+      [ref, team2, cipher.encrypt('pat-narrow')]
+    )
+    const restarted = await call('POST', `${base2}/credroll/start`)
+    expect(restarted.status).toBe(200)
+    expect(restarted.body.data.container).toMatchObject({ status: 'ACTIVE' })
   })
 
   it('verifies a custom domain and routes it', async () => {
@@ -1687,6 +1758,196 @@ maybe('standalone containers e2e', () => {
     )
   })
 
+  it('rechecks the member deploy grant inside the create and patch transactions', async () => {
+    const tag = suffix.replace(/-/g, '').slice(-12)
+    async function deployerMember(login: string): Promise<string> {
+      const res = await call('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      return res.body.data.credential as string
+    }
+    async function containerExists(name: string): Promise<boolean> {
+      const { rows } = await pool.query(
+        'select 1 from plane_containers where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null',
+        [team, cell, name]
+      )
+      return rows.length > 0
+    }
+    await pool.query('update plane_teams set allow_member_container_deploy=true where team_id=$1', [
+      team,
+    ])
+
+    // Downgraded to viewer while the image resolves: the create must fail
+    // at commit time and leave nothing behind.
+    const downLogin = `dd${tag}`
+    const downCred = await deployerMember(downLogin)
+    resolveHook = async () => {
+      await pool.query(
+        "update plane_team_members set role='viewer' where login=$1 and team_id=$2",
+        [downLogin, team]
+      )
+    }
+    const downgraded = await call(
+      'POST',
+      base,
+      createBody('downgraded-create'),
+      `Bearer ${downCred}`
+    )
+    expect(downgraded.status).toBe(403)
+    expect(await containerExists('downgraded-create')).toBe(false)
+    // Control: restored deployer creates the same container.
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${downLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+    expect(
+      (await call('POST', base, createBody('downgraded-create'), `Bearer ${downCred}`)).status
+    ).toBe(201)
+    expect((await call('DELETE', `${base}/downgraded-create?purgeVolumes=1`)).status).toBe(200)
+
+    // The team allow-flag flipped off during resolution.
+    const flagLogin = `df${tag}`
+    const flagCred = await deployerMember(flagLogin)
+    resolveHook = async () => {
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=false where team_id=$1',
+        [team]
+      )
+    }
+    try {
+      const flagged = await call('POST', base, createBody('flag-off-create'), `Bearer ${flagCred}`)
+      expect(flagged.status).toBe(403)
+      expect(await containerExists('flag-off-create')).toBe(false)
+    } finally {
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=true where team_id=$1',
+        [team]
+      )
+    }
+
+    // Removed from the team during resolution.
+    resolveHook = async () => {
+      await pool.query('delete from plane_team_members where login=$1 and team_id=$2', [
+        flagLogin,
+        team,
+      ])
+    }
+    const removed = await call('POST', base, createBody('removed-create'), `Bearer ${flagCred}`)
+    expect(removed.status).toBe(403)
+    expect(await containerExists('removed-create')).toBe(false)
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${flagLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+
+    // The same recheck guards a patch (deploy) of an existing container:
+    // downgraded during its image resolution, no new deployment commits.
+    expect((await call('POST', base, createBody('patch-target'))).status).toBe(201)
+    const deploymentsOf = async (name: string): Promise<number> => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_container_deployments d
+           join plane_containers c on c.container_id = d.container_id
+          where c.team_id=$1 and c.name=$2`,
+        [team, name]
+      )
+      return Number(rows[0].n)
+    }
+    expect(await deploymentsOf('patch-target')).toBe(1)
+    resolveHook = async () => {
+      await pool.query(
+        "update plane_team_members set role='viewer' where login=$1 and team_id=$2",
+        [flagLogin, team]
+      )
+    }
+    const blockedPatch = await call(
+      'PATCH',
+      `${base}/patch-target`,
+      { image: 'ghcr.io/acme/api:2.0.0' },
+      `Bearer ${flagCred}`
+    )
+    expect(blockedPatch.status).toBe(403)
+    expect(await deploymentsOf('patch-target')).toBe(1)
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${flagLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'PATCH',
+          `${base}/patch-target`,
+          { image: 'ghcr.io/acme/api:2.0.0' },
+          `Bearer ${flagCred}`
+        )
+      ).status
+    ).toBe(200)
+    expect(await deploymentsOf('patch-target')).toBe(2)
+    expect((await call('DELETE', `${base}/patch-target?purgeVolumes=1`)).status).toBe(200)
+
+    // A member API key narrowed during resolution (scopes dropped to read)
+    // fails the same way, and works again once scope is restored.
+    const keyLogin = `dk${tag}`
+    const keyCred = await deployerMember(keyLogin)
+    const raw = async (
+      method: string,
+      path: string,
+      headers: Record<string, string>,
+      body?: unknown
+    ) => {
+      const res = await app.request(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      return { status: res.status, body: text ? (JSON.parse(text) as any) : null, text }
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    const signedIn = await raw(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login: keyLogin, password: keyCred }
+    )
+    expect(signedIn.status).toBe(201)
+    const minted = await raw(
+      'POST',
+      '/api/v1/auth/member-api-keys',
+      sessionHeaders(signedIn.body.data.token),
+      {
+        label: 'container deploy check',
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        password: keyCred,
+        scopes: ['containers:write'],
+        teamIds: [team],
+      }
+    )
+    expect(minted.status, minted.text).toBe(201)
+    const memberKey = minted.body.data.key.token as string
+    resolveHook = async () => {
+      await pool.query(
+        'update plane_member_api_keys set scopes=\'["containers:read"]\'::jsonb where login=$1',
+        [keyLogin]
+      )
+    }
+    const narrowed = await call(
+      'POST',
+      base,
+      createBody('key-narrowed-create'),
+      `Bearer ${memberKey}`
+    )
+    expect(narrowed.status).toBe(403)
+    expect(await containerExists('key-narrowed-create')).toBe(false)
+    await pool.query(
+      'update plane_member_api_keys set scopes=\'["containers:write"]\'::jsonb where login=$1',
+      [keyLogin]
+    )
+    expect(
+      (await call('POST', base, createBody('key-narrowed-create'), `Bearer ${memberKey}`)).status
+    ).toBe(201)
+    expect((await call('DELETE', `${base}/key-narrowed-create?purgeVolumes=1`)).status).toBe(200)
+  })
+
   it('manages team registry credentials and projects them into render-inputs', async () => {
     const creds = `/api/v1/teams/${team}/registry-credentials`
     const bad = await call('POST', creds, {
@@ -2245,7 +2506,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
-      unverifiedConnectionPort: 'pg',
+      unverifiedConnectionPort: null,
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://app:***@tpl-db.internal:5432/shop',
@@ -2253,7 +2514,11 @@ maybe('standalone containers e2e', () => {
         cli: 'psql "postgres://app:***@tpl-db.internal:5432/shop"',
       },
     })
-    expect(ctr.secrets).toEqual(['POSTGRES_PASSWORD'])
+    expect(ctr.secrets).toEqual([
+      'OPENFLARE_POSTGRES_SERVER_CERT',
+      'OPENFLARE_POSTGRES_SERVER_KEY',
+      'POSTGRES_PASSWORD',
+    ])
     expect(ctr.spec.image).toBe('postgres:18')
     expect(ctr.spec.volumes).toMatchObject([
       { name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 20 },
@@ -2269,9 +2534,13 @@ maybe('standalone containers e2e', () => {
     expect(JSON.stringify(audit.details)).not.toContain(pw.value)
     // Desired carries a digest, never the tag.
     const tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
-    expect(tenant.standaloneContainers.find((x: any) => x.name === 'tpl-db').image).toMatch(
-      /@sha256:/
-    )
+    const desiredDb = tenant.standaloneContainers.find((x: any) => x.name === 'tpl-db')
+    expect(desiredDb.image).toMatch(/@sha256:/)
+    for (const name of ['OPENFLARE_POSTGRES_SERVER_CERT', 'OPENFLARE_POSTGRES_SERVER_KEY']) {
+      const entry = desiredDb.env.find((env: any) => env.name === name)
+      expect(entry.secretRef).toBe(`ctrsec:${ctr.containerId}:${name}`)
+      expect(entry.asFile).toBe(true)
+    }
 
     // Later reads never return the password.
     const read = await call('GET', `${base}/tpl-db`)
@@ -2293,18 +2562,125 @@ maybe('standalone containers e2e', () => {
     expect(exposed.status).toBe(201)
     const connection = async () =>
       (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
-    expect((await connection()).public).toBeNull()
-    const editPort = (showUnverifiedConnection?: boolean) =>
-      call('PATCH', `${base}/tpl-db/public-ports/pg`, {
-        allowCidrs: ['198.51.100.0/24'],
-        showUnverifiedConnection,
-      })
-    expect((await editPort(true)).status).toBe(200)
-    expect((await editPort()).status).toBe(200)
-    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=require'
+    const publicUrl =
+      'postgres://app:***@203.0.113.10:20100/shop?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem'
     expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
-    expect((await editPort(false)).status).toBe(200)
-    expect((await connection()).public).toBeNull()
+    const rejectedHint = await call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+      allowCidrs: ['198.51.100.0/24'],
+      showUnverifiedConnection: true,
+    })
+    expect(rejectedHint.status).toBe(400)
+    expect(rejectedHint.body.error?.code ?? rejectedHint.body.code).toBe(
+      'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+    expect(
+      (
+        await call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+          allowCidrs: ['198.51.100.0/24'],
+        })
+      ).status
+    ).toBe(200)
+    expect((await connection()).public).toBe(publicUrl)
+
+    const caDownload = await call('GET', `${base}/tpl-db/postgres-tls-ca`)
+    expect(caDownload.status).toBe(200)
+    expect(caDownload.body.data.fileName).toBe('openflare-postgres-ca.pem')
+    expect(caDownload.body.data.pem).toMatch(/^-----BEGIN CERTIFICATE-----/)
+    const [caRow] = (
+      await pool.query(
+        `select certificate_pem, private_key from plane_postgres_tls_ca where id='default'`
+      )
+    ).rows
+    expect(caDownload.body.data.pem).toBe(caRow.certificate_pem)
+    const tlsRows = (
+      await pool.query(
+        `select key, value, as_file from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+        [ctr.containerId]
+      )
+    ).rows
+    expect(tlsRows).toHaveLength(2)
+    expect(tlsRows.every((row: any) => row.as_file)).toBe(true)
+    const tlsSecret = new Map(
+      tlsRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+    )
+    const chain = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_CERT')!
+    const key = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_KEY')!
+    const certificate = await inspectPostgresServerCertificate(chain, caRow.certificate_pem)
+    expect(certificate?.issuedByCa).toBe(true)
+    expect(certificateCoversNames(certificate!, ['tpl-db.internal', '203.0.113.10'])).toBe(true)
+    expect(postgresCertificateMatchesPrivateKey(chain, key)).toBe(true)
+
+    // The periodic rotation pass leaves a fresh valid pair alone, and repairs
+    // a mismatched/corrupted pair through an audited immutable deployment.
+    const rotationDeps = { pool, signing, secrets: cipher }
+    const cleanScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
+    expect(cleanScan.errors).toEqual([])
+    expect(cleanScan.rotated).toBe(0)
+    const caMaterial = {
+      certificatePem: caRow.certificate_pem,
+      privateKeyPem: cipher.decrypt(caRow.private_key),
+    }
+    const mismatched = await issuePostgresServerCertificate(caMaterial, [
+      'tpl-db.internal',
+      '203.0.113.10',
+    ])
+    await pool.query(
+      `update plane_container_secrets set value=$3, updated_at=now()
+        where container_id=$1 and key=$2`,
+      [ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY', cipher.encrypt(mismatched.privateKeyPem)]
+    )
+    const corruptedScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
+    expect(corruptedScan.errors).toEqual([])
+    expect(corruptedScan.rotated).toBe(1)
+    const rotatedRows = (
+      await pool.query(
+        `select key, value from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+        [ctr.containerId]
+      )
+    ).rows
+    const rotatedSecrets = new Map(
+      rotatedRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+    )
+    const rotatedChain = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_CERT')!
+    const rotatedKey = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_KEY')!
+    expect(rotatedChain).not.toBe(chain)
+    const rotatedCertificate = await inspectPostgresServerCertificate(
+      rotatedChain,
+      caRow.certificate_pem
+    )
+    expect(rotatedCertificate?.issuedByCa).toBe(true)
+    expect(certificateCoversNames(rotatedCertificate!, ['tpl-db.internal', '203.0.113.10'])).toBe(
+      true
+    )
+    expect(postgresCertificateMatchesPrivateKey(rotatedChain, rotatedKey)).toBe(true)
+    const rotationAudit = await pool.query(
+      `select details from plane_audit_events
+        where action='container.postgresTls.rotate' and resource_id=$1`,
+      [ctr.containerId]
+    )
+    expect(rotationAudit.rowCount).toBe(1)
+    expect(rotationAudit.rows[0].details.reason).toBe('key-mismatch')
+    const redeployed = await call('GET', `${base}/tpl-db`)
+    expect(redeployed.body.data.container.activeDeploymentId).toBe(
+      rotationAudit.rows[0].details.deploymentId
+    )
+
+    // The platform-managed TLS pair rejects user writes and deletes; rotation
+    // would otherwise fight the operator or lose the files on the next start.
+    for (const managedKey of ['OPENFLARE_POSTGRES_SERVER_CERT', 'OPENFLARE_POSTGRES_SERVER_KEY']) {
+      const overwrite = await call('PUT', `${base}/tpl-db/secrets/${managedKey}`, {
+        value: 'user-supplied',
+      })
+      expect(overwrite.status).toBe(400)
+      expect(overwrite.body.error?.code ?? overwrite.body.code).toBe(
+        'OF_CONTAINER_SECRET_PLATFORM_MANAGED'
+      )
+      const removed = await call('DELETE', `${base}/tpl-db/secrets/${managedKey}`)
+      expect(removed.status).toBe(400)
+      expect(removed.body.error?.code ?? removed.body.code).toBe(
+        'OF_CONTAINER_SECRET_PLATFORM_MANAGED'
+      )
+    }
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',
@@ -2315,6 +2691,8 @@ maybe('standalone containers e2e', () => {
       { name: 'data', mountPath: '/data', sizeGb: 5 },
     ])
     expect(redis.body.data.generatedSecrets[0].name).toBe('REDIS_PASSWORD')
+    // The CA download is PostgreSQL-template-only.
+    expect((await call('GET', `${base}/tpl-cache/postgres-tls-ca`)).status).toBe(404)
 
     const mysql = await call('POST', base, {
       name: 'tpl-mysql',
@@ -2449,6 +2827,118 @@ maybe('standalone containers e2e', () => {
         internal: `mysql://root:${mariadbPw}@tpl-mariadb.internal:3306/app`,
       },
     })
+
+    // Redeploying the legacy container moves its credential to the
+    // application-user secret name and installs the current template
+    // env/start command, which remediates the existing volume in place.
+    const migrated = await call('PATCH', `${base}/tpl-mariadb`, {})
+    expect(migrated.status).toBe(200)
+    const migratedContainer = migrated.body.data.container
+    expect(migratedContainer.secrets).toEqual(['MARIADB_PASSWORD'])
+    expect(migratedContainer.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MARIADB_DATABASE', value: 'app' },
+        { name: 'MARIADB_USER', value: 'app' },
+        { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
+      ])
+    )
+    expect(migratedContainer.spec.command?.[2]).toContain('.openflare-app-user')
+    expect(migratedContainer.template).toMatchObject({
+      passwordEnv: 'MARIADB_PASSWORD',
+      connection: {
+        internal: 'mysql://app:***@tpl-mariadb.internal:3306/app',
+        public: null,
+        cli: "mariadb -h tpl-mariadb.internal -P 3306 -u app -p'***' app",
+      },
+    })
+    expect(
+      (await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`)).status
+    ).toBe(404)
+    const migratedReveal = await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)
+    expect(migratedReveal.status).toBe(200)
+    expect(migratedReveal.body.data).toMatchObject({
+      name: 'MARIADB_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://app:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
+
+    // PostgreSQL containers stored before the application-role template
+    // command existed name the application role in their connection, and
+    // the next restart (or start) rewrites the stored spec to the current
+    // template command so the entrypoint migrates the existing data
+    // volume on that start instead of leaving them on the legacy setup.
+    const pgLegacyCreated = await call('POST', base, {
+      name: 'tpl-pglegacy',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    expect(pgLegacyCreated.status).toBe(201)
+    const pgLegacyDeploymentId = pgLegacyCreated.body.data.container.activeDeploymentId
+    const pgLegacySpec = (
+      await pool.query('select spec from plane_container_deployments where deployment_id=$1', [
+        pgLegacyDeploymentId,
+      ])
+    ).rows[0].spec
+    const { command: _legacyCommand, ...legacyPgSpec } = pgLegacySpec
+    const rewriteLegacyPgSpec = async (deploymentId: string) => {
+      await pool.query('update plane_container_deployments set spec=$2 where deployment_id=$1', [
+        deploymentId,
+        JSON.stringify(legacyPgSpec),
+      ])
+    }
+    await rewriteLegacyPgSpec(pgLegacyDeploymentId)
+    const legacyPg = (await call('GET', `${base}/tpl-pglegacy`)).body.data.container
+    // Containers created before the platform CA have no server certificate
+    // secrets; the migrated command reads them, so the migration issues them.
+    const pgLegacyTlsSecrets = async () =>
+      (
+        await pool.query(
+          `select key, as_file from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%' order by key`,
+          [legacyPg.containerId]
+        )
+      ).rows
+    await pool.query(
+      `delete from plane_container_secrets where container_id=$1 and key like 'OPENFLARE_POSTGRES_SERVER_%'`,
+      [legacyPg.containerId]
+    )
+    expect(await pgLegacyTlsSecrets()).toEqual([])
+    expect(legacyPg.template.connection.internal).toBe(
+      'postgres://app:***@tpl-pglegacy.internal:5432/shop'
+    )
+    const restarted = await call('POST', `${base}/tpl-pglegacy/restart`)
+    expect(restarted.status).toBe(200)
+    const restartedCommand = (restarted.body.data.container.spec.command ?? []).join('\n')
+    expect(restartedCommand).toContain('unix_socket_directories')
+    expect(restartedCommand).toContain('ALTER ROLE postgres PASSWORD NULL')
+    expect(restartedCommand).toContain('/run/secrets/OPENFLARE_POSTGRES_SERVER_CERT')
+    expect(await pgLegacyTlsSecrets()).toEqual([
+      { key: 'OPENFLARE_POSTGRES_SERVER_CERT', as_file: true },
+      { key: 'OPENFLARE_POSTGRES_SERVER_KEY', as_file: true },
+    ])
+    expect(restarted.body.data.container.template.connection.internal).toBe(
+      'postgres://app:***@tpl-pglegacy.internal:5432/shop'
+    )
+    // Start is the other deployment boundary: a stopped container whose
+    // stored spec is legacy again comes up on the migrated spec.
+    const afterRestart = (await call('GET', `${base}/tpl-pglegacy`)).body.data.container
+    await rewriteLegacyPgSpec(afterRestart.activeDeploymentId)
+    await pool.query(
+      `update plane_cells set capabilities = capabilities || '{"containerStoppedState":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    const stoppedLegacy = await call('POST', `${base}/tpl-pglegacy/stop`)
+    expect(stoppedLegacy.status, JSON.stringify(stoppedLegacy.body)).toBe(200)
+    const started = await call('POST', `${base}/tpl-pglegacy/start`)
+    expect(started.status).toBe(200)
+    const startedCommand = (started.body.data.container.spec.command ?? []).join('\n')
+    expect(startedCommand).toContain('unix_socket_directories')
+    await pool.query(
+      `update plane_cells set capabilities = capabilities - 'containerStoppedState' where cell_id=$1`,
+      [cell]
+    )
 
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',
@@ -2736,6 +3226,207 @@ maybe('standalone containers e2e', () => {
 
     for (const n of ['ct-notes', 'ct-storage', 'ct-sec-a', 'ct-sec-b', 'ct-sec-c', 'ct-payments'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
+  })
+
+  describe('multi-service catalog stacks', () => {
+    const stackFixtureFile = new URL('../test-fixtures/app-catalog-stack.v1.json', import.meta.url)
+    const previousCatalogFile = process.env.OPENFLARE_APP_CATALOG_FILE
+    let stackCatalogFile: string
+
+    beforeAll(async () => {
+      // Three services: web (primary) depends on db and cache.
+      const bundle = JSON.parse(await readFile(stackFixtureFile, 'utf8'))
+      const template = bundle.templates[0]
+      template.features.serviceCount = 3
+      template.features.activeServiceCount = 3
+      const web = template.stack.services.find((s: any) => s.key === 'web')
+      web.dependsOn = ['db', 'cache']
+      template.stack.services.push({
+        key: 'cache',
+        dependsOn: [],
+        recipe: {
+          autoDomain: false,
+          domainRequests: [],
+          env: [],
+          secrets: [],
+          instance: 'basic',
+          replicas: 1,
+          restartPolicy: 'always',
+          volumes: [],
+          tokens: [],
+          settings: [],
+          inputPlaceholders: [],
+          ports: [{ containerPort: 6379, name: 'p6379', protocol: 'tcp' }],
+          image: 'docker.io/library/redis:7',
+        },
+      })
+      const dir = await mkdtemp(path.join(tmpdir(), 'ctr-stack-'))
+      stackCatalogFile = path.join(dir, 'app-catalog-stack3.v1.json')
+      await writeFile(stackCatalogFile, JSON.stringify(bundle))
+    })
+    beforeEach(async () => {
+      process.env.OPENFLARE_APP_CATALOG_FILE = stackCatalogFile
+      resetCatalogCacheForTests()
+      await pool.query(
+        `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+        [cell]
+      )
+    })
+    afterEach(() => {
+      failingImages.clear()
+      if (previousCatalogFile === undefined) delete process.env.OPENFLARE_APP_CATALOG_FILE
+      else process.env.OPENFLARE_APP_CATALOG_FILE = previousCatalogFile
+      resetCatalogCacheForTests()
+    })
+
+    const liveContainers = async (prefix: string) =>
+      (
+        await pool.query(
+          `select c.name, c.template_id, p.name as project, e.name as environment
+             from plane_containers c
+             join plane_project_environments e on e.environment_id=c.environment_id
+             join plane_projects p on p.project_id=e.project_id
+            where c.team_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+              and (c.name=$3 or c.name like $3 || '-%')
+            order by c.name`,
+          [team, cell, prefix]
+        )
+      ).rows
+    const deleteAll = async (prefix: string) => {
+      for (const row of await liveContainers(prefix))
+        expect((await call('DELETE', `${base}/${row.name}?purgeVolumes=1`)).status).toBe(200)
+    }
+
+    it('creates every service of a stack template', async () => {
+      const name = 'ct-stack-ok'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const data = created.body.data
+      expect(data.container.name).toBe(name)
+      expect(data.container.template).toMatchObject({ id: 'catalog:acme-demo-stack' })
+      expect(data.deployment).toBeTruthy()
+      expect(data.services).toHaveLength(3)
+      // Dependencies first, ties by key; the primary carries the requested name.
+      expect(data.services.map((s: any) => [s.key, s.name])).toEqual([
+        ['cache', `${name}-cache`],
+        ['db', `${name}-db`],
+        ['web', name],
+      ])
+      for (const service of data.services) {
+        expect(service.container.name).toBe(service.name)
+        expect(service.deployment).toBeTruthy()
+        expect(service).not.toHaveProperty('generatedSecrets')
+      }
+      expect(data.services[2].container.id).toBe(data.container.id)
+      // Stack-level secrets, each tagged with its service; one shared password.
+      expect(data.generatedSecrets.map((s: any) => [s.service, s.name])).toEqual([
+        ['db', 'POSTGRES_PASSWORD'],
+        ['web', 'DATABASE_URL'],
+      ])
+      const password = data.generatedSecrets[0].value
+      expect(data.generatedSecrets[1].value).toBe(
+        `postgres://demo:${password}@${name}-db.internal:5432/demo`
+      )
+      expect(data.container.hostnames.map((h: any) => h.hostname)).toContain(
+        `${name}.${workerDomain}`
+      )
+
+      const rows = await liveContainers(name)
+      expect(rows.map((r: any) => [r.name, r.template_id])).toEqual([
+        [name, 'catalog:acme-demo-stack'],
+        [`${name}-cache`, 'catalog:acme-demo-stack:cache'],
+        [`${name}-db`, 'catalog:acme-demo-stack:db'],
+      ])
+      expect(new Set(rows.map((r: any) => `${r.project}/${r.environment}`))).toEqual(
+        new Set([`${name}/production`])
+      )
+      await deleteAll(name)
+    })
+
+    it('compensates earlier services when a later one fails', async () => {
+      const name = 'ct-stack-comp'
+      // web is created last; its image resolution fails inside create.
+      failingImages.add('docker.io/acme/demo-web:1.0')
+      const failed = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(failed.status, JSON.stringify(failed.body)).toBe(422)
+      expect(await liveContainers(name)).toEqual([])
+      // The earlier services really were created, then compensated: their
+      // rows exist as deleted tombstones (not just never inserted).
+      const tombstones = (
+        await pool.query(
+          `select name from plane_containers
+            where team_id=$1 and cluster_id=$2 and deleted_at is not null
+              and (name=$3 or name like $3 || '-%')
+            order by name`,
+          [team, cell, name]
+        )
+      ).rows.map((row: any) => row.name)
+      expect(tombstones).toEqual([`${name}-db`, `${name}-cache`].sort())
+
+      failingImages.clear()
+      const retried = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(retried.status, JSON.stringify(retried.body)).toBe(201)
+      expect(await liveContainers(name)).toHaveLength(3)
+      await deleteAll(name)
+    })
+
+    it('names the failing service when a stack body is invalid', async () => {
+      const bundle = JSON.parse(await readFile(stackCatalogFile, 'utf8'))
+      bundle.templates[0].stack.services.find((s: any) => s.key === 'cache').recipe.ports = []
+      const brokenFile = path.join(path.dirname(stackCatalogFile), 'app-catalog-broken.v1.json')
+      await writeFile(brokenFile, JSON.stringify(bundle))
+      process.env.OPENFLARE_APP_CATALOG_FILE = brokenFile
+      resetCatalogCacheForTests()
+      const res = await call('POST', base, {
+        name: 'ct-stack-bad',
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(JSON.stringify(res.body)).toContain("service 'cache'")
+      expect(await liveContainers('ct-stack-bad')).toEqual([])
+    })
+
+    it('lists a stack and returns its services in the detail', async () => {
+      const catalogPath = `/api/v1/cells/${cell}/teams/${team}/app-catalog`
+      const list = await call('GET', catalogPath)
+      expect(list.status).toBe(200)
+      expect(list.body.data.templates.find((t: any) => t.id === 'acme-demo-stack')).toMatchObject({
+        multiService: true,
+        available: true,
+      })
+      const detail = await call('GET', `${catalogPath}/acme-demo-stack`)
+      expect(detail.status, JSON.stringify(detail.body)).toBe(200)
+      const template = detail.body.data.template
+      expect(template).not.toHaveProperty('recipe')
+      expect(template.stack.services).toHaveLength(3)
+      const web = template.stack.services.find((s: any) => s.key === 'web')
+      expect(web.primary).toBe(true)
+      expect(web.recipe.settings.find((s: any) => s.key === 'DATABASE_URL')).toMatchObject({
+        editable: false,
+        defaultValue: null,
+      })
+    })
+
+    it('rejects a stack whose service name already exists', async () => {
+      expect((await call('POST', base, createBody('myapp-db'))).status).toBe(201)
+      const conflict = await call('POST', base, {
+        name: 'myapp',
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(conflict.status, JSON.stringify(conflict.body)).toBe(409)
+      expect(conflict.body.error?.code ?? conflict.body.code).toBe('OF_TEMPLATE_NAME_CONFLICT')
+      expect((await liveContainers('myapp')).map((r: any) => r.name)).toEqual(['myapp-db'])
+      await deleteAll('myapp')
+    })
   })
 
   it('reveals a template password on demand with step-up, authorization and audit', async () => {

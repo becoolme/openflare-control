@@ -15,11 +15,19 @@ export function validString(field) {
   if (pattern === '^age1[02-9ac-hj-np-z]{58}$') return `age1${'q'.repeat(58)}`
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^[0-9a-f]{32}$') return 'a'.repeat(32)
+  if (pattern === '^[A-Za-z0-9_-]{43}$') return 'a'.repeat(43)
+  if (pattern === '^[A-Za-z0-9._~-]{43,128}$') return 'a'.repeat(43)
+  if (pattern === '^ofi_[0-9a-f]{64}$') return `ofi_${'a'.repeat(64)}`
+  if (pattern === '^ofr_[0-9a-f]{64}$') return `ofr_${'a'.repeat(64)}`
   if (pattern.startsWith('^ofpg:')) return 'ofpg:resource'
   if (pattern.includes('[a-z0-9-]{0,62}:')) return 'team-a:worker-a'
   if (pattern === '^[a-z0-9_.]{1,120}(\\.\\*)?$') return 'console.contract_probe'
   if (pattern === '^(console|update)\\.[a-z0-9_.]{1,100}$') return 'console.contract_probe'
   if (pattern === '^[1-9][0-9]{0,18}$') return '1'
+  if (pattern === '^[1-9][0-9]*$') return '1'
+  if (pattern === '^[1-9][0-9]{0,17}$') return '1'
+  if (pattern === '^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$') return '20'
+  if (pattern === '^[1-9][0-9]{3}-(0[1-9]|1[0-2])$') return '2025-01'
   if (pattern === '^\\d+$') return '1000'
   if (pattern === '^[0-9]{1,3}$') return '10'
   if (pattern === '^([1-5]xx|\\d{3})$') return '200'
@@ -32,6 +40,8 @@ export function validString(field) {
   if (pattern === '^[!-~]{16,256}$') return 'a'.repeat(32)
   if (pattern === '^[0-9]{1,39}$') return '1'
   if (pattern === '^[0-9a-f]{40}$' || pattern === '^(?!0{40}$)[0-9a-f]{40}$') return 'a'.repeat(40)
+  if (pattern === '^[a-fA-F0-9]{4,40}$') return 'aaaa'
+  if (pattern === '^([1-9][0-9]?|100)$') return '20'
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^\\/[\\x21-\\x7e]*$') return '/valid'
   if (pattern === '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$') return 'ab-c-1'
@@ -45,6 +55,7 @@ export function validString(field) {
   if (pattern === STEP_UP_ACTION_PATTERN) return 'workers.delete'
   if (pattern === '^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$')
     return '/api/v1/cells/c1/teams/t1/workers/app'
+  if (pattern.startsWith('^\\/')) return '/valid'
   if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
   return 'valid'
 }
@@ -68,8 +79,27 @@ function semanticValidValue(field) {
   if (field.path === 'volumes[].mountPath') return '/data'
   if (field.path === 'vars.*') return 'record-value'
   if (field.path === 'details.*') return 'record-value'
+  if (field.path === 'jsonVars') return {}
+  if (field.path === 'privateKeyPem')
+    return `-----BEGIN PRIVATE KEY-----\n${'a'.repeat(24)}\n-----END PRIVATE KEY-----`
+  if (field.path === 'privateKeySecretRef' || field.path === 'webhookSecretRef')
+    return 'env-file:CONTRACT_SECRET_REF'
+  if (field.path === 'input.url') return 'https://example.test/'
   if (field.path === 'templateInput.autoDomain') return false
+  if (field.path === 'templateInput.services.*') return {}
   if (field.path === 'instance') return 'lite'
+  if (
+    field.path === 'before' &&
+    field.constraints?.['check:custom'] === true &&
+    field.constraints?.maxLength === 48
+  )
+    return '1:1'
+  if (
+    field.path === 'afterId' &&
+    field.constraints?.['check:custom'] === true &&
+    field.constraints?.maxLength === 38
+  )
+    return '1'
   if (field.path === 'params[]') return 'contract-param'
   if (field.path === 'backend')
     return {
@@ -110,6 +140,15 @@ function boundedLengthValue(field, length) {
     return null
   }
   if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'privateKeyPem')
+    return length < 'PRIVATE KEY'.length
+      ? 'a'.repeat(length)
+      : 'PRIVATE KEY' + 'a'.repeat(length - 'PRIVATE KEY'.length)
+  if (field.path === 'input.url') {
+    if (length === 0) return ''
+    if (length < 'https://a'.length) return null
+    return 'https://' + 'a'.repeat(length - 'https://'.length)
+  }
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') {
     if (length <= 2) return '/'
@@ -117,6 +156,11 @@ function boundedLengthValue(field, length) {
   }
   const pattern = String(field.constraints?.pattern ?? '')
   if (pattern.startsWith('^\\/')) return length === 0 ? '' : `/${'a'.repeat(length - 1)}`
+  if (
+    (field.path === 'before' || field.path === 'afterId') &&
+    field.constraints?.['check:custom'] === true
+  )
+    return length < 11 ? null : `2025-01-01:${'1'.repeat(length - 11)}`
   return 'a'.repeat(length)
 }
 
@@ -314,36 +358,75 @@ function operationIdPart(key) {
 }
 
 /** Cross-field refinements the approved per-field surface cannot express:
- * exactly one member of each group must be non-null. The generated base keeps
- * the first member; cases that set another member drop the rest, and cases
- * that omit or null the kept member expect the refinement's rejection. */
+ * exactly one member of each group must be non-null. Members are field paths
+ * (top-level or nested). The generated base keeps the first member; cases
+ * that set another member drop the rest, and cases that omit or null the
+ * kept member expect the refinement's rejection. */
 export const EXACTLY_ONE_OF = {
   'PUT /api/v1/backups/volumes/policies body': ['intervalHours', 'dailyAtUtc'],
+  'POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action} body': [
+    'input.url',
+    'input.html',
+  ],
+}
+
+/** Mutually exclusive optional members: at most one may be set, but unlike
+ * EXACTLY_ONE_OF neither is required. The base fixture keeps the first member
+ * so every other field exercises a valid object; setting one member drops the
+ * others; omitting one never forces a rejection. */
+export const AT_MOST_ONE_OF = {
+  'GET /api/v1/cells/{cellId}/logs query': ['before', 'afterId'],
+  'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs query': ['before', 'afterId'],
 }
 
 function exactlyOneGroup(operation, source) {
-  return EXACTLY_ONE_OF[`${operation.key} ${source}`] ?? null
+  const key = `${operation.key} ${source}`
+  const required = EXACTLY_ONE_OF[key]
+  if (required) return { members: required, required: true }
+  const atMost = AT_MOST_ONE_OF[key]
+  if (atMost) return { members: atMost, required: false }
+  return null
+}
+
+function getDeepValue(target, fieldPath) {
+  let node = target
+  for (const segment of parseFieldPath(fieldPath)) {
+    if (!node || typeof node !== 'object') return undefined
+    node = node[segment.key]
+  }
+  return node
+}
+
+function deleteDeepValue(target, fieldPath) {
+  const segments = parseFieldPath(fieldPath)
+  let node = target
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (!node || typeof node !== 'object') return
+    node = node[segments[i].key]
+  }
+  if (node && typeof node === 'object') delete node[segments.at(-1).key]
 }
 
 function applyExactlyOneOfBase(operation, source, base) {
   const group = exactlyOneGroup(operation, source)
   if (!group) return base
-  const kept = { ...base }
-  for (const member of group.slice(1)) delete kept[member]
+  const kept = structuredClone(base)
+  for (const member of group.members.slice(1)) deleteDeepValue(kept, member)
   return kept
 }
 
 function addOperationCase(cases, operation, source, field, base, input) {
   const group = exactlyOneGroup(operation, source)
   let expect = expectationForDerived(field, input)
-  if (group?.includes(field.path)) {
+  if (group?.members.includes(field.path)) {
     const setsValue = input.kind !== 'omit' && input.kind !== 'null'
     if (setsValue) {
-      base = { ...base }
-      for (const member of group) if (member !== field.path) delete base[member]
+      base = structuredClone(base)
+      for (const member of group.members) if (member !== field.path) deleteDeepValue(base, member)
     } else if (
-      base[field.path] != null &&
-      !group.some((m) => m !== field.path && base[m] != null)
+      group.required &&
+      getDeepValue(base, field.path) != null &&
+      !group.members.some((m) => m !== field.path && getDeepValue(base, m) != null)
     ) {
       expect = { outcome: 'reject', reason: 'exactly-one-of' }
     }
@@ -653,14 +736,18 @@ export function generateDerivedZodOperationCases(approved, cases, deferred, root
     )
       throw new Error(`dangling root union fixture: ${key}`)
   }
-  for (const [key, group] of Object.entries(EXACTLY_ONE_OF)) {
-    const part = key.slice(key.lastIndexOf(' ') + 1)
-    const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
-    if (!operation) continue
-    const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
-    if (!group.every((member) => paths.has(member)))
-      throw new Error(`dangling exactly-one-of group: ${key}`)
-  }
+  for (const [table, label] of [
+    [EXACTLY_ONE_OF, 'exactly-one-of'],
+    [AT_MOST_ONE_OF, 'at-most-one-of'],
+  ])
+    for (const [key, group] of Object.entries(table)) {
+      const part = key.slice(key.lastIndexOf(' ') + 1)
+      const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
+      if (!operation) continue
+      const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
+      if (!group.every((member) => paths.has(member)))
+        throw new Error(`dangling ${label} group: ${key}`)
+    }
   for (const operation of approved.operations ?? []) {
     operationInputCases(
       operation,

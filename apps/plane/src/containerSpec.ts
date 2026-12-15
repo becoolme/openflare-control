@@ -181,6 +181,9 @@ const portName = z.string().regex(CONTAINER_PORT_NAME_RE)
 export const envName = z.string().regex(CONTAINER_ENV_NAME_RE)
 export const envValue = z
   .string()
+  // Postgres `text`/`jsonb` cannot store NUL; reject it here as a field-level
+  // 400 instead of failing at insert (the argv schema above does the same).
+  .refine((v) => !v.includes('\u0000'), 'NUL characters are not allowed')
   .refine((v) => Buffer.byteLength(v) <= OF_MAX_CONTAINER_ENV_VALUE_BYTES, 'value too large')
 
 export const containerImageRef = z

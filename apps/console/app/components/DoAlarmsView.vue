@@ -51,6 +51,7 @@ async function copy(text: string) {
     setTimeout(() => copied.value === text && (copied.value = ''), 1500)
   } catch {
     copied.value = ''
+    useToasts().err('Copy failed — clipboard unavailable. Select the id and copy it manually.')
   }
 }
 </script>

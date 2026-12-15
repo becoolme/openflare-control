@@ -3,28 +3,64 @@
 #
 #   curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 #
-# Resolve a release tag, download the self-contained `ofctl` asset for that
-# tag, verify its published sha256 and its sigstore bundle, install it to
-# /usr/local/bin/ofctl and run `ofctl install`. The sha256 is a
-# transport/TOFU integrity check only; the sigstore bundle is verified with
-# a cosign binary whose sha256 must match the pin embedded below (the binary
-# never executes before the pin comparison passes), requiring the exact
-# release-workflow certificate identity for the tag being installed. Every
-# failure is fatal before anything is installed or executed. The only escape
-# is the explicit OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (for
-# air-gap/mirror operators), which keeps the sha256 check and warns loudly.
+# Trust-on-first-use (TOFU): the one-liner above executes this script over
+# TLS to GitHub before any signature check can run - the verification logic
+# below is part of the payload it executes, and `latest` moves as new
+# releases publish. The verified alternative pins a release tag, downloads
+# this script with its sha256 and sigstore assets, verifies both before
+# execution (sha256sum -c for transport integrity; cosign verify-blob with
+# the exact release-workflow identity for authenticity, using a cosign
+# obtained independently of this script), and only then runs it:
+#
+#   tag=vX.Y.Z
+#   base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+#   curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+#   sha256sum -c install.sha256
+#   cosign verify-blob --bundle install.sigstore.json \
+#     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     install
+#   OPENFLARE_VERSION=$tag sh install
+#
+# Once running, this script resolves a release tag, downloads the
+# self-contained `ofctl` asset for that tag, verifies its published sha256
+# and its sigstore bundle, installs it to /usr/local/bin/ofctl and runs
+# `ofctl install`. The sha256 is a transport/TOFU integrity check only; the
+# sigstore bundle is verified with a cosign binary whose sha256 must match
+# the pin embedded below (the binary never executes before the pin
+# comparison passes), requiring the exact release-workflow certificate
+# identity for the tag being installed. Every failure is fatal before
+# anything is installed or executed. The only escape is the explicit
+# OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (for air-gap/mirror
+# operators), which keeps the sha256 check and warns loudly.
 #
 # Environment:
 #   OPENFLARE_VERSION        exact stable tag to install (default: latest)
+#   OPENFLARE_RELEASE_REPO   owner/repo release source. Only the canonical
+#                            becoolme/openflare-control is accepted by
+#                            default; any other value is refused unless
+#                            mirror mode is set explicitly.
+#   OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1
+#                            explicit mirror mode: accept a non-canonical
+#                            OPENFLARE_RELEASE_REPO and derive the sigstore
+#                            certificate identity from it, so the mirror's
+#                            own release workflow becomes the trusted
+#                            signer. Never inherit this from a leaked
+#                            CI/sudo environment.
 #   OPENFLARE_RELEASE_BASE_URL
 #                            release download base, default
 #                            https://github.com/becoolme/openflare-control/releases/download
 #   OPENFLARE_OFCTL_INSTALL_DIR
 #                            destination directory, default /usr/local/bin
 #   OPENFLARE_COSIGN_BIN     pre-staged cosign verifier binary (still
-#                            sha256-pin-verified before execution)
-#   OPENFLARE_COSIGN_URL     cosign download mirror URL (pin-verified)
-#   OPENFLARE_COSIGN_SHA256  expected sha256 for the cosign binary above
+#                            sha256-pin-verified before execution);
+#                            mutually exclusive with OPENFLARE_COSIGN_URL
+#   OPENFLARE_COSIGN_URL     cosign download mirror URL (pin-verified);
+#                            mutually exclusive with OPENFLARE_COSIGN_BIN
+#   OPENFLARE_COSIGN_SHA256  expected sha256 (64 lowercase hex characters)
+#                            for the cosign binary above; only valid
+#                            together with OPENFLARE_COSIGN_URL or
+#                            OPENFLARE_COSIGN_BIN, never standalone
 #   OPENFLARE_SIGSTORE_TRUSTED_ROOT
 #                            sigstore trusted-root JSON for offline bundle
 #                            verification
@@ -35,7 +71,8 @@
 set -eu
 export LC_ALL=C
 
-REPO_SLUG=${OPENFLARE_RELEASE_REPO:-becoolme/openflare-control}
+CANONICAL_REPO_SLUG='becoolme/openflare-control'
+REPO_SLUG=${OPENFLARE_RELEASE_REPO:-$CANONICAL_REPO_SLUG}
 RELEASE_BASE=${OPENFLARE_RELEASE_BASE_URL:-https://github.com/${REPO_SLUG}/releases/download}
 INSTALL_DIR=${OPENFLARE_OFCTL_INSTALL_DIR:-/usr/local/bin}
 TAG=${OPENFLARE_VERSION:-}
@@ -58,6 +95,48 @@ cleanup() {
 }
 
 trap cleanup EXIT HUP INT TERM
+
+# Trust-root environment invariants, mirroring the installer's
+# validate_sigstore_inputs_or_die (scripts/install/lib/validation.sh) and
+# the updater's sigstoreConfigFromEnv. This script is usually piped from
+# curl into sh and inherits whatever CI/sudo wrapper environment ran it, so
+# a leaked variable must not be able to silently substitute the trusted
+# signer or the verifier while every check still passes. Validation runs
+# before any download, dry-run output, or signature verification - and
+# regardless of the unsigned-assets hatch, exactly as in the installer.
+validate_bootstrap_trust_env_or_die() {
+  case ${OPENFLARE_ALLOW_MIRROR_RELEASE_REPO:-0} in
+    0|1) ;;
+    *) die 'OPENFLARE_ALLOW_MIRROR_RELEASE_REPO must be 0 or 1' ;;
+  esac
+  # The shape checks below are whole-string: reject whitespace first so a
+  # value whose first line happens to match (an embedded newline) cannot
+  # pass a line-anchored grep while smuggling a second line through.
+  case $REPO_SLUG in
+    *[[:space:]]*) die 'refusing a malformed OPENFLARE_RELEASE_REPO containing whitespace' ;;
+    *..*) die "refusing a malformed OPENFLARE_RELEASE_REPO: $REPO_SLUG" ;;
+  esac
+  printf '%s' "$REPO_SLUG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$' || \
+    die "refusing a malformed OPENFLARE_RELEASE_REPO: $REPO_SLUG (expected owner/repo)"
+  if [ "$REPO_SLUG" != "$CANONICAL_REPO_SLUG" ] && [ "${OPENFLARE_ALLOW_MIRROR_RELEASE_REPO:-0}" != '1' ]; then
+    die "refusing OPENFLARE_RELEASE_REPO=$REPO_SLUG: the sigstore certificate identity is pinned to $CANONICAL_REPO_SLUG, and a non-canonical repository would re-trust its own release signer instead. If this is a deliberate mirror, set OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1 explicitly; otherwise unset OPENFLARE_RELEASE_REPO"
+  fi
+  if [ -n "${OPENFLARE_COSIGN_URL:-}" ] && [ -n "${OPENFLARE_COSIGN_BIN:-}" ]; then
+    die 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'
+  fi
+  if [ -n "${OPENFLARE_COSIGN_SHA256:-}" ]; then
+    case ${OPENFLARE_COSIGN_SHA256} in
+      *[[:space:]]*) die 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters' ;;
+    esac
+    printf '%s' "${OPENFLARE_COSIGN_SHA256}" | grep -Eq '^[0-9a-f]{64}$' || \
+      die 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
+    if [ -z "${OPENFLARE_COSIGN_URL:-}" ] && [ -z "${OPENFLARE_COSIGN_BIN:-}" ]; then
+      die 'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
+    fi
+  fi
+}
+
+validate_bootstrap_trust_env_or_die
 
 # Only https, a local file source for offline fixtures, and loopback http with
 # an explicit numeric port are accepted. The loopback exception is anchored to
@@ -102,14 +181,16 @@ validate_release_base_or_die "$RELEASE_BASE"
 # curl and wget are pinned to the scheme the base URL itself uses; a redirect
 # can never move an https download to plain http (or a loopback exception to
 # another host).
-# Per-asset download ceilings and total-transfer deadlines: every asset is
-# verified only after the transfer completes, so an unbounded stream can fill
-# the bootstrap tempdir (or hang the operator host) before sha256/sigstore
-# ever rejects it. curl's --max-filesize is decorative against chunked
-# responses, so the transferred file is additionally stat-checked as the
-# authoritative byte bound; --max-time bounds the transfer duration either
-# way. wget has neither a size cap nor a total deadline — only per-read idle
-# timeouts — so its size enforcement is the same post-transfer stat check.
+# Per-asset download ceilings and transfer timeouts: every asset is verified
+# only after the transfer completes, so an unbounded stream can fill the
+# bootstrap tempdir before sha256/sigstore ever rejects it. The body therefore
+# streams through a byte-capped sink that accepts at most max_bytes + 1 bytes
+# and then closes the pipe, cutting the downloader off while the transfer is
+# still in flight. curl's --max-filesize remains only as cheap early evidence
+# for responses honest enough to declare a length; it does not apply to
+# chunked bodies. --max-time bounds the transfer duration for curl. wget has
+# no total-transfer deadline, so its idle timeout and the same streaming byte
+# cap are the available transfer bounds.
 FETCH_LATEST_MAX_BYTES=1048576
 FETCH_SHA256_MAX_BYTES=65536
 FETCH_BUNDLE_MAX_BYTES=1048576
@@ -127,20 +208,44 @@ fetch() {
     file://*) proto='=file'; redir='=file'; wget_flags='' ;;
     *) die "refusing to fetch a non-https release asset: $url" ;;
   esac
+  status_file="$out.downloader-status"
+  capped_bytes=$((max_bytes + 1))
+  sink_rc=0
+  rm -f -- "$status_file"
   if command -v curl >/dev/null 2>&1; then
+    # POSIX sh reports only the sink's status for a pipeline, so curl records
+    # its own status in a side file. The byte-capped sink closes its input as
+    # soon as it has max_bytes + 1 bytes; an oversized stream therefore stops
+    # at the cap instead of being written until completion.
     # shellcheck disable=SC2086
-    curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 \
-      --max-time "$max_time" --max-filesize "$max_bytes" -o "$out" "$url" || return 1
+    (
+      curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 \
+        --max-time "$max_time" --max-filesize "$max_bytes" -o - "$url" ||
+        printf '%s' "$?" >"$status_file"
+    ) | head -c "$capped_bytes" >"$out" || sink_rc=$?
   elif command -v wget >/dev/null 2>&1; then
+    # wget has neither a response-size cap nor a total-transfer deadline, so
+    # the same byte-capped pipe is the enforcement point here as well.
     # shellcheck disable=SC2086
-    wget -q $wget_flags --timeout="$max_time" -O "$out" "$url" || return 1
+    (
+      wget -q $wget_flags --timeout="$max_time" -O - "$url" ||
+        printf '%s' "$?" >"$status_file"
+    ) | head -c "$capped_bytes" >"$out" || sink_rc=$?
   else
     die 'curl or wget is required'
   fi
+  downloader_rc=0
+  if [ -s "$status_file" ]; then
+    downloader_rc=$(cat "$status_file" 2>/dev/null || printf '1')
+  fi
+  rm -f -- "$status_file"
   size=$(stat -c %s "$out" 2>/dev/null || stat -f %z "$out" 2>/dev/null || echo 0)
   if [ "$size" -gt "$max_bytes" ]; then
     rm -f -- "$out"
     printf 'ofctl-bootstrap: error: download of %s exceeded the %s-byte asset bound; refusing to use it\n' "$url" "$max_bytes" >&2
+    return 1
+  fi
+  if [ "$downloader_rc" -ne 0 ] || [ "$sink_rc" -ne 0 ]; then
     return 1
   fi
 }
@@ -237,6 +342,9 @@ COSIGN_VERSION='v3.1.6'
 COSIGN_LINUX_AMD64_SHA256='318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
 COSIGN_LINUX_ARM64_SHA256='bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334'
 SIGSTORE_ISSUER='https://token.actions.githubusercontent.com'
+# REPO_SLUG is the canonical slug here unless mirror mode was validated
+# above (validate_bootstrap_trust_env_or_die), so the trusted signer can
+# never silently follow a leaked OPENFLARE_RELEASE_REPO.
 SIGSTORE_IDENTITY="https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/heads/main"
 
 cosign_arch_or_die() {

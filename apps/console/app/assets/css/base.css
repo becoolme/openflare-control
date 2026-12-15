@@ -8,7 +8,8 @@
      overflows by 1px and shows a vertical scrollbar on non-overlay platforms. */
   overflow-y: hidden;
 }
-.sub a {
+.sub a,
+.sub > span {
   padding: 10px 12px;
   font-size: 13.5px;
   color: var(--t3);
@@ -19,7 +20,8 @@
 .sub a:hover {
   color: var(--t1);
 }
-.sub a.on {
+.sub a.on,
+.sub > span.on {
   color: var(--t1);
   border-color: var(--accent);
 }
@@ -146,6 +148,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid;
+  /* overflow:hidden makes a flex item's automatic minimum width 0, so a long
+     neighbour (name, id) squeezed the badge to "Deployab…". Keep its natural
+     width; max-width still caps it at the row and the ellipsis still applies. */
+  flex-shrink: 0;
 }
 .badge i {
   width: 6px;

@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
 import { FailureBudget, insertAuditEvent } from '../audit.js'
@@ -525,12 +525,154 @@ async function cimdClient(
   }
 }
 
+/** Positive CIMD metadata cache lifetime: long enough to collapse a burst
+ * of authorize/token/revoke calls for one client, short enough that a
+ * metadata change (new redirect URI, renamed client) lands within a minute. */
+export const CIMD_CACHE_TTL_MS = 60_000
+/** Failed CIMD resolutions are cached only briefly: a metadata server that
+ * is down must not turn every call into a fresh 5s fetch, but a client whose
+ * document appears moments later should not stay locked out for long. */
+export const CIMD_NEGATIVE_CACHE_TTL_MS = 15_000
+/** Process-wide (per OAuth app) cap on concurrent outbound CIMD fetches, so
+ * many distinct slow metadata URLs cannot pile up unbounded requests. */
+export const CIMD_MAX_CONCURRENT_FETCHES = 8
+/** Bound on cached CIMD entries; the oldest are evicted past this. */
+export const CIMD_CACHE_MAX_ENTRIES = 512
+
+interface CimdCacheEntry {
+  value: RegisteredClient | null
+  expiresAt: number
+}
+
+/**
+ * In-memory CIMD client-metadata cache with singleflight coalescing.
+ *
+ * Without it, every authorize/token/revoke for a URL client_id performed a
+ * fresh outbound fetch (up to the 5s timeout): a slow third-party metadata
+ * host stalled all such flows, and callers presenting many distinct URLs
+ * each triggered another unbounded fetch. `resolve` now:
+ *
+ * - serves positive results for `ttlMs` and failures for `negativeTtlMs`,
+ * - coalesces concurrent resolutions of the same clientId onto one fetch,
+ * - refuses (without caching) new fetches once `maxConcurrent` fetches are
+ *   already in flight, bounding outbound concurrency.
+ *
+ * Exported for tests; production constructs one instance per OAuth app.
+ */
+export class CimdClientCache {
+  private readonly entries = new Map<string, CimdCacheEntry>()
+  private readonly inFlight = new Map<string, Promise<RegisteredClient | null>>()
+  private activeFetches = 0
+  private readonly ttlMs: number
+  private readonly negativeTtlMs: number
+  private readonly maxConcurrent: number
+  private readonly maxEntries: number
+  private readonly now: () => number
+
+  constructor(
+    opts: {
+      ttlMs?: number
+      negativeTtlMs?: number
+      maxConcurrent?: number
+      maxEntries?: number
+      now?: () => number
+    } = {}
+  ) {
+    this.ttlMs = opts.ttlMs ?? CIMD_CACHE_TTL_MS
+    this.negativeTtlMs = opts.negativeTtlMs ?? CIMD_NEGATIVE_CACHE_TTL_MS
+    this.maxConcurrent = opts.maxConcurrent ?? CIMD_MAX_CONCURRENT_FETCHES
+    this.maxEntries = opts.maxEntries ?? CIMD_CACHE_MAX_ENTRIES
+    this.now = opts.now ?? Date.now
+    if (!Number.isSafeInteger(this.ttlMs) || this.ttlMs < 0) {
+      throw new Error('CIMD cache TTL must be a non-negative integer')
+    }
+    if (!Number.isSafeInteger(this.negativeTtlMs) || this.negativeTtlMs < 0) {
+      throw new Error('CIMD negative cache TTL must be a non-negative integer')
+    }
+    if (!Number.isSafeInteger(this.maxConcurrent) || this.maxConcurrent < 1) {
+      throw new Error('CIMD max concurrent fetches must be a positive integer')
+    }
+    if (!Number.isSafeInteger(this.maxEntries) || this.maxEntries < 0) {
+      throw new Error('CIMD cache max entries must be a non-negative integer')
+    }
+  }
+
+  async resolve(
+    clientId: string,
+    fetchClient: () => Promise<RegisteredClient | null>
+  ): Promise<RegisteredClient | null> {
+    const cached = this.entries.get(clientId)
+    if (cached) {
+      if (cached.expiresAt > this.now()) {
+        // Refresh recency so eviction drops the least recently used entry.
+        this.entries.delete(clientId)
+        this.entries.set(clientId, cached)
+        return cached.value
+      }
+      this.entries.delete(clientId)
+    }
+    const pending = this.inFlight.get(clientId)
+    if (pending) return pending
+    if (this.activeFetches >= this.maxConcurrent) {
+      // Saturated: fail this resolution without caching the refusal, so a
+      // later retry (once fetches drain) can still succeed.
+      return null
+    }
+    this.activeFetches += 1
+    const promise: Promise<RegisteredClient | null> = (async () => {
+      try {
+        return await fetchClient()
+      } catch {
+        // ignore: any fetch failure is a failed CIMD resolution (null), cached briefly
+        return null
+      }
+    })()
+      .then((value) => {
+        this.store(clientId, value)
+        return value
+      })
+      .finally(() => {
+        this.activeFetches -= 1
+        if (this.inFlight.get(clientId) === promise) this.inFlight.delete(clientId)
+      })
+    this.inFlight.set(clientId, promise)
+    return promise
+  }
+
+  private store(clientId: string, value: RegisteredClient | null): void {
+    const ttlMs = value ? this.ttlMs : this.negativeTtlMs
+    if (ttlMs <= 0 || this.maxEntries === 0) return
+    // Re-insert so a refreshed entry counts as most recently used.
+    this.entries.delete(clientId)
+    this.entries.set(clientId, { value, expiresAt: this.now() + ttlMs })
+    if (this.entries.size <= this.maxEntries) return
+    const now = this.now()
+    for (const [key, entry] of this.entries) {
+      if (this.entries.size <= this.maxEntries) break
+      if (entry.expiresAt <= now) this.entries.delete(key)
+    }
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      this.entries.delete(oldest)
+    }
+  }
+}
+
 async function resolveClient(
   deps: McpPrincipalDeps,
   config: McpOauthConfig,
-  clientId: string
+  clientId: string,
+  cimdCache?: CimdClientCache
 ): Promise<RegisteredClient | null> {
-  return (await dynamicClient(deps, clientId)) ?? (await cimdClient(config, clientId))
+  const dynamic = await dynamicClient(deps, clientId)
+  if (dynamic) return dynamic
+  // Only well-formed metadata-document URLs ever fetch (or enter the cache);
+  // anything else is the cheap local rejection inside cimdClient.
+  if (!cimdCache || !validClientMetadataDocumentUrl(clientId)) {
+    return cimdClient(config, clientId)
+  }
+  return cimdCache.resolve(clientId, () => cimdClient(config, clientId))
 }
 
 function oauthJsonError(
@@ -700,6 +842,36 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
   }
 }
 
+/**
+ * Run `work` on a pooled connection, rolling back on failure. The client is
+ * released back to the pool only when the rollback succeeds: if the
+ * rollback itself fails (the connection was dropped mid-transaction), the
+ * client is released with the rollback error so pg destroys it instead of
+ * handing the next borrower an aborted or still-open transaction.
+ * Exported for tests.
+ */
+export async function runWithRollback<T>(
+  connection: PoolClient,
+  work: () => Promise<T>
+): Promise<T> {
+  let releaseError: Error | undefined
+  try {
+    return await work()
+  } catch (error) {
+    try {
+      await connection.query('rollback')
+    } catch (rollbackError) {
+      // ignore: the rollback error is not thrown; it destroys the client via
+      // release(error) in the finally below, and the original error wins
+      releaseError =
+        rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError))
+    }
+    throw error
+  } finally {
+    connection.release(releaseError)
+  }
+}
+
 async function rotateToken(
   deps: McpPrincipalDeps,
   config: McpOauthConfig,
@@ -709,7 +881,7 @@ async function rotateToken(
   const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const connection = await deps.pool.connect()
-  try {
+  return runWithRollback(connection, async () => {
     await connection.query('begin')
     const rotation = await connection.query(
       'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 and revoked_at is null',
@@ -748,12 +920,7 @@ async function rotateToken(
       refreshToken,
       expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
     }
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 /**
@@ -777,7 +944,7 @@ async function consumeAuthorizationCode(
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlS * 1000)
   const connection = await deps.pool.connect()
-  try {
+  return runWithRollback(connection, async () => {
     await connection.query('begin')
     const consumed = await connection.query(
       `update plane_oauth_authorization_codes
@@ -814,12 +981,7 @@ async function consumeAuthorizationCode(
       refreshToken,
       expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
     }
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 /**
@@ -909,7 +1071,7 @@ async function revokeTokenGrant(
   token: Pick<OAuthTokenRecord, 'accessTokenHash' | 'authorizationCodeHash'>
 ): Promise<void> {
   const connection = await deps.pool.connect()
-  try {
+  await runWithRollback(connection, async () => {
     await connection.query('begin')
     await connection.query(
       `select access_token_hash from plane_oauth_tokens
@@ -928,12 +1090,7 @@ async function revokeTokenGrant(
     }
     await revokeTokenChain(connection, token.accessTokenHash)
     await connection.query('commit')
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
@@ -966,6 +1123,10 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     365 * 24 * 3600
   )
   const rateLimiter = new FixedWindowRateLimiter()
+  /** One CIMD metadata cache per OAuth app: authorize/token/revoke share
+   * positive/negative results and singleflight fetches instead of each
+   * performing a fresh outbound fetch. */
+  const cimdCache = new CimdClientCache()
   /** Caps refusal events like the management API's credential failures. */
   const refusalBudget = new FailureBudget(300, 60_000)
   const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
@@ -1224,7 +1385,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     if (!validResource(resource, urls.resource))
       return invalidRequest('resource does not match this MCP server')
     if (!clientId || !redirectUri) return invalidRequest('client_id and redirect_uri are required')
-    const client = await resolveClient(deps, config, clientId)
+    const client = await resolveClient(deps, config, clientId, cimdCache)
     if (!client || !client.redirectUris.includes(redirectUri))
       return invalidRequest('unknown client or redirect_uri')
     const scope = normalizeScope(input.get('scope'))
@@ -1461,7 +1622,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           : 'exactly one client authentication method is required'
       )
     }
-    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    const client = await resolveClient(deps, config, clientCredentials.clientId, cimdCache)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (
@@ -1704,7 +1865,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           : 'exactly one client authentication method is required'
       )
     }
-    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    const client = await resolveClient(deps, config, clientCredentials.clientId, cimdCache)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (

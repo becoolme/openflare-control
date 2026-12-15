@@ -13,6 +13,9 @@ import {
   unwrapD1Statements,
 } from '../app/utils/d1'
 import { ConsoleApiError } from '../app/composables/useConsoleApi'
+import { translate, type InterpolationParams } from '../app/composables/useI18n'
+
+const zh = (key: string, params?: InterpolationParams) => translate('zh-CN', key, params)
 
 describe('d1 utils', () => {
   it('unwraps every statement of a multi-statement envelope', () => {
@@ -83,7 +86,30 @@ describe('d1 utils', () => {
   it('explains non-DONE ops', () => {
     expect(opFailure({ status: 'PENDING' })).toMatch(/no cell is connected/)
     expect(opFailure({ status: 'FAILED', error: 'no such table: t' })).toBe('no such table: t')
-    expect(opFailure({ status: 'EXPIRED' })).toBe('op EXPIRED')
+    expect(opFailure({ status: 'EXPIRED' })).toMatch(/EXPIRED before the cell received it/)
+    expect(opFailure({ status: 'PENDING', id: 'op-9', outcomeUnknown: true })).toMatch(
+      /outcome is unknown \(op op-9\)/
+    )
+    expect(
+      opFailure({ status: 'EXPIRED', error: 'operation expired before the cell received it' })
+    ).toBe('operation expired before the cell received it')
+  })
+
+  it('localizes statement summaries and console-owned op failures', () => {
+    const statement = {
+      rows: [{ id: 1 }],
+      meta: { changes: 1, rows_read: 2, duration: 1.4 },
+    }
+    expect(statementSummary(statement, zh)).toBe(
+      '1 \u884c \u00b7 1 \u5904\u53d8\u66f4 \u00b7 \u8bfb\u53d6 2 \u884c \u00b7 1 ms'
+    )
+    expect(opFailure({ status: 'PENDING' }, zh)).toBe(
+      '\u67e5\u8be2\u64cd\u4f5c\u4ecd\u5904\u4e8e PENDING \u2014 \u6ca1\u6709\u5df2\u8fde\u63a5\u7684\u5355\u5143\u53ef\u6267\u884c\u5b83'
+    )
+    expect(opFailure({ status: 'EXPIRED' }, zh)).toBe(
+      '\u67e5\u8be2\u64cd\u4f5c\u5728\u5355\u5143\u6536\u5230\u5b83\u4e4b\u524d\u5df2\u8fc7\u671f \u2014 \u672a\u6267\u884c\u4efb\u4f55\u5185\u5bb9\uff1b\u53ef\u91cd\u65b0\u53d1\u9001\u91cd\u8bd5'
+    )
+    expect(opFailure({ status: 'FAILED', error: 'no such table: t' }, zh)).toBe('no such table: t')
   })
 })
 

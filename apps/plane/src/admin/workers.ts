@@ -5,6 +5,8 @@ import {
   templateDurableObjects,
   templateContainers,
   templateCompatibilityFlags,
+  templateQueueConsumers,
+  templateRequiredCapabilities,
   provisionTemplateResources,
   TemplateReplay,
   type WorkerTemplatePlan,
@@ -20,6 +22,7 @@ import {
   workerCompatibilityPolicy,
   buildRuntimeBundle,
   verifyRuntimeBundle,
+  missingCapabilities,
   OfControlError,
   validOfCronExpression,
   bundleKeyFor,
@@ -51,7 +54,10 @@ import {
   type VersionBody,
 } from './workerVersionSchemas.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
+
+export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 
 export {
   activateVersionInTransaction,
@@ -387,12 +393,19 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
     let template: WorkerTemplatePlan | undefined
     if (fromTemplate) {
-      const { attemptId } = parse(z.object({ attemptId: z.string().uuid() }).strict(), input)
+      const { attemptId } = parse(templateDeploymentBody, input)
       const plan = worker.creation_template as WorkerTemplatePlan | null
       if (!plan || plan.attemptId !== attemptId)
         throw new OfControlError(409, 'Template attempt no longer matches this Worker')
       if (plan.receipt) return c.json({ data: plan.receipt })
       template = plan
+      // Re-check at deployment time, not only at Worker creation: version
+      // creation re-checks bindings/crons/containers, but a workflow
+      // declaration is worker-scoped and would otherwise be provisioned
+      // onto a cell that no longer reports the capability.
+      const caps = await deps.store.cellCapabilities(cell)
+      const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
+      if (missing.length > 0) throw cellCapabilityMissingError(missing, caps)
     }
     const raw: Record<string, unknown> = template
       ? {
@@ -406,6 +419,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           crons: templateCrons(template),
           ...(templateContainers(template).length
             ? { containers: templateContainers(template) }
+            : {}),
+          ...(templateQueueConsumers(template, id).length
+            ? { queueConsumers: templateQueueConsumers(template, id) }
             : {}),
         }
       : parse(z.record(z.string(), z.unknown()), input)

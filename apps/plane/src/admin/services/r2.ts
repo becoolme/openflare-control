@@ -29,6 +29,14 @@ import { deleteR2PublicWorkerInTransaction } from '../r2Public.js'
 
 const R2_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
 
+export const r2OpsInput = z
+  .object({
+    kind: z.enum(R2_KINDS),
+    payload: z.record(z.string(), z.unknown()).default({}),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
 /**
  * Same boundary rule as the KV ops: the cell deserializes payloads with
  * `deny_unknown_fields` and expects camelCase keys, base64 bodies and
@@ -78,11 +86,34 @@ function r2CellPayload(
       throw new OfControlError(400, 'key or keys is required')
     }
     case 'R2_LIST': {
+      // Same boundary as KV_LIST: the cell accepts `limit` only in 1..=1000
+      // and prefixes of at most 512 bytes. Anything else must fail here with
+      // a field-level 400, not as a dead async op. The cursor is a
+      // cell-issued opaque token, so it gets a generous bound instead of the
+      // prefix bound — a token the cell itself issued must always round-trip.
+      const list = parse(
+        z.object({
+          prefix: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'prefix exceeds 512 bytes')
+            .optional(),
+          cursor: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 4096, 'cursor exceeds 4096 bytes')
+            .optional(),
+          limit: z.number().int().min(1).max(1000).optional(),
+          delimiter: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'delimiter exceeds 512 bytes')
+            .optional(),
+        }),
+        payload
+      )
       const out: Record<string, unknown> = {}
-      if (typeof payload.prefix === 'string') out.prefix = payload.prefix
-      if (typeof payload.cursor === 'string') out.cursor = payload.cursor
-      if (typeof payload.limit === 'number') out.limit = payload.limit
-      if (typeof payload.delimiter === 'string') out.delimiter = payload.delimiter
+      if (list.prefix !== undefined) out.prefix = list.prefix
+      if (list.cursor !== undefined) out.cursor = list.cursor
+      if (list.limit !== undefined) out.limit = list.limit
+      if (list.delimiter !== undefined) out.delimiter = list.delimiter
       return out
     }
   }
@@ -94,6 +125,14 @@ export const createR2BucketInput = z
     bucketName: z.string().min(3).max(63),
     backend: r2Backend.optional(),
   })
+  .strict()
+
+export const testR2BackendInput = z
+  .object({ teamId, backend: r2Backend, writeTest: z.boolean().default(false) })
+  .strict()
+
+export const probeR2BucketInput = z
+  .object({ credentials: mountCredentials.optional(), writeTest: z.boolean().optional() })
   .strict()
 
 export function registerR2Service(app: Hono, deps: AdminDeps): void {
@@ -192,10 +231,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/r2/backend-tests', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z.object({ teamId, backend: r2Backend, writeTest: z.boolean().default(false) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(testR2BackendInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     const db = await deps.pool.connect()
     try {
@@ -236,12 +272,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/probe', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({ credentials: mountCredentials.optional(), writeTest: z.boolean().optional() })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(probeR2BucketInput, await readJson(c))
     const db = await deps.pool.connect()
     try {
       await db.query('begin')
@@ -354,16 +385,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/ops', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const body = parse(
-      z
-        .object({
-          kind: z.enum(R2_KINDS),
-          payload: z.record(z.string(), z.unknown()).default({}),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c, 6 * 1024 * 1024)
-    )
+    const body = parse(r2OpsInput, await readJson(c, 6 * 1024 * 1024))
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
       throw new OfControlError(400, 'Scope fields are server-injected')

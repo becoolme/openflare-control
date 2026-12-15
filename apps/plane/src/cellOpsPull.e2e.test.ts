@@ -213,4 +213,44 @@ maybe('cell-ops pull page contract e2e', () => {
     }
     expect(headPageSeen).toBe(true)
   })
+
+  it('stamps delivered_at on the d1-ops pull and never offers expired ops (#1774)', async () => {
+    const cell = await freshCell('d1pull')
+    const opId = `d1-pull-op-${suffix}`
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
+       values ($1,$2,'db-pull','EXECUTE','{"sql":"select 1"}'::jsonb)`,
+      [opId, cell]
+    )
+    const pullD1 = async () => {
+      const res = await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      const body = (await res.json()) as { data?: { ops?: { id: string }[] } }
+      return { status: res.status, ops: body.data?.ops ?? [] }
+    }
+
+    const first = await pullD1()
+    expect(first.status).toBe(200)
+    expect(first.ops.map((op) => op.id)).toContain(opId)
+    const stamped = (await pool.query('select delivered_at from plane_d1_ops where id=$1', [opId]))
+      .rows[0].delivered_at
+    expect(stamped).not.toBeNull()
+
+    // Re-offering a still-PENDING op does not move the first-delivery stamp.
+    const second = await pullD1()
+    expect(second.ops.map((op) => op.id)).toContain(opId)
+    const restamped = (
+      await pool.query('select delivered_at from plane_d1_ops where id=$1', [opId])
+    ).rows[0].delivered_at
+    expect(new Date(restamped).getTime()).toBe(new Date(stamped).getTime())
+
+    // Past expiry the pull stops offering the op entirely.
+    await pool.query(
+      "update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1",
+      [opId]
+    )
+    const expired = await pullD1()
+    expect(expired.ops.map((op) => op.id)).not.toContain(opId)
+  })
 })

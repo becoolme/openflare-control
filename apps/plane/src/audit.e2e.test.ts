@@ -19,6 +19,7 @@ import { pruneAuditEvents } from './retention.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'audit-admin-token-0123456789abcdef0000'
+const CONSOLE_PASSWORD = 'audit-console-password-0123456789'
 const SECRET_VALUE = 'audit-known-secret-7f3c9a1e5b'
 const MEMBER_SECRET = 'audit-member-secret-9b1d3f5a7c'
 const REGISTRY_PASSWORD = 'audit-registry-pat-2d8e6b4c0a'
@@ -90,6 +91,7 @@ maybe('audit log e2e', () => {
       store: createPlaneStore(pool),
       pool,
       adminToken: ADMIN,
+      consolePassword: CONSOLE_PASSWORD,
       signing: resolvePlaneSigningKey('audit-signing-secret-test-000000001'),
       secrets: createSecretsCipher('audit-secrets-key-test-0000000000001'),
       bundleStore: new NoBundles(),
@@ -339,6 +341,42 @@ maybe('audit log e2e', () => {
     expect(
       (await call('POST', '/api/v1/audit-events', admin, { action: 'api_key.create' })).status
     ).toBe(400)
+  })
+
+  it('rejects audit reports from an admin console session; only the master bearer reports', async () => {
+    const signIn = await call(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login: 'admin', password: CONSOLE_PASSWORD }
+    )
+    expect(signIn.status, signIn.text).toBe(201)
+    const sessionToken = signIn.body.data.token as string
+    expect(sessionToken).toMatch(/^ofs_[0-9a-f]{64}$/)
+    const forgedAction = `console.forged.${suffix}`
+    const forged = await call(
+      'POST',
+      '/api/v1/audit-events',
+      {
+        authorization: `Session ${sessionToken}`,
+        'content-type': 'application/json',
+        'x-openflare-console-request': '1',
+      },
+      { action: forgedAction, actorId: 'victim-admin', outcome: 'success' }
+    )
+    expect(forged.status).toBe(403)
+    expect(forged.body.error.code).toBe('OF_AUDIT_MASTER_ONLY')
+    // Nothing was planted under the forged action; the 403 itself is the
+    // denied middleware row attributed to the session principal.
+    expect((await events('action=$1', [forgedAction])).length).toBe(0)
+    // The master-bearer path is unchanged.
+    const reported = await call('POST', '/api/v1/audit-events', admin, {
+      action: forgedAction,
+      actorId: 'victim-admin',
+      outcome: 'success',
+    })
+    expect(reported.status).toBe(201)
+    expect((await events('action=$1', [forgedAction])).length).toBe(1)
   })
 
   it('is append-only except for the retention sweep', async () => {

@@ -1,8 +1,10 @@
 import type { Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
+import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import {
   type AdminDeps,
@@ -13,6 +15,42 @@ import {
   requireMasterToken,
   rows,
 } from './context.js'
+
+export const CELL_DELETE_LOCK_TIMEOUT_MS = 5_000
+export const CELL_DELETE_STATEMENT_TIMEOUT_MS = 30_000
+
+type BatchedCellDeleteTable =
+  'plane_publications' | 'plane_d1_ops' | 'plane_cell_ops' | 'plane_logs'
+
+/** Delete one cell-owned large table in bounded primary-key batches. Every
+ * table named here is expanded literally from the union above; user input is
+ * never interpolated. The batches remain inside the cell-delete transaction
+ * so the catalog still disappears atomically, while no single statement may
+ * lock and WAL-log an unbounded row set. */
+async function deleteCellRowsBatched(
+  client: PoolClient,
+  cell: string,
+  table: BatchedCellDeleteTable
+): Promise<void> {
+  await deleteBatched(
+    client,
+    (limit) => ({
+      text: `delete from ${table} where id in (
+        select id from ${table} where cell_id=$1 limit $2
+      )`,
+      values: [cell, limit],
+    }),
+    { batchSize: RETENTION_DELETE_BATCH_SIZE, budgetMs: 0 }
+  )
+}
+
+export const createCellInput = z.object({ cellId }).strict()
+
+export const cellEndpointsInput = z
+  .object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) })
+  .strict()
+
+export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
@@ -30,7 +68,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/cells', async (c) => {
-    const body = parse(z.object({ cellId }).strict(), await readJson(c))
+    const body = parse(createCellInput, await readJson(c))
     await deps.pool.query(
       `insert into plane_cells (cell_id, cluster_id) values ($1,$1)
        on conflict (cell_id) do nothing`,
@@ -70,10 +108,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/endpoint', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
-    const body = parse(
-      z.object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(cellEndpointsInput, await readJson(c))
     const endpoints = validateCellEndpoints(body.endpoints)
     if (!endpoints) {
       throw new OfControlError(
@@ -111,10 +146,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/status', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
-    const body = parse(
-      z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(cellStatusInput, await readJson(c))
     const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
       cell,
       body.status,
@@ -166,6 +198,15 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Bound every lock wait and each individual batch. The delete remains
+      // retryable: a pathological table fails the transaction instead of
+      // pinning the cell row and a pooled connection indefinitely.
+      await client.query("select set_config('lock_timeout', $1, true)", [
+        `${CELL_DELETE_LOCK_TIMEOUT_MS}ms`,
+      ])
+      await client.query("select set_config('statement_timeout', $1, true)", [
+        `${CELL_DELETE_STATEMENT_TIMEOUT_MS}ms`,
+      ])
       // Lock the cell before anything else. A missing cell must 404 before
       // the cleanup runs, not after it commits, and the lock serialises this
       // delete with writers that follow the same cell-lock convention (cell
@@ -198,10 +239,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         'delete from plane_workers where cluster_id in (select cell_id from plane_cells where cell_id=$1)',
         [cell]
       )
-      await client.query('delete from plane_publications where cell_id=$1', [cell])
-      await client.query('delete from plane_d1_ops where cell_id=$1', [cell])
-      await client.query('delete from plane_cell_ops where cell_id=$1', [cell])
-      await client.query('delete from plane_logs where cell_id=$1', [cell])
+      await deleteCellRowsBatched(client, cell, 'plane_publications')
+      await deleteCellRowsBatched(client, cell, 'plane_d1_ops')
+      await deleteCellRowsBatched(client, cell, 'plane_cell_ops')
+      await deleteCellRowsBatched(client, cell, 'plane_logs')
       await client.query('delete from plane_vectorize_indexes where cluster_id=$1', [cell])
       // R2 remote mounts are the only table holding encrypted credentials and
       // they have no FK to the bucket or the cell, so a bucket delete alone

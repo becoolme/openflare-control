@@ -24,6 +24,7 @@ import { assertWorkerCompatibility, OfControlError, missingCapabilities } from '
 import { isPreviewWorkerName } from '../gitPreviews.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
+import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
@@ -120,6 +121,14 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       throw new OfControlError(400, 'A template requires a creation key and a single source')
     if (body.template === 'kv-d1' && body.name.length > 60)
       throw new OfControlError(400, 'KV + D1 Worker names must be at most 60 characters')
+    // The R2 template derives its bucket name as `<name>-bucket`, capped at
+    // the 63-character bucket-name maximum.
+    if (body.template === 'r2' && body.name.length > 56)
+      throw new OfControlError(400, 'R2 Worker names must be at most 56 characters')
+    // The queue template derives its queue name as `<name>-queue`, capped at
+    // the 63-character queue-name maximum.
+    if (body.template === 'queue' && body.name.length > 57)
+      throw new OfControlError(400, 'Queue Worker names must be at most 57 characters')
     if (body.name.startsWith('sys-'))
       throw new OfControlError(400, 'The sys- name prefix is reserved')
     if (isPreviewWorkerName(body.name))
@@ -542,6 +551,15 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         })
       }
     )
+    // The metrics store is not transactional with Postgres: drop the
+    // worker's series once the delete has committed, and never fail a
+    // committed delete on it. Left behind, they reattach to a recreated
+    // worker carrying the same deterministic id.
+    try {
+      purgeWorkerMetrics(deps.metrics, cell, id)
+    } catch (error) {
+      console.warn('worker metrics cleanup failed', { cell, worker: id, error })
+    }
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

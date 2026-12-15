@@ -31,7 +31,7 @@ const props = defineProps<{
   workers: D1BoundWorker[] | null
   workersError: string
 }>()
-const emit = defineEmits<{ deleted: [] }>()
+const emit = defineEmits<{ deleted: []; retryWorkers: [] }>()
 const action = useAction()
 const base = computed(
   () =>
@@ -42,24 +42,45 @@ const base = computed(
 const writer = ref<WriterState | null>(null)
 const lastPromotion = ref<PromotionRow | null>(null)
 const writerError = ref('')
+const writerLoading = ref(true)
+let writerSeq = 0
 async function loadWriter() {
+  const mine = ++writerSeq
+  const forBase = base.value
+  writerLoading.value = true
   writerError.value = ''
   try {
     const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(
-      `${base.value}/promotions`
+      `${forBase}/promotions`
     )
+    if (mine !== writerSeq || forBase !== base.value) return
     writer.value = d.writer
     lastPromotion.value = d.promotions[0] ?? null
   } catch (e) {
-    writerError.value = e instanceof Error ? e.message : String(e)
+    if (mine === writerSeq && forBase === base.value)
+      writerError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (mine === writerSeq) writerLoading.value = false
   }
 }
-watch(base, () => void loadWriter(), { immediate: true })
+watch(
+  base,
+  () => {
+    // A different database must not keep showing the previous writer.
+    writer.value = null
+    lastPromotion.value = null
+    void loadWriter()
+  },
+  { immediate: true }
+)
 
 const promoteOpen = ref(false)
 const promoteReason = ref('')
 const promoteError = ref<string | null>(null)
 const promoting = ref(false)
+function closePromote() {
+  if (!promoting.value) promoteOpen.value = false
+}
 async function submitPromote() {
   if (!writer.value) return
   promoteError.value = null
@@ -102,6 +123,9 @@ function openDelete() {
   deleteConfirm.value = ''
   deleteOpen.value = true
 }
+function closeDelete() {
+  if (!action.pending.value) deleteOpen.value = false
+}
 async function submitDelete() {
   const done = await action.run(() => apiDeleteD1(props.cell, props.db.database_id), {
     success: `database ${props.db.name} deleted`,
@@ -138,9 +162,20 @@ const fmtTime = (iso: string | null | undefined) =>
         <span class="sec-t">Bound Workers</span>
         <span class="muted">Worker versions with a D1 binding to this database</span>
       </div>
-      <div v-if="workersError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
-        workersError
-      }}</div>
+      <div
+        v-if="workersError"
+        class="d1s-pad"
+        role="alert"
+        style="color: var(--err); font-size: 12.5px"
+        >{{ workersError }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          @click="emit('retryWorkers')"
+          >Retry</UiButton
+        ></div
+      >
       <UiSkeletonRows v-else-if="!workers" :rows="2" :cols="4" />
       <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px"
         >No Worker binds this database.</div
@@ -182,10 +217,26 @@ const fmtTime = (iso: string | null | undefined) =>
           >Promote writer</UiButton
         >
       </div>
-      <div v-if="writerError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
-        writerError
-      }}</div>
-      <div v-else-if="writer" class="d1s-kv">
+      <div
+        v-if="writerError"
+        class="d1s-pad"
+        role="alert"
+        style="color: var(--err); font-size: 12.5px"
+        >{{ writerError }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          :disabled="writerLoading"
+          @click="loadWriter"
+          >Retry</UiButton
+        ></div
+      >
+      <UiSkeletonRows v-else-if="writerLoading && !writer" :rows="2" :cols="2" />
+      <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status"
+        >Writer state unavailable.</div
+      >
+      <div v-else class="d1s-kv">
         <UiKeyValueRow label="Epoch" value-class="mono">{{ writer.epoch }}</UiKeyValueRow>
         <UiKeyValueRow
           label="Address"
@@ -242,7 +293,13 @@ const fmtTime = (iso: string | null | undefined) =>
       </div>
     </section>
 
-    <UiDialog :open="promoteOpen" label="Promote writer" width="440px" @close="promoteOpen = false">
+    <UiDialog
+      :open="promoteOpen"
+      label="Promote writer"
+      width="440px"
+      :static="promoting"
+      @close="closePromote"
+    >
       <template #title>Promote writer</template>
       <form class="dlg-body" @submit.prevent="submitPromote">
         <p class="dlg-hint">
@@ -266,7 +323,9 @@ const fmtTime = (iso: string | null | undefined) =>
           promoteError
         }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="promoteOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote"
+            >Cancel</UiButton
+          >
           <UiButton variant="primary" type="submit" :disabled="promoting">{{
             promoting ? 'Promoting…' : 'Promote'
           }}</UiButton>
@@ -279,7 +338,8 @@ const fmtTime = (iso: string | null | undefined) =>
       label="Delete database"
       width="420px"
       alert
-      @close="deleteOpen = false"
+      :static="action.pending.value"
+      @close="closeDelete"
     >
       <template #title>Delete {{ db.name }}?</template>
       <form class="dlg-body" @submit.prevent="submitDelete">
@@ -294,7 +354,13 @@ const fmtTime = (iso: string | null | undefined) =>
             spellcheck="false"
         /></label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="deleteOpen = false">Cancel</UiButton>
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeDelete"
+            >Cancel</UiButton
+          >
           <UiButton
             variant="primary"
             type="submit"

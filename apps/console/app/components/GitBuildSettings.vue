@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import type { GitBuildVariable } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { buildVariablesSnapshot } from '~/utils/buildVariables'
 const emit = defineEmits<{ saved: [] }>()
+const { t } = useI18n()
 const props = defineProps<{ cell: string; team: string; worker: string }>()
 const variables = ref<GitBuildVariable[]>([])
+const savedVariables = ref<GitBuildVariable[]>([])
+const dirty = computed(
+  () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
+)
 const revision = ref('')
 const pending = ref(false)
 const error = ref('')
+const conflict = ref('')
 const saved = ref(false)
 const path = computed(
   () =>
@@ -22,6 +30,7 @@ async function request(write = false) {
   const seq = ++generation
   pending.value = true
   error.value = ''
+  if (!write) conflict.value = ''
   saved.value = false
   try {
     const result = await consoleApi<{ revision: string; variables: GitBuildVariable[] }>(
@@ -36,50 +45,79 @@ async function request(write = false) {
     )
     if (seq !== generation) return
     variables.value = result.variables
+    savedVariables.value = result.variables.map((v) => ({ ...v }))
     revision.value = result.revision
     saved.value = write
+    conflict.value = ''
     if (write) emit('saved')
   } catch (e) {
-    if (seq === generation) error.value = e instanceof Error ? e.message : String(e)
+    if (seq !== generation) return
+    const message = e instanceof Error ? e.message : String(e)
+    if (write && e instanceof ConsoleApiError && e.status === 412) {
+      // Someone else saved first. Refresh only the revision token, keeping
+      // the typed edits, so the next save is a reviewed re-confirmation
+      // instead of an identical retry with the stale If-Match. If the
+      // refresh itself fails, drop the token so Save stays disabled until
+      // an explicit Reload loads the latest values.
+      try {
+        const latest = await consoleApi<{ revision: string; variables: GitBuildVariable[] }>(
+          path.value
+        )
+        if (seq !== generation) return
+        revision.value = typeof latest?.revision === 'string' ? latest.revision : ''
+        conflict.value =
+          message +
+          ' ' +
+          (revision.value ? t('gitBuild.conflictKeptEdits') : t('gitBuild.conflictRefreshFailed'))
+      } catch {
+        if (seq !== generation) return
+        revision.value = ''
+        conflict.value = message + ' ' + t('gitBuild.conflictRefreshFailed')
+      }
+      return
+    }
+    error.value = message
   } finally {
     if (seq === generation) pending.value = false
   }
 }
-function toggle(event: Event) {
-  if ((event.target as HTMLDetailsElement).open) {
-    void request()
+function reload() {
+  if (dirty.value && !window.confirm(t('gitBuild.confirmReloadDiscard'))) {
     return
   }
-  ++generation
-  variables.value = []
-  revision.value = ''
-  error.value = ''
-  saved.value = false
-  pending.value = false
+  void request()
+}
+
+function toggle(event: Event) {
+  if (!(event.target as HTMLDetailsElement).open) return
+  if (!revision.value && !pending.value) void request()
 }
 </script>
 <template>
   <details class="card build-settings" @toggle="toggle">
     <summary
-      ><span>Git build variables and secrets</span
-      ><span class="pnl-sub">Injected into new builds only</span></summary
+      ><span>{{ t('gitBuild.settingsTitle') }}</span
+      ><span class="pnl-sub">{{ t('gitBuild.settingsSubtitle') }}</span></summary
     >
     <form class="gbs-form" @submit.prevent="request(true)">
       <fieldset class="gbs-fields" :disabled="pending || !revision"
         ><GitBuildVariables v-model="variables" @update:model-value="saved = false"
       /></fieldset>
       <div class="gbs-foot">
-        <span v-if="error" role="alert">{{ error }}</span><span
-          v-else-if="saved"
-          class="pnl-note"
-          role="status"
-          >Saved for new builds</span
-        >
+        <span v-if="conflict" role="alert" data-test="git-build-conflict">{{ conflict }}</span><span
+          v-else-if="error"
+          role="alert"
+          >{{ error }}</span
+        ><span v-else-if="saved" class="pnl-note" role="status">{{
+          t('gitBuild.savedForNewBuilds')
+        }}</span>
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="request()">Reload</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="pending || !revision"
-            >Save build settings</UiButton
-          >
+          <UiButton size="sm" :disabled="pending" @click="reload">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="pending || !revision">{{
+            t('gitBuild.saveSettings')
+          }}</UiButton>
         </div>
       </div>
     </form>

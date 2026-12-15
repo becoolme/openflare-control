@@ -4,7 +4,7 @@ import { containerInstanceLabel } from '~/utils/containers'
 import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name) }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -20,9 +20,12 @@ const instanceTone = (state: string) => containerStatusTone(state === 'exited' ?
 const domainTone = (status: string | undefined) => (status === 'VERIFIED' || status === 'ACTIVE' ? 'ok' : status === 'PENDING' ? 'warn' : 'neu')
 
 // The runtime report trails a spec change by a few seconds; poll while the
-// cell has not converged so the page settles without a manual refresh.
+// cell has not converged so the page settles without a manual refresh. The
+// chain pauses while the tab is hidden and resumes once on visibility return.
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
+let pollInFlight = false
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 const converged = computed(() => {
   const r = runtime.value
   const ctr = c.value
@@ -30,37 +33,60 @@ const converged = computed(() => {
   if (!r) return false
   return r.deploymentId === ctr.activeDeploymentId && (r.readyReplicas ?? 0) >= ctr.replicas
 })
+function clearPollTimer() {
+  clearTimeout(timer)
+  timer = undefined
+}
+function schedulePoll(delay = 5000) {
+  clearPollTimer()
+  if (disposed || converged.value || isHidden()) return
+  timer = setTimeout(() => void runPoll(), delay)
+}
+function runPoll() {
+  if (disposed || converged.value || isHidden() || pollInFlight) return
+  pollInFlight = true
+  void refresh().finally(() => {
+    pollInFlight = false
+    // An in-flight refresh at unmount must not reschedule the chain.
+    if (!disposed && !converged.value) schedulePoll()
+  })
+}
+function onVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && !converged.value) runPoll()
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
 watch(
   converged,
   (ok) => {
-    clearTimeout(timer)
-    if (ok || disposed) return
-    timer = setTimeout(function tick() {
-      void refresh().finally(() => {
-        // An in-flight refresh at unmount must not reschedule the chain.
-        if (disposed || converged.value) return
-        timer = setTimeout(tick, 5000)
-      })
-    }, 5000)
+    if (ok) {
+      clearPollTimer()
+      return
+    }
+    schedulePoll()
   },
   { immediate: true }
 )
 onBeforeUnmount(() => {
   disposed = true
-  clearTimeout(timer)
+  clearPollTimer()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
 <template>
   <div v-if="c" style="display: flex; flex-direction: column; gap: 16px">
     <UiBanner v-if="runtime?.error" tone="err" icon="warn" data-warn="runtime">{{ runtime.error }}</UiBanner>
-    <UiBanner v-if="c.runsAsRoot" tone="warn" icon="warn" data-warn="root">The image runs as <b>root</b>. Prefer an image with a non-root <span class="mono">USER</span>.</UiBanner>
     <UiBanner v-if="rootfsWarning" tone="warn" icon="warn" data-warn="rootfs">The root filesystem is writable. Enable read-only rootfs in Settings unless the image needs it.</UiBanner>
 
     <div class="sc-cards">
       <UiMetricCard label="Status"><template #value><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></template><UiMetricFoot>{{ c.activeDeploymentId ? `deployment ${short(c.activeDeploymentId)}` : 'no deployment yet' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Replicas"><template #value><span data-replicas>{{ c.readyReplicas ?? '—' }} / {{ c.replicas }}</span></template><UiMetricFoot>{{ runtime ? `ready / desired · reported ${fmt(runtime.observedAt)}` : 'waiting for the cell to report' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instance"><template #value><span class="mono" style="font-size: 14px">{{ containerInstanceLabel(c.instance) }}</span></template><UiMetricFoot>{{ c.diskEnforced === false ? 'disk unlimited (not enforced)' : 'per replica' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instance"><template #value><span class="mono" style="font-size: 14px">{{ containerInstanceLabel(c.instance) }}</span></template></UiMetricCard>
       <UiMetricCard label="Ports"><template #value>{{ c.ports.length }}</template><UiMetricFoot>{{ c.ports.map((p) => `${p.name}:${p.containerPort}/${p.protocol ?? 'http'}`).join(', ') || 'none' }}</UiMetricFoot></UiMetricCard>
     </div>
 

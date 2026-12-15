@@ -13,6 +13,7 @@ describe('parseHyperdriveOrigin', () => {
       user: 'alice',
       password: 's3cret',
       paramIssues: [],
+      paramIssueDetails: [],
     })
   })
 
@@ -40,6 +41,7 @@ describe('parseHyperdriveOrigin', () => {
       user: '',
       password: '',
       paramIssues: [],
+      paramIssueDetails: [],
     })
   })
 
@@ -67,18 +69,23 @@ describe('parseHyperdriveOrigin', () => {
     )
     expect(parsed?.paramIssues).toHaveLength(1)
     expect(parsed?.paramIssues[0]).toContain('connect_timeout')
+    expect(parsed?.paramIssueDetails).toEqual([
+      { kind: 'unsupportedParam', key: 'connect_timeout' },
+    ])
   })
 
   it('flags an invalid sslmode value rather than letting it reach the runtime', () => {
     const parsed = parseHyperdriveOrigin('postgres://host/db?sslmode=VERIFY-FULL')
     expect(parsed?.paramIssues).toHaveLength(1)
     expect(parsed?.paramIssues[0]).toContain('sslmode')
+    expect(parsed?.paramIssueDetails).toEqual([{ kind: 'invalidSslmode', value: 'VERIFY-FULL' }])
   })
 
   it('flags duplicated parameters as ambiguous', () => {
     const parsed = parseHyperdriveOrigin('postgres://host/db?sslmode=disable&sslmode=require')
     expect(parsed?.paramIssues).toHaveLength(1)
     expect(parsed?.paramIssues[0]).toContain('twice')
+    expect(parsed?.paramIssueDetails).toEqual([{ kind: 'duplicateParam', key: 'sslmode' }])
   })
 
   it('flags an sslrootcert that is a file path rather than PEM content', () => {
@@ -90,6 +97,13 @@ describe('parseHyperdriveOrigin', () => {
       parseHyperdriveOrigin(`postgres://host/db?sslrootcert=${encodeURIComponent(pem)}`)
         ?.paramIssues
     ).toEqual([])
+  })
+
+  it('rejects port 0, which is never a connectable port', () => {
+    expect(parseHyperdriveOrigin('postgres://db.example.com:0/app')).toBeNull()
+    expect(parseHyperdriveOrigin('postgres://u:p@db.example.com:0/app')).toBeNull()
+    expect(parseHyperdriveOrigin('postgres://db.example.com:1/app')).not.toBeNull()
+    expect(parseHyperdriveOrigin('postgres://db.example.com:65535/app')).not.toBeNull()
   })
 
   it('rejects non-postgres input instead of guessing', () => {

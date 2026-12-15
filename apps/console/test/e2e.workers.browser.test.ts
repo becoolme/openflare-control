@@ -70,7 +70,16 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // inventory: null capabilities fail closed (#911), so cron and resource
     // bindings need reported bits. capCell stays unreported on purpose.
     await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id = any($2)', [
-      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+      JSON.stringify({
+        cron: true,
+        assets: true,
+        kv: true,
+        d1: true,
+        r2: true,
+        queue: true,
+        workflows: true,
+        analyticsEngine: true,
+      }),
       [cell, jsonCell, depCell, cronCell],
     ])
     fakeCell = await startFakeCell(h, cronCell)
@@ -222,9 +231,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     await dialog.getByPlaceholder('my-worker').fill('Bad_Name')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
-    await dialog
-      .getByText('Lowercase letters, digits and dashes; must start with a letter or digit.')
-      .waitFor()
+    await dialog.getByRole('alert').filter({ hasText: 'Invalid worker name.' }).waitFor()
+    expect(await dialog.getByPlaceholder('my-worker').getAttribute('aria-invalid')).toBe('true')
     expect((await detail('Bad_Name')).status).toBe(404)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -232,7 +240,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // reopening resets the form
     await page.getByRole('button', { name: 'Create worker', exact: true }).click()
     expect(await dialog.getByPlaceholder('my-worker').inputValue()).toBe('')
-    expect(await dialog.getByText(/Lowercase letters/).count()).toBe(0)
+    expect(await dialog.getByRole('alert').count()).toBe(0)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
 
@@ -248,6 +256,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ['Cron job', 'cron'],
       ['Durable Object', 'durable-object'],
       ['KV + D1', 'kv-d1'],
+      ['Analytics Engine', 'analytics-engine'],
+      ['R2 object storage', 'r2'],
+      ['Workflow', 'workflow'],
+      ['Queue', 'queue'],
     ]
     for (const [title, key] of cards) {
       await page.getByRole('button', { name: new RegExp(`^${title.replace('+', '\\+')}`) }).click()
@@ -268,13 +280,19 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   it('list: the Container template card follows the cell containers capability', async () => {
     // capCell never reported capabilities: the opt-in Container card stays
-    // hidden, and the requires-gated cards are not disabled either -- the
-    // console treats an unreported cell as ungated, the same as the plane.
+    // hidden, and the requires-gated cards are disabled just as the plane
+    // refuses them -- an unreported cell supports no optional bit.
     const bare = await openPage('/workers', capCell)
     await bare.getByRole('button', { name: /^Hello World/ }).waitFor()
     expect(await bare.getByRole('button', { name: /^Container/ }).count()).toBe(0)
-    expect(await bare.getByRole('button', { name: /^Cron job/ }).isDisabled()).toBe(false)
-    expect(await bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(false)
+    const bareCron = bare.getByRole('button', { name: /^Cron job/ })
+    await expect
+      .poll(
+        async () =>
+          (await bareCron.isDisabled()) && (await bareCron.innerText()).includes('lacks cron')
+      )
+      .toBe(true)
+    await expect.poll(() => bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(true)
     await bare.context().close()
 
     // Once the cell reports containers the card shows and preselects the
@@ -291,6 +309,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const cron = page.getByRole('button', { name: /^Cron job/ })
     expect(await cron.isDisabled()).toBe(true)
     expect(await cron.innerText()).toContain('lacks cron')
+    const analytics = page.getByRole('button', { name: /^Analytics Engine/ })
+    expect(await analytics.isDisabled()).toBe(true)
+    expect(await analytics.innerText()).toContain('lacks analyticsEngine')
+    const r2 = page.getByRole('button', { name: /^R2 object storage/ })
+    expect(await r2.isDisabled()).toBe(true)
+    expect(await r2.innerText()).toContain('lacks r2')
+    const workflow = page.getByRole('button', { name: /^Workflow/ })
+    expect(await workflow.isDisabled()).toBe(true)
+    expect(await workflow.innerText()).toContain('lacks workflows')
+    const queue = page.getByRole('button', { name: /^Queue/ })
+    expect(await queue.isDisabled()).toBe(true)
+    expect(await queue.innerText()).toContain('lacks d1, queue')
     await card.click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
@@ -504,8 +534,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
+    // Cancel with edited source asks before discarding; accept to discard.
+    let discardPrompt = ''
+    page.once('dialog', (d) => {
+      discardPrompt = d.message()
+      void d.accept()
+    })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
+    expect(discardPrompt).toContain('Discard unsaved')
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits
@@ -557,7 +594,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'More', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Delete worker' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete worker' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${name}?` })
     await confirm.getByText(`Delete ${name}?`).waitFor()
     // cancel first: nothing happens
     await confirm.getByRole('button', { name: 'Cancel' }).click()
@@ -883,6 +920,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .getByText(/cron \*\/5 \* \* \* \* scheduled/)
       .first()
       .waitFor()
+    // the worker's Observability link sits beside Refresh, not on its own row,
+    // and histogram bars stay slim however few buckets the window has
+    const obs = await page.getByRole('link', { name: 'Open in Observability' }).boundingBox()
+    const refresh = await page.getByRole('button', { name: 'Refresh' }).boundingBox()
+    expect(Math.abs(obs!.y - refresh!.y)).toBeLessThan(4)
+    const widths = await page
+      .locator('[data-hist-bucket] > div')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
+    expect(widths.length).toBeGreaterThan(0)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(8)
+    if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
   }, 60_000)
 
