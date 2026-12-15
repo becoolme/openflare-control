@@ -1469,6 +1469,123 @@ maybe('MCP OAuth and meta-tools', () => {
     expect((await trustedRegister('203.0.113.10')).status).toBe(429)
   })
 
+  it('caps dynamic registration globally across source IPs, not just per IP', async () => {
+    await pool.query('delete from plane_oauth_clients')
+    const globalApp = createTestApp({
+      trustProxy: true,
+      registrationGlobalPerWindow: 2,
+      maxRegisteredClients: 100_000,
+      rateLimit: {
+        windowMs: 60_000,
+        registerPerWindow: 100_000,
+        authorizePerWindow: 100_000,
+        tokenPerWindow: 100_000,
+        revokePerWindow: 100_000,
+        mcpPerWindow: 100_000,
+      },
+    })
+    const register = (forwardedFor: string) =>
+      globalApp.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor },
+        body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:39131/cb'] }),
+      })
+
+    // Each source IP is far below its own per-IP budget, yet the third
+    // registration is refused: the budget is shared across IPs.
+    expect((await register('203.0.113.20')).status).toBe(201)
+    expect((await register('203.0.113.21')).status).toBe(201)
+    const limited = await register('203.0.113.22')
+    expect(limited.status).toBe(429)
+    expect(((await limited.json()) as any).error).toBe('temporarily_unavailable')
+    expect(limited.headers.get('retry-after')).toBeTruthy()
+  })
+
+  it('caps stored clients, stamps an expiry, and reclaims expired unused registrations', async () => {
+    await pool.query('delete from plane_oauth_clients')
+    const cappedApp = createTestApp({
+      maxRegisteredClients: 2,
+      registrationGlobalPerWindow: 100_000,
+      clientRegistrationTtlS: 30 * 24 * 3600,
+      rateLimit: {
+        windowMs: 60_000,
+        registerPerWindow: 100_000,
+        authorizePerWindow: 100_000,
+        tokenPerWindow: 100_000,
+        revokePerWindow: 100_000,
+        mcpPerWindow: 100_000,
+      },
+    })
+    const register = () =>
+      cappedApp.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:39129/cb'] }),
+      })
+
+    const first = await register()
+    expect(first.status).toBe(201)
+    const firstBody = (await first.json()) as any
+    expect(firstBody.client_id_expires_at - firstBody.client_id_issued_at).toBe(30 * 24 * 3600)
+    const {
+      rows: [firstRow],
+    } = await pool.query('select expires_at from plane_oauth_clients where client_id=$1', [
+      firstBody.client_id,
+    ])
+    expect(firstRow.expires_at).not.toBeNull()
+
+    expect((await register()).status).toBe(201)
+    expect((await register()).status).toBe(429)
+
+    // Expire the first (never-authorized) registration: it can no longer
+    // authorize, and the next registration reclaims its slot under the cap.
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() - interval '1 second' where client_id=$1`,
+      [firstBody.client_id]
+    )
+    const consent = await cappedApp.request(
+      `/oauth/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: firstBody.client_id,
+        redirect_uri: 'http://127.0.0.1:39129/cb',
+        resource: 'http://localhost/mcp',
+        code_challenge: 'A'.repeat(43),
+        code_challenge_method: 'S256',
+      })}`
+    )
+    expect(consent.status).toBe(400)
+    expect(await consent.text()).toContain('unknown client')
+
+    expect((await register()).status).toBe(201)
+    const {
+      rows: [reclaimed],
+    } = await pool.query('select client_id from plane_oauth_clients where client_id=$1', [
+      firstBody.client_id,
+    ])
+    expect(reclaimed).toBeUndefined()
+  })
+
+  it('clears the unused-registration expiry once an authorization code is issued', async () => {
+    const grant = await authorizeOAuthFlow(ADMIN_TOKEN)
+    const {
+      rows: [row],
+    } = await pool.query('select expires_at from plane_oauth_clients where client_id=$1', [
+      grant.client.client_id,
+    ])
+    expect(row.expires_at).toBeNull()
+
+    // A used client stays resolvable even if a stale expiry is written back
+    // (for example by a legacy backfill racing the approval).
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() - interval '1 day' where client_id=$1`,
+      [grant.client.client_id]
+    )
+    const consent = await app.request(
+      `/oauth/authorize?${new URLSearchParams(grant.authorizationParams)}`
+    )
+    expect(consent.status).toBe(200)
+  })
+
   it('serializes sandbox executions at the configured concurrency limit', async () => {
     const limitedApp = createTestApp({
       sandboxMaxConcurrent: 1,

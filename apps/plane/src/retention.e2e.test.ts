@@ -215,6 +215,57 @@ maybe('retention e2e', () => {
     expect((await call('DELETE', `/api/v1/cells/${cell}`)).status).toBe(200)
   })
 
+  it('prunes expired unused OAuth registrations and keeps used or unexpired clients', async () => {
+    const expiredUnused = `mcp_client_expunused${suffix}`.slice(0, 64)
+    const expiredUsedByCode = `mcp_client_expcode${suffix}`.slice(0, 64)
+    const expiredUsedByToken = `mcp_client_exptoken${suffix}`.slice(0, 64)
+    const freshUnused = `mcp_client_fresh${suffix}`.slice(0, 64)
+    // expiresSql is a fixed SQL fragment from this test, never user input.
+    const insertClient = (clientId: string, expiresSql: string) =>
+      pool.query(
+        `insert into plane_oauth_clients
+           (client_id,client_name,redirect_uris,grant_types,response_types,expires_at)
+         values ($1,'retention-probe','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,${expiresSql})
+         on conflict (client_id) do update set expires_at=excluded.expires_at`,
+        [clientId]
+      )
+    await insertClient(expiredUnused, "now() - interval '1 day'")
+    await insertClient(expiredUsedByCode, "now() - interval '1 day'")
+    await insertClient(expiredUsedByToken, "now() - interval '1 day'")
+    await insertClient(freshUnused, "now() + interval '1 day'")
+    // Used clients: an authorization code (or a token) exists for each.
+    await pool.query(
+      `insert into plane_oauth_authorization_codes
+         (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,credential_fingerprint,expires_at)
+       values ($1,$2,'http://127.0.0.1/cb','mcp','http://localhost/mcp','challenge','api-key','key','fingerprint',now()+interval '1 hour')
+       on conflict (code_hash) do nothing`,
+      [`code-retention-${suffix}`, expiredUsedByCode]
+    )
+    await pool.query(
+      `insert into plane_oauth_tokens
+         (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
+       values ($1,$2,$3,'http://localhost/mcp','mcp','api-key','key','fingerprint',now()+interval '1 hour',now()+interval '1 hour')
+       on conflict (access_token_hash) do nothing`,
+      [`access-retention-${suffix}`, `refresh-retention-${suffix}`, expiredUsedByToken]
+    )
+
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 30,
+      keepPerCell: 20,
+    })
+    expect(pruned.status).toBe(200)
+    expect(pruned.body.data.oauthClientsDeleted).toBe(1)
+
+    const survivors = async (clientId: string) =>
+      (await pool.query('select client_id from plane_oauth_clients where client_id=$1', [clientId]))
+        .rows[0] !== undefined
+    expect(await survivors(expiredUnused)).toBe(false)
+    expect(await survivors(expiredUsedByCode)).toBe(true)
+    expect(await survivors(expiredUsedByToken)).toBe(true)
+    expect(await survivors(freshUnused)).toBe(true)
+  })
+
   it('prunes resolved publications beyond keep-N while keeping the latest APPLIED one', async () => {
     const pruneCell = `${cell}-publications`
     await pool.query(

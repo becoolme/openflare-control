@@ -48,6 +48,7 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   buildImageDeleteFailures: 0,
   imageBuildsDeleted: 0,
   buildStageLogsDeleted: 0,
+  oauthClientsDeleted: 0,
   ...overrides,
 })
 
