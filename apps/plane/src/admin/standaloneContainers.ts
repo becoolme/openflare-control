@@ -1410,6 +1410,67 @@ async function insertContainerForBuild(
 }
 
 /**
+ * Re-prove a member caller's container-deploy grant inside the mutation
+ * transaction, mirroring the worker deploy-source recheck: the member is
+ * still credentialed and not revoked, still a deployer on this team, the
+ * team still allows member container deploys, and a member API key behind
+ * the request is still live, in policy, scoped for container writes and
+ * still includes this team. Admission checked all of this at request
+ * start, but image resolution, GitHub lookups and pre-deploy backups run
+ * before the transaction — a downgrade, removal, flag flip or key
+ * narrowing in that window must fail the mutation, not ride the stale
+ * decision. The share locks linearize against the grant-changing writes:
+ * either they commit first and the fresh rows are read, or they wait for
+ * this transaction to commit. Non-member callers carry no `member`
+ * context (master, operator keys, timers, the git runner) and are
+ * outside this matrix, exactly as at admission.
+ */
+export async function assertMemberContainerDeployGrant(
+  db: Db,
+  c: Context,
+  team: string
+): Promise<void> {
+  const member = c.get('member') as { login?: unknown; credentialHash?: unknown } | undefined
+  if (!member || typeof member.login !== 'string') return
+  const denied = () => new OfControlError(403, 'Deployment permission changed')
+  if (typeof member.credentialHash !== 'string') throw denied()
+  const [grant] = await rows(
+    db,
+    `select 1 from plane_members m
+       join plane_team_members t on t.login = m.login
+       join plane_teams tm on tm.team_id = t.team_id
+      where m.login=$1 and m.credential_hash=$2 and m.revoked_at is null
+        and t.team_id=$3 and t.role='deployer' and tm.allow_member_container_deploy
+      for share of m, t, tm`,
+    [member.login, member.credentialHash, team]
+  )
+  if (!grant) throw denied()
+  const key = c.get('memberApiKey') as
+    { id?: unknown; login?: unknown; scopes?: unknown; teams?: unknown } | undefined
+  if (!key) return
+  if (typeof key.id !== 'string') throw denied()
+  const [keyRow] = await rows(
+    db,
+    `select scopes, team_ids from plane_member_api_keys
+      where id=$1 and login=$2 and revoked_at is null and expires_at > clock_timestamp()
+      for share`,
+    [key.id, member.login]
+  )
+  if (!keyRow) throw denied()
+  const [policy] = await rows(
+    db,
+    'select enabled from plane_member_api_key_policy where id=1 for share'
+  )
+  if (policy && policy.enabled === false) throw denied()
+  const scopes = Array.isArray(keyRow.scopes) ? (keyRow.scopes as string[]) : []
+  if (!scopes.includes('*') && !scopes.includes('containers:write')) throw denied()
+  if (keyRow.team_ids != null) {
+    const teams = Array.isArray(keyRow.team_ids) ? (keyRow.team_ids as unknown[]) : []
+    if (!teams.includes(team)) throw denied()
+  }
+}
+
+/**
  * The one transaction that turns a stored build context into a queued image
  * build plus its BUILDING deployment: per-container lock, capability and
  * feature-flag gates, older queued builds superseded, deployment and build
@@ -1454,6 +1515,7 @@ export async function enqueueContainerBuildWithClient(
   }
   await containerLock(team, cell, name)(client)
   await assertCapability(client, cell)
+  await assertMemberContainerDeployGrant(client, c, team)
   if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
   const row = await loadContainer(client, team, cell, name, true)
   const containerId = s(row.container_id)
@@ -1883,6 +1945,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         },
         async (client, _tx, revision) => {
           await assertCapability(client, cell)
+          await assertMemberContainerDeployGrant(client, c, team)
           const row = await loadContainer(client, team, cell, name, true)
           await assertNoActiveContainerMigration(client, s(row.container_id))
           return fn(client, row, revision)
@@ -2158,6 +2221,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           // leaving an orphaned container behind.
           const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
           if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+          await assertMemberContainerDeployGrant(client, c, team)
           await assertCapability(client, cell)
           await assertTcpPortsSupported(client, cell, spec)
           await assertCanCreateCustomDomains(
@@ -2522,6 +2586,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       )
       await assertGitHubInstallationOwned(client, team, lockedInstallation)
       assertRepositoryInInstallationAccount(repository.owner, lockedInstallation)
+      // The GitHub branch-head resolution above ran before this
+      // transaction; re-prove the team and the member grant under lock
+      // (insertContainerForBuild repeats the team check).
+      const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+      if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      await assertMemberContainerDeployGrant(client, c, team)
 
       await insertContainerForBuild(client, deps, team, cell, body.name, {
         containerId,
@@ -3129,6 +3199,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await client.query('begin')
       inTransaction = true
       await containerLock(team, cell, name)(client)
+      await assertMemberContainerDeployGrant(client, c, team)
       const container = await loadContainer(client, team, cell, name, true)
       const deploymentRows = await client.query(
         `select * from plane_container_deployments
@@ -3474,6 +3545,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         `plane-container:${team}:${cell}:${name}`,
       ])
       const row = await loadContainer(client, team, cell, name, true)
+      await assertMemberContainerDeployGrant(client, c, team)
       await client.query(
         'update plane_containers set rollback_retention=$2, updated_at=now() where container_id=$1',
         [row.container_id, body.retention]
@@ -3657,6 +3729,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       await containerLock(team, cell, name)(client)
+      await assertMemberContainerDeployGrant(client, c, team)
       // The cell-wide count is only meaningful serialized against every
       // other admission on the cell: without this lock two concurrent execs
       // on different containers both count 31/32 and both admit (#891).

@@ -542,4 +542,133 @@ maybe('console users e2e', () => {
         .error.code
     ).toBe('OF_USER_LOGIN_RESERVED')
   })
+
+  it('fails in-flight manager requests when the manager is demoted mid-request', async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    async function createManager(login: string): Promise<string> {
+      const created = await call('POST', '/api/v1/users', master, {
+        login,
+        role: 'admin',
+        password: 'a manager passphrase ok',
+        email: `${login}@example.test`,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      return token(login, 'a manager passphrase ok')
+    }
+    async function createVictim(login: string) {
+      const created = await call('POST', '/api/v1/users', master, {
+        login,
+        role: 'member',
+        password: 'a victim passphrase ok',
+        email: `${login}@example.test`,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+    }
+    // Hold the manager's user row, start the manager's request (it passes
+    // admission on the still-admin snapshot, then blocks re-proving the
+    // grant inside its transaction), then demote the manager and commit.
+    // The in-flight request must fail authorization instead of acting on
+    // the snapshot.
+    async function demoteMidRequest(managerLogin: string, start: () => Promise<any>): Promise<any> {
+      const client = await pool.connect()
+      await client.query('begin')
+      await client.query('select login from plane_users where login=$1 for update', [managerLogin])
+      let settled = false
+      const pending = start().then((result) => {
+        settled = true
+        return result
+      })
+      for (let i = 0; i < 100 && !settled; i++) {
+        const { rows: waiting } = await pool.query(
+          "select 1 from pg_stat_activity where wait_event_type='Lock' limit 1"
+        )
+        if (waiting.length > 0) break
+        await sleep(50)
+      }
+      await client.query("update plane_users set platform_role='member' where login=$1", [
+        managerLogin,
+      ])
+      await client.query('commit')
+      client.release()
+      return pending
+    }
+
+    // PATCH /users/:login
+    const mgrA = `mgpa-${suffix}`
+    const vicA = `vina-${suffix}`
+    await createVictim(vicA)
+    const tokenA = await createManager(mgrA)
+    expect(
+      (await call('PATCH', `/api/v1/users/${vicA}`, session(tokenA), { displayName: 'Before' }))
+        .status
+    ).toBe(200)
+    const blockedPatch = await demoteMidRequest(mgrA, () =>
+      call('PATCH', `/api/v1/users/${vicA}`, session(tokenA), { displayName: 'After demotion' })
+    )
+    expect(blockedPatch.status).toBe(403)
+    expect(blockedPatch.body.error.code).toBe('OF_USERS_ADMIN_ONLY')
+    const victimNow = await call('GET', `/api/v1/users/${vicA}`, master)
+    expect(victimNow.body.data.displayName).toBe('Before')
+
+    // Invite creation
+    const mgrB = `mgpb-${suffix}`
+    const tokenB = await createManager(mgrB)
+    const controlEmail = `invited-ok-${suffix}@example.test`
+    expect(
+      (await call('POST', '/api/v1/invites', session(tokenB), { email: controlEmail })).status
+    ).toBe(201)
+    const blockedEmail = `invited-blocked-${suffix}@example.test`
+    const blockedInvite = await demoteMidRequest(mgrB, () =>
+      call('POST', '/api/v1/invites', session(tokenB), { email: blockedEmail })
+    )
+    expect(blockedInvite.status).toBe(403)
+    expect(blockedInvite.body.error.code).toBe('OF_USERS_ADMIN_ONLY')
+    const inviteRows = await pool.query('select 1 from plane_invites where email=$1', [
+      blockedEmail,
+    ])
+    expect(inviteRows.rowCount).toBe(0)
+
+    // Password-reset-link creation
+    const mgrC = `mgpc-${suffix}`
+    const vicC = `vinc-${suffix}`
+    await createVictim(vicC)
+    const tokenC = await createManager(mgrC)
+    expect(
+      (await call('POST', `/api/v1/users/${vicC}/password-reset-link`, session(tokenC))).status
+    ).toBe(201)
+    const blockedReset = await demoteMidRequest(mgrC, () =>
+      call('POST', `/api/v1/users/${vicC}/password-reset-link`, session(tokenC))
+    )
+    expect(blockedReset.status).toBe(403)
+    expect(blockedReset.body.error.code).toBe('OF_USERS_ADMIN_ONLY')
+    const resetRows = await pool.query(
+      'select count(*)::int as n from plane_password_resets where login=$1 and created_by=$2',
+      [vicC, mgrC]
+    )
+    expect(resetRows.rows[0].n).toBe(1)
+
+    // User creation (password hashing runs before its transaction)
+    const mgrD = `mgpd-${suffix}`
+    const tokenD = await createManager(mgrD)
+    expect(
+      (
+        await call('POST', '/api/v1/users', session(tokenD), {
+          login: `okd-${suffix}`,
+          role: 'member',
+          password: 'a new user passphrase ok',
+        })
+      ).status
+    ).toBe(201)
+    const blockedLogin = `blocked-${suffix}`
+    const blockedCreate = await demoteMidRequest(mgrD, () =>
+      call('POST', '/api/v1/users', session(tokenD), {
+        login: blockedLogin,
+        role: 'member',
+        password: 'a new user passphrase ok',
+      })
+    )
+    expect(blockedCreate.status).toBe(403)
+    expect(blockedCreate.body.error.code).toBe('OF_USERS_ADMIN_ONLY')
+    expect((await call('GET', `/api/v1/users/${blockedLogin}`, master)).status).toBe(404)
+  })
 })

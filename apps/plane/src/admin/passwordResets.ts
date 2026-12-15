@@ -27,6 +27,7 @@ import {
 } from './accountLinks.js'
 import {
   emailSchema,
+  lockedManagerRole,
   managerRole,
   passwordSchema,
   requireOwnerFor,
@@ -144,19 +145,24 @@ export function registerPasswordResets(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/users/:login/password-reset-link', async (c) => {
-    const manager = await managerRole(c, deps)
+    await managerRole(c, deps)
     const login = parse(userLoginSchema, c.req.param('login'))
-    const [user] = await rows(
-      deps,
-      'select platform_role, disabled_at from plane_users where login=$1',
-      [login]
-    )
-    if (!user) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
-    requireOwnerFor(manager, String(user.platform_role))
-    if (user.disabled_at != null)
-      throw new OfControlError(409, 'The user is disabled', 'OF_USER_DISABLED')
     const actor = c.get('consoleSession')?.login ?? 'master'
-    const { token, expiresAt } = await createReset(deps, login, actor, ADMIN_RESET_TTL_MS)
+    // Manager grant and target role are re-proved under row locks in the
+    // same transaction that mints the link.
+    const { token, expiresAt } = await withTransaction(deps, async (db) => {
+      const manager = await lockedManagerRole(c, db)
+      const [user] = await rows(
+        db,
+        'select platform_role, disabled_at from plane_users where login=$1 for share',
+        [login]
+      )
+      if (!user) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      requireOwnerFor(manager, String(user.platform_role))
+      if (user.disabled_at != null)
+        throw new OfControlError(409, 'The user is disabled', 'OF_USER_DISABLED')
+      return createReset(db, login, actor, ADMIN_RESET_TTL_MS)
+    })
     const link = consoleLink(deps, 'reset-password', token)
     auditHint(c, { resourceKind: 'user', resourceId: login, details: {} })
     return c.json(

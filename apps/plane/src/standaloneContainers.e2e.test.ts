@@ -74,6 +74,9 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  // One-shot hook run inside image resolution: lets a test change grants
+  // after admission but before the mutation transaction begins.
+  let resolveHook: (() => Promise<void>) | null = null
   const tlsProbeResults = new Map<string, TlsProbeResult>()
   const dnsTxt = new Map<string, string[][]>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
@@ -170,6 +173,11 @@ maybe('standalone containers e2e', () => {
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
+        if (resolveHook) {
+          const hook = resolveHook
+          resolveHook = null
+          await hook()
+        }
         return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
       },
     })
@@ -1740,6 +1748,196 @@ maybe('standalone containers e2e', () => {
     expect((await call('POST', `${base}/shop/start`, undefined, `Bearer ${deployer}`)).status).toBe(
       200
     )
+  })
+
+  it('rechecks the member deploy grant inside the create and patch transactions', async () => {
+    const tag = suffix.replace(/-/g, '').slice(-12)
+    async function deployerMember(login: string): Promise<string> {
+      const res = await call('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      return res.body.data.credential as string
+    }
+    async function containerExists(name: string): Promise<boolean> {
+      const { rows } = await pool.query(
+        'select 1 from plane_containers where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null',
+        [team, cell, name]
+      )
+      return rows.length > 0
+    }
+    await pool.query('update plane_teams set allow_member_container_deploy=true where team_id=$1', [
+      team,
+    ])
+
+    // Downgraded to viewer while the image resolves: the create must fail
+    // at commit time and leave nothing behind.
+    const downLogin = `dd${tag}`
+    const downCred = await deployerMember(downLogin)
+    resolveHook = async () => {
+      await pool.query(
+        "update plane_team_members set role='viewer' where login=$1 and team_id=$2",
+        [downLogin, team]
+      )
+    }
+    const downgraded = await call(
+      'POST',
+      base,
+      createBody('downgraded-create'),
+      `Bearer ${downCred}`
+    )
+    expect(downgraded.status).toBe(403)
+    expect(await containerExists('downgraded-create')).toBe(false)
+    // Control: restored deployer creates the same container.
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${downLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+    expect(
+      (await call('POST', base, createBody('downgraded-create'), `Bearer ${downCred}`)).status
+    ).toBe(201)
+    expect((await call('DELETE', `${base}/downgraded-create?purgeVolumes=1`)).status).toBe(200)
+
+    // The team allow-flag flipped off during resolution.
+    const flagLogin = `df${tag}`
+    const flagCred = await deployerMember(flagLogin)
+    resolveHook = async () => {
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=false where team_id=$1',
+        [team]
+      )
+    }
+    try {
+      const flagged = await call('POST', base, createBody('flag-off-create'), `Bearer ${flagCred}`)
+      expect(flagged.status).toBe(403)
+      expect(await containerExists('flag-off-create')).toBe(false)
+    } finally {
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=true where team_id=$1',
+        [team]
+      )
+    }
+
+    // Removed from the team during resolution.
+    resolveHook = async () => {
+      await pool.query('delete from plane_team_members where login=$1 and team_id=$2', [
+        flagLogin,
+        team,
+      ])
+    }
+    const removed = await call('POST', base, createBody('removed-create'), `Bearer ${flagCred}`)
+    expect(removed.status).toBe(403)
+    expect(await containerExists('removed-create')).toBe(false)
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${flagLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+
+    // The same recheck guards a patch (deploy) of an existing container:
+    // downgraded during its image resolution, no new deployment commits.
+    expect((await call('POST', base, createBody('patch-target'))).status).toBe(201)
+    const deploymentsOf = async (name: string): Promise<number> => {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from plane_container_deployments d
+           join plane_containers c on c.container_id = d.container_id
+          where c.team_id=$1 and c.name=$2`,
+        [team, name]
+      )
+      return Number(rows[0].n)
+    }
+    expect(await deploymentsOf('patch-target')).toBe(1)
+    resolveHook = async () => {
+      await pool.query(
+        "update plane_team_members set role='viewer' where login=$1 and team_id=$2",
+        [flagLogin, team]
+      )
+    }
+    const blockedPatch = await call(
+      'PATCH',
+      `${base}/patch-target`,
+      { image: 'ghcr.io/acme/api:2.0.0' },
+      `Bearer ${flagCred}`
+    )
+    expect(blockedPatch.status).toBe(403)
+    expect(await deploymentsOf('patch-target')).toBe(1)
+    expect(
+      (await call('PUT', `/api/v1/teams/${team}/members/${flagLogin}`, { role: 'deployer' })).status
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'PATCH',
+          `${base}/patch-target`,
+          { image: 'ghcr.io/acme/api:2.0.0' },
+          `Bearer ${flagCred}`
+        )
+      ).status
+    ).toBe(200)
+    expect(await deploymentsOf('patch-target')).toBe(2)
+    expect((await call('DELETE', `${base}/patch-target?purgeVolumes=1`)).status).toBe(200)
+
+    // A member API key narrowed during resolution (scopes dropped to read)
+    // fails the same way, and works again once scope is restored.
+    const keyLogin = `dk${tag}`
+    const keyCred = await deployerMember(keyLogin)
+    const raw = async (
+      method: string,
+      path: string,
+      headers: Record<string, string>,
+      body?: unknown
+    ) => {
+      const res = await app.request(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      return { status: res.status, body: text ? (JSON.parse(text) as any) : null, text }
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    const signedIn = await raw(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login: keyLogin, password: keyCred }
+    )
+    expect(signedIn.status).toBe(201)
+    const minted = await raw(
+      'POST',
+      '/api/v1/auth/member-api-keys',
+      sessionHeaders(signedIn.body.data.token),
+      {
+        label: 'container deploy check',
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        password: keyCred,
+        scopes: ['containers:write'],
+        teamIds: [team],
+      }
+    )
+    expect(minted.status, minted.text).toBe(201)
+    const memberKey = minted.body.data.key.token as string
+    resolveHook = async () => {
+      await pool.query(
+        'update plane_member_api_keys set scopes=\'["containers:read"]\'::jsonb where login=$1',
+        [keyLogin]
+      )
+    }
+    const narrowed = await call(
+      'POST',
+      base,
+      createBody('key-narrowed-create'),
+      `Bearer ${memberKey}`
+    )
+    expect(narrowed.status).toBe(403)
+    expect(await containerExists('key-narrowed-create')).toBe(false)
+    await pool.query(
+      'update plane_member_api_keys set scopes=\'["containers:write"]\'::jsonb where login=$1',
+      [keyLogin]
+    )
+    expect(
+      (await call('POST', base, createBody('key-narrowed-create'), `Bearer ${memberKey}`)).status
+    ).toBe(201)
+    expect((await call('DELETE', `${base}/key-narrowed-create?purgeVolumes=1`)).status).toBe(200)
   })
 
   it('manages team registry credentials and projects them into render-inputs', async () => {

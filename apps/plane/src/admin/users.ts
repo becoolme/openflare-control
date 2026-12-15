@@ -181,6 +181,39 @@ export async function managerRole(c: Context, deps: AdminDeps): Promise<Platform
 
 const privileged = (role: string) => role === 'owner' || role === 'admin'
 
+/**
+ * Re-read the acting manager's role inside the mutation transaction, under
+ * a share lock on its `plane_users` row. `managerRole` snapshots the role
+ * at admission; a manager demoted (or disabled) after that snapshot but
+ * before the transaction commits must fail here instead of completing one
+ * privileged action on the stale decision. The share lock linearizes
+ * against a concurrent demotion: either the demotion commits first and
+ * the fresh row is read, or it waits for this transaction to commit. The
+ * master token has no session row and acts as owner, as in `managerRole`.
+ */
+export async function lockedManagerRole(c: Context, db: PoolClient): Promise<PlatformRole> {
+  if (!isMaster(c))
+    throw new OfControlError(
+      403,
+      'Managing users requires an owner or admin',
+      'OF_USERS_ADMIN_ONLY'
+    )
+  const session = c.get('consoleSession')
+  if (!session) return 'owner'
+  const [row] = await rows(
+    db,
+    'select platform_role, disabled_at from plane_users where login=$1 for share',
+    [session.login]
+  )
+  if (!row || row.disabled_at != null || !privileged(String(row.platform_role)))
+    throw new OfControlError(
+      403,
+      'Managing users requires an owner or admin',
+      'OF_USERS_ADMIN_ONLY'
+    )
+  return row.platform_role as PlatformRole
+}
+
 export function requireOwnerFor(manager: PlatformRole, ...roles: Array<string | undefined>): void {
   if (manager !== 'owner' && roles.some((role) => role !== undefined && privileged(role)))
     throw new OfControlError(
@@ -517,6 +550,9 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: { role: body.role, email: body.email ?? null },
     })
     const created = await withTransaction(deps, async (db) => {
+      // Password hashing ran between the admission snapshot and here; the
+      // manager's grant is re-proved under its row lock before acting.
+      requireOwnerFor(await lockedManagerRole(c, db), body.role)
       await insertUser(db, {
         login: body.login,
         email: body.email ?? null,
@@ -531,7 +567,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
   })
 
   app.patch('/api/v1/users/:login', async (c) => {
-    const manager = await managerRole(c, deps)
+    await managerRole(c, deps)
     const login = parse(userLoginSchema, c.req.param('login'))
     const body = parse(updateUserInput, await readJson(c))
     const self = c.get('consoleSession')?.login === login
@@ -539,7 +575,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       const current = await loadUser(db, login, true)
       if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       const fromRole = String(current.platform_role)
-      requireOwnerFor(manager, fromRole, body.role)
+      requireOwnerFor(await lockedManagerRole(c, db), fromRole, body.role)
       const changes: Record<string, unknown> = {}
       let revoked: RevokedAccess = {
         sessionsRevoked: 0,
@@ -638,7 +674,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       const current = await loadUser(db, login, true)
       if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       const role = String(current.platform_role)
-      if (manager) requireOwnerFor(manager, role)
+      if (manager) requireOwnerFor(await lockedManagerRole(c, db), role)
       if (self && current.disabled_at != null)
         throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       if (await loginUnavailable(db, to))
