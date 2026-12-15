@@ -166,8 +166,10 @@ inventory before anything is written as root: 100,000 raw archive
 member-table or extracted filesystem entries, 64 GiB per member and 256 GiB
 of expanded files by default, with at least 1 GiB left free on the
 extraction filesystem after the member payload and per-member filesystem-entry
-overhead estimate. Validation itself is limited to 120
-seconds and 1 GiB of memory, member names and normalized paths to 1,024
+overhead estimate. Validation itself is limited to 1 GiB of memory and,
+by default, 1,800 seconds of wall clock (it decompresses the whole archive;
+raise `OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS`, up to 86,400, for a
+larger backup or a slow disk), member names and normalized paths to 1,024
 characters, normalized paths to 64 components, and each pax/GNU long-name
 metadata header to 1 MiB. Sparse member representations are rejected before
 their variable-length maps are parsed. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,

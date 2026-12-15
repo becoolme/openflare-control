@@ -32,21 +32,32 @@ restore_archive_validate_members() {
     return 69
   fi
   local rc=0
+  # Validation has to decompress the whole archive to walk its member table,
+  # so its wall clock grows with the backup. The default covers the default
+  # 256 GiB expansion limit at ordinary disk speed; a larger or slower restore
+  # raises it explicitly, up to a hard ceiling that keeps the bound real.
+  local validation_timeout=${OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS:-1800}
+  if [[ ! $validation_timeout =~ ^[1-9][0-9]{0,5}$ ]] || \
+     (( validation_timeout > 86400 )); then
+    restore_archive_error "OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS must be an integer from 1 to 86400 seconds: [$validation_timeout]"
+    return 65
+  fi
   local -a python_cmd=(python3)
   if command -v timeout >/dev/null 2>&1 && \
      timeout --version 2>/dev/null | grep -q 'GNU coreutils'; then
-    python_cmd=(timeout -k 5 130 python3)
+    python_cmd=(timeout -k 5 "$((validation_timeout + 10))" python3)
   fi
-  # The Python validator carries its own 120-second alarm. When GNU coreutils
-  # timeout is available it is a slightly longer process-level backstop so a
-  # stuck interpreter or gzip/tar native operation cannot ignore the bound and
-  # run forever. Non-GNU timeout applets do not share the exit-status contract
+  # The Python validator carries its own alarm. When GNU coreutils timeout is
+  # available it is a slightly longer process-level backstop so a stuck
+  # interpreter or gzip/tar native operation cannot ignore the bound and run
+  # forever. Non-GNU timeout applets do not share the exit-status contract
   # and are not used; the in-validator alarm remains the portable primary bound.
   "${python_cmd[@]}" - "$archive" "$dest" \
     "${OPENFLARE_RESTORE_MAX_MEMBERS:-${RESTORE_ARCHIVE_MAX_MEMBERS:-}}" \
     "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
     "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-${RESTORE_ARCHIVE_MAX_BYTES:-}}" \
-    "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY' || rc=$?
+    "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" \
+    "$validation_timeout" <<'PY' || rc=$?
 import os
 import resource
 import signal
@@ -58,7 +69,8 @@ dest = sys.argv[2]
 allowed_exact = {"manifest.json", "plane.pgdump"}
 allowed_roots = {"bundles", "assets", "state"}
 
-VALIDATION_TIMEOUT_SECONDS = 120
+# Range-checked by the shell wrapper (OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS).
+VALIDATION_TIMEOUT_SECONDS = int(sys.argv[7], 10)
 VALIDATION_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024
 MAX_MEMBER_NAME_LENGTH = 1024
 MAX_MEMBER_PATH_DEPTH = 64
@@ -73,7 +85,8 @@ def reject(message):
 def validation_timeout(_signum, _frame):
     print(
         "restore-archive: unsafe backup archive: validation exceeded the "
-        f"{VALIDATION_TIMEOUT_SECONDS}-second time limit",
+        f"{VALIDATION_TIMEOUT_SECONDS}-second time limit (raise "
+        "OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS for a larger backup)",
         file=sys.stderr,
         flush=True,
     )
@@ -333,7 +346,7 @@ for path, _, original in entries:
             reject(f"member {original!r} writes through regular file {parent!r}")
 PY
   if ((rc == 124)); then
-    restore_archive_error 'unsafe backup archive: validation exceeded the 120-second time limit'
+    restore_archive_error "unsafe backup archive: validation exceeded the ${validation_timeout}-second time limit (raise OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS for a larger backup)"
     return 65
   fi
   if ((rc == 125)); then

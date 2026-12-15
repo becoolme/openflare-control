@@ -597,19 +597,74 @@ test('an outer validator timeout is a validation failure before extraction', () 
     const sha = f.writeArchive()
     const result = f.run([f.archive, '--sha256', sha])
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /validation exceeded the 120-second time limit/)
+    assert.match(result.stderr, /validation exceeded the 1800-second time limit/)
+    assert.match(result.stderr, /OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS/)
     assert.equal(existsSync(f.configRoot), false)
   } finally {
     f.cleanup()
   }
 })
 
+test('the validation time limit is configurable and threads into the outer backstop', () => {
+  const f = fixture()
+  try {
+    const timeoutDouble = join(f.dir, 'bin', 'timeout')
+    const argsLog = join(f.dir, 'timeout-args')
+    writeFileSync(
+      timeoutDouble,
+      `#!/usr/bin/env bash\nif [ "\${1:-}" = --version ]; then echo 'timeout (GNU coreutils) 9.5'; exit 0; fi\nprintf '%s\\n' "$*" > ${JSON.stringify(argsLog)}\nexit 124\n`
+    )
+    chmodSync(timeoutDouble, 0o755)
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha], {
+      OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS: '7200',
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(readFileSync(argsLog, 'utf8'), /^-k 5 7210 python3 /)
+    assert.match(result.stderr, /validation exceeded the 7200-second time limit/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a raised validation time limit still lets a valid archive restore', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha], {
+      OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS: '3600',
+    })
+    assert.doesNotMatch(result.stderr, /time limit|VALIDATION_TIMEOUT/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+for (const value of ['0', '-1', 'abc', '86401', '1e3']) {
+  test(`OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS=${value} fails closed`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], {
+        OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS: value,
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /must be an integer from 1 to 86400 seconds/)
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
 test('the validator carries fixed wall-clock, memory, and member shape bounds', () => {
   const source = readFileSync(join(root, 'scripts/install/lib/restorearchive.sh'), 'utf8')
-  assert.match(source, /VALIDATION_TIMEOUT_SECONDS = 120/)
+  assert.match(source, /OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS:-1800/)
+  assert.match(source, /validation_timeout > 86400/)
   assert.match(source, /VALIDATION_MEMORY_LIMIT_BYTES = 1024 \* 1024 \* 1024/)
   assert.match(source, /resource\.RLIMIT_AS/)
-  assert.match(source, /python_cmd=\(timeout -k 5 130 python3\)/)
+  assert.match(source, /python_cmd=\(timeout -k 5 "\$\(\(validation_timeout \+ 10\)\)" python3\)/)
   assert.match(source, /setitimer\(signal\.ITIMER_REAL/)
   assert.match(source, /MAX_MEMBER_NAME_LENGTH = 1024/)
   assert.match(source, /MAX_MEMBER_PATH_DEPTH = 64/)
