@@ -983,9 +983,9 @@ original addresses. A name-based R2 binding or a logical KV binding can
 contain different data from the management browser. Inspect both stores
 before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
-K2 streams are cell/team-scoped ownership records. The resource has its own
-API-key scope: reads need `k2:read` and mutations (create, delete/purge) need
-`k2:write`, while `cells:*` does not reach the stream catalog. The wrangler-facing
+K2 streams are cell/team-scoped ownership records. The stream routes have
+their own API-key scope: reads need `k2:read` and mutations (create,
+delete/purge) need `k2:write`. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns
