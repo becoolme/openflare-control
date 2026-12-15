@@ -25,8 +25,10 @@ browser ──▶ console:8788
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
   Every page except `/console-healthz`, `/console-auth/state`, the sign-in and
   account-link pages and the static bundle needs a session. The only
-  unauthenticated account mutations the console proxies are the exact invite
-  and password-reset redemption posts described below.
+  unauthenticated account operations the console proxies are exactly
+  `POST /api/v1/invites/inspect`, `POST /api/v1/invites/accept`,
+  `POST /api/v1/auth/password-reset` and
+  `POST /api/v1/auth/password-reset/complete`.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane

@@ -13,6 +13,7 @@ import {
   INVITE_TOKEN,
   USERNAME_PATTERN,
   currentConsoleSession,
+  passwordProblemText,
   postConsoleJson,
   type InviteInspection,
 } from '~/utils/accountLinks'
@@ -109,7 +110,7 @@ function classifyAcceptError(error: unknown): string {
   if (error.code === 'OF_USER_EXISTS') return t('invite.error.loginTaken')
   if (error.code === 'OF_INVITE_EMAIL_MISMATCH') return t('invite.error.emailMismatch')
   if (error.code === 'OF_INVITE_NOTHING_TO_ADD') return t('invite.error.nothingToAdd')
-  if (error.code === 'OF_PASSWORD_WEAK') return error.message
+  if (error.code === 'OF_PASSWORD_WEAK') return passwordProblemText(error.message, t)
   if (
     error.status === 401 ||
     error.code === 'OF_SESSION_REQUIRED' ||

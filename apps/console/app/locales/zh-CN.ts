@@ -188,6 +188,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'accountLinks.error.unavailable': '控制面不可用，请稍后重试。',
   'accountLinks.error.passwordLength': '请使用至少 12 个字符。',
   'accountLinks.error.passwordMismatch': '两次输入的密码不一致。',
+  'accountLinks.error.passwordTooLong': '请使用不超过 1024 个字符。',
+  'accountLinks.error.passwordContainsLogin': '密码不得包含登录名。',
+  'accountLinks.error.passwordMemberCredential': '请设置密码，不要使用成员凭据。',
+  'accountLinks.error.passwordWeak': '该密码不符合密码策略。',
 
   'invite.kicker': '邀请',
   'invite.loadingTitle': '正在检查邀请',

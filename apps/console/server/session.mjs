@@ -189,8 +189,11 @@ export function canonicalPath(pathname) {
  *  second URL would worsen the very leak the no-referrer page policy avoids. */
 export function signInLocation(url) {
   const path = String(url).split('?')[0]
-  if (accountLinkBearerPath(path)) return '/sign-in'
   const next = safeNext(url)
+  // Test both the raw spelling and the normalized target safeNext would
+  // copy: `/x/../invite/<token>` is not itself the public route, but the
+  // redirect target it collapses to still carries the bearer token.
+  if (accountLinkBearerPath(path) || accountLinkBearerPath(next.split('?')[0])) return '/sign-in'
   return next === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(next)}`
 }
 
@@ -236,8 +239,11 @@ export const PUBLIC_ACCOUNT_API_ROUTES = new Set([
   'POST /api/v1/auth/password-reset/complete',
 ])
 
-export function publicAccountApi(method, canonicalPath) {
-  return PUBLIC_ACCOUNT_API_ROUTES.has(`${method} ${canonicalPath}`)
+export function publicAccountApi(method, path) {
+  // Deliberately not canonicalPath(): the dedicated proxy attaches the
+  // console admin identity, so its route decision must be exactly the
+  // upstream spelling rather than a broader normalization of it.
+  return PUBLIC_ACCOUNT_API_ROUTES.has(`${method} ${path}`)
 }
 
 /** Requests that need no session: the sign-in and account-link pages plus

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AccountLinkError, postConsoleJson, presentAccountLink } from '~/utils/accountLinks'
+import {
+  AccountLinkError,
+  passwordProblemText,
+  postConsoleJson,
+  presentAccountLink,
+} from '~/utils/accountLinks'
 
 const fetchMock = vi.fn()
 vi.stubGlobal('fetch', fetchMock)
@@ -48,5 +53,24 @@ describe('account link console client', () => {
       'https://admin.example/invite/ofi_x'
     )
     expect(presentAccountLink({ url: null, path: '/invite/ofi_x' }, '')).toBe('/invite/ofi_x')
+  })
+
+  it('maps password-policy details to localized keys and never echoes an unknown detail', () => {
+    const t = (key: string) => `translated:${key}`
+    expect(passwordProblemText('Use at least 12 characters', t)).toBe(
+      'translated:accountLinks.error.passwordLength'
+    )
+    expect(passwordProblemText('Password is too long', t)).toBe(
+      'translated:accountLinks.error.passwordTooLong'
+    )
+    expect(passwordProblemText('The password must not contain the login', t)).toBe(
+      'translated:accountLinks.error.passwordContainsLogin'
+    )
+    expect(passwordProblemText('Choose a password, not a member credential', t)).toBe(
+      'translated:accountLinks.error.passwordMemberCredential'
+    )
+    expect(passwordProblemText('server-specific detail', t)).toBe(
+      'translated:accountLinks.error.passwordWeak'
+    )
   })
 })

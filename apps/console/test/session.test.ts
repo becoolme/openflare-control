@@ -223,8 +223,16 @@ describe('redirect targets', () => {
     expect(publicAccountApi('POST', '/api/v1/auth/password-reset')).toBe(true)
     expect(publicAccountApi('POST', '/api/v1/auth/password-reset/complete')).toBe(true)
     expect(publicAccountApi('GET', '/api/v1/invites/inspect')).toBe(false)
+    expect(publicAccountApi('post', '/api/v1/invites/inspect')).toBe(false)
     expect(publicAccountApi('POST', '/api/v1/auth/sign-in')).toBe(false)
     expect(publicAccountApi('POST', '/api/v1/invites/accept/extra')).toBe(false)
+    // Only the literal route receives the console's redemption proxy. Other
+    // spellings may decode to the same plane route, but they must never have
+    // the admin bearer attached by a classification the plane did not make.
+    expect(publicAccountApi('POST', '/api/v1/invites/inspect/')).toBe(false)
+    expect(publicAccountApi('POST', '/api/v1/invites//inspect')).toBe(false)
+    expect(publicAccountApi('POST', '/api/v1/%69nvites/inspect')).toBe(false)
+    expect(publicAccountApi('POST', '/api/v1/INVITES/inspect')).toBe(false)
   })
 
   it('never copies an account-link path into a sign-in next target', () => {
@@ -237,6 +245,10 @@ describe('redirect targets', () => {
     expect(signInLocation(`/%2freset-password/${invite}`)).toBe('/sign-in')
     expect(signInHref(`/%69nvite/${invite}`)).toBe('/sign-in')
     expect(signInHref(`/%2freset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInLocation(`/a/%2e%2e/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/%2e%2e/reset-password/${invite}?x=1`)).toBe('/sign-in')
     expect(signInLocation('/settings')).toBe('/sign-in?next=%2Fsettings')
   })
 })

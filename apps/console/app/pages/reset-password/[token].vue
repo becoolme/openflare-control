@@ -10,7 +10,12 @@ import { useRoute } from 'vue-router'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import ShellLogo from '~/components/shell/Logo.vue'
 import { useI18n } from '~/composables/useI18n'
-import { AccountLinkError, RESET_TOKEN, postConsoleJson } from '~/utils/accountLinks'
+import {
+  AccountLinkError,
+  RESET_TOKEN,
+  passwordProblemText,
+  postConsoleJson,
+} from '~/utils/accountLinks'
 
 definePageMeta({ layout: false })
 
@@ -92,7 +97,7 @@ function completeError(error: unknown) {
   if (error.status === 429) return rateLimited(error.retryAfter)
   if (error.code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('accountLinks.error.insecureOrigin')
   if (error.code === 'OF_PASSWORD_RESET_INVALID') return t('resetPassword.error.invalid')
-  if (error.code === 'OF_PASSWORD_WEAK') return error.message
+  if (error.code === 'OF_PASSWORD_WEAK') return passwordProblemText(error.message, t)
   if (error.status === 0) return t('accountLinks.error.consoleUnreachable')
   if (error.status === 502 || error.status === 503) return t('accountLinks.error.unavailable')
   return t('resetPassword.error.failed')

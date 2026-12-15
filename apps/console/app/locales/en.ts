@@ -193,6 +193,10 @@ export const en = {
   'accountLinks.error.unavailable': 'The control plane is unavailable. Try again shortly.',
   'accountLinks.error.passwordLength': 'Use at least 12 characters.',
   'accountLinks.error.passwordMismatch': 'The passwords do not match.',
+  'accountLinks.error.passwordTooLong': 'Use at most 1024 characters.',
+  'accountLinks.error.passwordContainsLogin': 'The password must not contain the login.',
+  'accountLinks.error.passwordMemberCredential': 'Choose a password, not a member credential.',
+  'accountLinks.error.passwordWeak': 'That password does not meet the password policy.',
 
   'invite.kicker': 'Invitation',
   'invite.loadingTitle': 'Checking your invitation',

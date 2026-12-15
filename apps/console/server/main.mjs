@@ -689,7 +689,7 @@ async function handleSessionRequest(req, res, url) {
     // and credentials never cross the hop; the dedicated proxy replaces the
     // authorization with the console identity solely so the plane can trust
     // the relayed client address for its redemption rate limits and audit.
-    if (target && publicAccountApi(method, canonical)) {
+    if (target && publicAccountApi(req.method ?? 'GET', path)) {
       if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
       // These calls choose or reset passwords. Give them the same transport
       // floor as sign-in instead of accepting credentials over cleartext HTTP.
@@ -795,14 +795,15 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const canonical = canonicalPath(new URL(url, 'http://console.local').pathname)
+    const pathname = new URL(url, 'http://console.local').pathname
+    const canonical = canonicalPath(pathname)
     const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(canonical)
     const bearerTarget =
       !authRoute &&
       // Public redemption endpoints are unauthenticated even when the caller
       // volunteers a scoped bearer credential; the session-mode branch below
       // is the one that strips it before proxying.
-      !publicAccountApi((req.method ?? 'GET').toUpperCase(), canonical) &&
+      !publicAccountApi(req.method ?? 'GET', pathname) &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)

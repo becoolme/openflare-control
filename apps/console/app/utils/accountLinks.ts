@@ -141,3 +141,21 @@ export function presentAccountLink(link: IssuedAccountLink, origin?: string): st
   const base = origin ?? (typeof window !== 'undefined' ? window.location.origin : '')
   return base ? new URL(link.path, base).toString() : link.path
 }
+
+/** Localize the plane's small, stable set of password-policy rejections.
+ *  The API has only the shared OF_PASSWORD_WEAK code, so an unfamiliar detail
+ *  falls back to one generic localized policy error rather than being echoed
+ *  into the page. */
+export function passwordProblemText(message: string, t: (key: string) => string): string {
+  // The detail is API data rather than page copy. Compare case-insensitively
+  // so a capitalization-only upstream copy edit does not lose the specific
+  // reason; any real wording change falls back to the generic localized one.
+  const detail = message.trim().toLowerCase()
+  if (detail === 'use at least 12 characters') return t('accountLinks.error.passwordLength')
+  if (detail === 'password is too long') return t('accountLinks.error.passwordTooLong')
+  if (detail === 'the password must not contain the login')
+    return t('accountLinks.error.passwordContainsLogin')
+  if (detail === 'choose a password, not a member credential')
+    return t('accountLinks.error.passwordMemberCredential')
+  return t('accountLinks.error.passwordWeak')
+}

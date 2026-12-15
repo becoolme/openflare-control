@@ -184,6 +184,28 @@ describe('console browser security headers', () => {
     expect(planeRequests).toHaveLength(0)
   })
 
+  it('does not treat non-literal spellings as public redemption routes', async () => {
+    for (const path of [
+      '/api/v1/invites/inspect/',
+      '/api/v1/invites//inspect',
+      '/api/v1/%69nvites/inspect',
+      '/api/v1/INVITES/inspect',
+    ]) {
+      planeRequests.length = 0
+      const response = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-openflare-console-request': '1',
+        },
+        body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
+      })
+      expect(response.status, path).toBe(401)
+      await response.text()
+      expect(planeRequests, path).toHaveLength(0)
+    }
+  })
+
   it('refuses public account-link mutations over cleartext non-loopback HTTP', async () => {
     planeRequests.length = 0
     const response = await postInspectWithHost('console.example.net')
