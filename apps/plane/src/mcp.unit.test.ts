@@ -390,6 +390,48 @@ describe('MCP operation access policy', () => {
     expect(filtered.paths['/api/v1/api-keys']).toBeUndefined()
   })
 
+  it('applies vectorize scopes to vectorize operations and purge polling', async () => {
+    const catalog = buildManagementCatalog(app)
+    const filterFor = async (scopes: string[]) => {
+      const pool = {
+        query: async (text: string) => {
+          if (text.includes('plane_api_keys')) return { rows: [{ scopes }] }
+          return { rows: [] }
+        },
+      }
+      const filtered = await filterManagementCatalogForPrincipal(
+        catalog,
+        { type: 'api-key', id: 'key-id', credentialFingerprint: 'fingerprint' },
+        { pool: pool as never },
+        policy
+      )
+      return new Set(
+        filtered.operations.map((operation) => `${operation.method} ${operation.path}`)
+      )
+    }
+    const list = 'GET /api/v1/cells/:cellId/vectorize/indexes'
+    const create = 'POST /api/v1/cells/:cellId/vectorize/indexes'
+    const remove = 'DELETE /api/v1/cells/:cellId/vectorize/indexes/:indexId'
+    const binding = 'GET /api/v1/cells/:cellId/vectorize/indexes/:indexId/binding'
+    const poll = 'GET /api/v1/cells/:cellId/ops/:id'
+
+    const cellsRead = await filterFor(['cells:read'])
+    for (const key of [list, create, remove, binding]) expect(cellsRead.has(key), key).toBe(false)
+
+    const reader = await filterFor(['vectorize:read'])
+    expect(reader.has(list)).toBe(true)
+    expect(reader.has(binding)).toBe(true)
+    expect(reader.has(create)).toBe(false)
+    expect(reader.has(remove)).toBe(false)
+    // The purge op is write-scoped, so a read-only delegated key cannot poll it.
+    expect(reader.has(poll)).toBe(false)
+
+    const writer = await filterFor(['vectorize:write'])
+    expect(writer.has(create)).toBe(true)
+    expect(writer.has(remove)).toBe(true)
+    expect(writer.has(poll)).toBe(true)
+  })
+
   it('keeps only the narrow worker-token surface in the catalog', async () => {
     const catalog = buildManagementCatalog(app)
     const pool = {
