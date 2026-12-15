@@ -17882,6 +17882,84 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_postgres_tls_ca",
+        "summary": "Download the PostgreSQL template CA bundle",
+        "description": "Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerPostgresTlsCa"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports",
@@ -43686,6 +43764,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "ContainerPostgresTlsCa": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "pem": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileName",
+          "pem"
+        ],
+        "description": "Downloadable CA bundle for verified public PostgreSQL template connections."
       },
       "ContainerPublicPort": {
         "type": "object",

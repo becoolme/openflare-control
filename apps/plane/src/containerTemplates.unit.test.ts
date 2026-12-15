@@ -31,7 +31,12 @@ describe('container templates', () => {
         const body = createContainerInput.parse(out.body)
         expect(body.image).toBe(v.image)
         const spec = specFromCreate(body, `docker.io/library/${t.repository}${DIGEST}`)
-        expect(() => assertContainerSpec(spec, [t.passwordSecret])).not.toThrow()
+        expect(() =>
+          assertContainerSpec(
+            spec,
+            (body.secrets ?? []).map((secret) => secret.name)
+          )
+        ).not.toThrow()
         expect(spec.ports).toEqual([{ ...t.port, protocol: 'tcp' }])
         expect(spec.replicas).toBe(1)
         expect(out.password).toEqual({ name: t.passwordSecret, value: 'p'.repeat(32) })
@@ -303,16 +308,36 @@ describe('container templates', () => {
       cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     const endpoint = { address: '2001:db8::1', hostPort: 20003 }
-    expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
-      templateConnection('postgres', 'db', spec, null)
-    )
+    const secretNames = (body.secrets ?? []).map((secret) => secret.name)
+    const verifiedPublic =
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem'
+    expect(
+      templateConnection('postgres', 'db', spec, endpoint, undefined, false, secretNames)
+    ).toEqual({
+      internal: 'postgres://app:***@db.internal:5432/shop',
+      public: verifiedPublic,
+      cli: `psql "${verifiedPublic}"`,
+    })
     expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
       public: 'mysql://app:pw@[2001:db8::1]:20003/app',
       cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
-    expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require'
-    )
+    // A self-signed container from before the platform CA keeps encryption,
+    // but it only renders the explicitly opt-in unverified form.
+    const selfSignedSpec = {
+      ...spec,
+      command: [
+        'sh',
+        '-c',
+        'touch .openflare-application-role; openssl req -x509 -batch -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=openflare-postgres -keyout key -out crt; exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=crt -c ssl_key_file=key',
+      ],
+    }
+    expect(
+      templateConnection('postgres', 'db', selfSignedSpec, endpoint, undefined, false, [])
+    ).toEqual(templateConnection('postgres', 'db', selfSignedSpec, null, undefined, false, []))
+    expect(
+      templateConnection('postgres', 'db', selfSignedSpec, endpoint, undefined, true, [])?.public
+    ).toBe('postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require')
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(

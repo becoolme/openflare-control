@@ -1016,6 +1016,11 @@ export type ContainerPatch = {
   readonlyRootfs?: boolean
 }
 
+export type ContainerPostgresTlsCa = {
+  fileName: string
+  pem: string
+}
+
 export type ContainerPublicPort = {
   portName: string
   hostPort: number

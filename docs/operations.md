@@ -1128,6 +1128,19 @@ excluded from the scan and advance only through the operator confirm-cutover
 API call; migrations created with `cutoverMode: automatic` are confirmed by
 the same reconciler. See the migration runbook below.
 
+PostgreSQL template server certificates rotate through a separate bounded
+scan every `PLANE_POSTGRES_TLS_ROTATION_SCAN_MS` (default `60000`; `0`
+disables it). The scan evaluates a random batch of PostgreSQL template
+containers per pass and reissues the platform-CA leaf when it enters its
+renewal window (30 days before expiry), when its SAN inventory no longer
+matches the cell public TCP address, or when the stored certificate and key
+are missing, damaged or mismatched. Each rotation is an ordinary audited
+immutable deployment (`container.postgresTls.rotate`), so instances pick up
+the new secret files through the same reconciliation a deploy uses and data
+volumes are untouched. Disabling the scan leaves certificates to expire
+without replacement, so it is a deliberate operator choice, not a tuning
+knob.
+
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state, fail or complete call from the old attempt. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
