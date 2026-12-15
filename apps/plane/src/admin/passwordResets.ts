@@ -95,51 +95,50 @@ export function registerPasswordResets(app: Hono, deps: AdminDeps): void {
     const emailOpen = requests.retryAfter([emailKey]) === 0
     requests.fail([...addressKey, emailKey])
     const delivery = emailDeliveryAvailable(deps)
-    if (delivery && emailOpen) {
+    // Lookup, link and email all run after the response: neither its
+    // duration nor its outcome may tell whether the address has a user.
+    const deliver = async () => {
       const [user] = await rows(
         deps,
         `select login, platform_role, email from plane_users
           where lower(email)=$1 and disabled_at is null`,
         [body.email]
       )
-      if (user) {
-        const login = String(user.login)
-        const { token, expiresAt } = await createReset(deps, login, null, SELF_SERVICE_RESET_TTL_MS)
-        const link = consoleLink(deps, 'reset-password', token)
-        const actor = principalActor({ kind: platformKind(String(user.platform_role)), login })
-        // Sent after the response: its duration must not tell whether the
-        // address has a user.
-        void sendAccountEmail(
-          deps,
-          String(user.email),
-          'Reset your OpenFlare console password',
-          [
-            `Someone asked to reset the password of the OpenFlare console user "${login}" at ${deps.consolePublicOrigin}.`,
-            '',
-            `Choose a new password: ${link.url}`,
-            '',
-            `The link works once and expires ${expiresAt.toUTCString()}. Resetting the password signs the user out everywhere; second factors stay.`,
-            'If you did not ask for this, ignore this email: the password stays as it is.',
-          ].join('\n')
+      if (!user) return
+      const login = String(user.login)
+      const { token, expiresAt } = await createReset(deps, login, null, SELF_SERVICE_RESET_TTL_MS)
+      const link = consoleLink(deps, 'reset-password', token)
+      const actor = principalActor({ kind: platformKind(String(user.platform_role)), login })
+      await sendAccountEmail(
+        deps,
+        String(user.email),
+        'Reset your OpenFlare console password',
+        [
+          `Someone asked to reset the password of the OpenFlare console user "${login}" at ${deps.consolePublicOrigin}.`,
+          '',
+          `Choose a new password: ${link.url}`,
+          '',
+          `The link works once and expires ${expiresAt.toUTCString()}. Resetting the password signs the user out everywhere; second factors stay.`,
+          'If you did not ask for this, ignore this email: the password stays as it is.',
+        ].join('\n')
+      )
+      await auditPublic(c, deps, {
+        action: 'auth.password_reset.requested',
+        actorKind: actor.kind,
+        actorId: actor.id,
+        resourceKind: 'user',
+        resourceId: login,
+        details: { method: 'email' },
+      })
+    }
+    if (delivery && emailOpen) {
+      void deliver().catch((error: unknown) => {
+        // ignore: the response is already sent; the operator sees the log.
+        console.error(
+          '[openflare-plane] password reset email failed:',
+          error instanceof Error ? error.message : error
         )
-          .then(() =>
-            auditPublic(c, deps, {
-              action: 'auth.password_reset.requested',
-              actorKind: actor.kind,
-              actorId: actor.id,
-              resourceKind: 'user',
-              resourceId: login,
-              details: { method: 'email' },
-            })
-          )
-          .catch((error: unknown) => {
-            // ignore: the response is already sent; the operator sees the log.
-            console.error(
-              '[openflare-plane] password reset email failed:',
-              error instanceof Error ? error.message : error
-            )
-          })
-      }
+      })
     }
     return c.json({ data: { accepted: true, emailDelivery: delivery } }, 202)
   })
@@ -222,6 +221,13 @@ export function registerPasswordResets(app: Hono, deps: AdminDeps): void {
           [login, sha256('ofm_' + randomBytes(32).toString('hex'))]
         )
         await revokeMemberCredentialGrants(db, login)
+        // `ofp_` keys do not derive from the credential: end them too, or a
+        // key minted by whoever had the account outlives the recovery.
+        const { rowCount } = await db.query(
+          'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+          [login]
+        )
+        apiKeysRevoked = rowCount ?? 0
       } else {
         const { rowCount } = await db.query(
           'update plane_api_keys set revoked_at=now() where created_by=$1 and revoked_at is null',

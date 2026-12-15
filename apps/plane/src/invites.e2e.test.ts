@@ -336,6 +336,12 @@ maybe('invites and password resets e2e', () => {
     expect(unknown.body.data).toEqual({ accepted: true, emailDelivery: true })
 
     const before = session(await token(newMember, PASSWORD))
+    // An `ofp_` key does not derive from the credential; the reset ends it.
+    await pool.query(
+      `insert into plane_member_api_keys (id, login, label, token_hash, token_prefix, expires_at)
+       values ($1, $2, 'cli', $3, 'ofp_test', now() + interval '1 day')`,
+      [`k${suffix}`.slice(0, 16), newMember, `h-${suffix}`]
+    )
     const sent = mail.length
     const requested = await call('POST', '/api/v1/auth/password-reset', anon, {
       email: email(newMember),
@@ -359,6 +365,11 @@ maybe('invites and password resets e2e', () => {
     expect(done.body.data.login).toBe(newMember)
     expect(done.body.data.sessionsRevoked).toBeGreaterThan(0)
     expect((await call('GET', '/api/v1/auth/session', before)).status).toBe(401)
+    const memberKeys = await pool.query(
+      'select revoked_at from plane_member_api_keys where login=$1',
+      [newMember]
+    )
+    expect(memberKeys.rows.map((r) => r.revoked_at !== null)).toEqual([true])
     expect((await signIn(newMember, PASSWORD)).status).toBe(401)
     expect((await signIn(newMember, next)).status).toBe(201)
     const reused = await call('POST', '/api/v1/auth/password-reset/complete', anon, {
@@ -409,5 +420,34 @@ maybe('invites and password resets e2e', () => {
       [newAdmin]
     )
     expect(audit.rows[0].details.linkCreatedBy).toBe(owner)
+  })
+  it('an invitation stops working once its creator could no longer issue it', async () => {
+    const inviter = `invd-${suffix}`
+    const created = await call('POST', '/api/v1/users', master, {
+      login: inviter,
+      role: 'admin',
+      password: PASSWORD,
+      email: email(inviter),
+    })
+    expect(created.status).toBe(201)
+    const invite = await call('POST', '/api/v1/invites', session(await token(inviter, PASSWORD)), {
+      email: `pending-${suffix}@invites.test`,
+    })
+    expect(invite.status).toBe(201)
+    const inviteToken = invite.body.data.token
+    expect(
+      (await call('POST', '/api/v1/invites/inspect', anon, { token: inviteToken })).status
+    ).toBe(200)
+    const disabled = await call('PATCH', `/api/v1/users/${inviter}`, master, { disabled: true })
+    expect(disabled.status, JSON.stringify(disabled.body)).toBe(200)
+    expect(
+      (await call('POST', '/api/v1/invites/inspect', anon, { token: inviteToken })).status
+    ).toBe(404)
+    const accepted = await call('POST', '/api/v1/invites/accept', anon, {
+      token: inviteToken,
+      login: `invp-${suffix}`,
+      password: PASSWORD,
+    })
+    expect(accepted.body.error.code).toBe('OF_INVITE_INVALID')
   })
 })

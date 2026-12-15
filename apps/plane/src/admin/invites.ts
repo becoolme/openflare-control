@@ -103,6 +103,13 @@ const invalidInvite = () =>
   )
 
 const LIVE = 'accepted_at is null and revoked_at is null and expires_at > now()'
+/** An invitation only works while its creator could still issue it: an
+ * inviter who is disabled, demoted or gone takes its pending invitations
+ * along. `master` is the installation owner's token. */
+const CREATOR_CAN_ISSUE = `(i.created_by = 'master' or exists (
+  select 1 from plane_users u
+   where u.login = i.created_by and u.disabled_at is null
+     and (u.platform_role = 'owner' or (u.platform_role = 'admin' and i.platform_role = 'member'))))`
 
 function inviteEmail(
   deps: AdminDeps,
@@ -261,7 +268,7 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
       `select i.*, t.name as team_name from plane_invites i
          left join plane_teams t on t.team_id = i.team_id
         where i.token_hash=$1 and i.accepted_at is null and i.revoked_at is null
-          and i.expires_at > now()`,
+          and i.expires_at > now() and ${CREATOR_CAN_ISSUE}`,
       [sha256(token)]
     )
     if (!row) limiter.fail(keys)
@@ -309,7 +316,8 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
     const result = await withTransaction(deps, async (db) => {
       const [invite] = await rows(
         db,
-        `select * from plane_invites where token_hash=$1 and ${LIVE} for update`,
+        `select * from plane_invites i where token_hash=$1 and ${LIVE} and ${CREATOR_CAN_ISSUE}
+          for update of i`,
         [sha256(body.token)]
       )
       if (!invite) throw invalidInvite()
@@ -368,7 +376,8 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
     const result = await withTransaction(deps, async (db) => {
       const [invite] = await rows(
         db,
-        `select * from plane_invites where token_hash=$1 and ${LIVE} for update`,
+        `select * from plane_invites i where token_hash=$1 and ${LIVE} and ${CREATOR_CAN_ISSUE}
+          for update of i`,
         [sha256(body.token)]
       )
       if (!invite) {

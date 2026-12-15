@@ -579,6 +579,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       // `ofk_` keys an owner or admin minted stay theirs, so disabling the
       // renamed user still revokes them.
       await db.query('update plane_api_keys set created_by=$2 where created_by=$1', [login, to])
+      await db.query('update plane_invites set created_by=$2 where created_by=$1', [login, to])
       const moved = await rekeySecondFactors(
         db,
         deps.secrets.hmacSha256Hex,
