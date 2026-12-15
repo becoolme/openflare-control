@@ -105,6 +105,16 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       'Unauthenticated: the single-use reset token (emailed, or `users.password_reset_link`) is the authorization. It ends every session and keeps second factors, so the next sign-in still asks for one.',
   },
   {
+    route: 'POST /api/v1/setup/verify',
+    reason:
+      'Unauthenticated: checks the one-time setup token before any user can sign in, and changes nothing. Wrong tokens count against an installation-wide lock.',
+  },
+  {
+    route: 'POST /api/v1/setup/complete',
+    reason:
+      "Unauthenticated: the one-time setup token from the installer is the authorization, and only until the owner has a password. It creates the owner's password, so no session exists to step up yet.",
+  },
+  {
     route: 'POST /api/v1/auth/sign-out',
     reason:
       "Ends the caller's own session. It only removes access, so confirming it would add friction without protecting anything.",

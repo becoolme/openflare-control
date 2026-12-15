@@ -72,6 +72,12 @@ const PUBLIC_ROUTES = new Set([
   'POST /api/v1/invites/accept',
   'POST /api/v1/auth/password-reset',
   'POST /api/v1/auth/password-reset/complete',
+  // First-run setup: the one-time setup token in the body is the credential;
+  // wrong tokens lock setup installation-wide. Closed once the owner has a
+  // password.
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
 ])
 
 function concretePath(template: string): string {

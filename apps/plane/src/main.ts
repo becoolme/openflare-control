@@ -82,6 +82,7 @@ import {
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
 import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+import { SETUP_TOKEN_MIN_LENGTH } from './admin/setup.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
@@ -393,6 +394,21 @@ if (consolePassword && consolePassword.length < 16) {
 }
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
+}
+// First-run setup (admin/setup.ts): a new installation gets a one-time setup
+// token instead of a console password. Whoever holds it sets the owner's
+// password; setup then closes for good.
+const setupToken = envSecret('OF_SETUP_TOKEN') || undefined
+if (setupToken && setupToken.length < SETUP_TOKEN_MIN_LENGTH) {
+  throw new Error(`OF_SETUP_TOKEN must be at least ${SETUP_TOKEN_MIN_LENGTH} characters`)
+}
+if (setupToken && setupToken === adminToken) {
+  throw new Error('OF_SETUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+}
+if (setupToken && consolePassword) {
+  console.warn(
+    '[plane] OF_SETUP_TOKEN is ignored: CONSOLE_AUTH_PASSWORD is set, so the owner signs in with it'
+  )
 }
 // Passkeys (WebAuthn) are bound to the console's public origin; its host is
 // the RP ID. Unset: passkeys are unavailable. Set but unusable: refuse to
@@ -734,6 +750,7 @@ const app = createApp({
   bundleStore,
   adminToken,
   consolePassword,
+  setupToken,
   consoleSessions,
   consolePublicOrigin,
   gitRunnerToken,

@@ -26,6 +26,10 @@ export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   'POST /api/v1/invites/accept',
   'POST /api/v1/auth/password-reset',
   'POST /api/v1/auth/password-reset/complete',
+  // First-run setup (admin/setup.ts): the setup token is the credential.
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
 ])
 
 export const isPublicRoute = (method: string, path: string): boolean =>
