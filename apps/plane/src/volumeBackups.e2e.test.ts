@@ -35,7 +35,9 @@ const CELL_TOKEN = 'vb-cell-token-' + 'a'.repeat(40)
 const OTHER_TOKEN = 'vb-other-token-' + 'b'.repeat(40)
 const RECIPIENT = 'age1' + 'q'.repeat(58)
 const SECRETS = createSecretsCipher('test-secrets-cipher-key-0003')
-const SHA = 'c'.repeat(64)
+// Digest of the 10-byte part the honest flows upload, so completions are
+// backed by the bytes actually stored in the fake S3.
+const SHA = createHash('sha256').update(Buffer.alloc(10, 0x61)).digest('hex')
 const START = { bytes: 10, sha256: SHA, parts: 1 }
 
 class NoBundles implements BundleStore {
@@ -1002,6 +1004,75 @@ maybe('container volume backups e2e', () => {
     expect(done.body.data).toEqual({ acked: 0, malformed: 1 })
   })
 
+  it('rejects same-size content that does not match the declared digest', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    // START declares the digest of ten 0x61 bytes; the upload stores ten
+    // 0x62 bytes instead. Size and part ETags are internally consistent —
+    // only hashing the stored object exposes the substitution.
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x62)])
+    const objectKey = (
+      await pool.query(`select object_key from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].object_key
+    const res = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: uploaded, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(res.status).toBe(502)
+    expect(res.body.error.code).toBe('OF_VOLUME_BACKUP_SHA256_MISMATCH')
+    const { rows } = await pool.query(
+      `select upload_completed_at, bytes, sha256 from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0].upload_completed_at).toBeNull()
+    expect(rows[0].bytes).toBeNull()
+    expect(rows[0].sha256).toBeNull()
+    expect(s3Objects.has('/' + objectKey)).toBe(false)
+    const done = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 0, malformed: 1 })
+  })
+
+  it('re-measures the object when a completion is replayed', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
+    const completeBody = { parts: uploaded, bytes: 10, sha256: SHA }
+    expect(
+      (await call('POST', cellPath(op.id, 'complete'), completeBody, cellHeaders)).status
+    ).toBe(200)
+    const objectKey = (
+      await pool.query(`select object_key from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].object_key
+    // Replace the stored bytes with a same-size different payload; the
+    // recorded size and ETag still line up, the digest does not.
+    s3Objects.get('/' + objectKey)!.bytes = Buffer.alloc(10, 0x62)
+    const replay = await call('POST', cellPath(op.id, 'complete'), completeBody, cellHeaders)
+    expect(replay.status).toBe(502)
+    expect(replay.body.error.code).toBe('OF_VOLUME_BACKUP_SHA256_MISMATCH')
+    expect(s3Objects.has('/' + objectKey)).toBe(false)
+    const { rows } = await pool.query(
+      `select upload_completed_at, bytes, sha256 from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0]).toMatchObject({ upload_completed_at: null, bytes: null, sha256: null })
+    const done = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 0, malformed: 1 })
+  })
+
   it('keeps completed objects whose ETags are not md5s (SSE-KMS buckets)', async () => {
     s3OpaqueEtags = true
     await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
@@ -1126,10 +1197,20 @@ maybe('container volume backups e2e', () => {
   })
 
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
-    const startBody = await wireFixture('volume-backup-start-body.json')
+    const fixtureStart = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')
     const doneAck = await wireFixture('volume-backup-ack-done.json')
     const failedAck = await wireFixture('volume-backup-ack-failed.json')
+    // The fixture digest is a shape sample; the bytes uploaded below are
+    // real, so declarations carry the digest of those bytes.
+    const wirePartBytes = [
+      Buffer.alloc(WIRE_PART_BYTES, 0x61),
+      Buffer.alloc(WIRE_PART_BYTES, 0x62),
+      Buffer.alloc(WIRE_PART_BYTES, 0x63),
+    ]
+    const wireSha = createHash('sha256').update(Buffer.concat(wirePartBytes)).digest('hex')
+    const startBody = { ...fixtureStart, sha256: wireSha }
+    const doneResult = { ...doneAck.result, sha256: wireSha }
 
     await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: true })
     const op = await pendingOp('vol_pg')
@@ -1145,13 +1226,10 @@ maybe('container volume backups e2e', () => {
     // Upload real bytes through the presigned flow, then swap the validated
     // ETags into the fixture-shaped completion body: the wire shape under
     // test is the fixture's, while the object the plane verifies is real.
-    const realParts = await uploadParts(op, [
-      Buffer.alloc(WIRE_PART_BYTES, 0x61),
-      Buffer.alloc(WIRE_PART_BYTES, 0x62),
-      Buffer.alloc(WIRE_PART_BYTES, 0x63),
-    ])
+    const realParts = await uploadParts(op, wirePartBytes)
     const completedBody = {
       ...completeBody,
+      sha256: wireSha,
       parts: completeBody.parts.map((p: any, index: number) => ({
         ...p,
         etag: realParts[index]!.etag,
@@ -1171,13 +1249,13 @@ maybe('container volume backups e2e', () => {
       )
     }
 
-    const done = await ack(op.seq, doneAck.status, doneAck.result)
+    const done = await ack(op.seq, doneAck.status, doneResult)
     expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
     const history = await call('GET', '/api/v1/backups/volumes/vol_pg/history')
     expect(history.body.data.backups[0]).toMatchObject({
       status: 'DONE',
-      bytes: doneAck.result.bytes,
-      sha256: doneAck.result.sha256,
+      bytes: doneResult.bytes,
+      sha256: doneResult.sha256,
       stoppedContainer: true,
     })
 

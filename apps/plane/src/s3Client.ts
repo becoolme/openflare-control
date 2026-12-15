@@ -363,6 +363,91 @@ export async function headObject(
   return { contentLength, etag: res.headers.get('etag'), encrypted }
 }
 
+/** Idle bound for streaming an object body: the read is aborted when no
+ * chunk arrives for this long, so a stalled store cannot hold the call
+ * forever while steady progress on a large object is never cut off. */
+const OBJECT_READ_IDLE_TIMEOUT_MS = 30_000
+
+/**
+ * Stream an object and compute its SHA-256 without buffering it. Reading
+ * stops once more than `maxBytes` bytes have arrived: the returned byte
+ * count is then already past any acceptable length, so the caller treats
+ * the digest as a mismatch rather than reading an unbounded body.
+ */
+export async function getObjectSha256(
+  dest: S3Destination,
+  key: string,
+  maxBytes: number
+): Promise<{ sha256: string; bytes: number }> {
+  const url = objectUrl(dest, key)
+  const signed = signRequest({
+    method: 'GET',
+    url,
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+  })
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const armIdleTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(), OBJECT_READ_IDLE_TIMEOUT_MS)
+    timer.unref?.()
+  }
+  armIdleTimer()
+  let res: Response
+  try {
+    res = await fetch(signed.url, {
+      method: 'GET',
+      headers: signed.headers,
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (timer) clearTimeout(timer)
+    throw new S3RequestError(
+      `S3 GET failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  if (res.status < 200 || res.status >= 300) {
+    if (timer) clearTimeout(timer)
+    await res.body?.cancel().catch(() => undefined)
+    throw new S3RequestError(`S3 GetObject failed: HTTP ${res.status}`, res.status)
+  }
+  if (!res.body) {
+    if (timer) clearTimeout(timer)
+    throw new S3RequestError('S3 GetObject returned no body', res.status)
+  }
+  const hash = createHash('sha256')
+  let bytes = 0
+  const reader = res.body.getReader()
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (error) {
+        throw new S3RequestError(
+          `S3 GetObject failed: ${error instanceof Error ? error.message : String(error)}`,
+          0
+        )
+      }
+      if (chunk.done) break
+      armIdleTimer()
+      bytes += chunk.value.byteLength
+      hash.update(chunk.value)
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+    }
+  } finally {
+    if (timer) clearTimeout(timer)
+    reader.releaseLock()
+  }
+  return { sha256: hash.digest('hex'), bytes }
+}
+
 export async function deleteObject(dest: S3Destination, key: string): Promise<void> {
   const res = await send(dest, 'DELETE', objectUrl(dest, key))
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
