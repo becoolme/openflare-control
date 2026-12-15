@@ -140,70 +140,102 @@ const bodyCopied = ref(false)
 const bodyCopyError = ref('')
 let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
+/* Sequence guards: a slow response for an older filter (or an older drawer
+ * invocation) must never overwrite the rows for the current selection. */
+let requestSeq = 0
+let drawerSeq = 0
+const drawerPanel = ref<HTMLElement | null>(null)
+let drawerReturnFocus: HTMLElement | null = null
+
+const hasLoadedRows = computed(() =>
+  view.value === 'events' ? logs.value.length > 0 : invocations.value.length > 0
+)
+const errorBannerText = computed(() =>
+  hasLoadedRows.value
+    ? `Couldn't refresh ${view.value === 'events' ? 'logs' : 'invocations'} — showing the last loaded results. Press Retry to try again.`
+    : `Couldn't load ${view.value === 'events' ? 'logs' : 'invocations'}.`
+)
+
 async function load() {
+  const seq = ++requestSeq
+  const snapshotParams = params.value
+  const snapshotView = view.value
   pending.value = true
-  error.value = ''
+  // A fresh load supersedes any in-flight older-page fetch.
+  loadingMore.value = false
   loadMoreError.value = ''
   try {
-    if (view.value === 'events') {
-      const p = new URLSearchParams(params.value)
+    if (snapshotView === 'events') {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '200')
       const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
         `/api/v1/observability/logs?${p}`
       )
+      if (seq !== requestSeq) return
       logs.value = data.logs
       nextCursor.value = data.nextCursor
     } else {
-      const p = new URLSearchParams(params.value)
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '100')
       const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
         `/api/v1/observability/invocations?${p}`
       )
+      if (seq !== requestSeq) return
       invocations.value = data.invocations
       invocationCursor.value = data.nextCursor
     }
-    const sp = new URLSearchParams(params.value)
+    const sp = new URLSearchParams(snapshotParams)
     sp.set('groupBy', 'level')
     sp.set('interval', '300000')
     const st = await consoleApi<{ buckets: StatsBucket[] }>(
       `/api/v1/observability/logs/stats?${sp}`
     )
+    if (seq !== requestSeq) return
     stats.value = st.buckets
+    error.value = ''
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    // Keep any already-loaded rows visible; the banner marks them stale.
+    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === requestSeq) pending.value = false
   }
 }
 async function loadMore() {
-  if (loadingMore.value) return
+  if (loadingMore.value || pending.value || error.value) return
+  const snapshotView = view.value
+  const cursor = snapshotView === 'events' ? nextCursor.value : invocationCursor.value
+  if (!cursor) return
+  const seq = ++requestSeq
+  const snapshotParams = params.value
   loadingMore.value = true
   loadMoreError.value = ''
   try {
-    if (view.value === 'events' && nextCursor.value) {
-      const p = new URLSearchParams(params.value)
+    if (snapshotView === 'events') {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '200')
-      p.set('before', nextCursor.value)
+      p.set('before', cursor)
       const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
         `/api/v1/observability/logs?${p}`
       )
+      if (seq !== requestSeq) return
       logs.value = [...logs.value, ...data.logs]
       nextCursor.value = data.nextCursor
-    } else if (view.value === 'invocations' && invocationCursor.value) {
-      const p = new URLSearchParams(params.value)
+    } else {
+      const p = new URLSearchParams(snapshotParams)
       p.set('limit', '100')
-      p.set('cursor', invocationCursor.value)
+      p.set('cursor', cursor)
       const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
         `/api/v1/observability/invocations?${p}`
       )
+      if (seq !== requestSeq) return
       invocations.value = [...invocations.value, ...data.invocations]
       invocationCursor.value = data.nextCursor
     }
   } catch (e) {
     // Keep the loaded rows; only the older-page fetch failed.
-    loadMoreError.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) loadMoreError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loadingMore.value = false
+    if (seq === requestSeq) loadingMore.value = false
   }
 }
 async function loadFields() {
@@ -242,6 +274,7 @@ async function setView(value: string) {
 async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
   bodyCopyError.value = ''
+  const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
   try {
@@ -251,10 +284,11 @@ async function loadInvocation(invocationId: string) {
     const data = await consoleApi<{ logs: LogRow[] }>(
       `/api/v1/observability/invocations/${encodeURIComponent(invocationId)}?${p}`
     )
-    if (drawer.value?.invocationId === invocationId)
+    if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
       drawer.value = { invocationId, logs: data.logs }
   } catch (e) {
-    drawerError.value = e instanceof Error ? e.message : String(e)
+    if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
+      drawerError.value = e instanceof Error ? e.message : String(e)
   }
 }
 /** Open the drawer and mirror the selection in the URL, so a copied link
@@ -267,6 +301,7 @@ async function openInvocation(invocationId: string) {
   if (drawer.value?.invocationId !== invocationId) await loadInvocation(invocationId)
 }
 async function closeInvocation() {
+  ++drawerSeq
   drawer.value = null
   drawerError.value = ''
   const query = { ...route.query }
@@ -278,6 +313,7 @@ watch(
   (value) => {
     const invocationId = typeof value === 'string' ? value : ''
     if (!invocationId) {
+      ++drawerSeq
       drawer.value = null
       drawerError.value = ''
     } else if (drawer.value?.invocationId !== invocationId) void loadInvocation(invocationId)
@@ -285,6 +321,62 @@ watch(
   { immediate: true }
 )
 watch([params, view], () => void load(), { immediate: true })
+
+/* The drawer is a right-hand panel, not the centered UiDialog shell, so it
+ * replicates that dialog's focus handling: remember the opener, focus the
+ * panel on open, trap Tab inside, and return focus on close. */
+const DRAWER_FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+function drawerFocusables() {
+  return Array.from(
+    drawerPanel.value?.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE) ?? []
+  ).filter((el) => !el.closest('[hidden], [aria-hidden="true"]'))
+}
+function restoreDrawerFocus() {
+  if (typeof document === 'undefined') return
+  const active = document.activeElement
+  const focusWasInside = drawerPanel.value?.contains(active) || active === document.body
+  if (focusWasInside && drawerReturnFocus?.isConnected)
+    drawerReturnFocus.focus({ preventScroll: true })
+  drawerReturnFocus = null
+}
+watch(
+  () => drawer.value,
+  (next, prev) => {
+    if (next && !prev) {
+      drawerReturnFocus =
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : null
+      drawerPanel.value?.focus({ preventScroll: true })
+    } else if (!next && prev) {
+      restoreDrawerFocus()
+    }
+  },
+  { flush: 'post' }
+)
+function onDrawerKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Tab') return
+  const all = drawerFocusables()
+  if (!all.length) {
+    event.preventDefault()
+    drawerPanel.value?.focus()
+    return
+  }
+  const index = all.indexOf(document.activeElement as HTMLElement)
+  const wrap = event.shiftKey ? index <= 0 : index === -1 || index === all.length - 1
+  if (!wrap) return
+  event.preventDefault()
+  ;(event.shiftKey ? all[all.length - 1] : all[0])?.focus()
+}
 const onKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && drawer.value) void closeInvocation()
 }
@@ -293,6 +385,9 @@ onMounted(() => {
   void loadFields().catch(() => {})
 })
 onBeforeUnmount(() => {
+  ++requestSeq
+  ++drawerSeq
+  restoreDrawerFocus()
   window.removeEventListener('keydown', onKeydown)
   if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
 })
@@ -573,7 +668,7 @@ const timelineMetaOf = (row: LogRow) => {
       </UiSegmented>
       <div style="display: flex; align-items: center; gap: 8px">
         <slot name="actions" />
-        <UiButton variant="secondary" size="sm" @click="load"
+        <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
           ><UiIcon name="redo" :size="12" />Refresh</UiButton
         >
       </div>
@@ -630,6 +725,14 @@ const timelineMetaOf = (row: LogRow) => {
       />
       <UiButton type="submit" size="sm">Apply</UiButton>
     </form>
+    <p
+      v-if="!route.query.since"
+      class="muted"
+      style="font-size: 12px; margin: 0"
+      data-testid="logs-default-since"
+    >
+      Showing the last hour by default — set Since to widen or narrow the window.
+    </p>
 
     <div class="card" style="padding: 10px 12px">
       <div
@@ -693,8 +796,44 @@ const timelineMetaOf = (row: LogRow) => {
             style="margin-left: auto"
           />
         </div>
-        <div v-if="error" style="padding: 14px; color: var(--err)" role="alert">{{ error }}</div>
-        <div v-else-if="view === 'events'" style="overflow: auto; max-height: 680px">
+        <div
+          v-if="error && hasLoadedRows"
+          role="alert"
+          style="
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--b1);
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            font-size: 12.5px;
+          "
+        >
+          <span>{{ errorBannerText }}</span>
+          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">Retry</UiButton>
+        </div>
+        <div
+          v-if="error && !hasLoadedRows"
+          role="alert"
+          style="
+            padding: 14px;
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+          "
+        >
+          <span>{{ errorBannerText }}</span>
+          <span class="dim">{{ error }}</span>
+          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">Retry</UiButton>
+        </div>
+        <div
+          v-if="(!error || hasLoadedRows) && view === 'events'"
+          style="overflow: auto; max-height: 680px"
+          :aria-busy="pending || undefined"
+        >
           <table class="tbl" style="width: 100%; min-width: 840px"
             ><thead
               ><tr
@@ -714,13 +853,16 @@ const timelineMetaOf = (row: LogRow) => {
                     row.level
                   }}</UiBadge></td
                 >
-                <td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                <td class="mono" style="font-size: 12px" :title="row.workerId">{{
+                  row.workerId.split(':').at(-1)
+                }}</td>
                 <td style="max-width: 520px">
                   <button
                     v-if="row.invocationId"
                     type="button"
                     class="log-open"
                     :aria-label="`Open invocation ${row.invocationId}`"
+                    :title="row.message"
                     @click.stop="openInvocation(row.invocationId)"
                   >
                     <span class="log-open-msg">{{ row.message }}</span>
@@ -729,6 +871,7 @@ const timelineMetaOf = (row: LogRow) => {
                   <div
                     v-else
                     style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                    :title="row.message"
                     >{{ row.message }}</div
                   >
                 </td>
@@ -759,7 +902,11 @@ const timelineMetaOf = (row: LogRow) => {
             </tbody></table
           >
         </div>
-        <div v-else style="overflow: auto; max-height: 680px">
+        <div
+          v-else-if="!error || hasLoadedRows"
+          style="overflow: auto; max-height: 680px"
+          :aria-busy="pending || undefined"
+        >
           <table class="tbl" style="width: 100%; min-width: 820px"
             ><thead
               ><tr
@@ -774,12 +921,17 @@ const timelineMetaOf = (row: LogRow) => {
                 @click="openInvocation(row.invocationId)"
               >
                 <td class="mono">{{ fmt(row.startedAtMs) }}</td><td>{{ row.trigger || '—' }}</td
-                ><td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
+                ><td class="mono" style="font-size: 12px" :title="row.workerId">{{
+                  row.workerId.split(':').at(-1)
+                }}</td>
                 <td style="max-width: 340px">
                   <button
                     type="button"
                     class="log-open log-open-request"
                     :aria-label="`Open invocation ${row.invocationId}`"
+                    :title="
+                      row.method && row.url ? `${row.method} ${row.url}` : row.url || undefined
+                    "
                     @click.stop="openInvocation(row.invocationId)"
                     ><span v-if="row.method" class="mono">{{ row.method }} </span
                     >{{ row.url || '' }}</button
@@ -817,7 +969,7 @@ const timelineMetaOf = (row: LogRow) => {
         </div>
         <div style="padding: 10px 14px; border-top: 1px solid var(--b1)"
           ><UiButton
-            v-if="nextCursor || invocationCursor"
+            v-if="(nextCursor || invocationCursor) && !error"
             variant="secondary"
             size="sm"
             :disabled="loadingMore"
@@ -864,7 +1016,15 @@ const timelineMetaOf = (row: LogRow) => {
       style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50"
       @click.self="closeInvocation"
     >
-      <aside class="card inv-drawer" role="dialog" aria-modal="true" aria-label="Invocation detail">
+      <aside
+        ref="drawerPanel"
+        tabindex="-1"
+        class="card inv-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Invocation detail"
+        @keydown="onDrawerKeydown"
+      >
         <div class="inv-head">
           <div style="min-width: 0">
             <div v-if="summary" class="inv-title">
@@ -968,7 +1128,23 @@ const timelineMetaOf = (row: LogRow) => {
           </div>
         </section>
 
-        <div v-if="drawerError" style="color: var(--err)">{{ drawerError }}</div>
+        <div
+          v-if="drawerError"
+          role="alert"
+          style="
+            color: var(--err);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            font-size: 12.5px;
+          "
+        >
+          <span>{{ drawerError }}</span>
+          <UiButton size="sm" variant="secondary" @click="loadInvocation(drawer.invocationId)"
+            >Retry</UiButton
+          >
+        </div>
         <section v-else-if="drawer.logs.length" class="inv-sec" aria-label="Log timeline">
           <h3 class="inv-sec-t">Log timeline</h3>
           <div class="inv-timeline">

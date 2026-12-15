@@ -45,6 +45,38 @@ function mountExplorer(props: Record<string, unknown> = {}) {
 const calls = (part: string) =>
   api.mock.calls.map(([path]) => String(path)).filter((path) => path.includes(part))
 
+function logRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'l1',
+    cursor: 'c1',
+    workerId: 'team-1:shop',
+    teamId: 'team-1',
+    tsMs: 1_700_000_000_000,
+    level: 'info',
+    kind: 'log',
+    message: 'hello',
+    outcome: null,
+    status: 200,
+    invocationId: null,
+    trigger: 'http',
+    method: 'GET',
+    url: '/health',
+    cpuMs: null,
+    wallMs: 3,
+    scriptVersion: null,
+    clientIp: null,
+    country: null,
+    asn: null,
+    meta: null,
+    fields: null,
+    ...overrides,
+  }
+}
+
+function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
+  return wrapper.findAll('button').find((button) => button.text().trim() === text)
+}
+
 describe('observability logs URL state', () => {
   beforeEach(() => {
     route.query = {}
@@ -497,5 +529,246 @@ describe('observability logs URL state', () => {
     await flush()
     const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
     expect(target.query).toMatchObject({ q: 'end', since: '1700000000000', until: '1700003599999' })
+  })
+
+  it('ignores a slower response for an earlier filter', async () => {
+    let resolveFirst!: (value: unknown) => void
+    let logCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        logCalls++
+        if (logCalls === 1)
+          return new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        return Promise.resolve({
+          logs: [logRow({ id: 'new', message: 'new filter row' })],
+          nextCursor: null,
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    route.query = { q: 'second' }
+    await flush()
+    expect(wrapper.text()).toContain('new filter row')
+
+    resolveFirst({ logs: [logRow({ id: 'old', message: 'old filter row' })], nextCursor: null })
+    await flush()
+    expect(wrapper.text()).toContain('new filter row')
+    expect(wrapper.text()).not.toContain('old filter row')
+  })
+
+  it('keeps loaded rows visible with a stale banner and Retry when a refresh fails', async () => {
+    let phase = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        if (phase === 1) return Promise.reject(new Error('logs down'))
+        return Promise.resolve({
+          logs: [
+            logRow({
+              id: `phase-${phase}`,
+              message: phase === 0 ? 'loaded row' : 'refreshed row',
+            }),
+          ],
+          nextCursor: null,
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('loaded row')
+
+    phase = 1
+    await buttonByText(wrapper, 'Refresh')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('loaded row')
+    expect(wrapper.text()).toContain('showing the last loaded results')
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('showing the last loaded results')
+
+    phase = 2
+    await buttonByText(wrapper, 'Retry')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('refreshed row')
+    expect(wrapper.text()).not.toContain('loaded row')
+    expect(wrapper.text()).not.toContain('showing the last loaded results')
+  })
+
+  it('shows Retry instead of the empty state when the first load fails', async () => {
+    let fail = true
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        if (fail) return Promise.reject(new Error('logs down'))
+        return Promise.resolve({
+          logs: [logRow({ message: 'recovered row' })],
+          nextCursor: null,
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain("Couldn't load logs.")
+    expect(wrapper.text()).toContain('logs down')
+    expect(wrapper.text()).not.toContain('No log events match these filters.')
+
+    fail = false
+    await buttonByText(wrapper, 'Retry')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('recovered row')
+    expect(wrapper.text()).not.toContain("Couldn't load logs.")
+  })
+
+  it('exposes truncated message text through the title', async () => {
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({
+          logs: [
+            logRow({ id: 'plain', message: 'a very long plain message', invocationId: null }),
+            logRow({
+              id: 'linked',
+              message: 'a very long linked message',
+              invocationId: 'inv-1',
+            }),
+          ],
+          nextCursor: null,
+        })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    const plain = wrapper.findAll('div').find((div) => div.text() === 'a very long plain message')
+    expect(plain?.attributes('title')).toBe('a very long plain message')
+    expect(wrapper.get('button.log-open').attributes('title')).toBe('a very long linked message')
+  })
+
+  it('reflects the default last-hour window when Since is unset', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.get('[data-testid="logs-default-since"]').text()).toContain('last hour')
+
+    route.query = { since: '1700000000000' }
+    await flush()
+    expect(wrapper.find('[data-testid="logs-default-since"]').exists()).toBe(false)
+  })
+
+  it('offers Retry with an alert for a failed invocation load', async () => {
+    const row = logRow({ invocationId: 'inv-1', message: 'boom' })
+    let attempts = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1')) {
+        attempts++
+        if (attempts === 1) return Promise.reject(new Error('invocation down'))
+        return Promise.resolve({ logs: [row] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [row], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.get('button.log-open').trigger('click')
+    await flush()
+
+    const drawer = wrapper.find('[aria-label="Invocation detail"]')
+    expect(drawer.exists()).toBe(true)
+    const alert = drawer.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('invocation down')
+    const retry = drawer.findAll('button').find((button) => button.text().trim() === 'Retry')
+    expect(retry).toBeDefined()
+    await retry!.trigger('click')
+    await flush()
+
+    expect(attempts).toBe(2)
+    expect(drawer.find('[role="alert"]').exists()).toBe(false)
+    expect(drawer.text()).toContain('boom')
+  })
+
+  it('ignores a late failure from a previous invocation', async () => {
+    let rejectFirst!: (error: Error) => void
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1'))
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      if (path.includes('/observability/invocations/inv-2'))
+        return Promise.resolve({
+          logs: [logRow({ id: 'l2', invocationId: 'inv-2', message: 'second invocation log' })],
+        })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    route.query = { invocation: 'inv-1' }
+    const wrapper = mountExplorer()
+    await flush()
+    route.query = { invocation: 'inv-2' }
+    await flush()
+
+    const drawer = wrapper.find('[aria-label="Invocation detail"]')
+    expect(drawer.text()).toContain('second invocation log')
+
+    rejectFirst(new Error('first invocation failed'))
+    await flush()
+    expect(drawer.text()).toContain('second invocation log')
+    expect(drawer.text()).not.toContain('first invocation failed')
+    expect(drawer.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('traps focus in the drawer and returns it to the opener on close', async () => {
+    const row = logRow({ invocationId: 'inv-1', message: 'boom' })
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1')) return Promise.resolve({ logs: [row] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [row], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mount(LogsExplorer, {
+      attachTo: document.body,
+      global: { components: stubs },
+    })
+    await flush()
+    const opener = wrapper.get('button.log-open')
+    ;(opener.element as HTMLElement).focus()
+    await opener.trigger('click')
+    await flush()
+
+    const drawerEl = wrapper.find('[aria-label="Invocation detail"]').element as HTMLElement
+    expect(drawerEl.contains(document.activeElement)).toBe(true)
+    const focusables = Array.from(
+      drawerEl.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]')
+    )
+    expect(focusables.length).toBeGreaterThan(0)
+    const last = focusables.at(-1)!
+    last.focus()
+    expect(document.activeElement).toBe(last)
+    last.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    )
+    expect(document.activeElement).toBe(focusables[0])
+
+    await buttonByText(wrapper, 'Close')!.trigger('click')
+    await flush()
+    expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
   })
 })
