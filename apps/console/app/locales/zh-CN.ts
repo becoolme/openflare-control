@@ -420,7 +420,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.template.kvd1.title': 'KV + D1',
   'workers.template.kvd1.blurb': 'KV 计数器 · D1 笔记 API',
   'workers.template.analytics.title': 'Analytics Engine',
-  'workers.template.analytics.blurb': '每次请求写入一个数据点 · 在可观测中查询',
+  'workers.template.analytics.blurb': '每次请求写入一个数据点 · 在可观测性中查询',
   'workers.template.r2.title': 'R2 对象存储',
   'workers.template.r2.blurb': 'PUT/GET/DELETE /objects/:key · 列表',
   'workers.openDetails': '打开详情',
