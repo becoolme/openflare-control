@@ -12,6 +12,8 @@ import {
 // position collapses to a single `:` segment.
 const PG = ['api', 'v1', 'cells', ':', 'pg']
 const PG_ID = [...PG, ':']
+const K2 = ['api', 'v1', 'cells', ':', 'k2', 'streams']
+const K2_ID = [...K2, ':']
 
 describe('API key scope matrix', () => {
   // A key scoped only for team management must not inherit the team's secrets
@@ -93,6 +95,54 @@ describe('PG tenant management scope', () => {
   })
 })
 
+describe('K2 stream scope', () => {
+  it('is its own API-key resource, accepted by the scope schema', () => {
+    expect(API_KEY_RESOURCES).toContain('k2')
+    const parsed = apiKeyScopeShape.safeParse(['k2:read', 'k2:write'])
+    expect(parsed.success).toBe(true)
+  })
+
+  it('never inherits the broad cells scope', () => {
+    const expected: [string, readonly string[]][] = [
+      ['GET', K2],
+      ['GET', K2_ID],
+      ['GET', [...K2_ID, 'binding']],
+    ]
+    for (const [method, shape] of expected) {
+      expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+        type: 'anyOf',
+        scopes: ['k2:read'],
+      })
+    }
+
+    const writes: [string, readonly string[]][] = [
+      ['POST', K2],
+      ['DELETE', K2_ID],
+    ]
+    for (const [method, shape] of writes) {
+      expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+        type: 'anyOf',
+        scopes: ['k2:write'],
+      })
+    }
+  })
+
+  it('scopes the async DROP purge op to k2:write, not cells:write', () => {
+    expect(opScope({ channel: 'cell', kind: 'DROP', payload: { kind: 'k2' } })).toBe('k2:write')
+    // The neighbouring DROP kinds keep their own scopes.
+    expect(opScope({ channel: 'cell', kind: 'DROP', payload: { kind: 'd1' } })).toBe('d1:write')
+    expect(opScope({ channel: 'cell', kind: 'DROP', payload: { kind: 'queue' } })).toBe(
+      'queues:write'
+    )
+  })
+
+  it('admits k2:write to the generic cell-op ledger', () => {
+    const requirement = staticScopeRequirement('GET', ['api', 'v1', 'cells', ':', 'cell-ops'])
+    expect(requirement.type).toBe('anyOf')
+    if (requirement.type === 'anyOf') expect(requirement.scopes).toContain('k2:write')
+  })
+})
+
 describe('vectorize scope', () => {
   const VX = ['api', 'v1', 'cells', ':', 'vectorize', 'indexes']
   const VX_ID = [...VX, ':']
@@ -147,5 +197,19 @@ describe('observability scope', () => {
         scopes: ['observability:read'],
       })
     }
+  })
+
+  it('classifies the legacy cell logs route as observability, not cell containment', () => {
+    const shape = ['api', 'v1', 'cells', ':', 'logs']
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, shape)).toEqual({
+        type: 'anyOf',
+        scopes: ['observability:read'],
+      })
+    }
+    expect(staticScopeRequirement('GET', ['api', 'v1', 'cells', ':', 'metrics'])).toEqual({
+      type: 'anyOf',
+      scopes: ['cells:read'],
+    })
   })
 })

@@ -321,11 +321,55 @@ describe('tail consumer fixpoint exclusion', () => {
   })
 })
 
+describe('service cycle fixpoint exclusion', () => {
+  const serviceBinding = (resourceId: string) => ({
+    name: 'SVC',
+    type: 'SERVICE' as const,
+    resourceId,
+    permissionRead: true,
+    permissionWrite: false,
+  })
+
+  it('drops cycle members in reverse list order, then orphaned referrers', () => {
+    const built = build([
+      view({
+        workerId: 'aaa',
+        name: 'aaa',
+        hostnames: [],
+        bindings: [serviceBinding('bbb')] as never,
+      }),
+      view({
+        workerId: 'bbb',
+        name: 'bbb',
+        hostnames: [],
+        bindings: [serviceBinding('aaa')] as never,
+      }),
+      view({
+        workerId: 'ccc',
+        name: 'ccc',
+        hostnames: [],
+        bindings: [serviceBinding('aaa')] as never,
+      }),
+      view({ workerId: 'ddd', name: 'ddd', hostnames: [] }),
+    ])
+
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['ddd'])
+    expect(built.excluded).toEqual([
+      { workerId: 'bbb', reason: 'service bindings form a cycle' },
+      { workerId: 'aaa', reason: 'service bindings form a cycle' },
+      {
+        workerId: 'ccc',
+        reason: expect.stringContaining('service binding target is not serving'),
+      },
+    ])
+  })
+})
+
 describe('durable-object fixpoint resolution', () => {
   const className = 'Counter'
   const declarerClasses = [{ className, uniqueKey: 'a'.repeat(64), enableSql: true }]
-  const doBinding = (target: string) => ({
-    name: 'DO',
+  const doBinding = (target: string, name = 'DO') => ({
+    name,
     type: 'DO' as const,
     resourceId: `${target}:${className}`,
     permissionRead: true,
@@ -406,6 +450,79 @@ describe('durable-object fixpoint resolution', () => {
       },
     ])
   })
+
+  it('cascades durable-object exclusions through dependents in worker order', () => {
+    const built = build([
+      view({
+        workerId: 'a-declarer',
+        name: 'a-declarer',
+        hostnames: [],
+        durableObjectClasses: declarerClasses,
+        bindings: [
+          {
+            name: 'SVC',
+            type: 'SERVICE',
+            resourceId: 'gone',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ] as never,
+      }),
+      view({
+        workerId: 'b-ref',
+        name: 'b-ref',
+        hostnames: [],
+        durableObjectClasses: declarerClasses,
+        bindings: [doBinding('a-declarer')],
+      }),
+      view({
+        workerId: 'c-ref',
+        name: 'c-ref',
+        hostnames: [],
+        bindings: [doBinding('b-ref')],
+      }),
+    ])
+
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['a-declarer', 'b-ref', 'c-ref'])
+    for (const entry of built.excluded) {
+      expect(entry.reason).toContain('service binding target is not serving')
+    }
+  })
+
+  it('does not rescan the worker list per drop for many durable-object referrers (#1367)', () => {
+    // #1367: with the per-drop fixpoint scans every remaining worker on
+    // every pass, so 255 referrers with several DO bindings each multiply
+    // the scan cost by the drop count. The indexed worklist resolution
+    // never rescans the worker list to find the next drop.
+    const target = 'zz-empty-declarer'
+    const referrers = Array.from({ length: 255 }, (_, i) =>
+      view({
+        workerId: `ref-${String(i).padStart(3, '0')}`,
+        name: `ref-${String(i).padStart(3, '0')}`,
+        hostnames: [],
+        bindings: Array.from({ length: 8 }, (_, j) => doBinding(target, `DO${j}`)),
+      })
+    )
+    const workers = [...referrers, view({ workerId: target, name: target, hostnames: [] })]
+
+    const findIndexSpy = vi.spyOn(Array.prototype, 'findIndex')
+    let built!: ReturnType<typeof build>
+    let findIndexCalls = 0
+    try {
+      built = build(workers)
+    } finally {
+      findIndexCalls = findIndexSpy.mock.calls.length
+      findIndexSpy.mockRestore()
+    }
+
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([target])
+    expect(built.excluded).toHaveLength(255)
+    for (const entry of built.excluded) {
+      expect(entry.reason).toContain('service binding target is not serving')
+    }
+    expect(findIndexCalls).toBe(0)
+  })
 })
 
 describe('cross-worker workflow uniqueness fixpoint', () => {
@@ -453,6 +570,41 @@ describe('cross-worker workflow uniqueness fixpoint', () => {
     ])
     expect(built.excluded).toEqual([])
     expect(built.payload.tenants[0]!.workers).toHaveLength(4)
+  })
+
+  it('promotes the next declarant when the winner is excluded for another reason', () => {
+    // 'aaa' wins the (defining worker, name) uniqueness tie-break, but it
+    // is excluded for an unrelated bad service binding. The sequential
+    // fixpoint drops 'aaa' first, so 'bbb' becomes the winner and keeps
+    // serving instead of being dropped as a collision loser in the same
+    // pass.
+    const built = build([
+      view({
+        workerId: 'aaa',
+        name: 'aaa',
+        hostnames: [],
+        workflows: [wf('shared', 'mmm-def', 'WF0')] as never,
+        bindings: [
+          {
+            name: 'SVC',
+            type: 'SERVICE',
+            resourceId: 'gone',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ] as never,
+      }),
+      worker('bbb', 't1', [wf('shared', 'mmm-def', 'WF0')]),
+      worker('mmm-def', 't1', []),
+    ])
+    const ids = built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()
+    expect(ids).toEqual(['bbb', 'mmm-def'])
+    expect(built.excluded).toEqual([
+      {
+        workerId: 'aaa',
+        reason: expect.stringContaining('service binding target is not serving'),
+      },
+    ])
   })
 
   it('a non-serving defining worker poisons the referrer, not itself', () => {

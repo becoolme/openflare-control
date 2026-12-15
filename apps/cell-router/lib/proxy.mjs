@@ -309,13 +309,14 @@ function connectFailure(verdict, endpoint, what) {
  * keep the stricter rule that only bodyless idempotent requests are replayed.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, idleTimeoutMs: number, hold?: import('./hold.mjs').UpstreamHold, connectTimeoutMs?: number }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, idleTimeoutMs: number, hold?: import('./hold.mjs').UpstreamHold, connectTimeoutMs?: number, httpRequest?: typeof http.request }} opts
  */
 export function createHttpHandler({
   resolve,
   idleTimeoutMs,
   hold = HOLD_DISABLED,
   connectTimeoutMs = 5000,
+  httpRequest = http.request,
 }) {
   /**
    * @param {object} req node IncomingMessage
@@ -359,9 +360,15 @@ export function createHttpHandler({
       session.end()
       if (!res.writableFinished) current?.destroy()
     })
+    let awaitingFirstConnect = true
+    let connectFailureAnswered = false
+    let lastEndpoint = endpoints[0]
     /** Answer a request whose upstream could not be connected. */
     const failConnect = (verdict, endpoint) => {
       session.end()
+      awaitingFirstConnect = false
+      if (connectFailureAnswered || res.writableEnded || res.destroyed) return
+      connectFailureAnswered = true
       const failure = connectFailure(verdict, endpoint, '')
       writeError(
         res,
@@ -372,6 +379,11 @@ export function createHttpHandler({
       // The body was never read; drain it so the client sees the answer.
       if (!piped) req.resume()
     }
+    session.onExpiry((verdict) => {
+      if (!awaitingFirstConnect) return
+      failConnect(verdict, lastEndpoint)
+      current?.destroy()
+    })
     /** Every endpoint refused the connect: hold, or give up. */
     const holdOrFail = (endpoint) => {
       const verdict = session.wait(() => {
@@ -387,6 +399,9 @@ export function createHttpHandler({
         attempt(0)
       })
       if (verdict) failConnect(verdict, endpoint)
+      // Held again (a stale pooled socket after an earlier connect): the
+      // request is back to waiting for a connect, under the hold deadline.
+      else awaitingFirstConnect = true
     }
     /**
      * @param {number} index endpoint to try
@@ -394,11 +409,13 @@ export function createHttpHandler({
      *   after a stale pooled socket
      */
     const attemptConnect = (index, staleRetried = false) => {
-      const { host, port } = endpoints[index]
+      const endpoint = endpoints[index]
+      const { host, port } = endpoint
+      lastEndpoint = endpoint
       let connected = false
       /** @type {ReturnType<typeof setTimeout> | null} */
       let connectTimer = null
-      const upstream = http.request(
+      const upstream = httpRequest(
         {
           host,
           port,
@@ -417,10 +434,26 @@ export function createHttpHandler({
         }
       )
       current = upstream
+      // With a hold, bound each connect attempt by both its own cap and the
+      // request's remaining hold budget. Start the timer immediately so DNS
+      // and agent work before socket assignment cannot escape that budget.
+      if (hold.holdMs > 0) {
+        const budgetMs = awaitingFirstConnect
+          ? Math.min(connectTimeoutMs, session.remainingMs())
+          : connectTimeoutMs
+        connectTimer = setTimeout(() => upstream.destroy(connectTimeoutError()), budgetMs)
+      }
       const onConnected = () => {
+        if (connectFailureAnswered || res.writableEnded || res.destroyed) {
+          upstream.destroy()
+          return
+        }
         connected = true
+        awaitingFirstConnect = false
         if (connectTimer) clearTimeout(connectTimer)
         connectTimer = null
+        // Only give the slot back: a reused pooled socket also lands here,
+        // and if it turns out stale the fresh retry may still need to hold.
         session.releaseSlot()
         // Only now may the body leave the client request: until a socket is
         // connected, a failed attempt can still be retried elsewhere.
@@ -435,11 +468,6 @@ export function createHttpHandler({
           return
         }
         socket.once('connect', onConnected)
-        // With a hold, bound each connect attempt: a connect to a container
-        // address that just vanished can hang until the kernel gives up.
-        if (hold.holdMs > 0) {
-          connectTimer = setTimeout(() => upstream.destroy(connectTimeoutError()), connectTimeoutMs)
-        }
       })
       upstream.on('timeout', () => upstream.destroy(new Error('upstream idle timeout')))
       upstream.on('error', (error) => {
@@ -488,6 +516,7 @@ export function createHttpHandler({
     // and hold retries call this function from emitter/timer callbacks, where
     // an uncaught throw would kill the shared router process.
     const attempt = (index, staleRetried = false) => {
+      if (awaitingFirstConnect && session.expireIfDue()) return
       try {
         attemptConnect(index, staleRetried)
       } catch {
@@ -526,13 +555,14 @@ export function createHttpHandler({
  * unbounded number of file descriptors on the shared edge.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, connectTimeoutMs?: number, maxTunnels?: number, hold?: import('./hold.mjs').UpstreamHold }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, connectTimeoutMs?: number, maxTunnels?: number, hold?: import('./hold.mjs').UpstreamHold, netConnect?: typeof net.connect }} opts
  */
 export function createUpgradeHandler({
   resolve,
   connectTimeoutMs = 5000,
   maxTunnels = 4096,
   hold = HOLD_DISABLED,
+  netConnect = net.connect,
 }) {
   // Live tunnel count across the whole server. A tunnel is counted from the
   // moment it is accepted (the connect phase already pins a client fd) until
@@ -601,29 +631,15 @@ export function createUpgradeHandler({
     })
     socket.on('error', () => current?.destroy())
     let endpoints = endpointsOf(resolution)
-    /** Every endpoint refused the connect: hold, or answer the client. */
-    const holdOrFail = (error, endpoint) => {
-      const verdict = session.wait(() => {
-        if (socket.destroyed) return
-        try {
-          // Re-resolve on every retry, as the HTTP handler does.
-          const next = resolve(host)
-          if (next.kind !== 'routed' && next.kind !== 'fallback') {
-            socket.end(
-              'HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: no upstream for websocket\n'
-            )
-            return
-          }
-          endpoints = endpointsOf(next)
-          connect(0)
-        } catch (thrown) {
-          console.error('[cell-router] upgrade hold retry failed:', thrown)
-          socket.destroy()
-        }
-      })
-      if (!verdict) return
+    let awaitingFirstConnect = true
+    let connectFailureAnswered = false
+    let lastEndpoint = endpoints[0]
+    /** Answer an upgrade whose upstream could not be connected. */
+    const answerConnectFailure = (verdict, endpoint, error = null) => {
       session.end()
-      if (socket.destroyed) return
+      awaitingFirstConnect = false
+      if (connectFailureAnswered || socket.destroyed) return
+      connectFailureAnswered = true
       if (verdict.reason === 'disabled') {
         const timeout = error instanceof Error && error.message === 'upstream connect timeout'
         socket.end(
@@ -638,16 +654,58 @@ export function createUpgradeHandler({
         `HTTP/1.1 ${failure.status} ${failure.status === 503 ? 'Service Unavailable' : 'Bad Gateway'}\r\ncontent-type: text/plain\r\n${retryAfter}connection: close\r\n\r\n${failure.message}`
       )
     }
+    session.onExpiry((verdict) => {
+      if (!awaitingFirstConnect) return
+      answerConnectFailure(verdict, lastEndpoint)
+      current?.destroy()
+    })
+    /** Every endpoint refused the connect: hold, or answer the client. */
+    const holdOrFail = (error, endpoint) => {
+      const verdict = session.wait(() => {
+        if (socket.destroyed || connectFailureAnswered) return
+        try {
+          // Re-resolve on every retry, as the HTTP handler does.
+          const next = resolve(host)
+          if (next.kind !== 'routed' && next.kind !== 'fallback') {
+            session.end()
+            awaitingFirstConnect = false
+            connectFailureAnswered = true
+            socket.end(
+              'HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: no upstream for websocket\n'
+            )
+            return
+          }
+          endpoints = endpointsOf(next)
+          connect(0)
+        } catch (thrown) {
+          console.error('[cell-router] upgrade hold retry failed:', thrown)
+          socket.destroy()
+        }
+      })
+      if (!verdict) return
+      answerConnectFailure(verdict, endpoint, error)
+    }
     /** @param {number} index */
     const connectOnce = (index) => {
-      const { host: upHost, port } = endpoints[index]
-      const upstream = net.connect({ host: upHost, port })
+      const endpoint = endpoints[index]
+      const { host: upHost, port } = endpoint
+      lastEndpoint = endpoint
+      const upstream = netConnect({ host: upHost, port })
       current = upstream
       let connected = false
-      upstream.setTimeout(connectTimeoutMs)
+      const budgetMs =
+        hold.holdMs > 0 && awaitingFirstConnect
+          ? Math.min(connectTimeoutMs, session.remainingMs())
+          : connectTimeoutMs
+      upstream.setTimeout(budgetMs)
       upstream.once('timeout', () => upstream.destroy(connectTimeoutError()))
       upstream.once('connect', () => {
+        if (connectFailureAnswered || socket.destroyed) {
+          upstream.destroy()
+          return
+        }
         connected = true
+        awaitingFirstConnect = false
         session.end()
         upstream.setTimeout(0)
         const headers = forwardHeaders(req.headers, req.socket.remoteAddress)
@@ -662,10 +720,11 @@ export function createUpgradeHandler({
         upstream.pipe(socket)
       })
       upstream.on('error', (error) => {
-        if (connected || socket.destroyed) {
+        if (connected) {
           socket.destroy()
           return
         }
+        if (connectFailureAnswered || socket.destroyed) return
         // Nothing has been written upstream before the connect: fail over,
         // then hold, exactly like the HTTP path.
         if (index + 1 < endpoints.length) {
@@ -677,6 +736,8 @@ export function createUpgradeHandler({
           return
         }
         session.end()
+        awaitingFirstConnect = false
+        connectFailureAnswered = true
         socket.end(
           'HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: upstream websocket unreachable\n'
         )
@@ -689,15 +750,18 @@ export function createUpgradeHandler({
     // synchronously for a malformed endpoint port, and this function can run
     // inside an upstream error callback or a hold timer.
     const connect = (index) => {
+      if (awaitingFirstConnect && session.expireIfDue()) return
       try {
         connectOnce(index)
       } catch {
-        if (socket.destroyed) return
+        if (socket.destroyed || connectFailureAnswered) return
         if (index + 1 < endpoints.length) {
           connect(index + 1)
           return
         }
         session.end()
+        awaitingFirstConnect = false
+        connectFailureAnswered = true
         socket.end(
           'HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: upstream websocket endpoint is unusable\n'
         )

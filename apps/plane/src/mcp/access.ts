@@ -499,6 +499,7 @@ const OP_LOOKUP_SCOPES = new Set([
   'd1:write',
   'queues:read',
   'queues:write',
+  'k2:write',
   'workflows:read',
   'workflows:write',
   'workers:write',

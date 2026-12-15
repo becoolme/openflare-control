@@ -269,6 +269,15 @@ creating a D1 export and minting its download URL are the
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
 control is on minting it.
 
+Secret-returning notification routes are protected in both scopes. Creating
+a channel returns a generated generic-webhook signing secret once and
+rotating replaces it, so `notifications.channel.create`,
+`notifications.channel.rotate_secret`, `teams.notification_channel.create`
+and `teams.notification_channel.rotate_secret` are Recommended `grace` for
+an interactive console session (the team pair is in the secrets category at
+medium risk). Changing, deleting or testing a team channel returns no
+secret and stays routine (`off` under Recommended).
+
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
   asked to step up before the handler's own authorization refuses it.
@@ -426,7 +435,8 @@ log redaction are part of the isolation boundary.
 | 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                                                                                                                  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days.                     |
 | 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                                                                                                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                                               |
 | 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it.                                                                                         | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.                                 |
-| 8   | `vectorize` was absent from the API-key resource list, so Vectorize index management inherited the broad `cells` path scope: a `cells:read` key could list every team's indexes on a cell, and a `cells:write` key could create an index for an arbitrary team or purge another team's index storage. Its `STORAGE_PURGE` op was likewise `cells:write`. | `vectorize` is an API-key resource, so reads need `vectorize:read` and mutations — including the purge op and its polling — need `vectorize:write`. |
+| 8   | `k2` was absent from the API-key resource list, so K2 stream management inherited the broad `cells` path scope: a `cells:read` key could list every team's streams on a cell, and a `cells:write` key could create a stream for an arbitrary team or delete/purge another team's stream (the async `DROP` op likewise needed only `cells:write`).        | `k2` is an API-key resource, so reads need `k2:read` and mutations need `k2:write`; the `DROP` op with payload kind `k2` now also needs `k2:write`. |
+| 9   | `vectorize` was absent from the API-key resource list, so Vectorize index management inherited the broad `cells` path scope: a `cells:read` key could list every team's indexes on a cell, and a `cells:write` key could create an index for an arbitrary team or purge another team's index storage. Its `STORAGE_PURGE` op was likewise `cells:write`. | `vectorize` is an API-key resource, so reads need `vectorize:read` and mutations — including the purge op and its polling — need `vectorize:write`. |
 
 ## Cell meter ownership
 

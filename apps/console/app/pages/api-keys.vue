@@ -18,7 +18,7 @@ interface ApiKey {
 // grants read, write, or both. '*' exists for operators who want a revocable
 // full-access credential — it still cannot manage keys.
 const RESOURCES = [
-  'workers', 'kv', 'd1', 'r2', 'queues', 'hyperdrive', 'pg', 'workflows',
+  'workers', 'kv', 'd1', 'r2', 'queues', 'k2', 'hyperdrive', 'pg', 'workflows',
   'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'observability', 'vectorize',
 ] as const
 
