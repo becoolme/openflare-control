@@ -1367,6 +1367,7 @@ maybe('container volume backups e2e', () => {
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],
       enabled: false,
+      dailyAtUtc: 1,
       retentionCount: 1,
       retentionDays: 0,
     })
@@ -1390,6 +1391,7 @@ maybe('container volume backups e2e', () => {
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],
       enabled: false,
+      dailyAtUtc: 1,
       retentionCount: 1,
       retentionDays: 0,
     })
