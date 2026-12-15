@@ -4,6 +4,7 @@ import {
   aggregateMetrics,
   cellReportSchema,
   MAX_RESOURCE_CLASSES_PER_OWNER,
+  MAX_RESOURCE_OWNERS_PER_KIND,
   MAX_RESOURCE_RECORDS_PER_KIND,
   MAX_RESOURCE_RECORDS_TOTAL,
   percentile,
@@ -526,47 +527,76 @@ describe('cellReportSchema resource record caps', () => {
       },
     })
 
-  it('accepts records at the per-kind cap and rejects one past it', () => {
-    const atCap = withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND) })
-    expect(cellReportSchema.safeParse(atCap).success).toBe(true)
+  const parseResources = (raw: CellReport) => {
+    const parsed = cellReportSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) throw parsed.error
+    return parsed.data
+  }
 
-    const overCap = withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND + 1) })
-    const parsed = cellReportSchema.safeParse(overCap)
-    expect(parsed.success).toBe(false)
-    if (!parsed.success) {
-      expect(parsed.error.issues.map((i) => i.path.join('.'))).toContain('resources.d1')
-    }
+  it('keeps records at the per-kind cap untouched', () => {
+    const data = parseResources(withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND) }))
+    expect(Object.keys(data.resources!.d1)).toHaveLength(MAX_RESOURCE_RECORDS_PER_KIND)
+    expect(data.resources!.errors).toEqual([])
   })
 
-  it('rejects queue records past the per-kind cap', () => {
+  it('trims d1 records past the cap instead of rejecting the whole report', () => {
+    const raw = withResources({ d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND + 5) })
+    const data = parseResources(raw)
+    // The rest of the report (pods = CPU/billing) survives.
+    expect(data.pods).toEqual(raw.pods)
+    const kept = Object.keys(data.resources!.d1)
+    expect(kept).toHaveLength(MAX_RESOURCE_RECORDS_PER_KIND)
+    // Deterministic subset: the lowest sorted keys, so history stays stable.
+    expect(kept).toEqual(Object.keys(d1Records(MAX_RESOURCE_RECORDS_PER_KIND)).sort())
+    expect(data.resources!.errors).toEqual([
+      `plane kept ${MAX_RESOURCE_RECORDS_PER_KIND} d1 records and dropped 5 past the report cap`,
+    ])
+  })
+
+  it('trims queue records past the per-kind cap', () => {
     const queues = Object.fromEntries(
       Array.from({ length: MAX_RESOURCE_RECORDS_PER_KIND + 1 }, (_, i) => [
         String(i).padStart(26, '0'),
         queueStats,
       ])
     )
-    expect(cellReportSchema.safeParse(withResources({ queues })).success).toBe(false)
+    const data = parseResources(withResources({ queues }))
+    expect(Object.keys(data.resources!.queues)).toHaveLength(MAX_RESOURCE_RECORDS_PER_KIND)
+    expect(data.resources!.errors).toHaveLength(1)
   })
 
-  it('rejects classes past the per-owner cap', () => {
+  it('trims classes past the per-owner cap', () => {
     const classes = Object.fromEntries(
-      Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER + 1 }, (_, i) => [
-        `cls-${i}`,
+      Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER + 3 }, (_, i) => [
+        `cls-${String(i).padStart(4, '0')}`,
         instanceSet,
       ])
     )
-    const parsed = cellReportSchema.safeParse(
-      withResources({ durableObjects: { 'team:worker': classes } })
+    const data = parseResources(withResources({ durableObjects: { 'team:worker': classes } }))
+    expect(Object.keys(data.resources!.durableObjects['team:worker']!)).toHaveLength(
+      MAX_RESOURCE_CLASSES_PER_OWNER
     )
-    expect(parsed.success).toBe(false)
-    if (!parsed.success) {
-      expect(parsed.error.issues.map((i) => i.path.join('.'))).toContain(
-        'resources.durableObjects.team:worker'
-      )
-    }
+    expect(data.resources!.errors).toEqual([
+      `plane kept ${MAX_RESOURCE_CLASSES_PER_OWNER} durable object classes per owner and dropped 3 past the report cap`,
+    ])
   })
 
-  it('rejects a report whose total resource records exceed the cap', () => {
+  it('trims owners past the per-kind owner cap', () => {
+    const workflows = Object.fromEntries(
+      Array.from({ length: MAX_RESOURCE_OWNERS_PER_KIND + 2 }, (_, i) => [
+        `owner-${String(i).padStart(5, '0')}`,
+        { cls: instanceSet },
+      ])
+    )
+    const data = parseResources(withResources({ workflows }))
+    expect(Object.keys(data.resources!.workflows)).toHaveLength(MAX_RESOURCE_OWNERS_PER_KIND)
+    expect(data.resources!.errors).toEqual([
+      `plane kept ${MAX_RESOURCE_OWNERS_PER_KIND} workflow owners and dropped 2 past the report cap`,
+    ])
+  })
+
+  it('bounds the total resource records across kinds', () => {
     // Each individual map stays within its own cap; only the total is over.
     const owners = Math.ceil(
       (MAX_RESOURCE_RECORDS_TOTAL -
@@ -575,16 +605,12 @@ describe('cellReportSchema resource record caps', () => {
         1) /
         MAX_RESOURCE_CLASSES_PER_OWNER
     )
+    const fullOwner = () =>
+      Object.fromEntries(
+        Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER }, (_, j) => [`cls-${j}`, instanceSet])
+      )
     const workflows = Object.fromEntries(
-      Array.from({ length: owners }, (_, i) => [
-        `owner-${i}`,
-        Object.fromEntries(
-          Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER }, (_, j) => [
-            `cls-${j}`,
-            instanceSet,
-          ])
-        ),
-      ])
+      Array.from({ length: owners }, (_, i) => [`owner-${String(i).padStart(3, '0')}`, fullOwner()])
     )
     const raw = withResources({
       d1: d1Records(MAX_RESOURCE_RECORDS_PER_KIND),
@@ -594,20 +620,22 @@ describe('cellReportSchema resource record caps', () => {
           queueStats,
         ])
       ),
-      durableObjects: {
-        'team:worker': Object.fromEntries(
-          Array.from({ length: MAX_RESOURCE_CLASSES_PER_OWNER }, (_, j) => [
-            `cls-${j}`,
-            instanceSet,
-          ])
-        ),
-      },
+      durableObjects: { 'team:worker': fullOwner() },
       workflows,
     })
-    const parsed = cellReportSchema.safeParse(raw)
-    expect(parsed.success).toBe(false)
-    if (!parsed.success) {
-      expect(parsed.error.issues.some((i) => i.message.includes('in total'))).toBe(true)
-    }
+    const data = parseResources(raw)
+    const r = data.resources!
+    const count = (owners: Record<string, Record<string, unknown>>) =>
+      Object.values(owners).reduce((n, classes) => n + Object.keys(classes).length, 0)
+    const total =
+      Object.keys(r.d1).length +
+      Object.keys(r.queues).length +
+      count(r.workflows) +
+      count(r.durableObjects)
+    expect(total).toBeLessThanOrEqual(MAX_RESOURCE_RECORDS_TOTAL)
+    // d1 and queues fill the budget first; whole owners are dropped after.
+    expect(Object.keys(r.d1)).toHaveLength(MAX_RESOURCE_RECORDS_PER_KIND)
+    expect(Object.keys(r.queues)).toHaveLength(MAX_RESOURCE_RECORDS_PER_KIND)
+    expect(r.errors.some((e) => e.includes('in total'))).toBe(true)
   })
 })

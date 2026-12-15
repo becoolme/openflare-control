@@ -218,87 +218,130 @@ const classKey = z.string().min(1).max(64)
  * but a near-limit body made of tiny records still held tens of thousands of
  * d1/queue/class entries, and ingest expanded all of them into one
  * synchronous store write that blocked the event loop for the whole report.
- * These bounds sit at the scale of the schema's other caps (2,000 containers
- * per report, 5,000 workers per pod) and keep one report's point expansion
- * bounded; the production ingest path additionally chunks and yields.
+ * These bounds keep one report's point expansion bounded; the production
+ * ingest path additionally chunks and yields.
+ *
+ * Records past a cap are trimmed, never rejected: `resources` is one
+ * optional part of the report, and failing validation would also discard
+ * the pod CPU/billing, host and container samples of a large multi-tenant
+ * cell on every report. Keys are kept in sorted order so successive reports
+ * keep the same subset (stable history), and each trim is recorded in
+ * `resources.errors` so the gap is visible instead of silent.
  */
 export const MAX_RESOURCE_RECORDS_PER_KIND = 2_000
 export const MAX_RESOURCE_OWNERS_PER_KIND = 2_000
 export const MAX_RESOURCE_CLASSES_PER_OWNER = 256
 export const MAX_RESOURCE_RECORDS_TOTAL = 10_000
 
-function boundedRecord<V extends z.ZodType>(
-  keySchema: z.ZodType<string>,
-  valueSchema: V,
-  max: number,
-  label: string
-) {
-  return z.record(keySchema, valueSchema).superRefine((record, ctx) => {
-    if (Object.keys(record).length > max) {
-      ctx.addIssue({ code: 'custom', message: `${label} is limited to ${max} entries` })
-    }
-  })
+interface Trimmed<V> {
+  record: Record<string, V>
+  dropped: number
 }
 
-function resourceRecordCount(resources: {
-  d1: Record<string, unknown>
-  queues: Record<string, unknown>
-  workflows: Record<string, Record<string, unknown>>
-  durableObjects: Record<string, Record<string, unknown>>
-}): number {
-  let total = Object.keys(resources.d1).length + Object.keys(resources.queues).length
-  for (const classes of Object.values(resources.workflows)) total += Object.keys(classes).length
-  for (const classes of Object.values(resources.durableObjects))
-    total += Object.keys(classes).length
+function keepFirstSorted<V>(record: Record<string, V>, max: number): Trimmed<V> {
+  const keys = Object.keys(record)
+  if (keys.length <= max) return { record, dropped: 0 }
+  keys.sort()
+  const kept: Record<string, V> = {}
+  for (const key of keys.slice(0, Math.max(0, max))) kept[key] = record[key] as V
+  return { record: kept, dropped: keys.length - Math.max(0, max) }
+}
+
+function classCount(owners: Record<string, Record<string, unknown>>): number {
+  let total = 0
+  for (const classes of Object.values(owners)) total += Object.keys(classes).length
   return total
 }
+
+/** Keep whole owners (sorted) while their classes fit in `budget`. */
+function keepOwnersWithin<V>(
+  owners: Record<string, Record<string, V>>,
+  budget: number
+): { owners: Record<string, Record<string, V>>; dropped: number } {
+  if (classCount(owners) <= budget) return { owners, dropped: 0 }
+  const kept: Record<string, Record<string, V>> = {}
+  let used = 0
+  let dropped = 0
+  for (const owner of Object.keys(owners).sort()) {
+    const classes = owners[owner] as Record<string, V>
+    const n = Object.keys(classes).length
+    if (used + n <= budget) {
+      kept[owner] = classes
+      used += n
+    } else {
+      dropped += n
+    }
+  }
+  return { owners: kept, dropped }
+}
+
+const ownerClassesSchema = z.record(classKey, instanceSetSchema)
 
 const resourcesSchema = z
   .object({
     sampledAtMs: count,
-    d1: boundedRecord(
-      z.string().regex(/^[a-z0-9]{26}$/),
-      d1StatsSchema,
-      MAX_RESOURCE_RECORDS_PER_KIND,
-      'd1 records'
-    ),
-    queues: boundedRecord(
-      z.string().regex(/^[a-z0-9]{26}$/),
-      queueStatsSchema,
-      MAX_RESOURCE_RECORDS_PER_KIND,
-      'queue records'
-    ),
-    workflows: boundedRecord(
-      resourceKey,
-      boundedRecord(
-        classKey,
-        instanceSetSchema,
-        MAX_RESOURCE_CLASSES_PER_OWNER,
-        'workflow classes per owner'
-      ),
-      MAX_RESOURCE_OWNERS_PER_KIND,
-      'workflow owners'
-    ),
-    durableObjects: boundedRecord(
-      resourceKey,
-      boundedRecord(
-        classKey,
-        instanceSetSchema,
-        MAX_RESOURCE_CLASSES_PER_OWNER,
-        'durable object classes per owner'
-      ),
-      MAX_RESOURCE_OWNERS_PER_KIND,
-      'durable object owners'
-    ),
+    d1: z.record(z.string().regex(/^[a-z0-9]{26}$/), d1StatsSchema),
+    queues: z.record(z.string().regex(/^[a-z0-9]{26}$/), queueStatsSchema),
+    workflows: z.record(resourceKey, ownerClassesSchema),
+    durableObjects: z.record(resourceKey, ownerClassesSchema),
     errors: z.array(z.string().max(512)).max(500),
   })
   .strict()
-  .superRefine((resources, ctx) => {
-    if (resourceRecordCount(resources) > MAX_RESOURCE_RECORDS_TOTAL) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `resource records are limited to ${MAX_RESOURCE_RECORDS_TOTAL} in total`,
-      })
+  .transform((resources) => {
+    const notes: string[] = []
+    const note = (dropped: number, what: string, cap: number) => {
+      if (dropped > 0) {
+        notes.push(`plane kept ${cap} ${what} and dropped ${dropped} past the report cap`)
+      }
+    }
+
+    const d1 = keepFirstSorted(resources.d1, MAX_RESOURCE_RECORDS_PER_KIND)
+    note(d1.dropped, 'd1 records', MAX_RESOURCE_RECORDS_PER_KIND)
+    const queues = keepFirstSorted(resources.queues, MAX_RESOURCE_RECORDS_PER_KIND)
+    note(queues.dropped, 'queue records', MAX_RESOURCE_RECORDS_PER_KIND)
+
+    const ownerKinds = (['workflows', 'durableObjects'] as const).map((kind) => {
+      const label = kind === 'workflows' ? 'workflow' : 'durable object'
+      const owners = keepFirstSorted(resources[kind], MAX_RESOURCE_OWNERS_PER_KIND)
+      note(owners.dropped, `${label} owners`, MAX_RESOURCE_OWNERS_PER_KIND)
+      let classesDropped = 0
+      const record: Record<string, Record<string, CellReportInstanceSet>> = {}
+      for (const [owner, classes] of Object.entries(owners.record)) {
+        const trimmed = keepFirstSorted(classes, MAX_RESOURCE_CLASSES_PER_OWNER)
+        classesDropped += trimmed.dropped
+        record[owner] = trimmed.record
+      }
+      note(classesDropped, `${label} classes per owner`, MAX_RESOURCE_CLASSES_PER_OWNER)
+      return { kind, label, record }
+    })
+
+    // Total budget, filled in a fixed order: d1, queues, workflows, durable objects.
+    let budget = MAX_RESOURCE_RECORDS_TOTAL
+    const d1Total = keepFirstSorted(d1.record, budget)
+    budget -= Object.keys(d1Total.record).length
+    const queuesTotal = keepFirstSorted(queues.record, budget)
+    budget -= Object.keys(queuesTotal.record).length
+    let totalDropped = d1Total.dropped + queuesTotal.dropped
+    const owned: Record<string, Record<string, Record<string, CellReportInstanceSet>>> = {}
+    for (const { kind, record } of ownerKinds) {
+      const within = keepOwnersWithin(record, budget)
+      owned[kind] = within.owners
+      budget -= classCount(within.owners)
+      totalDropped += within.dropped
+    }
+    if (totalDropped > 0) {
+      notes.push(
+        `plane kept ${MAX_RESOURCE_RECORDS_TOTAL} resource records in total and dropped ${totalDropped} past the report cap`
+      )
+    }
+
+    return {
+      ...resources,
+      d1: d1Total.record,
+      queues: queuesTotal.record,
+      workflows: owned.workflows as Record<string, Record<string, CellReportInstanceSet>>,
+      durableObjects: owned.durableObjects as Record<string, Record<string, CellReportInstanceSet>>,
+      errors: notes.length > 0 ? [...resources.errors, ...notes] : resources.errors,
     }
   })
 
