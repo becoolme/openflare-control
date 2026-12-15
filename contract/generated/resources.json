@@ -5719,6 +5719,11 @@
               "coveredBy": "metrics.worker.errors-and-bytes"
             },
             {
+              "path": "nextExpectedSampleAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
               "path": "note",
               "status": "covered-observation",
               "coveredBy": "metrics.worker.errors-and-bytes"
@@ -5737,6 +5742,16 @@
               "path": "responseBytes",
               "status": "covered-real",
               "coveredBy": "metrics.worker.errors-and-bytes"
+            },
+            {
+              "path": "sampleIntervalMs",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
+              "path": "sampledAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
             },
             {
               "path": "serverErrors",
@@ -7655,6 +7670,11 @@
               "coveredBy": "metrics.queue.durable-ack-counter"
             },
             {
+              "path": "nextExpectedSampleAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.queue.actual-use-stats"
+            },
+            {
               "path": "note",
               "status": "covered-observation",
               "coveredBy": "metrics.queue.actual-use-stats"
@@ -7676,6 +7696,11 @@
             },
             {
               "path": "queueId",
+              "status": "covered-observation",
+              "coveredBy": "metrics.queue.actual-use-stats"
+            },
+            {
+              "path": "sampleIntervalMs",
               "status": "covered-observation",
               "coveredBy": "metrics.queue.actual-use-stats"
             },
@@ -10265,6 +10290,11 @@
               "coveredBy": "metrics.worker.errors-and-bytes"
             },
             {
+              "path": "nextExpectedSampleAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
               "path": "note",
               "status": "covered-observation",
               "coveredBy": "metrics.worker.errors-and-bytes"
@@ -10283,6 +10313,16 @@
               "path": "responseBytes",
               "status": "covered-real",
               "coveredBy": "metrics.worker.errors-and-bytes"
+            },
+            {
+              "path": "sampleIntervalMs",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
+              "path": "sampledAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
             },
             {
               "path": "serverErrors",
@@ -10361,6 +10401,11 @@
           "source": "apps/plane/src/admin/stats.ts",
           "fields": [
             {
+              "path": "nextExpectedSampleAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
               "path": "points",
               "status": "covered-real",
               "coveredBy": "metrics.worker.actual-use-window-series"
@@ -10369,6 +10414,16 @@
               "path": "points[].subrequests",
               "status": "covered-real",
               "coveredBy": "metrics.binding.subrequest-accounting"
+            },
+            {
+              "path": "sampleIntervalMs",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
+            },
+            {
+              "path": "sampledAt",
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.actual-use-window-series"
             },
             {
               "path": "source",

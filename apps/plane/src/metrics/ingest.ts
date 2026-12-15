@@ -4,6 +4,7 @@
  */
 import { mergeBounds, type CellReport, type CellReportInstanceSet } from '../cellReport.js'
 import { observations } from '../resourceHistory.js'
+import { REPORT_WINDOW_METRIC } from './freshness.js'
 import type { MetricsStore } from './store.js'
 import type { BucketName, Kind, Point } from './types.js'
 
@@ -143,6 +144,10 @@ function cellPoints(report: CellReport, ceiling: number): Point[] {
   out.add('launches_failed', 'counter', labels, failed)
   out.add('wakes_ok', 'counter', labels, wakesOk)
   out.add('wakes_failed', 'counter', labels, wakesFailed)
+  // The report's own elapsed window is the observed reporting cadence the
+  // freshness fields read back; a first report (window 0) has no cadence
+  // yet and writes nothing rather than a fabricated interval.
+  if (report.windowMs > 0) out.add(REPORT_WINDOW_METRIC, 'gauge', labels, report.windowMs)
   wake.emit(out, 'wake_seconds', labels)
   out.add('hibernated_tenants', 'gauge', labels, asleep)
   return out.points

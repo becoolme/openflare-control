@@ -3,6 +3,7 @@
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
 import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
+import { formatSampleInterval } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -120,6 +121,21 @@ async function refresh() {
     refreshing.value = false
   }
 }
+
+/** Snapshot freshness: when the gauges were sampled and how often the
+ *  cell report that carries them arrives. */
+const sampledLabel = computed(() => {
+  const s = stats.value
+  if (!s?.sampledAt)
+    return s?.sampleIntervalMs
+      ? `not reported yet · cell reports every ${formatSampleInterval(s.sampleIntervalMs)}`
+      : 'live from the cell'
+  const parts = ['sampled ' + new Date(s.sampledAt).toLocaleTimeString()]
+  if (s.sampleIntervalMs) parts.push('every ' + formatSampleInterval(s.sampleIntervalMs))
+  if (s.nextExpectedSampleAt)
+    parts.push('next ' + new Date(s.nextExpectedSampleAt).toLocaleTimeString())
+  return parts.join(' · ')
+})
 
 const producerWorkers = computed(() => stats.value?.producerWorkers ?? [])
 const consumerWorkers = computed(() => stats.value?.consumerWorkers ?? [])
@@ -670,11 +686,7 @@ watch(
           ><template #value
             ><span v-if="stats?.delivered == null" class="q-nr">not reported yet</span
             ><UiNum v-else :value="stats.delivered" /></template
-          ><UiMetricFoot>{{
-            stats?.sampledAt
-              ? 'sampled ' + new Date(stats.sampledAt).toLocaleTimeString()
-              : 'live from the cell'
-          }}</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{ sampledLabel }}</UiMetricFoot></UiMetricCard
         >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{

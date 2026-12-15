@@ -1591,6 +1591,9 @@ export type MetricsAggregate = {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: string
   note: string
   workers: Array<{

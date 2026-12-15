@@ -101,7 +101,36 @@ function expected(list: CellReport[], windowMs: number, stepMs: number) {
       largestBoundMs: les.length ? les[les.length - 1]! * 1000 : null,
     })
   }
-  return { source: 'runtime', windowMs, stepMs, sinceMs, untilMs, points }
+  const topSampledAtMs = points.reduce<number | null>(
+    (latest, p) =>
+      p.sampledAtMs !== null && (latest === null || p.sampledAtMs > latest)
+        ? p.sampledAtMs
+        : latest,
+    null
+  )
+  const interval =
+    list
+      .filter(
+        (r) =>
+          r.sampledAtMs === topSampledAtMs &&
+          r.pods.some((p) => p.workers.some((w) => w.workerId === WORKER))
+      )
+      .map((r) => r.windowMs)
+      .find((w) => w > 0) ?? null
+  return {
+    source: 'runtime',
+    windowMs,
+    stepMs,
+    sinceMs,
+    untilMs,
+    sampledAt: topSampledAtMs !== null ? new Date(topSampledAtMs).toISOString() : null,
+    sampleIntervalMs: interval,
+    nextExpectedSampleAt:
+      topSampledAtMs !== null && interval !== null
+        ? new Date(topSampledAtMs + interval).toISOString()
+        : null,
+    points,
+  }
 }
 
 let dir: string

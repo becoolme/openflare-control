@@ -1212,6 +1212,18 @@ sample is, and until the first sample arrives those fields are `null` with a
 `note` explaining the state while the ledger-derived counts are already real.
 All endpoints are read-only and never mutate state.
 
+Sampling freshness uses one vocabulary on the metrics, usage-series and
+queue-stats payloads: `sampledAt` is when the newest contributing sample was
+taken, `sampleIntervalMs` is the source's observed cadence (the newest cell
+report's own window for runtime sources; the per-minute bucket interval for
+the metered traffic series), and `nextExpectedSampleAt` is
+`sampledAt + sampleIntervalMs`. A `null` interval or due time means the
+cadence is not yet observed (for example a first report), never a fabricated
+default. The two measurement systems behind worker traffic — the meter
+pipeline (`source: "meter"`) and runtime cell reports (`source: "runtime"`)
+— therefore state their own freshness, so a runtime zero read shortly after
+traffic can be told apart from a report that has not landed yet.
+
 | Endpoint                                                                          | Response highlights                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/cells/{cell}/d1/databases/{id}/stats`                                | op ledger counts (`ops`/`pendingOps`/`failedOps`/`pendingMigrations`, `lastOpAt`) plus runtime `sizeBytes`, `pageCount`/`pageSize`, `tableCount`/`tables`, `indexCount`, `userVersion`                                             |
