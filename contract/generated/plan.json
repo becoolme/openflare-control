@@ -11928,6 +11928,43 @@
     },
     {
       "schemaVersion": 1,
+      "id": "notifications-secret-reveal",
+      "version": 1,
+      "owner": "notifications",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/notifications/channels/{channelId}/reveal-secret",
+          "method": "POST",
+          "path": "/api/v1/notifications/channels/{channelId}/reveal-secret",
+          "fields": [
+            "id",
+            "secret"
+          ],
+          "owner": "notifications",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/notifications.e2e.test.ts creates and rotates a webhook channel, re-reads the current secret through the audited reveal route, checks non-webhook rejection and confirms audit rows never contain the secret."
+        },
+        {
+          "operation": "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+          "fields": [
+            "id",
+            "secret"
+          ],
+          "owner": "notifications",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/notifications.e2e.test.ts exercises the team-scoped reveal after create and rotation; apps/plane/src/authz.e2e.test.ts pins viewer/other-team/API-key denial and apps/plane/src/stepUpEnforce.e2e.test.ts pins step-up enforcement."
+        }
+      ],
+      "file": "notifications-secret-reveal.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "observability-api",
       "version": 1,
       "owner": "observability",

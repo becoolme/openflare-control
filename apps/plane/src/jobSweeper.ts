@@ -11,6 +11,7 @@ import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitC
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 import { runWithJobContext } from './observability.js'
+import type { ComposeDeployRecoveryResult } from './admin/standaloneContainers.js'
 
 /**
  * B5 job sweeper: every plane-tracked job reaches a visible terminal state
@@ -139,11 +140,16 @@ export interface SweepResult {
   notifications: OutboxSweepResult
   commitStatuses: CommitStatusSweepResult
   ops: OpExpiryResult
+  composeDeploys?: ComposeDeployRecoveryResult
 }
 
 export async function sweepStuckJobs(
   pool: Pool,
-  options: { metrics?: ImageBuildMetricsSink; imageBuildsEnabled?: boolean } = {}
+  options: {
+    metrics?: ImageBuildMetricsSink
+    imageBuildsEnabled?: boolean
+    composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
+  } = {}
 ): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
   const disabledCancellation =
@@ -163,7 +169,19 @@ export async function sweepStuckJobs(
   // the same transition happen even when neither occurs.
   await expireContainerExecs(pool)
   const ops = await expireUndeliveredOps(pool)
-  return { git, imageBuilds, backups, publications, notifications, commitStatuses, ops }
+  const composeDeploys = options.composeDeployRecovery
+    ? await options.composeDeployRecovery()
+    : undefined
+  return {
+    git,
+    imageBuilds,
+    backups,
+    publications,
+    notifications,
+    commitStatuses,
+    ops,
+    composeDeploys,
+  }
 }
 
 export const DEFAULT_JOB_SWEEP_MS = 60_000
@@ -183,6 +201,9 @@ export function startJobSweeper(opts: {
   intervalMs: number
   metrics?: ImageBuildMetricsSink
   imageBuildsEnabled?: boolean
+  /** Compose deploy crash recovery; supplied by main.ts because deleting a
+   * partial stack needs signing and metrics beyond this module's plain pool. */
+  composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
   /**
    * Optional single-flight/leadership wrapper (the plane job runner in
    * main.ts, issue #679). When supplied, each tick's work runs through it
@@ -209,6 +230,7 @@ export function startJobSweeper(opts: {
       const r = await sweepStuckJobs(opts.pool, {
         metrics: opts.metrics,
         imageBuildsEnabled: opts.imageBuildsEnabled,
+        composeDeployRecovery: opts.composeDeployRecovery,
       })
       const touched =
         r.git.requeuedDeploymentIds.length +
@@ -228,7 +250,10 @@ export function startJobSweeper(opts: {
         r.commitStatuses.reclaimed +
         r.commitStatuses.expired +
         r.ops.cellOps +
-        r.ops.d1Ops
+        r.ops.d1Ops +
+        (r.composeDeploys?.interrupted ?? 0) +
+        (r.composeDeploys?.rolledBack ?? 0) +
+        (r.composeDeploys?.failed ?? 0)
       if (touched > 0) {
         opts.log(
           `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
@@ -240,7 +265,9 @@ export function startJobSweeper(opts: {
             `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
             `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}; ` +
-            `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops})`
+            `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops}); ` +
+            `compose deploys interrupted=${r.composeDeploys?.interrupted ?? 0} ` +
+            `rolledBack=${r.composeDeploys?.rolledBack ?? 0} failed=${r.composeDeploys?.failed ?? 0}`
         )
       }
     } catch (err) {

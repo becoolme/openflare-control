@@ -222,7 +222,11 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
-or rotation. Use it with the login to sign in to the console, or as a Bearer
+or rotation and is not recoverable later. If that response is lost, an operator
+must rotate the member credential again and capture that response: rotation
+revokes the member's sessions and personal API keys, so the second
+operator-mediated rotation is the documented lockout recovery path.
+Use it with the login to sign in to the console, or as a Bearer
 token against the management API. Console-session (and deprecated Basic-auth)
 mutations require `X-OpenFlare-Console-Request: 1`.
 
@@ -1404,9 +1408,15 @@ certificate, cell and quota events, either installation-wide or per team:
   `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
   channels;
 - `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
+- channel create, update, delete, secret rotation and secret reveal are audited
+  in the platform log; audit details identify the action but never include the
+  secret value;
 - `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
-  secret, returned once (Slack, Discord and Gotify channels are rotated by patching a
+  secret (Slack, Discord and Gotify channels are rotated by patching a
   replacement webhook URL);
+- `POST .../{channelId}/reveal-secret` is the audited recovery read of the
+  current generic-webhook signing secret when the create/rotate response was
+  lost;
 - `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
   per minute;
 - `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
@@ -1416,7 +1426,11 @@ team's channels and, as `deployer`, manage them. For an interactive console
 session, creating a channel and `rotate-secret` are step-up actions in both
 scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
 `teams.notification_channel.create` / `.rotate_secret` per team), Recommended
-`grace` because the generic-webhook forms return the signing secret. Payload format, signature
+`grace` because the generic-webhook forms return the signing secret.
+`reveal-secret` is a separate critical sensitive-read step-up action
+(`notifications.channel.reveal_secret` /
+`teams.notification_channel.reveal_secret`) and is unavailable through the MCP
+bridge. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 
