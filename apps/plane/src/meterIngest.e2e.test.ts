@@ -88,6 +88,14 @@ maybe('meter ingest e2e', () => {
          on conflict (cell_id) do update set token_hash=excluded.token_hash`,
       [cell, createHash('sha256').update(TOKEN).digest('hex')]
     )
+    // The usage series is bounded below by the team's created_at (a recycled
+    // team id must not read a previous owner's buckets), so the fixture team
+    // predates the anchor batches it meters.
+    await pool.query(
+      `insert into plane_teams (team_id, name, created_at) values ($1, $1, $2)
+         on conflict (team_id) do update set created_at=excluded.created_at`,
+      [TEAM, new Date(anchor - 86_400_000)]
+    )
     await place(WORKER, cell)
     await place(OTHER_WORKER, cell)
   })
@@ -211,6 +219,61 @@ maybe('meter ingest e2e', () => {
     const filteredBody = await filtered.json()
     expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([WORKER])
   })
+  it('bounds the usage series by the team created_at so a recycled team id cannot read the previous owner buckets', async () => {
+    // Buckets the previous owner of this team id left behind predate the new
+    // team row; the series must start at the new team's created_at (the same
+    // bound team usage and the quota evaluator already apply), and a worker
+    // whose team row is gone must not surface unguarded history either.
+    const recycled = `recycled-${suffix}`
+    const ghost = `ghost-${suffix}`
+    const nowMinute = Math.floor(Date.now() / 60_000) * 60_000
+    const createdAt = new Date(nowMinute - 10 * 60_000)
+    const beforeBucket = new Date(nowMinute - 20 * 60_000)
+    const afterBucket = new Date(nowMinute - 5 * 60_000)
+    const rollup = (bucket: Date, workerId: string, team: string | null, requests: number) =>
+      pool.query(
+        `insert into plane_meter_usage_rollups
+           (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
+         values ($1, $2, $3, $4, $5, $1, $1)`,
+        [bucket, cell, workerId, team, requests]
+      )
+    await pool.query('insert into plane_teams (team_id, name, created_at) values ($1, $1, $2)', [
+      recycled,
+      createdAt,
+    ])
+    await rollup(beforeBucket, `${recycled}:app`, recycled, 111)
+    await rollup(afterBucket, `${recycled}:app`, recycled, 222)
+    await rollup(afterBucket, `${ghost}:app`, ghost, 333)
+    try {
+      const series = async (teamId: string) =>
+        (
+          await (
+            await app.request(
+              `/api/v1/cells/${cell}/teams/${teamId}/workers/app/usage/series?windowMs=3600000`,
+              { headers: json }
+            )
+          ).json()
+        ).data.points
+      expect(await series(recycled)).toEqual([
+        {
+          startMs: afterBucket.getTime(),
+          requests: 222,
+          errors: 0,
+          responseBytes: 0,
+          cronInvocations: 0,
+          subrequests: {},
+        },
+      ])
+      expect(await series(ghost)).toEqual([])
+    } finally {
+      await pool.query('delete from plane_meter_usage_rollups where team_id in ($1, $2)', [
+        recycled,
+        ghost,
+      ])
+      await pool.query('delete from plane_teams where team_id=$1', [recycled])
+    }
+  })
+
   it('reports exact UTC team-period totals across cells and preserves CPU through pruning and replay', async () => {
     const team = 'usage-' + suffix
     const other = team + '-b'
