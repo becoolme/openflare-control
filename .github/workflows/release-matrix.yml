@@ -376,6 +376,162 @@ jobs:
       - if: always()
         run: docker compose down -v
 
+  # Real container cgroup metrics (#1706): the full metric matrix on a
+  # standaloneContainers lane — gVisor (runsc) registered with dockerd and
+  # the containers + standalone overlays, the production runtime shape.
+  # CONTRACT_CONTAINER_IMAGE is the digest-pinned nginx the worker
+  # container template already runs under runsc (TEMPLATE_CONTAINER_IMAGE
+  # in apps/plane/src/workerTemplates.ts), listening on port 80. The run
+  # is strict: it does not use the local report gate that tolerates the
+  # blocked Container prerequisite on a plain Docker host, so the
+  # container scenario must pass from real cgroup samples (container
+  # agent usage file -> cell report -> plane ingest -> endpoint
+  # readback). The uploaded report is the evidence source for
+  # reconciling contract/metrics.v1.json.
+  e2e-container-metrics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PLANE_ADMIN_TOKEN: cm-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: cm-e2e-signing-secret-0123456789
+      PLANE_SECRETS_KEY: cm-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: cm-e2e-console-password
+      POSTGRES_PASSWORD: cm-e2e-postgres-password
+      REDIS_PASSWORD: cm-e2e-redis-password
+      OF_CACHE_PURGE_TOKEN: cm-e2e-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: cm-e2e-traffic-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: cm-e2e-backup-token-0123456789abcdef00
+      OF_R2_ACCESS_KEY: cm-e2e-r2-access-key
+      OF_R2_SECRET_KEY: cm-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: cm-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: cm-e2e-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-cm-config
+      OF_CELL_ID: aio-cm-e2e
+      # Same overlay order the installer and the all-in-one contract lanes
+      # use (base, containers, standalone, source-build override, build
+      # cache, contract fixtures), so the cell advertises
+      # standaloneContainers and the metric scenarios keep their fixtures.
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.standalone-containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml
+      COMPOSE_PROJECT_NAME: openflare-container-metrics-${{ github.run_id }}
+      CONTRACT_MATRIX_COMPOSE_PROJECT: openflare-container-metrics-${{ github.run_id }}
+      ACTIONS_CACHE_SERVICE_V2: 'true'
+      COMPOSE_PROFILES: containers
+      OPENFLARE_ENABLE_CONTAINERS: '1'
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
+      OF_CONTAINER_RUNTIME: runsc
+      OF_STANDALONE_RUNTIME: runsc
+      OPENFLARE_CONTAINER_AGENT_IMAGE: openflare-container-agent:local
+      OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+      CONTRACT_CONTAINER_IMAGE: nginx@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+      # gVisor release channel; integrity is checked against its .sha512.
+      GVISOR_RELEASE: latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
+      - name: Verify the exact Runtime source pin
+        run: test "$(git -C "$OPENFLARE_DIR" rev-parse HEAD)" = "$(cat OPENFLARE_CONTRACT_REV)"
+      - name: Check resource catalog and structural matrix
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-matrix
+      - name: Install gVisor (runsc) and register it with dockerd
+        run: |
+          set -euo pipefail
+          base="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
+          work=$(mktemp -d)
+          for f in gvisor.tar.bz2 gvisor.tar.bz2.sha512; do
+            curl -fsSL --retry 3 -o "$work/$f" "$base/$f"
+          done
+          (cd "$work" && sha512sum -c gvisor.tar.bz2.sha512)
+          sudo tar -xjf "$work/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --network=host --allow-suid
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
+          docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
+          docker info --format '{{json .Runtimes}}' | grep -q -- '--allow-suid'
+      - name: Resolve the Docker socket group for the supervisors
+        # Resolved before docker compose interpolates the files; the
+        # daemon restart above keeps the docker group id.
+        run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+      - name: Fetch the pinned workerd binary
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      - name: Write the database_url secret file
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Pull third-party images (with retries)
+        run: |
+          set -euo pipefail
+          pull_with_retries() {
+            for attempt in 1 2 3 4 5; do
+              docker pull "$1" && return 0
+              echo "pull of $1 attempt $attempt failed; retrying" >&2
+              sleep $((attempt * 20))
+            done
+            return 1
+          }
+          pull_with_retries "$OF_CONTAINER_INTERCEPTOR_IMAGE"
+          pull_with_retries "$CONTRACT_CONTAINER_IMAGE"
+      - run: docker compose up -d --build
+      - name: Wait for the matrix stack to become healthy
+        # Same named-service wait the all-in-one lane uses after a reset:
+        # `up -d` alone returns before the plane accepts API calls, and
+        # the metric runner does not retry fixture setup. plane-loopback
+        # is deliberately absent: the containers overlay retires it
+        # (host-network mode reaches the plane's published loopback port
+        # directly), and naming it would force a colliding socat bind.
+        run: docker compose up -d --wait --wait-timeout 300 plane of-host cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+      - name: Record matrix image identities
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+          const images = {}
+          for (const name of ['of-host', 'cell-controller', 'of-provider', 'of-sql', 'plane']) {
+            const id = execFileSync('docker', ['compose', 'ps', '-q', name], { encoding: 'utf8' }).trim()
+            images[name] = execFileSync('docker', ['inspect', '--format', '{{.Image}}', id], { encoding: 'utf8' }).trim()
+          }
+          fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_IMAGE_PROVENANCE=${JSON.stringify(images)}\n`)
+          JS
+      - name: Real container metric matrix (strict, no blocked prerequisite)
+        env:
+          PLANE_URL: http://127.0.0.1:8787
+          OPENFLARE_INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: pnpm test:contract-metrics
+      - name: Preserve container metric report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-metrics-real
+          path: contract/reports/
+          if-no-files-found: warn
+      - if: always()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v
+
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.

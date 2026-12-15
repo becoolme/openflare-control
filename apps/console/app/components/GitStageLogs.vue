@@ -32,6 +32,7 @@ const operation = computed(() =>
 const opened = ref(false)
 const pending = ref(false)
 const error = ref('')
+const lastPollError = ref('')
 let generation = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
@@ -52,10 +53,18 @@ async function load(key = '', silent = false) {
       const result = await consoleApi<{ logs: Stage[] }>(base.value)
       if (generation === request) stages.value = result.logs
     }
+    // Only a fresh stage list clears the stale notice: a successful
+    // stage-content poll must not hide that the list itself failed to refresh.
+    if (request === generation && !key) lastPollError.value = ''
   } catch (e) {
     // A silent live refresh keeps the last good stage list/output visible;
     // only a user-triggered load reports the failure in place of the log.
-    if (request === generation && !silent) error.value = e instanceof Error ? e.message : String(e)
+    // Either way the failure is recorded so the retained logs are not
+    // mistaken for current ones.
+    if (request === generation) {
+      if (silent) lastPollError.value = e instanceof Error ? e.message : String(e)
+      else error.value = e instanceof Error ? e.message : String(e)
+    }
   } finally {
     if (request === generation) pending.value = false
   }
@@ -66,17 +75,31 @@ function stopPolling() {
     pollTimer = null
   }
 }
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function refreshPolling() {
+  return load('', true)
+    .then(() => (selected.value ? load(selected.value, true) : undefined))
+    .catch(() => undefined)
+}
 function schedulePolling() {
   stopPolling()
-  if (disposed || !props.poll || !opened.value) return
+  if (disposed || !props.poll || !opened.value || isHidden()) return
   pollTimer = setTimeout(() => {
     pollTimer = null
-    void load('', true)
-      .then(() => (selected.value ? load(selected.value, true) : Promise.resolve()))
-      .catch(() => undefined)
-      .then(() => schedulePolling())
+    void refreshPolling().then(() => schedulePolling())
   }, 3000)
 }
+// Pause polling while the tab is hidden; on becoming visible again refresh
+// once immediately when the panel is open instead of waiting 3s.
+function onVisibilityChange() {
+  if (isHidden()) {
+    stopPolling()
+    return
+  }
+  if (!disposed && props.poll && opened.value) void refreshPolling().then(() => schedulePolling())
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onVisibilityChange)
 function toggle(event: Event) {
   opened.value = (event.target as HTMLDetailsElement).open
   if (!opened.value) {
@@ -101,6 +124,8 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 <template>
@@ -127,6 +152,10 @@ onBeforeUnmount(() => {
         <UiButton size="sm" :disabled="pending" @click="load()"
           ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
         ></div
+      >
+      <p v-if="lastPollError && !error" role="alert" class="pnl-note"
+        >Live refresh failed — showing last known logs: {{ lastPollError }}
+        <UiButton size="sm" @click="load()">Retry</UiButton></p
       >
       <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
       <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>

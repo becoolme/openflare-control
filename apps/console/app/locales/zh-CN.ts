@@ -359,6 +359,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logs.openInObservability': '在可观测性中打开',
   'logs.latest': '最新',
   'logs.older': '更早日志',
+  'logs.stale': '正在显示上一次加载的结果。',
+  'logs.retry': '重试',
 
   'settings.title': '设置',
   'settings.subtitle': '平台更新、团队访问、登录会话和 GitHub 部署。',
@@ -668,6 +670,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.analytics.loading': '正在加载流量分析…',
   'worker.analytics.lastRange': '{hostname} · 最近 {range}',
   'worker.analytics.approximate': '近似值',
+  'worker.analytics.updating': '正在更新…',
   'worker.analytics.visitors': '访客',
   'worker.analytics.perDay': '按 UTC 天计，每日一个',
   'worker.analytics.bandwidthOut': '出站带宽',

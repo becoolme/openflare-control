@@ -32,6 +32,9 @@ const hostnames = computed(() =>
 
 const hostname = ref('')
 const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
+/** The selection `data` was loaded for; shown until the new load lands. */
+const loadedHostname = ref('')
+const loadedRange = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 const data = ref<TrafficAnalytics | null>(null)
 const pending = ref(false)
 const error = ref<string | null>(null)
@@ -64,11 +67,17 @@ async function load() {
     granularity: granularity.value,
     top: '10',
   })
+  const requestedHostname = hostname.value
+  const requestedRange = range.value
   try {
     const result = await consoleApi<TrafficAnalytics>(
       `/api/v1/teams/${encodeURIComponent(team)}/analytics?${params.toString()}`
     )
-    if (mine === seq) data.value = result
+    if (mine === seq) {
+      data.value = result
+      loadedHostname.value = requestedHostname
+      loadedRange.value = requestedRange
+    }
   } catch (e) {
     if (mine === seq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -103,18 +112,20 @@ const visitorSeries = computed(() => [
   },
 ])
 const errorRequests = computed(() => data.value?.totals.requestsByStatus['5xx'] ?? 0)
+/** A reload is running while the previous selection's data stays on screen. */
+const updating = computed(() => pending.value && !!data.value)
 const rangeLabel = computed(
-  () => METRIC_RANGES.find((r) => r.key === range.value)?.label ?? range.value
+  () => METRIC_RANGES.find((r) => r.key === loadedRange.value)?.label ?? loadedRange.value
 )
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 16px">
+  <div style="display: flex; flex-direction: column; gap: 16px" :aria-busy="pending || undefined">
     <div class="pnl-acts" style="display: flex; justify-content: flex-end; flex-wrap: wrap">
-      <UiSelect v-model="hostname" :aria-label="t('worker.analytics.hostnameAria')">
+      <UiSelect v-model="hostname" :disabled="pending" :aria-label="t('worker.analytics.hostnameAria')">
         <option v-for="host in hostnames" :key="host" :value="host">{{ host }}</option>
       </UiSelect>
-      <UiSelect v-model="range" :aria-label="t('worker.analytics.rangeAria')">
+      <UiSelect v-model="range" :disabled="pending" :aria-label="t('worker.analytics.rangeAria')">
         <option v-for="r in METRIC_RANGES" :key="r.key" :value="r.key">{{ r.label }}</option>
       </UiSelect>
     </div>
@@ -129,7 +140,10 @@ const rangeLabel = computed(
 
     <template v-else-if="data">
       <div class="ta-meta">
-        <span class="muted" style="font-size: 12.5px">{{ t('worker.analytics.lastRange', { hostname, range: rangeLabel }) }}</span>
+        <span class="muted" style="font-size: 12.5px">{{
+          t('worker.analytics.lastRange', { hostname: loadedHostname, range: rangeLabel })
+        }}</span>
+        <UiBadge v-if="updating" tone="neu">{{ t('worker.analytics.updating') }}</UiBadge>
         <UiBadge v-if="data.approximate" tone="warn">{{ t('worker.analytics.approximate') }}</UiBadge>
       </div>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
@@ -59,21 +60,17 @@ watch(createOpen, (open) => {
 watch(rotate, (item) => {
   if (!item) clearCredentials()
 })
-let poll: ReturnType<typeof setInterval>
-onMounted(() => {
-  poll = setInterval(() => {
-    if (
-      items.value.some(
-        (b) =>
-          b.backend_state === 'pending' ||
-          b.backend_state === 'detaching' ||
-          (b.backend && !b.checked_at)
-      )
-    )
-      void refresh()
-  }, 3000)
-})
-onBeforeUnmount(() => clearInterval(poll))
+// Poll only while a backend is pending/detaching/unchecked, and pause
+// while the tab is hidden (refreshing once when it becomes visible again).
+const backendPending = computed(() =>
+  items.value.some(
+    (b) =>
+      b.backend_state === 'pending' ||
+      b.backend_state === 'detaching' ||
+      (b.backend && !b.checked_at)
+  )
+)
+useVisiblePolling(() => refresh(), 3000, backendPending)
 async function probe(it: R2BucketInfo, update = false) {
   const result = await action.run(
     () =>

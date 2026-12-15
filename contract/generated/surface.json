@@ -1595,6 +1595,10 @@
       "path": "/api/v1/users"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/users/{login}/rename"
+    },
+    {
       "method": "PUT",
       "path": "/api/v1/auth/step-up/policy"
     },
@@ -19541,7 +19545,11 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -19589,7 +19597,11 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {
@@ -19644,7 +19656,11 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -19692,7 +19708,11 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         }
       ],
@@ -22874,7 +22894,11 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -22922,7 +22946,11 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         }
       ],
@@ -23160,7 +23188,11 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -23208,7 +23240,11 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {
@@ -23263,7 +23299,11 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write"
             ]
           },
           "values": [
@@ -23311,7 +23351,11 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write"
           ]
         },
         {
@@ -43183,6 +43227,140 @@
         },
         {
           "path": "role",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          "values": [
+            "owner",
+            "admin",
+            "member"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/users/{login}/rename",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "sessionContinues",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sessionsRevoked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "user.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.disabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.disabledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.email",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.hasPassword",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.hasSecondFactor",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.lastSignInAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "user.passwordUpdatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "user.role",
           "type": "enum",
           "optional": false,
           "nullable": false,

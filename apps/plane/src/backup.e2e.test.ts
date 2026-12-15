@@ -523,7 +523,15 @@ maybe('backup module e2e', () => {
           sha256: 'a'.repeat(64),
         },
         uploads: [
-          { destinationId: 'd1', name: 'r2', status: 'done', key: 'p/file.tar.gz' },
+          {
+            destinationId: 'd1',
+            name: 'r2',
+            status: 'done',
+            key: 'p/file.tar.gz',
+            endpoint: 'https://s3.example',
+            bucket: 'backups',
+            region: 'auto',
+          },
           { destinationId: 'd2', name: 'minio', status: 'failed', error: 'connection refused' },
         ],
       },
@@ -533,6 +541,14 @@ maybe('backup module e2e', () => {
     const listed = await call('GET', '/api/v1/backups')
     const job = listed.body.data.backups.find((b: any) => b.id === jobId)
     expect(job.uploads).toHaveLength(2)
+    // The upload-time target is stored with the key so retention can tell a
+    // destination that was later re-pointed from one that still matches.
+    expect(job.uploads[0]).toMatchObject({
+      key: 'p/file.tar.gz',
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    })
     expect(job.uploads[1].status).toBe('failed')
     await call('DELETE', `/api/internal/backup/jobs/${enqueued.body.data.id}`, undefined, runner)
   })

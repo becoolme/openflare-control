@@ -22,6 +22,7 @@ type RecordInfo = {
   revokedAt: string | null
 }
 const tokens = ref<RecordInfo[]>([])
+const loaded = ref(false)
 const label = ref('')
 const selected = ref<string[]>(['logs:read'])
 const days = ref(30)
@@ -33,6 +34,7 @@ const { copy } = useCopy()
 async function load() {
   const result = await consoleApi<{ tokens: RecordInfo[] }>(path)
   tokens.value = result.tokens
+  loaded.value = true
 }
 async function run(fn: () => Promise<void>) {
   if (pending.value) return
@@ -66,6 +68,7 @@ async function issue() {
       },
     })
     tokens.value = [record, ...tokens.value]
+    loaded.value = true
     secret.value = token
     label.value = ''
   })
@@ -153,7 +156,8 @@ async function revoke(id: string) {
         </tr></tbody
       ></table
     >
-    <p v-else-if="!error" class="pnl-empty">No API tokens yet.</p>
+    <p v-else-if="!loaded && !error" role="status" class="pnl-empty">Loading API tokens…</p>
+    <p v-else-if="loaded && !error" class="pnl-empty">No API tokens yet.</p>
   </details>
 </template>
 <style scoped>

@@ -44,11 +44,28 @@ const EXECUTE_TIMEOUT_MS = 15_000
 const SEARCH_TIMEOUT_MS = 5_000
 const SANDBOX_QUEUE_LIMIT = 64
 
+export interface SandboxLimiterOptions {
+  /** HTTP client disconnect (or caller cancellation): a queued waiter is
+   * removed and rejected instead of running after the caller gave up. */
+  signal?: AbortSignal
+  /** Overall budget in milliseconds, measured from `acquire`/`run` entry
+   * (enqueue), not from slot acquisition. Queue wait therefore counts
+   * against the execution timeout instead of extending it unboundedly. */
+  timeoutMs?: number
+}
+
+interface QueuedSandboxWaiter {
+  key: string
+  grant: () => void
+  fail: (error: Error) => void
+  settled: boolean
+}
+
 export class SandboxConcurrencyLimiter {
   private active = 0
   private readonly perPrincipal = new Map<string, number>()
   private readonly queuedPerPrincipal = new Map<string, number>()
-  private readonly queue: { key: string; resolve: () => void }[] = []
+  private readonly queue: QueuedSandboxWaiter[] = []
 
   constructor(
     private readonly maxConcurrent: number,
@@ -76,20 +93,46 @@ export class SandboxConcurrencyLimiter {
     return true
   }
 
+  private decrementQueued(key: string): void {
+    const queued = (this.queuedPerPrincipal.get(key) ?? 1) - 1
+    if (queued <= 0) this.queuedPerPrincipal.delete(key)
+    else this.queuedPerPrincipal.set(key, queued)
+  }
+
+  /** Remove a queued waiter (abort/timeout) and reject its acquire. */
+  private removeQueued(waiter: QueuedSandboxWaiter, error: Error): boolean {
+    const index = this.queue.indexOf(waiter)
+    if (index < 0) return false
+    this.queue.splice(index, 1)
+    this.decrementQueued(waiter.key)
+    waiter.fail(error)
+    return true
+  }
+
   private pump(): void {
     for (let index = 0; index < this.queue.length; index += 1) {
       const waiter = this.queue[index]!
+      if (waiter.settled) continue
       if (!this.tryAcquire(waiter.key)) continue
       this.queue.splice(index, 1)
-      const queued = (this.queuedPerPrincipal.get(waiter.key) ?? 1) - 1
-      if (queued <= 0) this.queuedPerPrincipal.delete(waiter.key)
-      else this.queuedPerPrincipal.set(waiter.key, queued)
-      waiter.resolve()
+      this.decrementQueued(waiter.key)
+      waiter.grant()
       index -= 1
     }
   }
 
-  async acquire(key: string): Promise<() => void> {
+  async acquire(key: string, opts: SandboxLimiterOptions = {}): Promise<() => void> {
+    if (opts.signal?.aborted) {
+      throw new SandboxError('sandbox execution cancelled before it started')
+    }
+    if (
+      opts.timeoutMs !== undefined &&
+      (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0 || opts.timeoutMs > 2_147_483_647)
+    ) {
+      // The upper bound is setTimeout's representable range; beyond it Node
+      // clamps the delay to 1ms, which would expire waiters immediately.
+      throw new Error('sandbox acquire timeout must be a non-negative finite number')
+    }
     // Eligible queued waiters get first claim on free capacity. A caller may
     // still acquire immediately when the remaining queue is blocked only by
     // per-principal limits; otherwise one saturated principal could waste the
@@ -108,7 +151,47 @@ export class SandboxConcurrencyLimiter {
       throw new SandboxError('sandbox execution queue is full for this principal')
     }
     this.queuedPerPrincipal.set(key, queued + 1)
-    await new Promise<void>((resolve) => this.queue.push({ key, resolve }))
+    // The waiter expires at the overall deadline and on caller abort: it is
+    // spliced from the queue (freeing its per-principal queue slot) and its
+    // acquire rejects, so the operation never runs after the caller gave
+    // up or the budget already expired. Granting clears both hooks, and
+    // the settled flag makes a grant/abort race resolve exactly once.
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const waiter: QueuedSandboxWaiter = {
+        key,
+        settled: false,
+        grant: () => {
+          if (waiter.settled) return
+          waiter.settled = true
+          cleanup()
+          resolve()
+        },
+        fail: (error: Error) => {
+          if (waiter.settled) return
+          waiter.settled = true
+          cleanup()
+          reject(error)
+        },
+      }
+      const onAbort = () => {
+        this.removeQueued(waiter, new SandboxError('sandbox execution cancelled while queued'))
+      }
+      const cleanup = () => {
+        if (timer) clearTimeout(timer)
+        opts.signal?.removeEventListener('abort', onAbort)
+      }
+      this.queue.push(waiter)
+      opts.signal?.addEventListener('abort', onAbort, { once: true })
+      if (opts.signal?.aborted) {
+        onAbort()
+      } else if (opts.timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          this.removeQueued(waiter, new SandboxError('sandbox execution timed out while queued'))
+        }, opts.timeoutMs)
+        timer.unref?.()
+      }
+    })
     return this.releaseFor(key)
   }
 
@@ -125,10 +208,23 @@ export class SandboxConcurrencyLimiter {
     }
   }
 
-  async run<T>(key: string, operation: () => Promise<T>): Promise<T> {
-    const release = await this.acquire(key)
+  async run<T>(
+    key: string,
+    operation: (remainingMs: number | undefined) => Promise<T>,
+    opts: SandboxLimiterOptions = {}
+  ): Promise<T> {
+    // The overall deadline starts here, at enqueue. Queue time is deducted
+    // from what the operation receives, so a long queue wait cannot extend
+    // the execution budget past the caller's timeout.
+    const deadline = opts.timeoutMs === undefined ? undefined : Date.now() + opts.timeoutMs
+    const release = await this.acquire(key, opts)
     try {
-      return await operation()
+      if (deadline === undefined) return await operation(undefined)
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) {
+        throw new SandboxError('sandbox execution timed out while queued')
+      }
+      return await operation(remainingMs)
     } finally {
       release()
     }
@@ -609,7 +705,15 @@ function makeManagementRequester(
   callerIp: string | null
 ) {
   let requestCount = 0
-  return async (request: ManagementApiRequest): Promise<unknown> => {
+  // The sandbox passes its deadline signal as the second argument: it is
+  // derived from the remaining execution budget (and the client signal), so
+  // a dispatch receives cancellation at the deadline instead of a fresh
+  // full-length timeout of its own, and a dispatch that would start after
+  // the deadline is refused outright below. (In-process Hono dispatch is
+  // cooperative — handlers that observe `c.req.raw.signal` stop; the
+  // sandbox race remains the backstop for handlers that do not.) The fresh
+  // timeout remains only for callers that invoke the requester directly.
+  return async (request: ManagementApiRequest, signal?: AbortSignal): Promise<unknown> => {
     requestCount += 1
     if (requestCount > MAX_EXECUTE_REQUESTS)
       throw new Error(`execute is limited to ${MAX_EXECUTE_REQUESTS} management API requests`)
@@ -669,12 +773,16 @@ function makeManagementRequester(
     const url = `http://openflare.internal${path}${queryString(request.query)}`
     let response: Response
     try {
+      // Never start a dispatch whose budget already ended: the sandbox
+      // abandons at the deadline, so starting now could commit an operation
+      // the agent was told had timed out (or the client already left).
+      signal?.throwIfAborted()
       response = await adminApp.request(
         new Request(url, {
           method,
           headers,
           body,
-          signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
+          signal: signal ?? AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
         }),
         undefined,
         // Audit attribution: the event names the MCP client and the principal
@@ -841,9 +949,15 @@ async function callTool(
   access: McpExecuteAccess,
   token: OAuthTokenRecord,
   deps: McpPrincipalDeps,
-  runSandbox: <T>(operation: () => Promise<T>) => Promise<T>,
+  runSandbox: <T>(
+    operation: (remainingMs: number | undefined) => Promise<T>,
+    opts: SandboxLimiterOptions & { timeoutMs: number }
+  ) => Promise<T>,
   reviewIssuer: string,
-  callerIp: string | null = null
+  callerIp: string | null = null,
+  /** The HTTP request signal: queued executions are dropped when the client
+   * disconnects, and running ones are aborted through the sandbox. */
+  requestSignal?: AbortSignal
 ): Promise<unknown> {
   if (name === 'access-request') {
     const parsed = validateAccessRequestInput(input, catalog)
@@ -873,12 +987,15 @@ async function callTool(
       deps,
       access.policy
     )
-    const value = await runSandbox(() =>
-      runInQuickJsSandbox({
-        code: parsed.code,
-        catalogJson: JSON.stringify(filteredCatalog),
-        timeoutMs: SEARCH_TIMEOUT_MS,
-      })
+    const value = await runSandbox(
+      (remainingMs) =>
+        runInQuickJsSandbox({
+          code: parsed.code,
+          catalogJson: JSON.stringify(filteredCatalog),
+          timeoutMs: remainingMs ?? SEARCH_TIMEOUT_MS,
+          signal: requestSignal,
+        }),
+      { timeoutMs: SEARCH_TIMEOUT_MS, signal: requestSignal }
     )
     return toolResult(value, parsed.truncate)
   }
@@ -892,29 +1009,32 @@ async function callTool(
       }
     }
     const credential = delegatedCredential(deps, token)
-    const value = await runSandbox(() =>
-      runInQuickJsSandbox({
-        code: parsed.code,
-        openflareRequest: makeManagementRequester(
-          adminApp,
-          credential,
-          {
-            kind: 'mcp',
-            clientId: token.clientId,
-            principal: `${token.principalType}:${token.principalId}`,
-            ...(callerIp ? { ip: callerIp } : {}),
+    const value = await runSandbox(
+      (remainingMs) =>
+        runInQuickJsSandbox({
+          code: parsed.code,
+          openflareRequest: makeManagementRequester(
+            adminApp,
+            credential,
+            {
+              kind: 'mcp',
+              clientId: token.clientId,
+              principal: `${token.principalType}:${token.principalId}`,
+              ...(callerIp ? { ip: callerIp } : {}),
+            },
+            access,
+            deps,
+            token,
+            callerIp
+          ),
+          globals: {
+            ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
+            ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
           },
-          access,
-          deps,
-          token,
-          callerIp
-        ),
-        globals: {
-          ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
-          ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
-        },
-        timeoutMs: EXECUTE_TIMEOUT_MS,
-      })
+          timeoutMs: remainingMs ?? EXECUTE_TIMEOUT_MS,
+          signal: requestSignal,
+        }),
+      { timeoutMs: EXECUTE_TIMEOUT_MS, signal: requestSignal }
     )
     return toolResult(value, parsed.truncate)
   }
@@ -995,8 +1115,12 @@ export function createMcpApp(
   const mcpRateLimiter = new FixedWindowRateLimiter()
   const mcpRateWindowMs = config.rateLimit?.windowMs ?? 60_000
   const mcpPerWindow = config.rateLimit?.mcpPerWindow ?? 240
-  const runSandbox = <T>(token: OAuthTokenRecord, operation: () => Promise<T>): Promise<T> =>
-    sandboxLimiter.run(`${token.principalType}:${token.principalId}`, operation)
+  const runSandbox = <T>(
+    token: OAuthTokenRecord,
+    operation: (remainingMs: number | undefined) => Promise<T>,
+    opts: SandboxLimiterOptions & { timeoutMs: number }
+  ): Promise<T> =>
+    sandboxLimiter.run(`${token.principalType}:${token.principalId}`, operation, opts)
 
   const operationsForPrincipal = async (
     token: OAuthTokenRecord
@@ -1190,9 +1314,10 @@ export function createMcpApp(
               access,
               token,
               deps,
-              (operation) => runSandbox(token, operation),
+              (operation, opts) => runSandbox(token, operation, opts),
               oauthUrls(c.req.url, config).issuer,
-              clientIp(c, config)
+              clientIp(c, config),
+              c.req.raw.signal
             )
           )
         )

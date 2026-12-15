@@ -449,7 +449,11 @@ async function submitCatalog() {
   serverError.value = null
   unsupported.value = false
   const detail = selectedCatalogTemplate.value
-  if (catalogErrs.value.length || !activeCell.value || !team.value || !detail) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (catalogErrs.value.length || !detail) return
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -478,7 +482,11 @@ async function submitCatalog() {
 async function submitTemplate() {
   submitted.value = true
   serverError.value = null
-  if (templateErrs.value.length || !activeCell.value || !team.value) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (templateErrs.value.length) return
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -499,7 +507,11 @@ async function submit() {
   if (mode.value === 'catalog') return submitCatalog()
   submitted.value = true
   serverError.value = null
-  if (errors.value.length || !activeCell.value || !team.value) return
+  if (!activeCell.value || !team.value) {
+    serverError.value = 'Select a cell and team first, then create the app.'
+    return
+  }
+  if (errors.value.length) return
   const cell = activeCell.value
   const teamId = team.value
   const body = createPayload(draft)
@@ -1030,9 +1042,10 @@ const activeErrors = computed(() =>
         <li v-for="e in activeErrors" :key="e">{{ e }}</li>
       </ul>
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
+      <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
+        <span v-if="!activeCell || !team" class="muted" role="status">Select a cell and team first</span>
         <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeCell || !team">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>
   </div>

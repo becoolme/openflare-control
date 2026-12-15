@@ -74,16 +74,26 @@ interface D1Row {
 }
 const db = ref<D1Row | null>(null)
 const notFound = ref(false)
+const loadError = ref<string | null>(null)
 let lookup = 0
 async function resolveDb() {
   const request = ++lookup
   db.value = null
+  loadError.value = null
+  notFound.value = false
   if (!activeCell.value) return
-  const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
-  if (request !== lookup) return
-  const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
-  db.value = matches.length === 1 ? matches[0]! : null
-  notFound.value = !db.value
+  try {
+    const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
+    if (request !== lookup) return
+    const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
+    db.value = matches.length === 1 ? matches[0]! : null
+    notFound.value = !db.value
+  } catch (e) {
+    if (request !== lookup) return
+    db.value = null
+    notFound.value = false
+    loadError.value = e instanceof Error ? e.message : String(e)
+  }
 }
 watch(activeCell, () => void resolveDb(), { immediate: true })
 const dbPath = computed(() => (db.value ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value.database_id)}` : ''))
@@ -145,16 +155,31 @@ async function loadWorkers() {
 /* ---------- table list ---------- */
 const tables = ref<string[]>([])
 const tablesLoaded = ref(false)
+const schemaError = ref<string | null>(null)
 async function loadSchema() {
   if (!db.value) return
-  // Views are browsable too; the table explorer disables inserts for them.
-  const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
-  if (op.status === 'DONE') {
-    const [first] = unwrapD1Statements(op.result)
-    // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
-    tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
+  const databaseId = db.value.database_id
+  schemaError.value = null
+  try {
+    // Views are browsable too; the table explorer disables inserts for them.
+    const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
+    if (db.value?.database_id !== databaseId) return
+    if (op.status === 'DONE') {
+      const [first] = unwrapD1Statements(op.result)
+      // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
+      tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
+      tablesLoaded.value = true
+    } else {
+      // Keep any previously loaded list under the error banner instead of
+      // discarding it for a blank "no tables" claim.
+      tablesLoaded.value = false
+      schemaError.value = opFailure(op)
+    }
+  } catch (e) {
+    if (db.value?.database_id !== databaseId) return
+    tablesLoaded.value = false
+    schemaError.value = e instanceof Error ? e.message : String(e)
   }
-  tablesLoaded.value = true
 }
 
 watch(db, () => {
@@ -316,7 +341,13 @@ async function submitCreate() {
 </script>
 
 <template><div class="wrap pg-d1">
-    <div v-if="notFound" style="padding: 30px 0">
+    <div v-if="loadError" style="padding: 30px 0">
+      <h1 style="font-size: 20px; margin: 0 0 8px">Database could not be loaded</h1>
+      <p class="muted" role="alert" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
+      <UiButton variant="primary" size="sm" @click="resolveDb">Retry</UiButton>
+      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px; margin-left: 10px">← Back to D1</NuxtLink>
+    </div>
+    <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Database not found</h1>
       <p class="muted" style="font-size: 13.5px">No D1 database named <span class="mono">{{ dbName }}</span> on this cell.</p>
       <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">← Back to D1</NuxtLink>
@@ -382,7 +413,8 @@ async function submitCreate() {
       <div class="d1-2col">
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">Tables</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">Explore tables →</NuxtLink></div>
-          <div v-if="tablesLoaded && tables.length === 0" class="muted d1-pad">No user tables yet.</div>
+          <div v-if="schemaError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">Could not load schema: {{ schemaError }} <UiButton size="sm" @click="loadSchema">Retry</UiButton></div>
+          <div v-else-if="tablesLoaded && tables.length === 0" class="muted d1-pad">No user tables yet.</div>
           <div v-else class="d1-chips">
             <NuxtLink v-for="t in tables.slice(0, 24)" :key="t" :to="tabTo('tables', { table: t })" class="mono d1-chip">{{ t }}</NuxtLink>
             <span v-if="tables.length > 24" class="dim" style="font-size: 12px">+{{ tables.length - 24 }} more</span>
@@ -403,7 +435,8 @@ async function submitCreate() {
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
         <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><UiIconButton icon="redo" label="Reload" @click="loadSchema" /></div>
-        <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? 'No user tables yet.' : 'Loading schema…' }}</div>
+        <div v-if="schemaError" role="alert" style="font-size: 12.5px; color: var(--err)">Could not load schema: {{ schemaError }} <UiButton size="sm" @click="loadSchema">Retry</UiButton></div>
+        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? 'No user tables yet.' : 'Loading schema…' }}</div>
         <NuxtLink
           v-for="t in tables"
           :key="t"
