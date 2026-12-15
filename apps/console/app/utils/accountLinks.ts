@@ -5,7 +5,9 @@
  * token travels in the request body, never in a query string.
  */
 
-export const PASSWORD_MIN_LENGTH = 12
+import { PASSWORD_MIN_LENGTH, passwordWeakness, type PasswordWeakness } from './passwordStrength'
+
+export { PASSWORD_MIN_LENGTH }
 
 export interface AccountResult<T> {
   ok: boolean
@@ -57,11 +59,25 @@ export async function setupRequired(fetcher: typeof fetch = fetch): Promise<bool
   return result.ok && result.data?.required === true
 }
 
-/** A password the plane would refuse for its length, before asking it. The
- *  plane's own checks (the login inside the password, …) still apply. */
-export function passwordIssue(password: string, confirm: string, t: Translate): string | null {
-  if (password.length < PASSWORD_MIN_LENGTH)
-    return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+const WEAKNESS_MESSAGES: Record<Exclude<PasswordWeakness, 'short'>, string> = {
+  long: 'account.error.passwordLong',
+  fewCharacters: 'account.error.passwordFewCharacters',
+  common: 'account.error.passwordCommon',
+  containsLogin: 'account.error.passwordContainsLogin',
+  containsEmail: 'account.error.passwordContainsEmail',
+}
+
+/** A password the plane would refuse, before asking it: too short, too
+ *  common or predictable, or built on the account's login or email. */
+export function passwordIssue(
+  password: string,
+  confirm: string,
+  t: Translate,
+  context: { login?: string; email?: string } = {}
+): string | null {
+  const weakness = passwordWeakness(password, context)
+  if (weakness === 'short') return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (weakness) return t(WEAKNESS_MESSAGES[weakness])
   if (password !== confirm) return t('account.error.passwordMismatch')
   return null
 }

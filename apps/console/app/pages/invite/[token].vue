@@ -7,7 +7,13 @@ import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
 import { signInHref } from '~/composables/useConsoleAuth'
-import { accountCall, accountError, passwordIssue, signInAfter } from '~/utils/accountLinks'
+import {
+  accountCall,
+  accountError,
+  passwordIssue,
+  PASSWORD_MIN_LENGTH,
+  signInAfter,
+} from '~/utils/accountLinks'
 
 definePageMeta({ layout: false })
 
@@ -79,7 +85,10 @@ onMounted(async () => {
 
 async function create() {
   if (pending.value) return
-  error.value = passwordIssue(password.value, confirm.value, t)
+  error.value = passwordIssue(password.value, confirm.value, t, {
+    login: login.value.trim(),
+    email: invite.value?.email,
+  })
   if (error.value) return
   pending.value = true
   const chosen = login.value.trim()
@@ -189,6 +198,7 @@ async function acceptAsUser() {
             required
             maxlength="1024"
         /></label>
+        <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
         <label class="control-field"
           >{{ t('account.confirmPassword')
           }}<input

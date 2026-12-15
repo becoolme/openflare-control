@@ -11,6 +11,7 @@ import {
   accountCall,
   accountError,
   passwordIssue,
+  PASSWORD_MIN_LENGTH,
   setupRequired,
   signInAfter,
 } from '~/utils/accountLinks'
@@ -52,7 +53,10 @@ async function verify() {
 
 async function complete() {
   if (pending.value) return
-  error.value = passwordIssue(password.value, confirm.value, t)
+  error.value = passwordIssue(password.value, confirm.value, t, {
+    login: 'admin',
+    email: email.value.trim(),
+  })
   if (error.value) return
   pending.value = true
   const result = await accountCall('/api/v1/setup/complete', {
@@ -132,6 +136,7 @@ async function complete() {
           required
           maxlength="1024"
       /></label>
+      <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
       <label class="control-field"
         >{{ t('account.confirmPassword')
         }}<input
