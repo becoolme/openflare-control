@@ -1114,7 +1114,21 @@
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],
       "cell-resource-ops": ["d1", "kv", "queues", "r2", "workflows"],
-      "manual-actions": ["browser", "cache", "cron", "git-deploy", "workers"]
+      "manual-actions": ["browser", "cache", "cron", "git-deploy", "workers"],
+      "system-control-typed": ["backups", "maintenance", "edge-tokens", "members"],
+      "cell-protocol-typed": ["cells", "analytics-engine"],
+      "storage-lifecycle-typed": [
+        "d1",
+        "k2",
+        "pg",
+        "queues",
+        "r2",
+        "vectorize",
+        "analytics-engine"
+      ],
+      "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
+      "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
+      "cli-auth-typed": ["cli-auth"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

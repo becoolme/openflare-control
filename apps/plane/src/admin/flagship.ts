@@ -12,6 +12,8 @@ import {
 
 const appId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 
+export const putFlagshipAppInput = z.object({ config: z.unknown() }).strict()
+
 export function registerFlagship(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/flagship/apps'
 
@@ -36,7 +38,7 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
   app.put(`${base}/:appId`, async (c) => {
     const team = c.req.param('teamId')
     const id = parse(appId, c.req.param('appId'))
-    const body = parse(z.object({ config: z.unknown() }).strict(), await readJson(c))
+    const body = parse(putFlagshipAppInput, await readJson(c))
     const [worker] = await rows(
       deps,
       'select 1 from plane_workers where cluster_id=$1 and team_id=$2 limit 1',

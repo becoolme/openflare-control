@@ -288,6 +288,10 @@ test('derived Zod parser cases are generated from the approved snapshot with neg
     'derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.omit'
   )
   assert.match(restoreOmit.base.recipientPublicKey, /^age1[02-9ac-hj-np-z]{58}$/)
+  const cliAuthLabel = byId.get(
+    'derived.operation.POST_api_v1_cli_auth_approve.body.label.max-length'
+  )
+  assert.equal(cliAuthLabel.base.challenge, 'a'.repeat(43))
   assert.ok(
     matrix.derivedParser.deferred.length < derived.length,
     'deferred parser obligations must stay a small explicit minority'

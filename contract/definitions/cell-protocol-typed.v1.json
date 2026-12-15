@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "cell-protocol-typed",
+  "version": 1,
+  "owner": "cells",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells",
+      "method": "POST",
+      "path": "/api/v1/cells",
+      "io": "body",
+      "fields": ["cellId"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createCellInput in apps/plane/src/admin/cells.ts and the cell lifecycle handler define the wire contract; apps/plane/src/cellsDelete.e2e.test.ts and apps/plane/src/cellBootstrap.e2e.test.ts exercise registration and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/cell-ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/cell-ops",
+      "io": "body",
+      "fields": ["expiresAt", "kind", "payload.*", "resourceKey", "workerId"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/publish",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/publish",
+      "io": "body",
+      "fields": ["cause", "versionId", "workerId"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/endpoint",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/endpoint",
+      "io": "body",
+      "fields": ["endpoints[]"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/status",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/status",
+      "io": "body",
+      "fields": ["status"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}",
+      "fields": ["deleted"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createCellInput in apps/plane/src/admin/cells.ts and the cell lifecycle handler define the wire contract; apps/plane/src/cellsDelete.e2e.test.ts and apps/plane/src/cellBootstrap.e2e.test.ts exercise registration and deletion behavior."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/endpoint",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/endpoint",
+      "fields": ["deleted"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+    },
+    {
+      "operation": "POST /api/v1/cells",
+      "method": "POST",
+      "path": "/api/v1/cells",
+      "fields": ["cellId"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createCellInput in apps/plane/src/admin/cells.ts and the cell lifecycle handler define the wire contract; apps/plane/src/cellsDelete.e2e.test.ts and apps/plane/src/cellBootstrap.e2e.test.ts exercise registration and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/cell-ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/cell-ops",
+      "fields": ["channel", "id", "seq"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/publish",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/publish",
+      "fields": ["revision"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/bundles/{digest}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/bundles/{digest}",
+      "fields": ["bytes", "digest"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/bundles.ts verifies digest-addressed runtime bundle bytes before storing them; apps/plane/src/bundleStore.test.ts and apps/plane/src/publish.test.ts cover bundle object storage and publication use."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/endpoint",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/endpoint",
+      "fields": ["cellId", "endpoints[]", "updatedAt"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/status",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/status",
+      "fields": ["cellId", "status"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests."
+    }
+  ]
+}

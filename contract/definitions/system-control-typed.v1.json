@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "id": "system-control-typed",
+  "version": 1,
+  "owner": "maintenance",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/backups",
+      "method": "POST",
+      "path": "/api/v1/backups",
+      "io": "body",
+      "fields": ["kind"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createBackupJobInput and the backup job mapper in apps/plane/src/admin/backups.ts define the wire contract; apps/plane/src/backup.e2e.test.ts and apps/plane/src/backups.unit.test.ts exercise enqueue, serialization and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/maintenance/prune",
+      "method": "POST",
+      "path": "/api/v1/maintenance/prune",
+      "io": "body",
+      "fields": ["keepPerCell", "logRetentionDays", "metricsRetentionDays", "opsRetentionDays"],
+      "owner": "maintenance",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema maintenancePruneInput in apps/plane/src/admin/logs.ts and RetentionReport in apps/plane/src/retention.ts define the wire contract; apps/plane/src/retention.e2e.test.ts drives the bounded prune operation."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/backups/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/backups/{id}",
+      "fields": ["deleted"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createBackupJobInput and the backup job mapper in apps/plane/src/admin/backups.ts define the wire contract; apps/plane/src/backup.e2e.test.ts and apps/plane/src/backups.unit.test.ts exercise enqueue, serialization and deletion behavior."
+    },
+    {
+      "operation": "DELETE /api/v1/edge/tokens/{tokenHash}",
+      "method": "DELETE",
+      "path": "/api/v1/edge/tokens/{tokenHash}",
+      "fields": ["deleted"],
+      "owner": "edge-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/edge.ts mints or revokes only hash-addressed edge credentials; apps/plane/src/authz.e2e.test.ts and apps/plane/src/edgeMultiServer.e2e.test.ts cover the master-only token lifecycle."
+    },
+    {
+      "operation": "DELETE /api/v1/members/{login}",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}",
+      "fields": ["login", "memberApiKeysRevoked"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/members.ts revokes the member credential and related access in one transaction; apps/plane/src/memberApiKeys.e2e.test.ts and apps/plane/src/memberCredential.e2e.test.ts exercise member revocation effects."
+    },
+    {
+      "operation": "POST /api/v1/backups",
+      "method": "POST",
+      "path": "/api/v1/backups",
+      "fields": ["id", "kind", "status"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createBackupJobInput and the backup job mapper in apps/plane/src/admin/backups.ts define the wire contract; apps/plane/src/backup.e2e.test.ts and apps/plane/src/backups.unit.test.ts exercise enqueue, serialization and deletion behavior."
+    },
+    {
+      "operation": "POST /api/v1/edge/tokens",
+      "method": "POST",
+      "path": "/api/v1/edge/tokens",
+      "fields": ["createdAt", "token", "tokenHash"],
+      "owner": "edge-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/edge.ts mints or revokes only hash-addressed edge credentials; apps/plane/src/authz.e2e.test.ts and apps/plane/src/edgeMultiServer.e2e.test.ts cover the master-only token lifecycle."
+    },
+    {
+      "operation": "POST /api/v1/maintenance/prune",
+      "method": "POST",
+      "path": "/api/v1/maintenance/prune",
+      "fields": [
+        "assetManifestsDeleted",
+        "assetObjectsDeleted",
+        "auditEventsDeleted",
+        "browserArtifactsDeleted",
+        "browserRunTokensScrubbed",
+        "buildImageDeleteFailures",
+        "buildImagesAlreadyGone",
+        "buildImagesDeleted",
+        "buildStageLogsDeleted",
+        "bundleObjectsDeleted",
+        "cellOpsDeleted",
+        "containerUploadObjectsDeleted",
+        "containerUploadsDeleted",
+        "d1OpsDeleted",
+        "d1QueryBucketsDeleted",
+        "d1QueryShapesDeleted",
+        "d1TransferArtifactsDeleted",
+        "expiredCellOpsDeleted",
+        "expiredD1OpsDeleted",
+        "gitDeploymentsDeleted",
+        "gitStageLogsDeleted",
+        "gitWebhookDeliveriesDeleted",
+        "imageBuildsDeleted",
+        "logsDeleted",
+        "metricsDeleted",
+        "publicationsDeleted",
+        "publicationsTruncated",
+        "resourceHistoryDeleted",
+        "trafficDayDeleted",
+        "trafficMinuteDeleted",
+        "truncated",
+        "truncatedTables[]",
+        "versionsDeleted"
+      ],
+      "owner": "maintenance",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema maintenancePruneInput in apps/plane/src/admin/logs.ts and RetentionReport in apps/plane/src/retention.ts define the wire contract; apps/plane/src/retention.e2e.test.ts drives the bounded prune operation."
+    }
+  ]
+}

@@ -44,6 +44,14 @@ async function deleteCellRowsBatched(
   )
 }
 
+export const createCellInput = z.object({ cellId }).strict()
+
+export const cellEndpointsInput = z
+  .object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) })
+  .strict()
+
+export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
+
 export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
@@ -60,7 +68,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/cells', async (c) => {
-    const body = parse(z.object({ cellId }).strict(), await readJson(c))
+    const body = parse(createCellInput, await readJson(c))
     await deps.pool.query(
       `insert into plane_cells (cell_id, cluster_id) values ($1,$1)
        on conflict (cell_id) do nothing`,
@@ -100,10 +108,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/endpoint', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
-    const body = parse(
-      z.object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(cellEndpointsInput, await readJson(c))
     const endpoints = validateCellEndpoints(body.endpoints)
     if (!endpoints) {
       throw new OfControlError(
@@ -141,10 +146,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/status', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
-    const body = parse(
-      z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(cellStatusInput, await readJson(c))
     const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
       cell,
       body.status,

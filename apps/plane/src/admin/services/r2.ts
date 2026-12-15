@@ -104,6 +104,14 @@ export const createR2BucketInput = z
   })
   .strict()
 
+export const testR2BackendInput = z
+  .object({ teamId, backend: r2Backend, writeTest: z.boolean().default(false) })
+  .strict()
+
+export const probeR2BucketInput = z
+  .object({ credentials: mountCredentials.optional(), writeTest: z.boolean().optional() })
+  .strict()
+
 export function registerR2Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/r2/buckets', async (c) => {
     const team = c.req.query('teamId')
@@ -200,10 +208,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/r2/backend-tests', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z.object({ teamId, backend: r2Backend, writeTest: z.boolean().default(false) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(testR2BackendInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     const db = await deps.pool.connect()
     try {
@@ -244,12 +249,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/probe', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({ credentials: mountCredentials.optional(), writeTest: z.boolean().optional() })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(probeR2BucketInput, await readJson(c))
     const db = await deps.pool.connect()
     try {
       await db.query('begin')
