@@ -12,7 +12,6 @@ const editing = ref<string | null>(null)
 const times = ref<string[]>([])
 const previewed = ref(false)
 const busy = ref(false)
-const error = ref('')
 const scheduleIdError = ref('')
 const expressionError = ref('')
 const scheduleIdInputId = `cron-schedule-id-${useId()}`
@@ -24,7 +23,6 @@ function clearPreview() {
   generation++
   times.value = []
   previewed.value = false
-  error.value = ''
   scheduleIdError.value = ''
   expressionError.value = ''
   busy.value = false
@@ -56,7 +54,6 @@ async function preview() {
   }
 }
 async function invalidScheduleId(message: string) {
-  error.value = ''
   scheduleIdError.value = message
   await nextTick()
   document.getElementById(scheduleIdInputId)?.focus()
@@ -151,7 +148,6 @@ function remove(trigger: Trigger) {
       }}</p>
       <p v-if="scheduleIdError" :id="scheduleIdErrorId" role="alert">{{ scheduleIdError }}</p>
       <p v-if="expressionError" :id="expressionErrorId" role="alert">{{ expressionError }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
     </fieldset>
   </details>
 </template>

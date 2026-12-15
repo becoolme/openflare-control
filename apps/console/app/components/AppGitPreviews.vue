@@ -207,6 +207,7 @@ function onTtlInput() {
   invalidateSave()
 }
 function setTtlUnit(value: unknown) {
+  ttlError.value = ''
   invalidateSave()
   const next = value === 'hours' ? 'hours' : 'days'
   const previous = form.ttlUnit

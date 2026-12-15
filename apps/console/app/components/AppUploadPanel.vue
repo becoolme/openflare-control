@@ -521,8 +521,10 @@ async function submit() {
       ['port', ['containerport', 'container port', 'ports.0']],
       ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],
     ] as const)
-    const serverField =
-      code === 'OF_CONTAINER_EXISTS' || message.toLowerCase().includes('non-reserved name')
+    const lowerMessage = message.toLowerCase()
+    const serverField = lowerMessage.includes('configured default domain')
+      ? null
+      : code === 'OF_CONTAINER_EXISTS' || lowerMessage.includes('non-reserved name')
         ? 'name'
         : field
     if (props.mode === 'create' && serverField && isFieldValidationStatus(status)) {
