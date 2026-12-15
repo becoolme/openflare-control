@@ -1,4 +1,4 @@
-import { newQuickJSWASMModule } from 'quickjs-emscripten'
+import { newQuickJSWASMModule, shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten'
 
 export class SandboxError extends Error {}
@@ -259,7 +259,10 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
     if (options.signal.aborted) forwardExternalAbort()
     else options.signal.addEventListener('abort', forwardExternalAbort, { once: true })
   }
-  runtime.setInterruptHandler(() => deadlineController.signal.aborted || Date.now() >= deadline)
+  const interruptAtDeadline = shouldInterruptAfterDeadline(deadline)
+  runtime.setInterruptHandler(
+    (rt) => deadlineController.signal.aborted || Boolean(interruptAtDeadline(rt))
+  )
 
   // Host-backed QuickJS promises can resolve after the guest's outer promise
   // has already settled (for example when guest code deliberately does not
