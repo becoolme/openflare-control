@@ -1244,7 +1244,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'apps.catalog.stack.primary': '主服务',
   'apps.catalog.stack.dependsOn': '依赖 {services}',
   'apps.catalog.stack.containerNames': '该应用栈将创建 {count} 个应用：{names}。',
-  'apps.catalog.stack.lockedPlaceholder': '多个服务共享，自动生成',
+  'apps.catalog.stack.lockedPlaceholder': '根据域名或服务间共享的值自动生成',
   'apps.catalog.stack.instanceHint': '仅作用于主服务，其他服务使用模板默认规格。',
   'apps.catalog.stack.createdApps': '已创建的应用',
   'apps.catalog.stack.generatedFor': '为 {service} 生成',

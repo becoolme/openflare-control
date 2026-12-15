@@ -821,7 +821,9 @@ describe('new app from a multi-service catalog stack', () => {
     expect(w.get('[data-catalog-service="db"]').text()).toContain('docker.io/library/postgres:16')
     const locked = w.get('[data-catalog-service="web"] input[aria-label="Setting BASE_URL"]')
     expect(locked.attributes('readonly')).toBeDefined()
-    expect(locked.attributes('placeholder')).toBe('Shared across services; set automatically')
+    expect(locked.attributes('placeholder')).toBe(
+      'Set automatically from the domain or a value shared across services'
+    )
     expect(w.get('[data-catalog-instance-hint]').text()).toBe(
       'Applies to the primary service; other services use their template defaults.'
     )
