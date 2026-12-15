@@ -2,6 +2,7 @@
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
+import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -206,12 +207,70 @@ const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
 )
 const canSend = computed(() => !!sendBody.value.trim() && !sendError.value && sendDelayValid.value)
+/** Idempotency key for the send intent in the open dialog. Kept across an
+ *  unknown outcome so pressing Publish again (or a later retry with the
+ *  same body) replays the original op instead of delivering twice; dropped
+ *  once the op reaches a known terminal state. */
+const sendKey = ref<string | null>(null)
+function newSendKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `send-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+/** A send was accepted but polling could not confirm it: the dialog stays
+ *  open in this state (Publish disabled) until "Check status" resolves it. */
+const sendUnknownOpId = ref<string | null>(null)
+const sendChecking = ref(false)
+const sendCheckError = ref<string | null>(null)
+type SendOutcome = { kind: 'done' | 'pending' | 'unknown'; opId: string }
+function closeSendDialog() {
+  showSend.value = false
+  sendBody.value = ''
+  sendDelay.value = 0
+  sendEncoding.value = 'utf8'
+  sendKey.value = null
+  sendUnknownOpId.value = null
+  sendCheckError.value = null
+}
+async function checkSendStatus() {
+  const opId = sendUnknownOpId.value
+  if (!opId || sendChecking.value) return
+  sendChecking.value = true
+  sendCheckError.value = null
+  try {
+    const op = await waitForOp(activeCell.value, opId, 8000)
+    if (op.status === 'DONE' || op.status === 'PENDING') {
+      toasts.ok(
+        op.status === 'DONE' ? 'message sent' : `message submitted — waiting for the cell (op ${op.id})`
+      )
+      closeSendDialog()
+      void loadStats()
+    } else {
+      // Known failure: the message was not delivered and a fresh send is a
+      // new intent.
+      sendKey.value = null
+      sendUnknownOpId.value = null
+      sendCheckError.value = `Send failed: ${op.error ?? op.status} (op ${op.id})`
+    }
+  } catch (e) {
+    // Still unknown: keep the op id and the do-not-resend state.
+    sendCheckError.value =
+      e instanceof OpOutcomeUnknownError
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : String(e)
+  } finally {
+    sendChecking.value = false
+  }
+}
 async function submitSend() {
   const target = queue.value
-  if (!target || !canSend.value) return
+  if (!target || !canSend.value || sendUnknownOpId.value) return
   const cell = activeCell.value
   const done = await action.run(
-    async () => {
+    async (): Promise<SendOutcome> => {
+      const key = (sendKey.value ??= newSendKey())
       const submitted = await consoleApi<{ opId: string }>(
         base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
         {
@@ -225,28 +284,44 @@ async function submitSend() {
                 delaySecs: sendDelay.value || 0,
               },
             ],
+            idempotencyKey: key,
           },
         }
       )
-      const op = await waitForOp(cell, submitted.opId, 8000)
-      if (op.status !== 'DONE' && op.status !== 'PENDING')
+      let op
+      try {
+        op = await waitForOp(cell, submitted.opId, 8000)
+      } catch (e) {
+        if (e instanceof OpOutcomeUnknownError) {
+          sendUnknownOpId.value = e.opId
+          return { kind: 'unknown', opId: e.opId }
+        }
+        throw e
+      }
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        // Terminal failure is known: clear the key so a deliberate resend
+        // is a new send, not a replay of the failed op.
+        sendKey.value = null
         throw new Error(`Send failed: ${op.error ?? op.status} (op ${op.id})`)
-      return op
+      }
+      return { kind: op.status === 'DONE' ? 'done' : 'pending', opId: op.id }
     },
     {
-      success: (op) =>
-        op.status === 'DONE'
-          ? 'message sent'
-          : `message submitted — waiting for the cell (op ${op.id})`,
+      success: (outcome) =>
+        outcome.kind === 'unknown'
+          ? ''
+          : outcome.kind === 'done'
+            ? 'message sent'
+            : `message submitted — waiting for the cell (op ${outcome.opId})`,
     }
   )
+  if (!done || done.kind === 'unknown') return
   // Refreshes don't matter here; only a switch to another queue/cell does.
-  if (done && isCurrent(cell, target.queue_id)) {
-    showSend.value = false
-    sendBody.value = ''
-    sendDelay.value = 0
-    sendEncoding.value = 'utf8'
+  if (isCurrent(cell, target.queue_id)) {
+    closeSendDialog()
     void loadStats()
+  } else {
+    sendKey.value = null
   }
 }
 
@@ -267,7 +342,16 @@ async function queueOperation(
     base() + '/' + encodeURIComponent(target.queue_id) + '/' + endpoint,
     { method: 'POST', body }
   )
-  const op = await waitForOp(cell, submitted.opId, waitMs)
+  let op
+  try {
+    op = await waitForOp(cell, submitted.opId, waitMs)
+  } catch (e) {
+    if (e instanceof OpOutcomeUnknownError)
+      throw new Error(
+        `operation submitted but its outcome is unknown (op ${e.opId}) — do not resend it`
+      )
+    throw e
+  }
   if (op.status === 'DONE' || op.status === 'PENDING')
     return { status: op.status, result: op.result, opId: submitted.opId }
   throw new Error(op.error ?? `Operation ${submitted.opId} ${op.status}`)
@@ -467,6 +551,9 @@ watch(
   [activeCell, qname, () => route.query.id],
   () => {
     showSend.value = false
+    sendKey.value = null
+    sendUnknownOpId.value = null
+    sendCheckError.value = null
     confirmDelete.value = false
     editing.value = false
     pulled.value = []
@@ -959,6 +1046,23 @@ watch(
               ></p
             >
             <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
+            <template v-if="sendUnknownOpId">
+              <p class="q-err" role="status"
+                >Submitted — outcome unknown (op {{ sendUnknownOpId }}). Do not send again;
+                check the operation status first.</p
+              >
+              <p v-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
+              <div class="dlg-row">
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  :disabled="sendChecking"
+                  @click="checkSendStatus"
+                  >{{ sendChecking ? 'Checking…' : 'Check status' }}</UiButton
+                >
+              </div>
+            </template>
+            <p v-else-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
             <div class="dlg-row">
               <label class="dlg-field">
                 <span class="muted">Content type</span>
@@ -985,7 +1089,7 @@ watch(
               <UiButton
                 type="submit"
                 variant="primary"
-                :disabled="action.pending.value || !canSend"
+                :disabled="action.pending.value || !canSend || !!sendUnknownOpId"
                 >{{ action.pending.value ? 'Publishing…' : 'Publish' }}</UiButton
               >
             </div>

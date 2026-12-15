@@ -769,6 +769,12 @@ export const en = {
   'd1db.statementSummary': '{rows} · {changes} · {read}',
   'd1db.statementSummaryDuration': '{rows} · {changes} · {read} · {duration} ms',
   'd1db.opPending': 'query op is still PENDING — no cell is connected to execute it',
+  'd1db.opOutcomeUnknown':
+    'submitted but the outcome is unknown (op {opId}) — do not resend; check the operation before retrying',
+  'd1db.opExpired':
+    'query op EXPIRED before the cell received it — nothing was executed; resend to retry',
+  'd1db.opSubmittedPending':
+    'submitted — still running (op {opId}); do not resend, the result will appear when it finishes',
   'd1db.opStatus': 'op {status}',
   'd1db.exportCsv': 'Export CSV',
   'd1db.exportJson': 'Export JSON',

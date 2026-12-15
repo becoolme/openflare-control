@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 const fetchMock = vi.fn()
 vi.stubGlobal('$fetch', fetchMock)
 
-const { consoleApi } = await import('~/composables/useConsoleApi')
+const { consoleApi, waitForOp, OpOutcomeUnknownError } = await import('~/composables/useConsoleApi')
 
 describe('consoleApi request headers', () => {
   beforeEach(() => {
@@ -93,6 +93,82 @@ describe('consoleApi session expiry', () => {
 
 afterAll(() => {
   vi.unstubAllGlobals()
+})
+
+describe('waitForOp', () => {
+  const opPath = '/api/v1/cells/cell-1/ops/op-42?waitMs=500'
+  const doneOp = {
+    data: { channel: 'cell', op: { id: 'op-42', seq: 1, kind: 'QUEUE_SEND', status: 'DONE' } },
+  }
+  /** Fake clock: sleep advances time, so deadlines are deterministic. */
+  const clockDeps = () => {
+    let t = 0
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms
+      },
+    }
+  }
+  const serverError = {
+    statusCode: 500,
+    data: { error: { code: 'INTERNAL_ERROR', message: 'boom' } },
+  }
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+  })
+
+  it('retries a transient poll failure instead of throwing on the first blip', async () => {
+    fetchMock.mockRejectedValueOnce(serverError).mockResolvedValue(doneOp)
+    const op = await waitForOp('cell-1', 'op-42', 5_000, clockDeps())
+    expect(op.status).toBe('DONE')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0]![0]).toBe(opPath)
+  })
+
+  it('throws a typed outcome-unknown error carrying the op id when polls keep failing', async () => {
+    fetchMock.mockRejectedValue(serverError)
+    const failure = await waitForOp('cell-1', 'op-42', 1_000, clockDeps()).catch(
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(OpOutcomeUnknownError)
+    expect(failure).toMatchObject({ cellId: 'cell-1', opId: 'op-42' })
+    expect((failure as Error).message).toContain('op op-42')
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('treats a missing op (404) as outcome-unknown without retrying', async () => {
+    fetchMock.mockRejectedValue({
+      statusCode: 404,
+      data: { error: { code: 'NOT_FOUND', message: 'Op not found' } },
+    })
+    const failure = await waitForOp('cell-1', 'op-42', 60_000, clockDeps()).catch(
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(OpOutcomeUnknownError)
+    expect(failure).toMatchObject({ opId: 'op-42' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('propagates non-transient errors (403) unchanged', async () => {
+    fetchMock.mockRejectedValue({
+      statusCode: 403,
+      data: { error: { code: 'OF_FORBIDDEN', message: 'no' } },
+    })
+    await expect(waitForOp('cell-1', 'op-42', 60_000, clockDeps())).rejects.toMatchObject({
+      status: 403,
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the PENDING op once the timeout elapses', async () => {
+    fetchMock.mockResolvedValue({
+      data: { channel: 'cell', op: { id: 'op-42', seq: 1, kind: 'QUEUE_SEND', status: 'PENDING' } },
+    })
+    const op = await waitForOp('cell-1', 'op-42', 100, clockDeps())
+    expect(op.status).toBe('PENDING')
+  })
 })
 
 describe('metrics api methods', () => {
