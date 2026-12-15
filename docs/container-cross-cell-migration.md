@@ -679,7 +679,7 @@ defines cutover as a bounded endpoint handoff, not connection preservation:
    endpoint diff. Silent endpoint changes are forbidden.
 
 The current pre-enable implementation does not yet persist target reservations. It uses the
-smaller safety interlock described above: the reviewed plan carries the expected target
+smaller safety interlock: the reviewed plan carries the expected target
 host-port mapping, and the cutover transaction recomputes that mapping under the target
 allocation lock before ownership changes. A mismatch refreshes the plan and requires a new
 confirmation. Reservation rows with expiry remain the preferred hardening before the full

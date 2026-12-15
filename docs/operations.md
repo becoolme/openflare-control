@@ -1166,7 +1166,8 @@ re-driving after a plane crash resumes instead of duplicating work.
   ports as busy. If that exact mapping no longer matches the confirmed
   digest, the transaction writes the refreshed plan, clears the stale
   confirmation, returns the migration to `awaiting-cutover`, and makes no
-  placement, volume, route or source-port change; an old digest then answers
+  ownership, volume, route, source-port-release or target-port-allocation
+  change; an old digest then answers
   409 `OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH` and the refreshed
   endpoint must be confirmed again. Once the mapping still matches, the same
   transaction moves the container and its live volumes to the target cell,

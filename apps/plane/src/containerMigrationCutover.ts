@@ -245,7 +245,8 @@ type PlacementMoveOutcome =
  * under the target port lock, then return the migration to operator
  * confirmation. This runs before any ownership row changes. The backward
  * state edge is deliberately narrow: the database trigger permits it only
- * when confirmation evidence is cleared in the same update. */
+ * before source retention is armed and when confirmation evidence is cleared
+ * in the same update. */
 async function refreshEndpointPlanForReconfirmation(
   client: PoolClient,
   migration: ContainerMigrationRecord,
@@ -283,7 +284,7 @@ async function refreshEndpointPlanForReconfirmation(
   if ((updated.rowCount ?? 0) !== 1)
     throw new PlacementFailure(
       'MIGRATION_CUTOVER_UNCONFIRMED',
-      'migration is no longer awaiting cutover',
+      'migration can no longer be returned for endpoint reconfirmation',
       false
     )
   const details = sanitizeDetails({
