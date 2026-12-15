@@ -297,6 +297,27 @@ test('#919 offsite prune revalidates before deleting and defers on failure', asy
   }
 })
 
+test('#919 a malformed destination list attempts nothing and is failed', async () => {
+  for (const reply of [{}, { destinations: null }, { destinations: 'd1' }]) {
+    const api = fakeApi([['GET', '/api/internal/backup/destinations', reply]])
+    let attempted = false
+    const result = await pruneOffsite({
+      api,
+      names: ['backup-1.tar.age'],
+      recorded: [{ destinationId: 'd1', key: 'p/backup-1.tar.age' }],
+      deleteImpl: async () => {
+        attempted = true
+      },
+      deleteKeyImpl: async () => {
+        attempted = true
+      },
+      log: () => {},
+    })
+    assert.equal(result.failed, true)
+    assert.equal(attempted, false)
+  }
+})
+
 test('#1609 a destination-list failure attempts nothing and is failed', async () => {
   const api = fakeApi([['GET', '/api/internal/backup/destinations', new Error('plane timeout')]])
   let attempted = false

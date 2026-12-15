@@ -125,9 +125,15 @@ export async function pruneOffsite({
 }) {
   let destinations = []
   try {
-    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations
   } catch (error) {
     log(`retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`, 'error')
+    return { destinations: 0, orphans: 0, failed: true }
+  }
+  // A malformed reply is not an empty destination set: attempting nothing
+  // and reporting failed keeps the journal/tombstone for a later sweep.
+  if (!Array.isArray(destinations)) {
+    log('retention: destination fetch returned a malformed list', 'error')
     return { destinations: 0, orphans: 0, failed: true }
   }
   const liveIds = new Set(destinations.map((dest) => dest.id))
