@@ -7,7 +7,15 @@ import {
   OF_MAX_CRON_EXPR_LEN,
   OF_MAX_IDENTIFIER_LEN,
 } from 'openflare-control'
-import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './context.js'
+import {
+  type AdminDeps,
+  opExpiresAt,
+  opStatusUrl,
+  parse,
+  readJson,
+  rows,
+  workerId,
+} from './context.js'
 
 /**
  * Manual cron trigger ("Run now" — Cloudflare's test-scheduled analogue).
@@ -91,6 +99,6 @@ export function registerCronRun(app: Hono, deps: AdminDeps): void {
        values ($1,$2,$3,$4,$5,$6,to_timestamp($7::double precision))`,
       [opId, cell, id, body.scheduleId ?? '', CRON_RUN_KIND, payload, expiresAt]
     )
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 }

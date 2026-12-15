@@ -2095,8 +2095,20 @@ create table if not exists plane_oauth_clients (
   software_id text,
   software_version text,
   application_type text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  expires_at timestamptz
 );
+-- Unused-registration expiry: a dynamically registered client that is never
+-- authorized expires (expires_at is stamped at registration and cleared when
+-- an authorization code is issued for it) and is then pruned by retention and
+-- by the registration path itself. Legacy rows get 30 days from creation;
+-- rows that already produced a code or token are used clients and keep a null
+-- expiry, so this backfill only ever touches never-used registrations.
+alter table plane_oauth_clients add column if not exists expires_at timestamptz;
+create index if not exists idx_plane_oauth_clients_expires_at
+  on plane_oauth_clients(expires_at) where expires_at is not null;
+create index if not exists idx_plane_oauth_clients_created_at
+  on plane_oauth_clients(created_at);
 
 create table if not exists plane_oauth_authorization_codes (
   code_hash text primary key,
@@ -2135,6 +2147,13 @@ create table if not exists plane_oauth_tokens (
 create index if not exists idx_plane_oauth_tokens_client on plane_oauth_tokens(client_id);
 alter table plane_oauth_tokens add column if not exists authorization_code_hash text;
 create index if not exists idx_plane_oauth_tokens_code on plane_oauth_tokens(authorization_code_hash);
+-- Legacy unused-registration backfill (see plane_oauth_clients above); placed
+-- here because it reads the code/token tables created just above.
+update plane_oauth_clients c
+   set expires_at = c.created_at + interval '30 days'
+ where c.expires_at is null
+   and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+   and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id);
 
 -- Projects and project environments (containers-unified-design §5.2). A
 -- project groups resources of one team; an environment is the network and

@@ -252,8 +252,9 @@ OPENFLARE_MCP_SMOKE_CREDENTIAL='ofk_...' \
 Use the HTTPS origin operators actually publish. Plain HTTP is accepted only
 for loopback tests. The script never prints the credential or tokens, and it
 revokes the OAuth grant before exiting. Dynamic registration has no delete
-endpoint, so the single smoke-test client registration row remains as audit
-evidence in the plane database. The release security workflow runs this same
+endpoint, and the smoke test completes authorization, so its client is a used
+registration: the row remains as audit evidence in the plane database and is
+not reclaimed by the unused-registration expiry. The release security workflow runs this same
 script in CI against the compiled plane process, real HTTP and a disposable
 Postgres service.
 
@@ -272,6 +273,9 @@ Postgres service.
 | `PLANE_MCP_TOKEN_RATE_LIMIT`                     | `120`     | Token endpoint requests per client IP per window.                                                                            |
 | `PLANE_MCP_REVOKE_RATE_LIMIT`                    | `60`      | Revocation endpoint requests per client IP per window.                                                                       |
 | `PLANE_MCP_RATE_LIMIT`                           | `240`     | `/mcp` requests per client IP per window, including invalid-token attempts.                                                  |
+| `PLANE_MCP_REGISTER_GLOBAL_RATE_LIMIT`           | `1000`    | Successful dynamic registrations per rate-limit window across all IPs and plane replicas (database-backed).                  |
+| `PLANE_MCP_MAX_REGISTERED_CLIENTS`               | `10000`   | Hard cap on stored dynamically registered clients; at the cap the oldest never-authorized registration is evicted.           |
+| `PLANE_MCP_CLIENT_REGISTRATION_TTL_S`            | `2592000` | Seconds a never-authorized registration stays usable (3600–31536000). Issuing an authorization code clears the expiry.       |
 | `PLANE_MCP_TRUST_PROXY`                          | unset     | Set to `1` only when the plane is exclusively behind a trusted proxy that overwrites `X-Forwarded-For`.                      |
 | `PLANE_MCP_SANDBOX_MAX_CONCURRENT`               | `4`       | Global concurrent QuickJS tool executions (1–128).                                                                           |
 | `PLANE_MCP_SANDBOX_MAX_CONCURRENT_PER_PRINCIPAL` | `2`       | Concurrent QuickJS tool executions per delegated management principal; cannot exceed the global limit.                       |
@@ -298,9 +302,23 @@ open listener lets clients choose their own rate-limit bucket. When it is
 disabled, spoofed forwarding headers are ignored.
 
 The fixed in-process windows are protection against accidental abuse and small
-single-source attacks. They are not a substitute for ingress/WAF limits: a
-distributed attack can still create many client registrations or requests from
-many IPs, and OAuth client rows currently have no expiry.
+single-source attacks. They are not a substitute for ingress/WAF limits on the
+other endpoints. Dynamic registration additionally has database-backed global
+bounds because it is unauthenticated: registrations per window are capped
+across all source IPs and replicas, the total number of stored clients is
+capped, and a registration that is never authorized expires after
+`PLANE_MCP_CLIENT_REGISTRATION_TTL_S` (30 days by default). Expired unused
+registrations are pruned by the retention sweep and opportunistically by the
+registration path itself; a client that has been issued an authorization code
+is used and does not expire. When the stored-client cap is reached, the
+oldest never-authorized registration is evicted to make room, so a flood of
+unused registrations cannot lock out a legitimate client; registration is
+refused at the cap only when every stored client has already been authorized.
+Complete the authorization step soon after registering, because an
+unauthorized registration can be evicted under registration pressure. The
+registration response carries
+`client_id_expires_at` (the unused-registration deadline) alongside
+`client_id_issued_at`.
 
 ## MCP transport notes
 

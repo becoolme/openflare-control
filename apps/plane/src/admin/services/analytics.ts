@@ -6,6 +6,7 @@ import {
   type AdminDeps,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -65,7 +66,7 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
         body.expiresAt ?? null,
       ]
     )
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Datasets the team's Workers declare through ANALYTICS_ENGINE bindings

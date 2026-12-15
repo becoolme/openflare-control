@@ -374,6 +374,13 @@ export async function readJsonOrEmpty(c: Context, max = MAX_JSON): Promise<unkno
   }
 }
 
+/** Relative URL a client polls to read an accepted op's terminal result.
+ *  Op-acceptance responses carry it so the submit -> poll -> result path is
+ *  self-describing without reading console source. */
+export function opStatusUrl(cell: string, opId: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/ops/${encodeURIComponent(opId)}`
+}
+
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value)
   if (!result.success) {

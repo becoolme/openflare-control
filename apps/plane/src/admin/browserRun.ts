@@ -22,6 +22,7 @@ import {
   claimHostname,
   key,
   opExpiresAt,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -723,6 +724,9 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         expiresAt,
       ]
     )
-    return c.json({ data: { opId, channel: 'cell', action, runner: id } }, 202)
+    return c.json(
+      { data: { opId, channel: 'cell', action, runner: id, statusUrl: opStatusUrl(cell, opId) } },
+      202
+    )
   })
 }

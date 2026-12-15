@@ -311,6 +311,7 @@ maybe('browser-run management API', () => {
       scoped
     )
     expect(started.status, JSON.stringify(started.body)).toBe(202)
+    expect(started.body.data.statusUrl).toBe(`/api/v1/cells/${cell}/ops/${started.body.data.opId}`)
     const [op] = await pool
       .query('select * from plane_cell_ops where id=$1', [started.body.data.opId])
       .then((r) => r.rows)
@@ -375,7 +376,7 @@ maybe('browser-run management API', () => {
       .then((r) => r.rows)
     expect(afterAck.payload.token).toBeUndefined()
 
-    const completed = await call('GET', `${base}/ops/${started.body.data.opId}`, undefined, scoped)
+    const completed = await call('GET', started.body.data.statusUrl, undefined, scoped)
     expect(completed.status).toBe(200)
     expect(completed.body.data.op.status).toBe('DONE')
     const runs = await call('GET', `${base}/teams/${team}/browser-run/runs`)

@@ -7,6 +7,7 @@ import {
   type AdminDeps,
   generatedId,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -61,6 +62,39 @@ export const sendQueueMessagesInput = z
     idempotencyKey: z.string().min(1).max(256).optional(),
   })
   .strict()
+
+/**
+ * Parse a queue-send body with a shape-aware error: posting a bare
+ * `{"body": ...}` used to fail with only `Invalid request: messages`, which
+ * does not tell the caller the payload is an envelope. A failure inside
+ * `messages` (or a body that ISN'T the envelope at all) names the expected
+ * top-level shape; unrelated failures (a bad `idempotencyKey`, say) keep the
+ * generic field-path error.
+ */
+export function parseSendQueueMessagesInput(raw: unknown): z.output<typeof sendQueueMessagesInput> {
+  const result = sendQueueMessagesInput.safeParse(raw)
+  if (result.success) return result.data
+  const issue = result.error.issues[0]
+  const path = issue?.path.join('.') ?? ''
+  const expected =
+    `expected a body of the form ` +
+    `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}. ` +
+    `"messages" must be a non-empty array (1-100) of ` +
+    `{body: string, contentType?: "text"|"json"|"bytes", encoding?: "utf8"|"base64", ` +
+    `delaySecs?: integer 0-86400}; "idempotencyKey" is optional (1-256 chars, or send the ` +
+    `Idempotency-Key header) and makes a retried POST replay the original op`
+  if (issue?.code === 'unrecognized_keys') {
+    const keys = Array.isArray(issue.keys) && issue.keys.length ? issue.keys.join(', ') : 'unknown'
+    throw new OfControlError(
+      400,
+      `Invalid request: ${path || 'body'} — unexpected field(s): ${keys}; ${expected}`
+    )
+  }
+  if (path === '' || path === 'messages' || path.startsWith('messages.')) {
+    throw new OfControlError(400, `Invalid request: ${path || 'messages'} — ${expected}`)
+  }
+  throw new OfControlError(400, `Invalid request: ${path}`)
+}
 
 const queueReceipt = z.object({ lease_id: z.string().min(1).max(512) }).strict()
 
@@ -187,7 +221,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!queue) throw new OfControlError(404, 'Queue not found')
-    const body = parse(sendQueueMessagesInput, await readJson(c, 2 * 1024 * 1024))
+    const body = parseSendQueueMessagesInput(await readJson(c, 2 * 1024 * 1024))
     const messages = body.messages.map((m) => ({
       body: Buffer.from(
         m.encoding === 'base64' ? m.body.replace(/\s+/g, '') : m.body,
@@ -256,7 +290,17 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'Idempotency-Key reused with a different payload')
       }
     }
-    return c.json({ data: { opId, channel: 'cell', messages: messages.length } }, 202)
+    return c.json(
+      {
+        data: {
+          opId,
+          channel: 'cell',
+          messages: messages.length,
+          statusUrl: opStatusUrl(cell, opId),
+        },
+      },
+      202
+    )
   })
 
   for (const operation of ['consumer/http', 'messages/pull', 'messages/ack'] as const) {
@@ -401,7 +445,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           ]
         )
         await client.query('commit')
-        return c.json({ data: { opId, channel: 'cell' } }, 202)
+        return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
       } catch (error) {
         await client.query('rollback')
         throw error
@@ -475,7 +519,15 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         opSubmitter(c)
       )
       return c.json(
-        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        {
+          data: {
+            opId: op.opId,
+            seq: op.seq,
+            channel: 'cell',
+            status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, op.opId),
+          },
+        },
         202
       )
     })
