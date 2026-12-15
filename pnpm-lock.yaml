@@ -163,6 +163,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.19)
+      '@peculiar/x509':
+        specifier: 2.2.0
+        version: 2.2.0
       '@simplewebauthn/server':
         specifier: 14.1.0
         version: 14.1.0
@@ -190,6 +193,9 @@ importers:
       quickjs-emscripten:
         specifier: 0.32.0
         version: 0.32.0
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

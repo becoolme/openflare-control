@@ -81,12 +81,12 @@ maybe('metric alerts e2e', () => {
 
   it('round-trips an alert through pgAlertStateStore unchanged', async () => {
     const state = pgAlertStateStore(pool)
-    const firing = event({})
+    const firing = event({ notified: true })
     await state.save(firing)
     const loaded = await state.load()
     expect([...loaded.values()]).toEqual([firing])
 
-    const resolved = event({ state: 'resolved' })
+    const resolved = event({ state: 'resolved', notified: true })
     await state.save(resolved)
     expect([...(await state.load()).values()]).toEqual([resolved])
     const [row] = (
@@ -94,6 +94,13 @@ maybe('metric alerts e2e', () => {
     ).rows
     expect(row.resolved_at).not.toBeNull()
     expect(row.last_notified_at).not.toBeNull()
+
+    // A pending (unnotified) save clears last_notified_at so evaluation
+    // retries its notification on a later round.
+    await state.save(event({ notified: false }))
+    expect([...(await state.load()).values()]).toEqual([event({ notified: false })])
+    const [pending] = (await pool.query('select last_notified_at from plane_metric_alerts')).rows
+    expect(pending.last_notified_at).toBeNull()
     await pool.query('delete from plane_metric_alerts')
   })
 

@@ -51,10 +51,12 @@ outputs:
   url:
     kind: url
     internal: postgres://${user}:${password}@${host}:${port}/${database}
+    public: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=verify-full&sslrootcert=openflare-postgres-ca.pem
     unverifiedPublic: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require
   cli:
     kind: command
     internal: psql "${internalUrl}"
+    public: psql "${publicUrl}"
     unverifiedPublic: psql "${publicUrl}"
   environment:
     DATABASE_URL: url
@@ -73,26 +75,24 @@ command:
         echo "PostgreSQL data is not hardened for the application role; refusing to start" >&2
         exit 1
       fi
-      # Self-signed server certificate so clients can require TLS. It lives
-      # on the data volume beside (not inside) PGDATA and is generated once.
-      # A new pair is written to .new files; the old certificate is dropped
-      # before the key moves, so an interrupted start leaves a missing file
-      # (regenerated next start), never a mismatched key and certificate.
-      tls_dir=/var/lib/postgresql/openflare-tls
+      # Platform-CA server certificate and key, mounted as per-instance
+      # secret files. Copy them into ephemeral /tmp because secret-file
+      # ownership depends on the image user; this also keeps the private key
+      # out of the persistent data volume and its backups. The old certificate
+      # is dropped before the key moves, so an interrupted start leaves a
+      # missing file (recreated next start), never a mismatched pair.
+      tls_dir=/tmp/openflare-postgres-tls
       mkdir -p -m 700 "$tls_dir"
-      if [ ! -s "$tls_dir/server.crt" ] || [ ! -s "$tls_dir/server.key" ]; then
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-          -nodes -days 36500 -subj /CN=openflare-postgres \
-          -keyout "$tls_dir/server.key.new" -out "$tls_dir/server.crt.new" 2>/dev/null
-        rm -f "$tls_dir/server.crt"
-        mv "$tls_dir/server.key.new" "$tls_dir/server.key"
-        mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
-      fi
+      cp /run/secrets/OPENFLARE_POSTGRES_SERVER_CERT "$tls_dir/server.crt.new"
+      cp /run/secrets/OPENFLARE_POSTGRES_SERVER_KEY "$tls_dir/server.key.new"
       if [ "$(id -u)" = 0 ]; then
-        chown -R postgres:postgres "$tls_dir"
+        chown postgres:postgres "$tls_dir" "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
       fi
       chmod 700 "$tls_dir"
-      chmod 600 "$tls_dir/server.key"
+      chmod 600 "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
+      rm -f "$tls_dir/server.crt"
+      mv "$tls_dir/server.key.new" "$tls_dir/server.key"
+      mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
       cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'
       #!/bin/sh
       set -eu

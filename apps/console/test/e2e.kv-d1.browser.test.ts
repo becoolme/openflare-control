@@ -709,6 +709,21 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(page.getByRole('heading', { name: `alpha-db-${suffix}` }))
     await page.goBack()
 
+    // rename beta via row menu → same database_id under the new name
+    await rowOf(`beta-db-${suffix}`).getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Rename database' }).click()
+    const rename = page.getByRole('dialog', { name: 'Rename D1 database' })
+    await shown(rename)
+    await rename.locator('input').fill(`beta-renamed-${suffix}`)
+    await rename.getByRole('button', { name: 'Rename database' }).click()
+    await shown(toast(page, `database beta-renamed-${suffix} renamed`))
+    await shown(rowOf(`beta-renamed-${suffix}`))
+    await expect
+      .poll(async () => (await listD1()).find((d) => d.database_id === beta.database_id)?.name, {
+        timeout: 10_000,
+      })
+      .toBe(`beta-renamed-${suffix}`)
+
     // delete gamma via row menu → DROP op on the cell → row retired
     await rowOf(`gamma-db-${suffix}`).getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Delete database' }).click()
@@ -988,7 +1003,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     expect(opsOf('MIGRATIONS_APPLY', (op) => op.databaseId === id)).toHaveLength(0)
     holdExecuteFor.delete(id)
-    await shown(section.getByRole('status').filter({ hasText: 'DONE' }))
+    await shown(section.getByRole('status').filter({ hasText: 'migration applied successfully' }))
     await gone(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     const applied = section.locator('tr').filter({ hasText: '0001_notes.sql' })
     await shown(applied)
@@ -1014,7 +1029,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       buffer: Buffer.from('BOGUS STATEMENT;'),
     })
     await apply.click()
-    await shown(section.getByRole('status').filter({ hasText: 'near "BOGUS": syntax error' }))
+    await shown(section.getByRole('alert').filter({ hasText: 'near "BOGUS": syntax error' }))
     const op2 = await cell.waitFor(
       (op) =>
         op.kind === 'MIGRATIONS_APPLY' &&

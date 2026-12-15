@@ -181,7 +181,12 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
       ><span class="pnl-sub">One isolated Worker per open pull request</span></summary
     >
     <form class="pnl-form" @submit.prevent="save"
-      ><fieldset :disabled="pending || !settings" class="pv-fields">
+      ><fieldset
+        :disabled="pending || !settings"
+        class="pv-fields"
+        @input="saved = false"
+        @change="saved = false"
+      >
         <label class="pv-check"
           ><input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
           Build previews for pull requests to the production branch</label

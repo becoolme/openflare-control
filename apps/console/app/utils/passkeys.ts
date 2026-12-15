@@ -11,6 +11,9 @@ import {
   type AuthenticationResponseJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser'
+import { translate } from '~/composables/useI18n'
+
+const englishPasskey: TranslateFn = (key, params) => translate('en', key, params)
 
 export type SecondFactorMethod = 'passkey' | 'totp' | 'recovery'
 export type PasskeyPurpose = 'sign_in' | 'step_up'
@@ -36,38 +39,55 @@ export interface PasskeyStatus {
   items: PasskeyItem[]
 }
 
-export type PasskeySupport = { ok: true } | { ok: false; message: string }
+export type PasskeyBlockedCode = 'unavailable' | 'insecure' | 'unsupported' | 'wrongOrigin'
+
+export type PasskeySupport =
+  { ok: true } | { ok: false; code: PasskeyBlockedCode; origin?: string; message?: string }
 
 /** Whether this page can use passkeys: WebAuthn needs a secure context
  *  (HTTPS, or localhost) and a browser that implements it; the plane must
- *  have a relying party, and this page must be on its origin. */
+ *  have a relying party, and this page must be on its origin. The blocked
+ *  branch carries a reason code (plus the expected origin, or the plane's
+ *  own message) so callers can render it in their locale via `t()` —
+ *  see `passkeySupportText`. */
 export function passkeySupport(
   status?: Pick<PasskeyStatus, 'available' | 'origin' | 'unavailableMessage'> | null,
   env: { isSecureContext: boolean; origin: string; webauthn: boolean } = browserEnv()
 ): PasskeySupport {
   if (status && !status.available) {
-    return {
-      ok: false,
-      message: status.unavailableMessage ?? 'Passkeys are not configured on this control plane.',
-    }
+    return status.unavailableMessage
+      ? { ok: false, code: 'unavailable', message: status.unavailableMessage }
+      : { ok: false, code: 'unavailable' }
   }
   if (!env.isSecureContext) {
-    return {
-      ok: false,
-      message:
-        'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
-    }
+    return { ok: false, code: 'insecure' }
   }
   if (!env.webauthn) {
-    return { ok: false, message: 'This browser does not support passkeys.' }
+    return { ok: false, code: 'unsupported' }
   }
   if (status?.origin && status.origin !== env.origin) {
-    return {
-      ok: false,
-      message: `Passkeys work on ${status.origin} (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.`,
-    }
+    return { ok: false, code: 'wrongOrigin', origin: status.origin }
   }
   return { ok: true }
+}
+
+type TranslateFn = (key: string, params?: Record<string, string | number>) => string
+
+/** Render a blocked {@link PasskeySupport} verdict as a localized sentence.
+ *  The plane's own unavailable message is passed through verbatim when it
+ *  carries one; every other reason goes through its locale key. */
+export function passkeySupportText(support: PasskeySupport, t: TranslateFn): string {
+  if (support.ok) return ''
+  switch (support.code) {
+    case 'unavailable':
+      return support.message ?? t('signIn.passkey.unavailable')
+    case 'insecure':
+      return t('signIn.passkey.insecure')
+    case 'unsupported':
+      return t('signIn.passkey.unsupported')
+    case 'wrongOrigin':
+      return t('signIn.passkey.wrongOrigin', { origin: support.origin ?? '' })
+  }
 }
 
 function browserEnv() {
@@ -95,18 +115,19 @@ export function orderedMethods(
   return out
 }
 
-/** A sentence for an error thrown by the browser's WebAuthn prompt. */
-export function passkeyErrorMessage(error: unknown): string {
+/** A sentence for an error thrown by the browser's WebAuthn prompt.
+ *  Named browser errors go through `signIn.passkey.error*` keys (English by
+ *  default); any other error keeps its own message. */
+export function passkeyErrorMessage(error: unknown, t: TranslateFn = englishPasskey): string {
   const name = (error as { name?: string } | null)?.name ?? ''
   const code = (error as { code?: string } | null)?.code ?? ''
   if (name === 'NotAllowedError' || code === 'ERROR_CEREMONY_ABORTED')
-    return 'The passkey prompt was dismissed or timed out.'
+    return t('signIn.passkey.errorDismissed')
   if (name === 'InvalidStateError' || code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED')
-    return 'This authenticator already holds a passkey for this account.'
-  if (name === 'SecurityError')
-    return 'The browser refused this site for passkeys. Check CONSOLE_PUBLIC_ORIGIN matches the address in the address bar.'
-  if (name === 'AbortError') return 'The passkey prompt was cancelled.'
-  return error instanceof Error && error.message ? error.message : 'The passkey prompt failed.'
+    return t('signIn.passkey.errorAlreadyHeld')
+  if (name === 'SecurityError') return t('signIn.passkey.errorSecurity')
+  if (name === 'AbortError') return t('signIn.passkey.errorCancelled')
+  return error instanceof Error && error.message ? error.message : t('signIn.passkey.errorFailed')
 }
 
 export class PasskeyRequestError extends Error {
@@ -129,7 +150,8 @@ export class PasskeyRequestError extends Error {
  *  threw. */
 export async function passkeyProof(
   purpose: PasskeyPurpose,
-  binding?: { action: string; resource: string }
+  binding?: { action: string; resource: string },
+  t: TranslateFn = englishPasskey
 ): Promise<{ method: 'passkey'; response: AuthenticationResponseJSON }> {
   const res = await fetch('/api/v1/auth/verify/options', {
     method: 'POST',
@@ -146,7 +168,7 @@ export async function passkeyProof(
   if (!res.ok || !body?.data?.options) {
     throw new PasskeyRequestError(
       res.status,
-      body?.error?.message ?? 'Could not start the passkey check.',
+      body?.error?.message ?? t('signIn.passkey.errorStart'),
       body?.error?.code,
       res.headers.get('retry-after')
     )

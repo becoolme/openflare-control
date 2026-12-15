@@ -9,6 +9,7 @@ const secret = ref('')
 const subject = ref('')
 const busy = ref(false)
 const error = ref('')
+const note = ref('')
 const loaded = ref(false)
 const { copy } = useCopy()
 const selected = computed(() => members.value.find((member) => member.login === login.value))
@@ -22,6 +23,7 @@ async function run(action: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  note.value = ''
   try {
     await action()
   } catch (e) {
@@ -73,9 +75,16 @@ async function change(action: 'save' | 'remove' | 'rotate' | 'revoke') {
       )
       subject.value = name
       secret.value = result.credential
-    } else if (action === 'save')
+    } else if (action === 'save') {
       await consoleApi(grantPath, { method: 'PUT', body: { role: role.value } })
-    else await consoleApi(action === 'remove' ? grantPath : accountPath, { method: 'DELETE' })
+      note.value = `Role saved for ${name} in ${team.value}.`
+    } else {
+      await consoleApi(action === 'remove' ? grantPath : accountPath, { method: 'DELETE' })
+      note.value =
+        action === 'remove'
+          ? `Removed ${name} from ${team.value}.`
+          : `Revoked all access for ${name}.`
+    }
     await reload()
   })
 }
@@ -164,6 +173,7 @@ watch([team, selected], () => {
         </div>
       </div>
       <p v-if="error" role="alert" class="tm-err">{{ error }}</p>
+      <p v-else-if="note" role="status" class="tm-note">{{ note }}</p>
       <table v-if="members.length" class="tbl"
         ><thead
           ><tr><th>Member</th><th>Teams and roles</th><th class="tm-st">Status</th></tr></thead
@@ -294,6 +304,11 @@ summary {
 .tm-err {
   margin: 0;
   font-size: 13px;
+}
+.tm-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ok);
 }
 .tbl th:first-child,
 .tbl td:first-child {

@@ -14,9 +14,11 @@
  * the live container is APPLIED on the target.
  *
  * Target public ports are allocated at cutover rather than reserved at
- * plan time (the design's longer-term shape): the same host port is
- * preferred, and every allocation is recorded in the step output, so a
- * changed endpoint is visible in the migration evidence instead of silent.
+ * plan time. The operator-facing plan carries the expected target mapping,
+ * and this transaction recomputes that mapping under the target allocation
+ * lock before changing ownership. A stale mapping is written back as a new
+ * plan and must be confirmed again; an old confirmation never authorizes a
+ * different endpoint.
  *
  * `rolling-back` compensates a pre-cutover migration: active migration
  * backup/restore operations are superseded, then the routeless target
@@ -32,7 +34,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
-import { insertAuditEvent } from './audit.js'
+import { insertAuditEvent, sanitizeDetails } from './audit.js'
 import type {
   ContainerMigrationJsonObject,
   ContainerMigrationRecord,
@@ -52,6 +54,13 @@ import {
   type MigrationShadowEvidence,
   type PublicationRow,
 } from './containerMigrationTarget.js'
+import {
+  allocateMigrationPublicPorts,
+  buildMigrationPublicTcpPlan,
+  containerMigrationEndpointDigest,
+  type MigrationPublicPortAllocation,
+  type MigrationPublicPortRequest,
+} from './containerMigrationEndpoints.js'
 import { migrationBackupId, migrationRestoreId } from './containerMigrationOperationIds.js'
 import { ACTIVE_STATUSES as ACTIVE_BACKUP_STATUSES } from './volumeBackups.js'
 import { RESTORE_ACTIVE_STATUSES } from './volumeRestores.js'
@@ -63,57 +72,6 @@ import type { Row } from './storeRows.js'
 const PUBLIC_PORT_RELEASE_COOLDOWN_MS = 24 * 60 * 60 * 1000
 
 const DRIVER_ACTOR = 'system:container-migration-driver'
-
-export interface MigrationPublicPortRequest {
-  portName: string
-  sourceHostPort: number
-  showUnverifiedConnection?: boolean
-  allowCidrs: string[]
-}
-
-export interface MigrationPublicPortAllocation extends MigrationPublicPortRequest {
-  hostPort: number
-  endpointChanged: boolean
-}
-
-/**
- * Allocate target host ports for a cutover. The source port is preferred
- * when it lies inside the target pool and is not busy (active on the target
- * or still cooling down after a release); otherwise the first free pool
- * port wins. Returns null when any exposure cannot be placed.
- */
-export function allocateMigrationPublicPorts(input: {
-  poolRange: readonly [number, number] | null
-  busyHostPorts: ReadonlySet<number> | readonly number[]
-  requests: readonly MigrationPublicPortRequest[]
-}): MigrationPublicPortAllocation[] | null {
-  if (input.requests.length === 0) return []
-  if (!input.poolRange) return null
-  const [start, end] = input.poolRange
-  const busy = new Set(input.busyHostPorts)
-  const allocations: MigrationPublicPortAllocation[] = []
-  for (const request of input.requests) {
-    let hostPort: number | null = null
-    if (
-      request.sourceHostPort >= start &&
-      request.sourceHostPort <= end &&
-      !busy.has(request.sourceHostPort)
-    ) {
-      hostPort = request.sourceHostPort
-    } else {
-      for (let candidate = start; candidate <= end; candidate += 1) {
-        if (!busy.has(candidate)) {
-          hostPort = candidate
-          break
-        }
-      }
-    }
-    if (hostPort === null) return null
-    busy.add(hostPort)
-    allocations.push({ ...request, hostPort, endpointChanged: hostPort !== request.sourceHostPort })
-  }
-  return allocations
-}
 
 export type MigrationPublicationDecision =
   | { kind: 'ready-caused' }
@@ -274,11 +232,98 @@ function stringArray(value: unknown): string[] {
     : []
 }
 
+type PlacementMoveOutcome =
+  | { kind: 'moved'; allocations: MigrationPublicPortAllocation[] }
+  | {
+      kind: 'reconfirm'
+      publicTcpPlan: ContainerMigrationJsonObject
+      confirmedDigest: string
+      endpointDiffDigest: string
+    }
+
+/** Replace a stale confirmed endpoint plan with the allocation computed
+ * under the target port lock, then return the migration to operator
+ * confirmation. This runs before any ownership row changes. The backward
+ * state edge is deliberately narrow: the database trigger permits it only
+ * before source retention is armed and when confirmation evidence is cleared
+ * in the same update. */
+async function refreshEndpointPlanForReconfirmation(
+  client: PoolClient,
+  migration: ContainerMigrationRecord,
+  publicTcpPlan: ContainerMigrationJsonObject,
+  confirmedDigest: string,
+  endpointDiffDigest: string
+): Promise<PlacementMoveOutcome> {
+  const message =
+    'The confirmed public TCP endpoint plan is stale; review the refreshed endpoint plan and confirm cutover again'
+  const conflict: ContainerMigrationJsonObject = {
+    code: 'MIGRATION_ENDPOINT_PLAN_CHANGED',
+    reconfirmationRequired: true,
+    previousEndpointDiffDigest: confirmedDigest,
+    endpointDiffDigest,
+  }
+  const updated = await client.query(
+    `update plane_container_migrations
+        set state='awaiting-cutover',
+            public_tcp_plan=$2::jsonb,
+            confirmation_digest=null,
+            error_code='MIGRATION_ENDPOINT_PLAN_CHANGED',
+            error_message=$3,
+            conflict=$4::jsonb,
+            updated_at=now()
+      where migration_id=$1 and state='cutover' and confirmation_digest=$5
+        and source_cleanup_state='pending' and source_retain_until is null`,
+    [
+      migration.migrationId,
+      JSON.stringify(publicTcpPlan),
+      message,
+      JSON.stringify(conflict),
+      confirmedDigest,
+    ]
+  )
+  if ((updated.rowCount ?? 0) !== 1)
+    throw new PlacementFailure(
+      'MIGRATION_CUTOVER_UNCONFIRMED',
+      'migration can no longer be returned for endpoint reconfirmation',
+      false
+    )
+  const details = sanitizeDetails({
+    from: 'cutover',
+    to: 'awaiting-cutover',
+    reason: 'endpoint-plan-changed',
+    previousEndpointDiffDigest: confirmedDigest,
+    endpointDiffDigest,
+  })
+  await client.query(
+    `insert into plane_container_migration_events
+       (migration_id, kind, state, actor_kind, actor_id, details)
+     values ($1,'state','awaiting-cutover','system',$2,$3::jsonb)`,
+    [migration.migrationId, DRIVER_ACTOR, JSON.stringify(details)]
+  )
+  await insertAuditEvent(client, {
+    actorKind: 'system',
+    actorId: DRIVER_ACTOR,
+    teamId: migration.teamId,
+    action: 'container.migration.state',
+    resourceKind: 'container_migration',
+    resourceId: migration.migrationId,
+    outcome: 'success',
+    details: {
+      ...details,
+      containerId: migration.containerId,
+      sourceCellId: migration.sourceCellId,
+      targetCellId: migration.targetCellId,
+      state: 'awaiting-cutover',
+    },
+  })
+  return { kind: 'reconfirm', publicTcpPlan, confirmedDigest, endpointDiffDigest }
+}
+
 async function movePlacementInTransaction(
   client: PoolClient,
   evidence: MigrationShadowEvidence,
   migration: ContainerMigrationRecord
-): Promise<MigrationPublicPortAllocation[]> {
+): Promise<PlacementMoveOutcome> {
   const { rows: migrationRows } = await client.query(
     `select state, confirmation_digest, source_cell_id, target_cell_id
        from plane_container_migrations where migration_id=$1 for update`,
@@ -430,6 +475,50 @@ async function movePlacementInTransaction(
       true
     )
 
+  // The operator confirmed a digest of an exact target address/port mapping.
+  // Recompute that mapping only after taking the target allocation lock and
+  // before touching any ownership row. If it differs — including when a
+  // legacy plan had no target port at all — persist the refreshed plan and
+  // require a new confirmation instead of letting the old summary authorize
+  // a different endpoint.
+  const sourceCapabilities = (cells.get(migration.sourceCellId)?.capabilities ??
+    null) as OfCellCapabilities | null
+  const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
+  const actualPublicTcpPlan = buildMigrationPublicTcpPlan({
+    sourceAddress: sourcePool?.address ?? null,
+    targetAddress: targetPool?.address ?? null,
+    allocations,
+  })
+  const actualEndpointDigest = containerMigrationEndpointDigest({
+    targetCellId: migration.targetCellId,
+    publicTcpPlan: actualPublicTcpPlan,
+  })
+  const confirmedDigest = String(migrationRow.confirmation_digest)
+  if (actualEndpointDigest !== confirmedDigest) {
+    return await refreshEndpointPlanForReconfirmation(
+      client,
+      migration,
+      actualPublicTcpPlan,
+      confirmedDigest,
+      actualEndpointDigest
+    )
+  }
+
+  // Validate the frozen volume set before the first ownership mutation; the
+  // update below still verifies the same count atomically when it moves the
+  // rows.
+  const { rows: volumeCountRows } = await client.query(
+    `select count(*)::int as n from plane_container_volumes
+      where container_id=$1 and deleted_at is null and cluster_id=$2`,
+    [migration.containerId, migration.sourceCellId]
+  )
+  if (Number(volumeCountRows[0]?.n ?? 0) !== evidence.volumes.length)
+    throw new PlacementFailure(
+      'MIGRATION_VOLUME_PLACEMENT_MISMATCH',
+      'live volume placement does not match the frozen deployment volumes',
+      false
+    )
+
   if (requests.length > 0) {
     await client.query(
       `update plane_container_public_ports
@@ -488,7 +577,7 @@ async function movePlacementInTransaction(
       'migration is no longer awaiting cutover',
       false
     )
-  return allocations
+  return { kind: 'moved', allocations }
 }
 
 async function movePlacement(
@@ -499,9 +588,19 @@ async function movePlacement(
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
-    const allocations = await movePlacementInTransaction(client, evidence, migration)
+    const moved = await movePlacementInTransaction(client, evidence, migration)
     await client.query('commit')
-    return allocations
+    if (moved.kind === 'reconfirm') {
+      return {
+        status: 'PENDING',
+        output: {
+          waiting: 'operator-cutover-reconfirmation',
+          reason: 'endpoint-plan-changed',
+          endpointDiffDigest: moved.endpointDiffDigest,
+        },
+      }
+    }
+    return moved.allocations
   } catch (error) {
     await client.query('rollback').catch(() => undefined)
     if (error instanceof PlacementFailure) {
@@ -628,6 +727,16 @@ async function executeAwaitingCutover(
     }
   }
   if (!migration.confirmationDigest) {
+    // A post-confirmation endpoint-plan invalidation deliberately clears the
+    // automatic creation-time digest. That is an operator reconfirmation
+    // wait, not the same hard integrity failure as a legacy/corrupt automatic
+    // migration that never had a digest.
+    if (migration.errorCode === 'MIGRATION_ENDPOINT_PLAN_CHANGED') {
+      return {
+        status: 'PENDING',
+        output: { waiting: 'operator-cutover-reconfirmation' },
+      }
+    }
     return conflictResult(
       'MIGRATION_CUTOVER_UNCONFIRMED',
       'automatic cutover has no recorded creation-time confirmation digest'

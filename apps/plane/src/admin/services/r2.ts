@@ -29,6 +29,14 @@ import { deleteR2PublicWorkerInTransaction } from '../r2Public.js'
 
 const R2_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
 
+export const r2OpsInput = z
+  .object({
+    kind: z.enum(R2_KINDS),
+    payload: z.record(z.string(), z.unknown()).default({}),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
 /**
  * Same boundary rule as the KV ops: the cell deserializes payloads with
  * `deny_unknown_fields` and expects camelCase keys, base64 bodies and
@@ -354,16 +362,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/ops', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const body = parse(
-      z
-        .object({
-          kind: z.enum(R2_KINDS),
-          payload: z.record(z.string(), z.unknown()).default({}),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c, 6 * 1024 * 1024)
-    )
+    const body = parse(r2OpsInput, await readJson(c, 6 * 1024 * 1024))
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
       throw new OfControlError(400, 'Scope fields are server-injected')

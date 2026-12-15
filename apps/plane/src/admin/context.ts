@@ -33,6 +33,9 @@ export interface AdminDeps {
   /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin
       sign-in through `POST /api/v1/auth/sign-in` is disabled. */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]); see
+      admin/setup.ts. Ignored while a console password is configured. */
+  setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -99,6 +102,9 @@ export interface AdminDeps {
   d1TransferTeamQuotaBytes?: number
   /** Per-team live transfer artifact count ceiling. */
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Undefined constructs one scoped to the service registration. */
+  d1TransferQuota?: import('../d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -348,7 +354,7 @@ export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
 export const flagshipLockKey = (teamId: string): string => `flagship:${teamId}`
 
 export const rows = async (
-  deps: AdminDeps | PoolClient,
+  deps: AdminDeps | PoolClient | { pool: Pool },
   sql: string,
   params: unknown[] = []
 ): Promise<Row[]> => {

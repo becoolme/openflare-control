@@ -17,18 +17,36 @@ const draft = ref<ContainerSpecDraft | null>(null)
 watch(container, (c) => { if (c && !draft.value) draft.value = specDraftFrom(c) }, { immediate: true })
 const customInstance = computed(() => (container.value && !presetFor(container.value.instance) ? container.value.instance : null))
 
-const volumeCount = ref(0)
-watch(apiPath, async (path) => {
+const volumeCount = ref<number | null>(null)
+const volumeError = ref<string | null>(null)
+const volumeLoading = ref(false)
+async function loadVolumeCount() {
+  const path = apiPath.value
   if (!path) return
+  volumeError.value = null
+  volumeLoading.value = true
   try {
-    volumeCount.value = ((await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)).volumes ?? []).length
-  } catch {
-    volumeCount.value = 0
+    const count = ((await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)).volumes ?? []).length
+    if (path === apiPath.value) volumeCount.value = count
+  } catch (e) {
+    if (path !== apiPath.value) return
+    // Unknown is not zero: assuming zero would skip the single-replica rule
+    // for edits and let Save start a deploy the server then rejects.
+    volumeCount.value = null
+    volumeError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (path === apiPath.value) volumeLoading.value = false
   }
-}, { immediate: true })
+}
+watch(apiPath, () => void loadVolumeCount(), { immediate: true })
 
 const submitted = ref(false)
-const errors = computed(() => (draft.value ? specErrors(draft.value, volumeCount.value) : []))
+const errors = computed(() => {
+  if (!draft.value) return []
+  if (volumeCount.value === null)
+    return ['Volume count not loaded yet — retry loading volumes before saving.']
+  return specErrors(draft.value, volumeCount.value)
+})
 const saveError = ref<string | null>(null)
 async function save() {
   submitted.value = true
@@ -110,8 +128,16 @@ async function submitDelete() {
 
 <template>
   <div v-if="container && draft" style="display: flex; flex-direction: column; gap: 16px">
+    <UiBanner v-if="volumeError" tone="warn" icon="warn" role="alert">
+      Volume count could not be loaded: {{ volumeError }}. Saving is blocked until the count is
+      known.
+      <UiButton size="sm" @click="loadVolumeCount">Retry</UiButton>
+    </UiBanner>
+    <UiBanner v-else-if="volumeLoading && volumeCount === null" tone="info" icon="info" role="status">
+      Loading volume count…
+    </UiBanner>
     <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
-      <ContainerSpecForm v-model="draft" :volume-count="volumeCount" :current-instance="customInstance" :team-id="container?.teamId" />
+      <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
         <li v-for="e in errors" :key="e">{{ e }}</li>
       </ul>
@@ -124,7 +150,7 @@ async function submitDelete() {
           @click="resetOpen = true"
           >Reset</UiButton
         >
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || volumeCount === null">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
       </div>
     </form>
 

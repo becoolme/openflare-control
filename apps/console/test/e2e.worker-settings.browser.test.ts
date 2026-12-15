@@ -406,7 +406,11 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     const count = page.locator('section.card .sec-t + span.mono.dim')
     const messages = async () =>
       (
-        await page.locator('table.tbl tbody tr td:nth-child(4) > div:first-child').allTextContents()
+        await page
+          .locator(
+            'table.tbl tbody tr td:nth-child(4) .log-open-msg, table.tbl tbody tr td:nth-child(4) > div:first-child'
+          )
+          .allTextContents()
       ).map((s) => s.trim())
     const levels = async () =>
       (await page.locator('table.tbl tbody tr td:nth-child(2)').allTextContents()).map((s) =>
@@ -499,7 +503,9 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         .poll(async () =>
           (
             await legacy
-              .locator('table.tbl tbody tr td:nth-child(4) > div:first-child')
+              .locator(
+                'table.tbl tbody tr td:nth-child(4) .log-open-msg, table.tbl tbody tr td:nth-child(4) > div:first-child'
+              )
               .allTextContents()
           )
             .map((s) => s.trim())

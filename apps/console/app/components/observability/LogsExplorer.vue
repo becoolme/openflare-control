@@ -131,13 +131,19 @@ const invocationCursor = ref<string | null>(null)
 const stats = ref<StatsBucket[]>([])
 const fieldKeys = ref<string[]>([])
 const pending = ref(false)
+const loadingMore = ref(false)
+const loadMoreError = ref('')
 const error = ref('')
 const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
 const drawerError = ref('')
+const bodyCopied = ref(false)
+const bodyCopyError = ref('')
+let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
 async function load() {
   pending.value = true
   error.value = ''
+  loadMoreError.value = ''
   try {
     if (view.value === 'events') {
       const p = new URLSearchParams(params.value)
@@ -170,24 +176,34 @@ async function load() {
   }
 }
 async function loadMore() {
-  if (view.value === 'events' && nextCursor.value) {
-    const p = new URLSearchParams(params.value)
-    p.set('limit', '200')
-    p.set('before', nextCursor.value)
-    const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
-      `/api/v1/observability/logs?${p}`
-    )
-    logs.value = [...logs.value, ...data.logs]
-    nextCursor.value = data.nextCursor
-  } else if (view.value === 'invocations' && invocationCursor.value) {
-    const p = new URLSearchParams(params.value)
-    p.set('limit', '100')
-    p.set('cursor', invocationCursor.value)
-    const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
-      `/api/v1/observability/invocations?${p}`
-    )
-    invocations.value = [...invocations.value, ...data.invocations]
-    invocationCursor.value = data.nextCursor
+  if (loadingMore.value) return
+  loadingMore.value = true
+  loadMoreError.value = ''
+  try {
+    if (view.value === 'events' && nextCursor.value) {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '200')
+      p.set('before', nextCursor.value)
+      const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/logs?${p}`
+      )
+      logs.value = [...logs.value, ...data.logs]
+      nextCursor.value = data.nextCursor
+    } else if (view.value === 'invocations' && invocationCursor.value) {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '100')
+      p.set('cursor', invocationCursor.value)
+      const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/invocations?${p}`
+      )
+      invocations.value = [...invocations.value, ...data.invocations]
+      invocationCursor.value = data.nextCursor
+    }
+  } catch (e) {
+    // Keep the loaded rows; only the older-page fetch failed.
+    loadMoreError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loadingMore.value = false
   }
 }
 async function loadFields() {
@@ -218,6 +234,8 @@ async function setView(value: string) {
   await router.push({ path: route.path, query: { ...route.query, view: value } })
 }
 async function loadInvocation(invocationId: string) {
+  bodyCopied.value = false
+  bodyCopyError.value = ''
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
   try {
@@ -268,7 +286,10 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void loadFields().catch(() => {})
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+})
 const summary = computed(() => {
   const rows = drawer.value?.logs ?? []
   const requestRow = rows.find((row) => row.method || row.url) ?? rows[0]
@@ -468,15 +489,19 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
   }
 })
 
-const bodyCopied = ref(false)
 async function copyRequestBody() {
   const text = requestBodyView.value?.text
   if (!text) return
+  bodyCopied.value = false
+  bodyCopyError.value = ''
   try {
     await navigator.clipboard.writeText(text)
     bodyCopied.value = true
+    if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+    bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
   } catch {
     bodyCopied.value = false
+    bodyCopyError.value = 'Copy failed — select the body and copy manually.'
   }
 }
 
@@ -662,14 +687,23 @@ const timelineMetaOf = (row: LogRow) => {
                   }}</UiBadge></td
                 >
                 <td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
-                <td style="max-width: 520px"
-                  ><div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{
-                    row.message
-                  }}</div
-                  ><div v-if="row.invocationId" class="mono dim" style="font-size: 11px">{{
-                    row.invocationId
-                  }}</div></td
-                >
+                <td style="max-width: 520px">
+                  <button
+                    v-if="row.invocationId"
+                    type="button"
+                    class="log-open"
+                    :aria-label="`Open invocation ${row.invocationId}`"
+                    @click.stop="openInvocation(row.invocationId)"
+                  >
+                    <span class="log-open-msg">{{ row.message }}</span>
+                    <span class="mono dim log-open-id">{{ row.invocationId }}</span>
+                  </button>
+                  <div
+                    v-else
+                    style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                    >{{ row.message }}</div
+                  >
+                </td>
                 <td class="mono" style="font-size: 12px" :title="hint"
                   >{{ row.clientIp || '—' }}
                   <span v-if="row.country" class="dim">{{ row.country }}</span></td
@@ -700,15 +734,16 @@ const timelineMetaOf = (row: LogRow) => {
               >
                 <td class="mono">{{ fmt(row.startedAtMs) }}</td><td>{{ row.trigger || '—' }}</td
                 ><td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
-                <td
-                  style="
-                    max-width: 340px;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                  "
-                  >{{ row.method }} {{ row.url || '' }}</td
-                >
+                <td style="max-width: 340px">
+                  <button
+                    type="button"
+                    class="log-open log-open-request"
+                    :aria-label="`Open invocation ${row.invocationId}`"
+                    @click.stop="openInvocation(row.invocationId)"
+                    ><span v-if="row.method" class="mono">{{ row.method }} </span
+                    >{{ row.url || '' }}</button
+                  >
+                </td>
                 <td
                   ><UiBadge
                     :tone="row.outcome === 'exception' || (row.status ?? 0) >= 500 ? 'err' : 'neu'"
@@ -731,8 +766,13 @@ const timelineMetaOf = (row: LogRow) => {
             v-if="nextCursor || invocationCursor"
             variant="secondary"
             size="sm"
+            :disabled="loadingMore"
+            :loading="loadingMore"
             @click="loadMore"
-            >Load older</UiButton
+            >{{ loadingMore ? 'Loading…' : 'Load older' }}</UiButton
+          >
+          <span v-if="loadMoreError" role="alert" style="color: var(--err); margin-left: 10px"
+            >Could not load older entries: {{ loadMoreError }}</span
           ></div
         >
       </section>
@@ -831,9 +871,12 @@ const timelineMetaOf = (row: LogRow) => {
                 · {{ requestBodyView.size }} bytes</template
               >
             </span>
+            <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
+              bodyCopyError
+            }}</span>
             <UiButton
               v-if="requestBodyView.state === 'captured'"
-              style="margin-left: auto"
+              :style="bodyCopyError ? undefined : 'margin-left: auto'"
               size="sm"
               variant="secondary"
               @click="copyRequestBody"
@@ -910,6 +953,32 @@ const timelineMetaOf = (row: LogRow) => {
 </template>
 
 <style scoped>
+.log-open {
+  display: block;
+  width: 100%;
+  max-width: inherit;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.log-open-msg,
+.log-open-request {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-open-msg {
+  display: block;
+}
+.log-open-id {
+  display: block;
+  font-size: 11px;
+}
 .logs-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 240px;

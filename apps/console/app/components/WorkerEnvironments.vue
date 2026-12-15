@@ -99,7 +99,7 @@ const diff = computed(() => {
     <header class="pnl-h"
       ><h3 class="pnl-t">Project environments</h3
       ><div class="pnl-acts"
-        ><UiButton size="sm" :disabled="editing" @click="edit">{{
+        ><UiButton size="sm" :disabled="editing || !data" @click="edit">{{
           data?.project ? 'Edit' : 'Assign environment'
         }}</UiButton></div
       ></header
@@ -147,7 +147,8 @@ const diff = computed(() => {
         </span>
       </template>
     </form>
-    <template v-if="data?.project">
+    <UiSkeleton v-if="!data && !error" :lines="3" label="Loading environments…" />
+    <template v-else-if="data?.project">
       <p class="pnl-note">{{ data.project }} / {{ data.environment }}</p>
       <table class="tbl"
         ><thead

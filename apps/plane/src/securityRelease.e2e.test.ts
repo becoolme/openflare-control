@@ -66,6 +66,18 @@ const PUBLIC_ROUTES = new Set([
   // Console sign-in: the login and password in the body are the credential;
   // it is rate limited per login and per client address.
   'POST /api/v1/auth/sign-in',
+  // Invitation and password reset links: the single-use token in the body is
+  // the credential; failures are rate limited per client address.
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset',
+  'POST /api/v1/auth/password-reset/complete',
+  // First-run setup: the one-time setup token in the body is the credential;
+  // wrong tokens lock setup installation-wide. Closed once the owner has a
+  // password.
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
 ])
 
 function concretePath(template: string): string {

@@ -6,5 +6,5 @@ withDefaults(defineProps<{ to?: RouteLocationRaw; active?: boolean }>(), { to: u
 
 <template>
   <NuxtLink v-if="to" :to="to" :class="{ on: active }"><slot /></NuxtLink
-  ><a v-else href="#" :class="{ on: active }"><slot /></a>
+  ><span v-else :class="{ on: active }" aria-current="page"><slot /></span>
 </template>

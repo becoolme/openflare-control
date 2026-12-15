@@ -63,7 +63,9 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
             {{ db.name || db.database_id }}
           </option>
         </UiSelect>
-        <UiButton variant="secondary" size="sm" @click="emit('refresh')">Refresh</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="props.pending" @click="emit('refresh')"
+          >Refresh</UiButton
+        >
       </div>
     </div>
 
@@ -72,6 +74,10 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
     <div v-else-if="!selected" class="card" style="padding: 18px">
       No D1 databases on this cell.
     </div>
+    <UiSkeletonPage
+      v-else-if="props.pending && !props.detail"
+      label="Loading writer and promotions…"
+    />
     <template v-else-if="props.detail">
       <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
         <UiMetricCard label="Writer epoch">

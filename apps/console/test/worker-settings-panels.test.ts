@@ -50,7 +50,11 @@ describe('Worker settings panels', () => {
 
   it('submits the selected Worker environment to its management endpoint', async () => {
     api.mockResolvedValue({})
-    vi.stubGlobal('useAsyncData', () => ({ data: ref(null), error: ref(null), refresh: vi.fn() }))
+    vi.stubGlobal('useAsyncData', () => ({
+      data: ref({ project: null, environment: null, members: [] }),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
     vi.stubGlobal('useCellSelection', () => ({ cellId: ref('local') }))
     vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
     const panel = mount(

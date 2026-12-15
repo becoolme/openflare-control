@@ -363,7 +363,7 @@ describe('destructive confirmations', () => {
     await flushPromises()
     expect(putCalls()).toHaveLength(1)
     // Domain removal likewise needs its second click in the row.
-    const trash = wrapper.get('[aria-label="Remove domain files.example.com"]')
+    const trash = wrapper.get('[aria-label="Remove files.example.com"]')
     await trash.trigger('click')
     expect(
       api.mock.calls.some(([, o]) => (o as { method?: string } | undefined)?.method === 'DELETE')

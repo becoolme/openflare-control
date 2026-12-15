@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import {
   backupFailure,
   backupStatusTone,
@@ -32,16 +33,10 @@ const ready = computed(
   () => !!readiness.value && readiness.value.encryption && readiness.value.destinations.length > 0
 )
 
-// Running backups update in place without a manual refresh.
-let pollTimer: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
-  pollTimer = setInterval(() => {
-    if (volumes.value.some((v) => v.active)) void refresh()
-  }, 5000)
-})
-onUnmounted(() => {
-  if (pollTimer) clearInterval(pollTimer)
-})
+// Running backups update in place without a manual refresh. Polling pauses
+// while the tab is hidden and refreshes once when it becomes visible again.
+const backupsActive = computed(() => volumes.value.some((v) => v.active))
+useVisiblePolling(() => void refresh(), 5000, backupsActive)
 
 const selectable = (v: BackupableVolume) => !v.deleted
 const selected = ref<string[]>([])

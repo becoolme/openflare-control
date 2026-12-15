@@ -1,6 +1,10 @@
 import { registerRuntimeSettings } from './runtimeSettings.js'
 import { authorizeMember, registerMembers } from './members.js'
 import { registerUsers } from './users.js'
+import { registerInvites } from './invites.js'
+import { registerPasswordResets } from './passwordResets.js'
+import { registerSetup } from './setup.js'
+import { isPublicRoute } from './accountLinks.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
@@ -161,6 +165,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
     // Console sign-in is authenticated by the login + password it carries.
     if (c.req.method === 'POST' && c.req.path === SIGN_IN_PATH) return next()
+    // Invitations and password reset links carry their own single-use token.
+    if (isPublicRoute(c.req.method, c.req.path)) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (isAdminToken(token, expected)) {
@@ -198,6 +204,9 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
   registerUsers(app, normalizedDeps)
+  registerInvites(app, normalizedDeps)
+  registerPasswordResets(app, normalizedDeps)
+  registerSetup(app, normalizedDeps)
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)

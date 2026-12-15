@@ -578,6 +578,35 @@ describe('MetricsStore', () => {
     expect(() => store.deleteSeries('worker', {})).toThrow()
   })
 
+  it('deleteSeriesByLabelPrefix deletes only the prefixed series, honoring extra matches', () => {
+    store.write('worker', [
+      counter({ cell: 'c1', worker_id: 'dead:api' }, NOW - MIN, 1),
+      gauge({ cell: 'c1', worker_id: 'dead:api' }, NOW - MIN, 1),
+      counter({ cell: 'c1', worker_id: 'dead:web' }, NOW - MIN, 1),
+      counter({ cell: 'c2', worker_id: 'dead:api' }, NOW - MIN, 1),
+      counter({ cell: 'c1', worker_id: 'dead-b:api' }, NOW - MIN, 1),
+      counter({ cell: 'c1', worker_id: 'alive:api' }, NOW - MIN, 1),
+    ])
+    const workers = () =>
+      store
+        .query('worker', {
+          metric: 'requests',
+          from: NOW - 5 * MIN,
+          to: NOW,
+          groupBy: ['cell', 'worker_id'],
+        })
+        .map((s) => `${s.labels.cell}/${s.labels.worker_id}`)
+        .sort()
+    // The colon in the prefix keeps `dead-b:` out of a `dead:` sweep.
+    expect(store.deleteSeriesByLabelPrefix('worker', 'worker_id', 'dead:', { cell: 'c1' })).toBe(3)
+    expect(workers()).toEqual(['c1/alive:api', 'c1/dead-b:api', 'c2/dead:api'])
+    // Without the extra match the sweep crosses cells.
+    expect(store.deleteSeriesByLabelPrefix('worker', 'worker_id', 'dead:')).toBe(1)
+    expect(workers()).toEqual(['c1/alive:api', 'c1/dead-b:api'])
+    expect(() => store.deleteSeriesByLabelPrefix('worker', 'worker_id', '')).toThrow()
+    expect(() => store.deleteSeriesByLabelPrefix('worker', 'bad-label', 'dead:')).toThrow()
+  })
+
   it('histogram quantiles fall back to the +Inf bucket when _count is missing', () => {
     const t = NOW - 2 * MIN
     const b = (le: string, v: number) =>

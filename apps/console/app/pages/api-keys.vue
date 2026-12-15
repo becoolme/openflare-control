@@ -19,7 +19,7 @@ interface ApiKey {
 // full-access credential — it still cannot manage keys.
 const RESOURCES = [
   'workers', 'kv', 'd1', 'r2', 'queues', 'k2', 'hyperdrive', 'pg', 'workflows',
-  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'observability', 'vectorize',
+  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'observability', 'vectorize', 'flagship',
 ] as const
 
 const action = useAction()
@@ -67,6 +67,7 @@ async function createKey() {
     { success: 'API key created' }
   )
   if (done !== undefined) {
+    copied.value = false
     createdToken.value = done.key.token
     label.value = ''
     expiresAt.value = ''
@@ -96,7 +97,15 @@ const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 
 const copied = ref(false)
 async function copyToken() {
   if (!createdToken.value) return
-  await navigator.clipboard.writeText(createdToken.value)
+  try {
+    await navigator.clipboard.writeText(createdToken.value)
+  } catch {
+    copied.value = false
+    useToasts().err(
+      'Copy failed — clipboard unavailable. Select the key and copy it manually.'
+    )
+    return
+  }
   copied.value = true
   setTimeout(() => (copied.value = false), 1500)
 }
@@ -127,7 +136,7 @@ async function copyToken() {
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
           <code class="mono" style="flex: 1 1 280px; font-size: 13px; word-break: break-all">{{ createdToken }}</code>
           <UiButton variant="secondary" size="sm" @click="copyToken"><UiIcon name="copy" :size="12" />{{ copied ? 'Copied' : 'Copy' }}</UiButton>
-          <UiButton variant="secondary" size="sm" @click="createdToken = null">Done</UiButton>
+          <UiButton variant="secondary" size="sm" @click="createdToken = null; copied = false">Done</UiButton>
         </div>
       </div>
     </section>
