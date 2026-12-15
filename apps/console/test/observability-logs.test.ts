@@ -634,6 +634,80 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).toContain('showing the last loaded results')
   })
 
+  it('marks a refresh over loaded rows as loading until it settles', async () => {
+    let resolveRefresh!: (value: unknown) => void
+    let phase = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        if (phase === 1)
+          return new Promise((resolve) => {
+            resolveRefresh = resolve
+          })
+        return Promise.resolve({
+          logs: [logRow({ message: phase === 0 ? 'loaded row' : 'refreshed row' })],
+          nextCursor: null,
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('loaded row')
+    expect(wrapper.text()).not.toContain('Loading…')
+
+    phase = 1
+    await buttonByText(wrapper, 'Refresh')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('Loading…')
+    expect(wrapper.text()).toContain('loaded row')
+
+    resolveRefresh({ logs: [logRow({ id: 'l2', message: 'refreshed row' })], nextCursor: null })
+    await flush()
+    expect(wrapper.text()).toContain('refreshed row')
+    expect(wrapper.text()).not.toContain('Loading…')
+  })
+
+  it('shows Load older only for the active view cursor', async () => {
+    const invocation = {
+      invocationId: 'inv-1',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      startedAtMs: 1_700_000_000_000,
+      finishedAtMs: 1_700_000_000_042,
+      trigger: 'http',
+      method: 'GET',
+      url: '/health',
+      status: 200,
+      outcome: 'ok',
+      cpuMs: 7,
+      wallMs: 42,
+      scriptVersion: 'v7',
+      clientIp: null,
+      country: null,
+      asn: null,
+      logCount: 1,
+      exceptions: 0,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations?'))
+        return Promise.resolve({ invocations: [invocation], nextCursor: null })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [logRow()], nextCursor: 'events-cursor' })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(buttonByText(wrapper, 'Load older')).toBeDefined()
+
+    route.query = { view: 'invocations' }
+    await flush()
+    expect(buttonByText(wrapper, 'Load older')).toBeUndefined()
+  })
+
   it('shows Retry instead of the empty state when the first load fails', async () => {
     let fail = true
     api.mockImplementation((path: string) => {

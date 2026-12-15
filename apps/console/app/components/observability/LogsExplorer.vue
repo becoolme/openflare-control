@@ -811,13 +811,13 @@ const timelineMetaOf = (row: LogRow) => {
             view === 'events' ? logs.length : invocations.length
           }}</span>
           <UiSkeleton
-            v-if="pending && !logs.length && !invocations.length"
+            v-if="pending && !hasLoadedRows"
             width="80px"
             height="14px"
             style="margin-left: auto"
           />
           <span
-            v-else-if="pending && hasLoadedRows"
+            v-if="pending && hasLoadedRows"
             class="muted"
             style="margin-left: auto; font-size: 12px"
             role="status"
@@ -997,7 +997,7 @@ const timelineMetaOf = (row: LogRow) => {
         </div>
         <div style="padding: 10px 14px; border-top: 1px solid var(--b1)"
           ><UiButton
-            v-if="(nextCursor || invocationCursor) && !error"
+            v-if="(view === 'events' ? nextCursor : invocationCursor) && !error"
             variant="secondary"
             size="sm"
             :disabled="loadingMore"
