@@ -29,7 +29,12 @@ test('matrix generation is deterministic and byte stable', () => {
 test('stable plan rendering omits volatile digests but preserves the logical plan digest', () => {
   const matrix = generateMatrix(root)
   const rendered = renderPlan(matrix)
-  assert.ok(rendered.split('\n').length > 1000, 'stable plan must be line-oriented')
+  const lines = rendered.split('\n')
+  assert.ok(lines.length > matrix.cases.length, 'stable plan must be line-oriented')
+  const casesStart = lines.indexOf('  "cases": [')
+  assert.match(lines[casesStart + 1], /^ {4}\{.*\},$/, 'each generated case must be one line')
+  const definitionsStart = lines.indexOf('  "definitions": [')
+  assert.equal(lines[definitionsStart + 1], '    {', 'definitions must stay mergeable')
   assert.ok(!rendered.includes('"planDigest"'))
   assert.ok(!rendered.includes('"definitionsDigest"'))
   const parsed = JSON.parse(rendered)

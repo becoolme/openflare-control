@@ -18,20 +18,27 @@ export function sha256(value) {
   return createHash('sha256').update(stableStringify(value)).digest('hex')
 }
 
-export function stableStringifyPretty(value, space = 2) {
+function stableStringifyPretty(value, space = 2) {
   const indent = (level) => ' '.repeat(level * space)
-  const render = (item, level) => {
+  const render = (item, level, path = []) => {
     if (item === null || typeof item !== 'object') return JSON.stringify(item)
     if (Array.isArray(item)) {
       if (item.length === 0) return '[]'
+      const oneLineEntries = path.length === 1 && path[0] === 'cases'
       return `[\n${item
-        .map((entry) => `${indent(level + 1)}${stableStringify(entry)}`)
+        .map((entry) => {
+          const rendered = oneLineEntries ? stableStringify(entry) : render(entry, level + 1, path)
+          return `${indent(level + 1)}${rendered}`
+        })
         .join(',\n')}\n${indent(level)}]`
     }
     const keys = Object.keys(item).sort()
     if (keys.length === 0) return '{}'
     return `{\n${keys
-      .map((key) => `${indent(level + 1)}${JSON.stringify(key)}: ${render(item[key], level + 1)}`)
+      .map(
+        (key) =>
+          `${indent(level + 1)}${JSON.stringify(key)}: ${render(item[key], level + 1, [...path, key])}`
+      )
       .join(',\n')}\n${indent(level)}}`
   }
   return render(value, 0)
