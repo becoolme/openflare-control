@@ -134,6 +134,54 @@ test('commit status API uses installation token and constrained status payload',
   })
 })
 
+test('token-only GitHub client delivers commit statuses but cannot sign App requests', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new GitHubAppClient({
+    appId: null,
+    privateKey: null,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(201, { id: 1 })
+    },
+  })
+  await client.createCommitStatus({
+    token: testInstallationToken,
+    owner: 'octo-org',
+    repo: 'worker-repo',
+    sha: testCommitSha,
+    state: 'success',
+    context: 'openflare/git-deploy',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  })
+  assert.equal(calls.length, 1)
+  const headers = /** @type {Record<string, string>} */ (calls[0]?.init.headers)
+  assert.equal(headers.authorization, `Bearer ${testInstallationToken}`)
+
+  await assert.rejects(
+    client.createInstallationToken('123456'),
+    (error) =>
+      /** @type {{ code?: string }} */ (error).code === 'GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+  )
+  await assert.rejects(
+    client.listInstallations(1),
+    (error) =>
+      /** @type {{ code?: string }} */ (error).code === 'GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+  )
+  assert.equal(calls.length, 1, 'signing paths fail before any request is sent')
+})
+
+test('GitHub client requires App id and private key together', () => {
+  const { privateKey } = rsaFixture()
+  assert.throws(
+    () => new GitHubAppClient({ appId: '12345', privateKey: null }),
+    /must be set together/
+  )
+  assert.throws(() => new GitHubAppClient({ appId: null, privateKey }), /must be set together/)
+})
+
 test('catalog caller cancellation stops the sequential token and repository chain', async () => {
   const { privateKey } = rsaFixture()
   /** @type {string[]} */

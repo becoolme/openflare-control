@@ -1,4 +1,4 @@
-import { lstat, readdir } from 'node:fs/promises'
+import { lstat, opendir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   fileSystemSpaceExceeded,
@@ -78,7 +78,10 @@ function isMissingPath(error) {
  * as empty because a concurrent cleanup may remove a subtree mid-walk.
  *
  * The walk returns as soon as a budget is crossed so a hostile tree cannot
- * turn the measurement itself into the denial of service.
+ * turn the measurement itself into the denial of service. Directories are
+ * streamed with `opendir` and counted as entries arrive, so one directory
+ * holding millions of names trips the entry budget without ever
+ * materialising the full name list in runner memory.
  *
  * @param {readonly string[]} roots absolute paths owned by the job
  * @param {WorkspaceBudgetLimits} limits
@@ -91,37 +94,47 @@ export async function measureWorkspaceUsage(roots, limits) {
   const pending = [...roots]
   while (pending.length > 0) {
     const dir = /** @type {string} */ (pending.pop())
-    /** @type {string[]} */
-    let names
+    /** @type {Awaited<ReturnType<typeof opendir>>} */
+    let handle
     try {
-      names = await readdir(dir)
+      handle = await opendir(dir)
     } catch (error) {
       if (isMissingPath(error)) continue
       throw error
     }
-    for (const name of names) {
-      entries += 1
-      if (entries > limits.maxEntries) return { bytes, entries, exceeded: 'entries' }
-      const path = join(dir, name)
-      /** @type {Awaited<ReturnType<typeof lstat>>} */
-      let info
-      try {
-        info = await lstat(path)
-      } catch (error) {
-        if (isMissingPath(error)) continue
-        throw error
+    try {
+      while (true) {
+        const entry = await handle.read()
+        if (entry === null) break
+        entries += 1
+        if (entries > limits.maxEntries) return { bytes, entries, exceeded: 'entries' }
+        const path = join(dir, entry.name)
+        /** @type {Awaited<ReturnType<typeof lstat>>} */
+        let info
+        try {
+          info = await lstat(path)
+        } catch (error) {
+          if (isMissingPath(error)) continue
+          throw error
+        }
+        // `lstat` never follows a symlink, so this only descends real
+        // directories. A repository symlink cannot redirect the walk at a host
+        // directory outside the job workspace.
+        if (info.isDirectory()) {
+          pending.push(path)
+          continue
+        }
+        if (!info.isFile()) continue
+        const allocated = info.blocks * 512
+        bytes += Math.max(info.size, Number.isFinite(allocated) ? allocated : 0)
+        if (bytes > limits.maxBytes) return { bytes, entries, exceeded: 'bytes' }
       }
-      // `lstat` never follows a symlink, so this only descends real
-      // directories. A repository symlink cannot redirect the walk at a host
-      // directory outside the job workspace.
-      if (info.isDirectory()) {
-        pending.push(path)
-        continue
-      }
-      if (!info.isFile()) continue
-      const allocated = info.blocks * 512
-      bytes += Math.max(info.size, Number.isFinite(allocated) ? allocated : 0)
-      if (bytes > limits.maxBytes) return { bytes, entries, exceeded: 'bytes' }
+    } catch (error) {
+      // A directory removed mid-stream reports through the read; treat the
+      // remainder as gone, exactly like a missing root above.
+      if (!isMissingPath(error)) throw error
+    } finally {
+      await handle.close().catch(() => {})
     }
   }
   return { bytes, entries, exceeded: null }
@@ -260,8 +273,11 @@ function delay(ms, signal) {
 
 /**
  * Sample the job workspace while the untrusted writer runs. The first breach
- * calls `onExceeded` exactly once (the executor stops the writer) and stops
- * sampling; callers read the recorded state after stopping.
+ * calls `onExceeded` (the executor stops the writer) and stops sampling on
+ * success; callers read the recorded state after stopping. When the stop
+ * action itself fails, sampling continues and the action is retried on each
+ * subsequent sample until it succeeds or `stop()` is called, so a failed
+ * kill cannot leave an over-budget writer running unwatched.
  */
 export class WorkspaceBudgetWatcher {
   /**
@@ -279,6 +295,11 @@ export class WorkspaceBudgetWatcher {
     this.measurementError = null
     /** @type {unknown} */
     this.actionError = null
+    // Set while a breach (or measurement failure) still needs its stop
+    // action; `pendingUsage` is the payload that action receives on retry.
+    this.breachActionPending = false
+    /** @type {WorkspaceUsage | null} */
+    this.pendingUsage = null
     this.stopped = false
     this.controller = new AbortController()
     /** @type {Promise<void> | null} */
@@ -299,29 +320,55 @@ export class WorkspaceBudgetWatcher {
         } catch (error) {
           if (this.stopped) return
           this.measurementError = error
-          await this.notifyExceeded(null)
-          return
+          if (!this.breachActionPending) {
+            this.breachActionPending = true
+            this.pendingUsage = null
+          }
+          if (await this.notifyExceeded(this.pendingUsage)) return
+          if (this.stopped) return
+          continue
         }
         if (this.stopped) return
         if (usage.exceeded) {
           this.breach = usage
-          await this.notifyExceeded(usage)
-          return
+          this.breachActionPending = true
+          this.pendingUsage = usage
+          if (await this.notifyExceeded(usage)) return
+          if (this.stopped) return
+          continue
+        }
+        if (this.breachActionPending && !this.stopped) {
+          // The stop action failed earlier and the writer is still
+          // unaddressed, even though this sample is back under the budget
+          // (for example it deleted files). Keep retrying the action on
+          // each sample instead of dropping enforcement here.
+          if (await this.notifyExceeded(this.pendingUsage)) return
+          if (this.stopped) return
         }
       }
     })()
     return this
   }
 
-  /** @param {WorkspaceUsage | null} usage */
+  /**
+   * @param {WorkspaceUsage | null} usage
+   * @returns {Promise<boolean>} true when the stop action ran (or none is configured)
+   */
   async notifyExceeded(usage) {
     try {
       await this.onExceeded?.(usage)
+      // A successful (retry) clears any earlier failure: the writer has
+      // been stopped, so callers must not conclude enforcement failed.
+      this.actionError = null
+      this.breachActionPending = false
+      return true
     } catch (error) {
-      // Stopping the writer is best effort. Record it separately from
-      // measurement so the executor does not report a breach as though the
-      // writer had definitely been stopped.
+      // Stopping the writer is best effort per attempt. Record the first
+      // failure separately from measurement so the executor does not
+      // report a breach as though the writer had definitely been stopped
+      // while the action is still pending.
       this.actionError = this.actionError ?? error
+      return false
     }
   }
 

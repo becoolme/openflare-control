@@ -19,7 +19,7 @@ import {
   testToken,
 } from './helpers.mjs'
 
-/** @param {{ claim?: unknown, failThrows?: boolean, commitStatus?: unknown }} [options] */
+/** @param {{ claim?: unknown, failThrows?: boolean, commitStatus?: unknown, finishCommitStatusThrows?: boolean }} [options] */
 function planeMock(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
@@ -82,6 +82,9 @@ function planeMock(options = {}) {
      */
     async finishCommitStatus(statusId, runnerId, result) {
       calls.push({ type: 'finishCommitStatus', statusId, runnerId, result })
+      if (options.finishCommitStatusThrows) {
+        throw new RunnerError('PLANE_API_ERROR', 'plane unavailable', { step: 'commit-status' })
+      }
       return {}
     },
   }
@@ -702,6 +705,47 @@ test('commit status delivery with an invalid repository shape fails permanently 
     fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
   )
   assert.equal(finish?.result?.permanent, true)
+})
+
+test('a failed permanent commit-status finish is logged instead of silently swallowed', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: null,
+    repoOwner: 'octo-org',
+    repoName: '../../orgs/x',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  const github = githubMock()
+  const plane = planeMock({ commitStatus: delivery, finishCommitStatusThrows: true })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: false, statusId: delivery.statusId })
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.permanent, true, 'the terminal result was still attempted')
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) =>
+        entry.level === 'error' &&
+        entry.message.includes('failed to record commit status delivery result') &&
+        entry.message.includes('PLANE_API_ERROR')
+    ),
+    true,
+    'the bookkeeping failure is logged with the plane error'
+  )
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) => entry.level === 'warn' && entry.message.includes('commit status delivery failed')
+    ),
+    true,
+    'the original delivery failure is still reported'
+  )
 })
 
 test('commit status delivery uses the connection token handed out for a forge', async () => {
