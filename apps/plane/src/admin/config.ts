@@ -223,7 +223,11 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
             await client.query(
               `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
                on conflict (worker_id, key) do update set value=excluded.value`,
-              [id, entry.key, deps.secrets.encrypt(entry.value)]
+              [
+                id,
+                entry.key,
+                deps.secrets.encrypt(entry.value, secretContexts.workerSecret(id, entry.key)),
+              ]
             )
           }
         }

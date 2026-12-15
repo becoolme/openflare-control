@@ -4793,7 +4793,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             `insert into plane_container_secrets (container_id, key, value, as_file) values ($1,$2,$3,$4)
              on conflict (container_id, key) do update
                set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
-            [row.container_id, entry.key, deps.secrets.encrypt(entry.value), entry.asFile === true]
+            [
+              row.container_id,
+              entry.key,
+              deps.secrets.encrypt(
+                entry.value,
+                secretContexts.containerSecret(s(row.container_id), entry.key)
+              ),
+              entry.asFile === true,
+            ]
           )
         }
         return spec
