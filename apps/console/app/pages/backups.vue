@@ -198,16 +198,23 @@ async function toggleDestination(dest: Destination) {
   await refreshDests()
 }
 
+const removeTarget = ref<Destination | null>(null)
+function closeRemoveDestination() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeDestination(dest: Destination) {
-  await action.run(
+  const done = await action.run(
     () =>
       consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
         method: 'DELETE',
       }),
     { success: `destination '${dest.name}' removed` }
   )
-  if (editingDest.value?.id === dest.id) closeDestForm()
-  await refreshDests()
+  if (done !== undefined) {
+    removeTarget.value = null
+    if (editingDest.value?.id === dest.id) closeDestForm()
+    await refreshDests()
+  }
 }
 
 // The newest finished artifact tells whether encryption is configured right
@@ -420,7 +427,7 @@ async function download(job: BackupJob) {
                 @click="openEditDestination(dest)"
                 >Edit</UiButton
               >
-              <UiButton size="sm" class="danger" @click="removeDestination(dest)">Remove</UiButton>
+              <UiButton size="sm" class="danger" :disabled="action.pending.value" @click="removeTarget = dest">Remove</UiButton>
             </td>
           </tr>
         </tbody>
@@ -432,6 +439,25 @@ async function download(job: BackupJob) {
         No offsite destinations — backups exist only on this machine's backup volume.
       </p>
     </section>
+    <UiDialog :open="removeTarget" label="Remove destination" width="440px" alert @close="closeRemoveDestination">
+      <template #title>Remove '{{ removeTarget?.name }}'?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          The next backups will not upload to this destination, and its stored secret key cannot
+          be read back to re-add it. This cannot be undone.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveDestination">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="removeDestination(removeTarget!)"
+            >{{ action.pending.value ? 'Removing…' : 'Remove destination' }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
     </template>
     <template v-else>
       <BackupSystemSettings />

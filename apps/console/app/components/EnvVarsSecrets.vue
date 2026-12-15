@@ -68,7 +68,10 @@ async function addVar() {
     emit('changed')
   }
 }
+const confirmVarRemove = ref<string | null>(null)
+const confirmSecretRemove = ref<string | null>(null)
 async function removeVar(key: string) {
+  confirmVarRemove.value = null
   const done = await action.run(
     () => writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'DELETE'),
     { success: `var ${key} removed` }
@@ -80,6 +83,8 @@ async function removeVar(key: string) {
 const editingVar = ref<string | null>(null)
 const editVarValue = ref('')
 function startEditVar(v: { key: string; value: string }) {
+  confirmVarRemove.value = null
+  confirmSecretRemove.value = null
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
@@ -128,6 +133,7 @@ async function addSecret() {
   }
 }
 async function removeSecret(key: string) {
+  confirmSecretRemove.value = null
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'DELETE'),
     { success: `secret ${key} removed` }
@@ -140,6 +146,8 @@ async function removeSecret(key: string) {
 const editingSecret = ref<string | null>(null)
 const editSecretValue = ref('')
 function startEditSecret(key: string) {
+  confirmSecretRemove.value = null
+  confirmVarRemove.value = null
   editingVar.value = null
   editingSecret.value = key
   editSecretValue.value = ''
@@ -273,9 +281,40 @@ async function copyEnv() {
               >
               <UiButton variant="secondary" size="sm" @click="editingVar = null">Cancel</UiButton>
             </template>
+            <template v-else-if="confirmVarRemove === v.key">
+              <UiButton
+                variant="secondary"
+                size="sm"
+                class="danger"
+                :disabled="action.pending.value"
+                :aria-label="`Confirm remove var ${v.key}`"
+                :title="`Remove var ${v.key}?`"
+                @click="removeVar(v.key)"
+                >Confirm remove</UiButton
+              >
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="confirmVarRemove = null"
+                >Cancel</UiButton
+              >
+            </template>
             <template v-else>
-              <UiButton variant="secondary" size="sm" @click="startEditVar(v)">Edit</UiButton>
-              <UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="startEditVar(v)"
+                >Edit</UiButton
+              >
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="confirmVarRemove = v.key"
+                >Remove</UiButton
+              >
             </template>
           </td>
         </tr>
@@ -337,9 +376,40 @@ async function copyEnv() {
                 >Cancel</UiButton
               >
             </template>
+            <template v-else-if="confirmSecretRemove === k">
+              <UiButton
+                variant="secondary"
+                size="sm"
+                class="danger"
+                :disabled="action.pending.value"
+                :aria-label="`Confirm remove secret ${k}`"
+                :title="`Remove secret ${k}? Its value cannot be read back.`"
+                @click="removeSecret(k)"
+                >Confirm remove</UiButton
+              >
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="confirmSecretRemove = null"
+                >Cancel</UiButton
+              >
+            </template>
             <template v-else>
-              <UiButton variant="secondary" size="sm" @click="startEditSecret(k)">Replace</UiButton>
-              <UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="startEditSecret(k)"
+                >Replace</UiButton
+              >
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="confirmSecretRemove = k"
+                >Remove</UiButton
+              >
             </template>
           </td>
         </tr>
@@ -425,7 +495,7 @@ async function copyEnv() {
 }
 .kv-acts {
   text-align: right;
-  width: 160px;
+  width: 250px;
   white-space: nowrap;
 }
 .kv-acts > * + * {

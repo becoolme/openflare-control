@@ -1054,6 +1054,11 @@ export const en = {
   'hyperdrive.connection.hint':
     'Replaces the host, port, database and credentials. The password is stored encrypted and never shown again; bound Workers switch over on the next render.',
   'hyperdrive.connection.save': 'Save connection',
+  'hyperdrive.connection.discardAria': 'Confirm discard connection details',
+  'hyperdrive.connection.discardPrompt':
+    'Discard entered connection details? The username and password must be entered again.',
+  'hyperdrive.connection.discard': 'Discard',
+  'hyperdrive.connection.keepEditing': 'Keep editing',
 
   'hyperdrive.detail.noCellSelected': 'No cell selected',
   'hyperdrive.detail.noCellBodyBefore':
@@ -1192,6 +1197,12 @@ export const en = {
   'workflowDetail.createTitle': 'New instance of {name}',
   'workflowDetail.params': 'Params (JSON)',
   'workflowDetail.startInstance': 'Start instance',
+  'workflowDetail.working': 'Working…',
+  'workflowDetail.terminateDialogLabel': 'Terminate instance',
+  'workflowDetail.terminateTitle': 'Terminate instance {id}?',
+  'workflowDetail.terminateBody': 'The instance is destroyed immediately. This cannot be undone.',
+  'workflowDetail.terminating': 'Terminating…',
+  'workflowDetail.terminateConfirm': 'Terminate instance',
   'workflowDetail.error.invalidEventJson': 'Invalid event JSON',
   'workflowDetail.eventSent': 'Event sent',
   'workflowDetail.error.paramsInvalidJson': 'params must be valid JSON',

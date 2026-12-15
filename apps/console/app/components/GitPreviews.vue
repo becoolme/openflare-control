@@ -33,11 +33,23 @@ const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
 const saved = ref(false)
+const tornDownCount = ref(0)
+const confirmSave = ref(false)
 const { copy } = useCopy()
 
 const visible = computed(() =>
   showClosed.value ? previews.value : previews.value.filter((p) => LIVE.includes(p.status))
 )
+const liveCount = computed(() => previews.value.filter((p) => LIVE.includes(p.status)).length)
+/** Saving while turning previews off, or shortening the lifetime below the
+ *  saved one, tears existing previews down on the server. */
+const saveRisk = computed(() => {
+  if (!settings.value?.enabled) return ''
+  if (!form.enabled) return 'turns previews off'
+  const nextSeconds = Math.min(90, Math.max(1, Math.round(form.ttlDays))) * 86400
+  if (nextSeconds < settings.value.ttlSeconds) return 'shortens the preview lifetime'
+  return ''
+})
 
 function fill(next: GitPreviewSettingsInfo) {
   settings.value = next
@@ -75,11 +87,27 @@ async function toggle(event: Event) {
   if ((event.target as HTMLDetailsElement).open) await run(load)
   else {
     confirm.value = ''
+    confirmSave.value = false
     saved.value = false
+    tornDownCount.value = 0
   }
 }
 
+function invalidateSave() {
+  confirmSave.value = false
+  saved.value = false
+  tornDownCount.value = 0
+}
+async function reloadPreviews() {
+  invalidateSave()
+  await run(load)
+}
 async function save() {
+  if (saveRisk.value && !confirmSave.value) {
+    confirmSave.value = true
+    return
+  }
+  confirmSave.value = false
   await run(async () => {
     const result = await consoleApi<{ settings: GitPreviewSettingsInfo; tornDown: number }>(
       base + '/preview-settings',
@@ -97,6 +125,7 @@ async function save() {
     )
     fill(result.settings)
     saved.value = true
+    tornDownCount.value = result.tornDown
     if (result.tornDown) await load()
   })
 }
@@ -159,13 +188,19 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
         @change="saved = false"
       >
         <label class="pv-check"
-          ><input v-model="form.enabled" type="checkbox" name="enabled" /> Build previews for pull
-          requests to the production branch</label
+          ><input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
+          Build previews for pull requests to the production branch</label
         >
         <div class="control-row">
           <label class="control-field"
             >Lifetime (days)
-            <input v-model.number="form.ttlDays" type="number" min="1" max="90" name="ttl"
+            <input
+              v-model.number="form.ttlDays"
+              type="number"
+              min="1"
+              max="90"
+              name="ttl"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >Fork approval label
@@ -174,24 +209,37 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               maxlength="100"
               name="approvalLabel"
               placeholder="none (approve in console)"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >Access
-            <UiSelect v-model="form.accessMode" name="accessMode"
+            <UiSelect
+              v-model="form.accessMode"
+              name="accessMode"
+              @update:model-value="invalidateSave"
               ><option value="TOKEN">Protected (share link)</option
               ><option value="PUBLIC">Public</option></UiSelect
             ></label
           >
         </div>
         <label class="pv-check"
-          ><input v-model="form.allowResourceBindings" type="checkbox" name="resources" /> Allow KV,
-          R2, D1, queue producer, service and Hyperdrive bindings (shared with production)</label
+          ><input
+            v-model="form.allowResourceBindings"
+            type="checkbox"
+            name="resources"
+            @change="invalidateSave"
+          />
+          Allow KV, R2, D1, queue producer, service and Hyperdrive bindings (shared with
+          production)</label
         >
+        <p v-if="saveRisk" class="pnl-note" role="alert">
+          Warning: saving {{ saveRisk }}. Existing previews may be torn down.
+        </p>
         <p class="pnl-note"
           >Previews never receive production variables or build secrets. Only the preview variables
           below are injected.</p
         >
-        <GitBuildVariables v-model="environment" @update:model-value="saved = false" />
+        <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
       </fieldset>
       <div class="pv-foot">
         <span v-if="settings?.previewDomain" class="pnl-note mono"
@@ -199,13 +247,33 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
         ><span v-else-if="settings" class="pnl-note" role="alert"
           >No preview domain configured (PLANE_PREVIEW_DOMAIN)</span
         >
-        <span v-if="saved" class="pnl-note" role="status">Saved</span>
+        <span v-if="saved" class="pnl-note" role="status"
+          >Saved<template v-if="tornDownCount">
+            — {{ tornDownCount }} preview{{ tornDownCount === 1 ? '' : 's' }} torn down</template
+          ></span
+        >
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="run(load)">Reload</UiButton>
+          <UiButton size="sm" :disabled="pending" @click="reloadPreviews">Reload</UiButton>
           <UiButton variant="primary" type="submit" :disabled="pending || !settings"
             >Save preview settings</UiButton
           >
         </div>
+      </div>
+      <div
+        v-if="confirmSave && saveRisk"
+        class="pv-confirm"
+        role="alertdialog"
+        aria-label="Confirm preview settings save"
+      >
+        <span>
+          Save anyway? This {{ saveRisk }} and tears down existing previews{{
+            liveCount ? ` (${liveCount} live)` : ''
+          }}.
+        </span>
+        <UiButton size="sm" class="danger" type="submit" :disabled="pending">Confirm save</UiButton>
+        <UiButton size="sm" type="button" :disabled="pending" @click="confirmSave = false"
+          >Cancel</UiButton
+        >
       </div></form
     >
     <p v-if="error" role="alert">{{ error }}</p>
@@ -306,6 +374,14 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
 }
 .pv-foot .pnl-acts {
   margin-left: auto;
+}
+.pv-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 10px;
+  font-size: 13px;
 }
 .pv-right {
   text-align: right;

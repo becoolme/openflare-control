@@ -1011,6 +1011,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdrive.connection.hint':
     '替换主机、端口、数据库和凭据。密码会加密存储且不再显示；绑定的 Worker 会在下次渲染时切换。',
   'hyperdrive.connection.save': '保存连接',
+  'hyperdrive.connection.discardAria': '确认放弃连接信息',
+  'hyperdrive.connection.discardPrompt': '放弃已填写的连接信息？用户名和密码需要重新输入。',
+  'hyperdrive.connection.discard': '放弃',
+  'hyperdrive.connection.keepEditing': '继续编辑',
 
   'hyperdrive.detail.noCellSelected': '未选择单元',
   'hyperdrive.detail.noCellBodyBefore': 'Hyperdrive 配置位于某个单元上 — 请选择或添加单元以查看',
@@ -1144,6 +1148,12 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflowDetail.createTitle': '{name} 的新实例',
   'workflowDetail.params': '参数（JSON）',
   'workflowDetail.startInstance': '启动实例',
+  'workflowDetail.working': '处理中…',
+  'workflowDetail.terminateDialogLabel': '终止实例',
+  'workflowDetail.terminateTitle': '终止实例 {id}？',
+  'workflowDetail.terminateBody': '实例会立即销毁，此操作无法撤销。',
+  'workflowDetail.terminating': '正在终止…',
+  'workflowDetail.terminateConfirm': '终止实例',
   'workflowDetail.error.invalidEventJson': '事件 JSON 无效',
   'workflowDetail.eventSent': '事件已发送',
   'workflowDetail.error.paramsInvalidJson': '参数必须是有效的 JSON',

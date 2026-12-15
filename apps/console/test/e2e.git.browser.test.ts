@@ -292,6 +292,12 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       await expect.poll(() => names.count()).toBe(2)
       expect(await names.nth(0).inputValue()).toBe('ALPHA')
       await settings.locator('.build-var').nth(0).getByRole('button', { name: 'Remove' }).click()
+      // the row holds a typed value, so removal needs the confirming click
+      await settings
+        .locator('.build-var')
+        .nth(0)
+        .getByRole('button', { name: 'Confirm remove' })
+        .click()
       await expect.poll(() => names.count()).toBe(1)
       expect(await names.nth(0).inputValue()).toBe('BETA')
       await settings.getByRole('button', { name: 'Save build settings' }).click()
