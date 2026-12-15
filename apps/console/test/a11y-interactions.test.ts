@@ -103,6 +103,35 @@ describe('UiDialog keyboard interaction', () => {
     w.unmount()
   })
 
+  it('restores focus when the backdrop closes the dialog', async () => {
+    const w = mount(Host, { attachTo: document.body })
+    const opener = w.get<HTMLButtonElement>('.opener')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    document.body.querySelector<HTMLElement>('.dlg-backdrop')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener.element)
+    w.unmount()
+  })
+
+  it('moves initial focus to an explicit autofocus control', async () => {
+    const w = mount(UiDialog, {
+      attachTo: document.body,
+      props: { open: true, label: 'Create' },
+      slots: {
+        default:
+          '<input aria-label="First"><input aria-label="Name" autofocus><button>Save</button>',
+      },
+    })
+    await flushPromises()
+    expect((document.activeElement as HTMLElement | null)?.getAttribute('aria-label')).toBe('Name')
+    w.unmount()
+  })
+
   it('uses the title as the accessible name when no label prop is given', async () => {
     const w = mount(UiDialog, {
       attachTo: document.body,

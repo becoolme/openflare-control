@@ -59,7 +59,10 @@ function rememberTrigger() {
 }
 async function focusPanel() {
   await nextTick()
-  panel.value?.focus({ preventScroll: true })
+  // Dialog forms often mark their primary input with autofocus. Honour that
+  // author intent; otherwise the panel itself is the safe initial stop.
+  const target = focusables().find((el) => el.hasAttribute('autofocus')) ?? panel.value
+  target?.focus({ preventScroll: true })
 }
 function restoreFocus() {
   if (typeof document === 'undefined') return
