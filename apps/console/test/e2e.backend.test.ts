@@ -575,7 +575,14 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // Manual opt-in through the profile list.
     expect(await stateOf({ ...urlAndToken, COMPOSE_PROFILES: 'tls,update' })).toBe(true)
     // Opted in but no updater address/token: still not configured.
-    expect(await stateOf({ OPENFLARE_ENABLE_UPDATER: '1', COMPOSE_PROFILES: '' })).toBe(false)
+    expect(
+      await stateOf({
+        OPENFLARE_UPDATER_URL: '',
+        OPENFLARE_UPDATER_TOKEN: '',
+        OPENFLARE_ENABLE_UPDATER: '1',
+        COMPOSE_PROFILES: '',
+      })
+    ).toBe(false)
   })
 
   it('finishes a second-factor sign-in through the console without exposing either token', async () => {

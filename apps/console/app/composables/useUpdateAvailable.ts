@@ -29,6 +29,7 @@ export function useUpdatePolling() {
       latest.value = null
       return
     }
+    if (isHidden()) return
     try {
       const status = await apiUpdateStatus()
       if (isHidden()) return
