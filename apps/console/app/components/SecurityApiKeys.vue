@@ -84,8 +84,19 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
+const initialLoadFailed = ref(false)
 async function loadAll() {
-  return run(async () => Promise.all([reload(), loadTeams()]).then(() => undefined))
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await Promise.all([reload(), loadTeams()])
+    } catch (e) {
+      // Covers partial failure too (keys loaded, teams failed): the Reload
+      // affordance must not depend on `loaded`, which reload() already set.
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
 }
 onMounted(() => void loadAll())
 
@@ -175,7 +186,9 @@ const teamText = (key: MemberApiKey) =>
     >
     <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)"
       >{{ error }}
-      <UiButton v-if="!loaded" size="sm" :disabled="busy" @click="loadAll">Reload</UiButton></p
+      <UiButton v-if="initialLoadFailed" size="sm" :disabled="busy" @click="loadAll"
+        >Reload</UiButton
+      ></p
     >
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />

@@ -143,6 +143,7 @@ let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 async function load() {
   pending.value = true
   error.value = ''
+  loadMoreError.value = ''
   try {
     if (view.value === 'events') {
       const p = new URLSearchParams(params.value)
@@ -285,7 +286,10 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void loadFields().catch(() => {})
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+})
 const summary = computed(() => {
   const rows = drawer.value?.logs ?? []
   const requestRow = rows.find((row) => row.method || row.url) ?? rows[0]

@@ -143,7 +143,8 @@ describe('ux feedback: components', () => {
     const s = src('app/components/SecurityApiKeys.vue')
     expect(s).toContain('Select the key above and copy it manually')
     expect(s).toContain('async function loadAll()')
-    expect(s).toContain('@click="loadAll">Reload</UiButton>')
+    expect(s).toContain('initialLoadFailed')
+    expect(s).toContain('@click="loadAll"')
   })
 
   it('explains why the settings group switcher is disabled while dirty', () => {
