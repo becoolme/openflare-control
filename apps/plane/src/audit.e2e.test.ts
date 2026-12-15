@@ -353,6 +353,7 @@ maybe('audit log e2e', () => {
     expect(signIn.status, signIn.text).toBe(201)
     const sessionToken = signIn.body.data.token as string
     expect(sessionToken).toMatch(/^ofs_[0-9a-f]{64}$/)
+    const forgedAction = `console.forged.${suffix}`
     const forged = await call(
       'POST',
       '/api/v1/audit-events',
@@ -361,21 +362,21 @@ maybe('audit log e2e', () => {
         'content-type': 'application/json',
         'x-openflare-console-request': '1',
       },
-      { action: 'console.forged.by.session', actorId: 'victim-admin', outcome: 'success' }
+      { action: forgedAction, actorId: 'victim-admin', outcome: 'success' }
     )
     expect(forged.status).toBe(403)
     expect(forged.body.error.code).toBe('OF_AUDIT_MASTER_ONLY')
     // Nothing was planted under the forged action; the 403 itself is the
     // denied middleware row attributed to the session principal.
-    expect((await events('action=$1', ['console.forged.by.session'])).length).toBe(0)
+    expect((await events('action=$1', [forgedAction])).length).toBe(0)
     // The master-bearer path is unchanged.
     const reported = await call('POST', '/api/v1/audit-events', admin, {
-      action: 'console.forged.by.session',
+      action: forgedAction,
       actorId: 'victim-admin',
       outcome: 'success',
     })
     expect(reported.status).toBe(201)
-    expect((await events('action=$1', ['console.forged.by.session'])).length).toBe(1)
+    expect((await events('action=$1', [forgedAction])).length).toBe(1)
   })
 
   it('is append-only except for the retention sweep', async () => {

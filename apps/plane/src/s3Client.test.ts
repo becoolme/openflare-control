@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import {
+  createMultipartUpload,
   deleteObject,
   getObjectSha256,
   headObject,
@@ -255,6 +256,9 @@ describe('pinned S3 transport', () => {
         await expect(
           getObjectSha256(dest, 'k', 10, { dnsLookup: loopbackDns })
         ).rejects.toBeInstanceOf(S3RequestError)
+        await expect(
+          createMultipartUpload(dest, 'k', { dnsLookup: loopbackDns })
+        ).rejects.toBeInstanceOf(S3RequestError)
         expect(hits).toEqual([])
       },
       (port) => `s3.example.test:${port}`
@@ -290,7 +294,8 @@ describe('pinned S3 transport', () => {
           },
         }
         await deleteObject(dest, 'k', transport)
-        await headObject(dest, 'k', transport)
+        const head = await headObject(dest, 'k', transport)
+        expect(head).toEqual({ contentLength: 0, etag: '"x"', encrypted: false })
         expect(resolved).toBe(2)
         expect(hits).toEqual(['DELETE /bk/k', 'HEAD /bk/k'])
       },

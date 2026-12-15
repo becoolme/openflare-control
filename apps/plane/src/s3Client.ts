@@ -347,8 +347,9 @@ async function send(
       options
     )
   } catch (error) {
-    // fetch errors quote the URL; the endpoint never carries credentials
-    // (validated on write), so the message is safe to surface.
+    // Transport errors quote the URL host only; the endpoint never carries
+    // credentials (rejected on write, and signing rebuilds the URL without
+    // userinfo), so the message is safe to surface.
     throw new S3RequestError(
       `S3 ${method} failed: ${error instanceof Error ? error.message : String(error)}`,
       0
