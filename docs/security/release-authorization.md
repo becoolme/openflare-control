@@ -119,6 +119,13 @@ tag shadows the branch when a workflow references
   release revision. The security gate needs the authorization job, and
   the publishing jobs need it directly or transitively, so no chain in
   this workflow can publish without the approval.
+- For a dispatch targeting the canonical `ghcr.io/becoolme` registry,
+  `prepare` requires the four dispatcher-supplied base-image inputs
+  (`rust_image`, `debian_image`, `docker_image`, and `buildkit_image`) to
+  match the workflow's canonical digest pins exactly, and fails before any
+  build or signing when they do not. Custom-registry dispatches may still
+  override those inputs because they do not publish canonical release
+  assets.
 - Signing uses this workflow's default-branch OIDC identity
   (`release-images.yml@refs/heads/main`). The installer, updater, and
   one-line bootstrap require exactly that identity; the signed digest
