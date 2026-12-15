@@ -530,8 +530,7 @@ detector inputs: the team must already bind the installation. An installation
 the team does not bind is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED`
 before any GitHub call, whether it is unclaimed or claimed only by another
 team; the preview otherwise runs the operator detection preview's no-clone
-logic (see
-Git detection preview below) and returns the same result shape.
+logic (see Git detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
