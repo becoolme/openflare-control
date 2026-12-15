@@ -118,7 +118,13 @@ reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
 the per-address second-factor limit). Only set it when the proxy overwrites
 those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
-edge.
+edge. Responses in secure-cookie mode (a TLS socket, a trusted proxy's
+`X-Forwarded-Proto: https`, or an `https:` Origin) also carry
+`Strict-Transport-Security: max-age=31536000`; plain-HTTP loopback development
+responses do not. Every console response carries a restrictive
+`Content-Security-Policy` (same-origin by default, with hashes for the built
+SPA's inline scripts); replacing the built SPA files requires restarting the
+console so the new hashes are collected.
 
 ### Setup, invitations and password resets
 
