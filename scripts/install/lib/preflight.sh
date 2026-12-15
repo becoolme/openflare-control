@@ -7,6 +7,10 @@ fi
 OPENFLARE_INSTALL_PREFLIGHT_SH=1
 
 DOCKER_INSTALL_DEFERRED=0
+# Docker's published Debian/Ubuntu repository signing key. The installer runs as
+# root and feeds APT from this key, so transport integrity alone is not enough:
+# the downloaded key must be exactly this primary-key fingerprint.
+DOCKER_APT_REPOSITORY_KEY_FINGERPRINT='9DC858229FC7DD38854AE2D88D81803C0EBFCD88'
 
 preflight_os_arch() {
   local kernel machine
@@ -178,6 +182,50 @@ docker_repo_identity() {
   )
 }
 
+# Print primary-key fingerprints only. gpg emits one fpr record after each
+# pub and another after each sub; matching any fpr indiscriminately would let
+# an attacker satisfy the pin with a subkey while replacing the primary key.
+docker_apt_primary_key_fingerprints() {
+  awk -F: '
+    $1 == "pub" { primary = 1; next }
+    $1 == "sub" { primary = 0; next }
+    $1 == "fpr" && primary { print $10 }
+  '
+}
+
+verify_docker_apt_key_or_die() {
+  local key_file=$1
+  local err="$INSTALLER_TMPDIR/docker-repository-key.gpg.err"
+  local gpg_home="$INSTALLER_TMPDIR/docker-repository-key.gnupg"
+  local key_output key_rc=0 fingerprints fingerprint_count fingerprint
+
+  command_exists gpg || \
+    die_unavailable 'E_DOCKER_INSTALL' 'gpg is required to verify the Docker APT repository key fingerprint'
+  # Keep even the parser's homedir inside the installer workspace: inspecting a
+  # key must never create or trust state in root's normal ~/.gnupg.
+  mkdir -p -- "$gpg_home" 2>/dev/null || \
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to create the isolated Docker key inspection workspace'
+  chmod 700 "$gpg_home" 2>/dev/null || \
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to secure the isolated Docker key inspection workspace'
+  key_output=$(gpg --homedir "$gpg_home" --batch --show-keys --with-colons "$key_file" 2>"$err") || key_rc=$?
+  if ((key_rc != 0)); then
+    print_file_tail_sanitized "$err" 20 >&2
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to parse the downloaded Docker APT repository key'
+  fi
+  fingerprints=$(printf '%s\n' "$key_output" | docker_apt_primary_key_fingerprints)
+  fingerprint_count=$(printf '%s\n' "$fingerprints" | sed '/^$/d' | wc -l | tr -d ' ')
+  [[ $fingerprint_count == 1 ]] || \
+    die_unavailable 'E_DOCKER_INSTALL' "downloaded Docker APT repository keyring has $fingerprint_count primary keys; exactly one is required"
+  fingerprint=$(printf '%s\n' "$fingerprints" | sed '/^$/d' | head -n 1)
+  [[ $fingerprint =~ ^[0-9A-F]{40}$ ]] || \
+    die_unavailable 'E_DOCKER_INSTALL' 'downloaded Docker APT repository key has a malformed primary-key fingerprint'
+  if [[ $fingerprint != "$DOCKER_APT_REPOSITORY_KEY_FINGERPRINT" ]]; then
+    die_unavailable 'E_DOCKER_INSTALL' \
+      "Docker APT repository key fingerprint mismatch: downloaded $fingerprint, expected $DOCKER_APT_REPOSITORY_KEY_FINGERPRINT; refusing to install Docker"
+  fi
+  log_verbose 'Docker APT repository key fingerprint verified'
+}
+
 install_docker_debian_like() {
   local identity distro codename keyring repo_file repo_line
   identity=$(docker_repo_identity 2>/dev/null || printf '|')
@@ -209,10 +257,9 @@ install_docker_debian_like() {
     return 0
   fi
 
-  ensure_dir /etc/apt/keyrings 0755
   ensure_dir /etc/apt/sources.list.d 0755
   run_cmd env DEBIAN_FRONTEND=noninteractive apt-get update
-  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg
 
   if [[ -e $repo_file ]] && [[ $(cat "$repo_file" 2>/dev/null) != "$repo_line" ]]; then
     die_unavailable 'E_DOCKER_INSTALL' "$repo_file already exists with different contents; configure Docker manually"
@@ -238,6 +285,8 @@ install_docker_debian_like() {
   fi
   mv -f -- "$key_download" "$downloaded_key" 2>/dev/null || \
     die_unavailable 'E_DOCKER_INSTALL' 'unable to stage Docker APT repository key in the installer workspace'
+  verify_docker_apt_key_or_die "$downloaded_key"
+  ensure_dir /etc/apt/keyrings 0755
   if [[ -e $keyring ]] && ! cmp -s "$downloaded_key" "$keyring"; then
     die_unavailable 'E_DOCKER_INSTALL' "$keyring already exists with different contents; configure Docker manually"
   fi

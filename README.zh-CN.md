@@ -20,15 +20,46 @@ OpenFlare 运行 Workers；本仓库是围绕它们的一切：
 ## 快速开始
 
 在单台 Docker 主机上运行整个平台 —— 控制面 **和** 一个真实的 workerd 单元，直接拉取
-已发布的镜像（无需 Rust 构建、无需拉取 workerd、无需第二个仓库）：
+已发布的镜像（无需 Rust 构建、无需拉取 workerd、无需第二个仓库）。发布镜像的 compose
+文件必须从签名发布证据固定哈希的 compose 包中取得，不能直接使用 git 检出里的可变 tag
+默认值（先安装 `cosign`，它是发布证据的外部信任起点）：
 
 ```sh
-git clone https://github.com/becoolme/openflare-control
+tag=vX.Y.Z   # 替换为已发布版本 tag
+git clone --depth 1 --branch "$tag" https://github.com/becoolme/openflare-control
 cd openflare-control
+release_dir=../openflare-release-$tag
+mkdir -p "$release_dir/compose"
+cd "$release_dir"
+
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/image-digests.txt" "$base/image-digests.txt.sigstore.json" "$base/openflare-compose.tar.gz"
+cosign verify-blob --bundle image-digests.txt.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  image-digests.txt
+commit_count=$(grep -c '^# commit: ' image-digests.txt || true)
+[ "$commit_count" -eq 1 ] || { echo 'image-digests.txt 必须恰好包含一条 commit 绑定' >&2; exit 1; }
+commit=$(sed -n 's/^# commit: //p' image-digests.txt)
+printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo 'image-digests.txt 的 commit 绑定格式错误' >&2; exit 1; }
+[ "$(git -C ../openflare-control rev-parse HEAD)" = "$commit" ] || { echo 'release commit 绑定不匹配' >&2; exit 1; }
+compose_count=$(grep -c '^# compose-sha256: ' image-digests.txt || true)
+[ "$compose_count" -eq 1 ] || { echo 'image-digests.txt 必须恰好包含一条 compose 包哈希' >&2; exit 1; }
+compose_sha256=$(sed -n 's/^# compose-sha256: //p' image-digests.txt)
+printf '%s\n' "$compose_sha256" | grep -Eq '^[0-9a-f]{64}$' || { echo 'image-digests.txt 的 compose 包哈希格式错误' >&2; exit 1; }
+actual=$(node -e 'const c=require("crypto"),f=require("fs");process.stdout.write(c.createHash("sha256").update(f.readFileSync("openflare-compose.tar.gz")).digest("hex"))')
+[ "$actual" = "$compose_sha256" ] || { echo 'compose 包 sha256 不匹配' >&2; exit 1; }
+tar -xzf openflare-compose.tar.gz -C compose
+cd ../openflare-control
+compose_file=$release_dir/compose/docker-compose.all-in-one.yml
 
 node scripts/all-in-one-setup.mjs    # 首次运行生成 .env 与密钥
-docker compose -f docker-compose.all-in-one.yml up -d
+docker compose --project-directory . -f "$compose_file" up -d
 ```
+
+验证过的 compose 包里的 tag 是版本坐标，digest 才是实际拉取的内容；不要用
+`OPENFLARE_IMAGE_TAG` 把这份 checkout 指向其他 release。之后执行 Compose 命令时都要
+使用相同的 `--project-directory .` 与 `-f "$compose_file"` 参数。
 
 `cell-init` 会以幂等方式创建单元、签发拉取令牌、渲染所有配置并写入共享密钥。栈启动
 后，如果希望不逐个修改 `/etc/hosts` 就能访问 Worker 主机名，可以安装本机解析器：

@@ -186,6 +186,40 @@ postgres_volume_recovery_guard_or_die() {
     "postgres volume $volume exists, but no persisted POSTGRES_PASSWORD is available in $OPENFLARE_ENV_FILE or the legacy checkout env. Reinstalling now would generate a new password that the existing database will never accept. Recovery is deliberate: preferred: restore the backup/config root containing the original .env (scripts/restore.sh for a backup archive); if you know or deliberately reset the database password, seed exactly POSTGRES_PASSWORD=<password> in $OPENFLARE_ENV_FILE and rerun; if the database is disposable, stop the OpenFlare containers and remove the volume yourself with: docker volume rm $volume. See docs/operations.md#disaster-recovery. The installer never rotates the database password or deletes the volume automatically"
 }
 
+# A first-party compose reference is either the exact release-tag reference
+# used by the git checkout, or that same tag plus the release-train digest
+# stamped into the signed direct-compose bundle. When the authenticated
+# evidence is already available locally, the stamped digest must match it;
+# post-pull daemon evidence remains the final admission gate either way.
+compose_validate_first_party_image_reference_or_die() {
+  local image=$1
+  local digest expected
+  case $image in
+    *@*@*)
+      die_input 'E_COMPOSE_CONFIG' "first-party compose image has a malformed digest suffix: $image"
+      ;;
+  esac
+  case $image in
+    *:"$OPENFLARE_VERSION")
+      [[ $image != *@sha256:* ]] || \
+        die_input 'E_COMPOSE_CONFIG' "first-party compose image has a malformed digest suffix: $image"
+      return 0
+      ;;
+    *:"$OPENFLARE_VERSION"@sha256:*)
+      digest=${image##*@}
+      [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || \
+        die_input 'E_COMPOSE_CONFIG' "first-party compose image has a malformed digest suffix: $image"
+      if [[ -s $INSTALLER_TMPDIR/release-image-digests.txt ]]; then
+        expected=$(compose_expected_digest_for_image_or_die "$image" "$INSTALLER_TMPDIR/release-image-digests.txt")
+        [[ $digest == "$expected" ]] || \
+          die_input 'E_COMPOSE_CONFIG' "first-party compose image digest does not match release evidence for $image"
+      fi
+      return 0
+      ;;
+  esac
+  die_input 'E_COMPOSE_CONFIG' "first-party compose image is not the exact release-tag reference for $OPENFLARE_VERSION: $image"
+}
+
 compose_validate_static_or_die() {
   local out err images image found_plane=0
   out="$INSTALLER_TMPDIR/compose-config.yml"
@@ -227,7 +261,7 @@ compose_validate_static_or_die() {
   fi
   while IFS= read -r image; do
     case $image in
-      *openflare-plane:"$OPENFLARE_VERSION") found_plane=1 ;;
+      *openflare-plane:"$OPENFLARE_VERSION"|*openflare-plane:"$OPENFLARE_VERSION"@sha256:*) found_plane=1 ;;
     esac
   done <<<"$images"
   if [[ $found_plane != 1 ]]; then
@@ -237,7 +271,7 @@ compose_validate_static_or_die() {
     local found_runner=0 builder_image=''
     while IFS= read -r image; do
       case $image in
-        *openflare-git-runner:"$OPENFLARE_VERSION") found_runner=1 ;;
+        *openflare-git-runner:"$OPENFLARE_VERSION"|*openflare-git-runner:"$OPENFLARE_VERSION"@sha256:*) found_runner=1 ;;
       esac
     done <<<"$images"
     [[ $found_runner == 1 ]] || \
@@ -255,8 +289,7 @@ compose_validate_static_or_die() {
     [[ -n $image ]] || continue
     case ${image##*/} in
       openflare-*)
-        [[ $image == *:"$OPENFLARE_VERSION" && $image != *@sha256:* ]] || \
-          die_input 'E_COMPOSE_CONFIG' "first-party compose image is not the exact release-tag reference for $OPENFLARE_VERSION: $image"
+        compose_validate_first_party_image_reference_or_die "$image"
         ;;
       *)
         [[ $image =~ @sha256:[0-9a-f]{64}$ ]] || \
@@ -481,7 +514,11 @@ compose_image_repo_name() {
   local image=$1 base
   # Strip any registry prefix before removing a tag: a registry port contains
   # a colon too, and parameter expansion must never mistake it for the tag.
+  # Strip a digest first: tag+digest references have two colons in their
+  # basename, and shortest-suffix expansion would otherwise remove only the
+  # digest hex rather than the tag.
   base=${image##*/}
+  base=${base%@sha256:*}
   printf '%s' "${base%:*}"
 }
 
@@ -620,8 +657,13 @@ compose_git_builder_image_or_die() {
   image=$(printf '%s\n' "$rendered" | sed -n 's/^[[:space:]]*GIT_BUILDER_IMAGE:[[:space:]]*//p' | head -n 1)
   [[ -n $image && $image != *[[:space:]]* ]] || \
     die_input 'E_COMPOSE_CONFIG' 'gitdeploy compose config has no single GIT_BUILDER_IMAGE pin'
-  [[ $image == *openflare-git-builder:"$OPENFLARE_VERSION" ]] || \
-    die_input 'E_COMPOSE_CONFIG' "git builder image is not pinned to openflare-git-builder:$OPENFLARE_VERSION"
+  case $image in
+    *openflare-git-builder:"$OPENFLARE_VERSION"|*openflare-git-builder:"$OPENFLARE_VERSION"@sha256:*) ;;
+    *)
+      die_input 'E_COMPOSE_CONFIG' "git builder image is not pinned to openflare-git-builder:$OPENFLARE_VERSION"
+      ;;
+  esac
+  compose_validate_first_party_image_reference_or_die "$image"
   printf '%s' "$image"
 }
 

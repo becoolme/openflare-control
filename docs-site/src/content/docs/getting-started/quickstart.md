@@ -18,14 +18,44 @@ Container support in this all-in-one control-plane stack is an opt-in Linux capa
 - A host with Docker Engine and the Compose v2.20 or newer plugin (the `docker compose` command). (Engine v23 or newer is additionally required for the public TLS profile — see [Host requirements](/docker/overview/#host-requirements).)
 - Node.js (any currently supported release), to run the setup and proof scripts (they are plain `.mjs` files with no dependencies to install).
 - `git`.
+- `cosign`, to verify the signed release evidence before running the Compose files.
 - A `linux/amd64` or `linux/arm64` host. Release images are published for both architectures.
 
-## 1. Get the code
+## 1. Get the authenticated release files
+
+Choose the exact published release tag you want to run. The shipped Compose files that reference first-party release images are published as `openflare-compose.tar.gz`, whose image references carry the release-time digests. The archive does not ship its own cosign bundle; instead, the sigstore-signed `image-digests.txt` record pins both the release commit and the archive's exact sha256. Verify both before extracting anything:
 
 ```bash
-git clone https://github.com/becoolme/openflare-control
+tag=vX.Y.Z   # choose a published release tag
+git clone --depth 1 --branch "$tag" https://github.com/becoolme/openflare-control
 cd openflare-control
+release_dir=../openflare-release-$tag
+mkdir -p "$release_dir/compose"
+cd "$release_dir"
+
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/image-digests.txt" "$base/image-digests.txt.sigstore.json" "$base/openflare-compose.tar.gz"
+cosign verify-blob --bundle image-digests.txt.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  image-digests.txt
+commit_count=$(grep -c '^# commit: ' image-digests.txt || true)
+[ "$commit_count" -eq 1 ] || { echo 'expected exactly one commit binding in image-digests.txt' >&2; exit 1; }
+commit=$(sed -n 's/^# commit: //p' image-digests.txt)
+printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo 'malformed commit binding in image-digests.txt' >&2; exit 1; }
+[ "$(git -C ../openflare-control rev-parse HEAD)" = "$commit" ] || { echo 'release commit binding mismatch' >&2; exit 1; }
+compose_count=$(grep -c '^# compose-sha256: ' image-digests.txt || true)
+[ "$compose_count" -eq 1 ] || { echo 'expected exactly one compose hash in image-digests.txt' >&2; exit 1; }
+compose_sha256=$(sed -n 's/^# compose-sha256: //p' image-digests.txt)
+printf '%s\n' "$compose_sha256" | grep -Eq '^[0-9a-f]{64}$' || { echo 'malformed compose hash in image-digests.txt' >&2; exit 1; }
+actual=$(node -e 'const c=require("crypto"),f=require("fs");process.stdout.write(c.createHash("sha256").update(f.readFileSync("openflare-compose.tar.gz")).digest("hex"))')
+[ "$actual" = "$compose_sha256" ] || { echo 'compose bundle sha256 mismatch' >&2; exit 1; }
+tar -xzf openflare-compose.tar.gz -C compose
+cd ../openflare-control
+compose_file=$release_dir/compose/docker-compose.all-in-one.yml
 ```
+
+The extracted files stay outside the git checkout. The Compose commands below pass `--project-directory .` so checkout-relative helper files and `.env` still resolve in the checkout while the digest-stamped compose file is read from the verified bundle. Use the same `--project-directory .` and `-f` arguments for every later Compose command in this checkout.
 
 ## 2. Generate configuration
 
@@ -41,20 +71,20 @@ This creates a `.env` file in the checkout with generated secrets, and a `.aio-c
 
 The generated `.env` contains the console password (`CONSOLE_AUTH_PASSWORD`), which you need in step 5.
 
-:::tip[Pin the image tag]
-The compose file defaults to the `v0.17.0` release images. To pin a specific release, set `OPENFLARE_IMAGE_TAG` in `.env` before starting. See [Release images](/reference/release-images/).
+:::tip[Image pinning]
+The verified bundle already pins every first-party image as `<release-tag>@sha256:<digest>`. Do not use `OPENFLARE_IMAGE_TAG` to select a different release in this checkout; repeat step 1 for the release you want. See [Release images](/reference/release-images/).
 :::
 
 ## 3. Start the stack
 
 ```bash
-docker compose -f docker-compose.all-in-one.yml up -d
+docker compose --project-directory . -f "$compose_file" up -d
 ```
 
 The first run pulls images and runs a one-shot `cell-init` service that creates the cell record, issues its pull token and renders the runtime configuration. When it finishes, check the services:
 
 ```bash
-docker compose -f docker-compose.all-in-one.yml ps
+docker compose --project-directory . -f "$compose_file" ps
 ```
 
 You should see the long-running services `Up` (or `healthy` where they define a health check); the one-shot `cell-init` will show as `Exited (0)` — that is success, not a failure.
@@ -130,10 +160,10 @@ Read this before the second command below: `down -v` permanently deletes every v
 
 ```bash
 # stop, keep data
-docker compose -f docker-compose.all-in-one.yml down
+docker compose --project-directory . -f "$compose_file" down
 
 # stop and delete all data (database, bundles, KV, R2, certificates) — irreversible
-docker compose -f docker-compose.all-in-one.yml down -v
+docker compose --project-directory . -f "$compose_file" down -v
 ```
 
 ## Going public

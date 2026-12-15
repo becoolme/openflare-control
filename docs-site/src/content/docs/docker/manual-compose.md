@@ -13,10 +13,25 @@ Without any profile, the stack runs in **loopback mode**: every published port b
 
 ## Prerequisites
 
-- Docker Engine with the Compose v2.20 or newer plugin, and `git`. (Engine v23 or newer is additionally required if you enable the `tls` profile, for its `create_host_path: false` bind mounts.)
+- Docker Engine with the Compose v2.20 or newer plugin, `git`, and `cosign` (for verifying the signed release compose bundle). (Engine v23 or newer is additionally required if you enable the `tls` profile, for its `create_host_path: false` bind mounts.)
 - Node.js (any currently supported release), only to run the helper scripts (`all-in-one-setup.mjs`, `all-in-one-local-dns.mjs`, `hello-all-in-one.mjs`) and to fetch `workerd` for a source build.
 - A checkout of the control repository at the release you want to run.
 - Release images are published for **linux/amd64 and linux/arm64**, so no emulation or platform pinning is needed on either architecture. Other architectures need [a source build](#building-from-source).
+
+## Get the verified compose bundle
+
+When you run published release images (the default), do not use the mutable tag-only compose defaults directly. Follow step 1 of the [Quickstart](/getting-started/quickstart/), then return here. That step clones the exact release tag, verifies the sigstore-signed digest record and commit binding, verifies the `openflare-compose.tar.gz` sha256 bound into that record, and extracts the stamped files under `../openflare-release-<release-tag>/compose` beside the checkout.
+
+The rest of this page uses this shell variable for the verified base compose file:
+
+```bash
+release_tag=vX.Y.Z   # the exact tag verified in Quickstart step 1
+compose_file=../openflare-release-$release_tag/compose/docker-compose.all-in-one.yml
+```
+
+Run Compose from the checkout root and pass `--project-directory .` with `-f "$compose_file"`. The project-directory argument is required because relative helper paths and `.env` belong to the checkout, while the compose file itself lives in the verified bundle directory. Use the same two arguments for every Compose command. When you layer an overlay, use the matching stamped copy from the same directory (for example `../openflare-release-$release_tag/compose/docker-compose.all-in-one.containers.yml`).
+
+The source-build section below is the exception: its development overlay intentionally replaces the published images with locally built `:local` images.
 
 ## Step 1: generate the .env file
 
@@ -28,7 +43,7 @@ node scripts/all-in-one-setup.mjs
 
 You should see two `wrote … (mode 0600)` lines (for `.env` and the `database_url` secret file), followed by "next:" hints.
 
-This writes `.env` next to the compose file with mode `0600`. It refuses to overwrite an existing `.env` (it exits with an error) unless you pass `--force`.
+This writes `.env` in the checkout root with mode `0600`; the `--project-directory .` Compose argument makes it the interpolation input even though the verified compose file is stored beside the checkout. It refuses to overwrite an existing `.env` (it exits with an error) unless you pass `--force`.
 
 The script generates random values for the secrets:
 
@@ -65,17 +80,11 @@ node scripts/all-in-one-setup.mjs --upgrade-env
 
 `--upgrade-env` adds keys that a newer release needs and your file lacks (`OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, the four `OF_R2_*` keys, `OPENFLARE_CONFIG_ROOT` and a commented `COMPOSE_PROFILES`). Existing values are never rotated. It regenerates the `database_url` secret file from your existing `POSTGRES_PASSWORD`, and fails if that variable is missing.
 
-## Step 2: choose the image version
+## Step 2: understand the image pin
 
-Images are pulled from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at the tag `${OPENFLARE_IMAGE_TAG}`. Pin the tag explicitly in `.env` so that it matches the checkout you are running. Add this line to `.env` (it is a file entry to edit, not a shell command to run):
+The verified compose bundle already renders first-party images as `<release-tag>@sha256:<digest>` references. The exact tag remains readable as the release coordinate, while the digest is the immutable content that Docker pulls. Do not use `OPENFLARE_IMAGE_TAG` to point this checkout at a different release: repeat the verified download and extraction for that release instead. If you set the variable at all, it must remain the same exact tag named by the checkout and bundle.
 
-```bash
-OPENFLARE_IMAGE_TAG=v0.17.0
-```
-
-:::caution
-The setup script derives its commented `OPENFLARE_IMAGE_TAG` hint from the checkout's package version, so it matches the compose file's built-in default. Always set the tag to the release you actually intend to run; relying on the default ties you to whatever the checkout happens to contain.
-:::
+Images come from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`). Keep that default if you want the release evidence to apply; a mirror is an advanced manual configuration and must serve exactly the same digests.
 
 Third-party images (`postgres:16`, `redis:7-alpine`, `coredns/coredns:1.12.2`, `alpine/socat:1.8.0.3`, and — under the `builds` profile — `distribution/distribution:3.0.0`) are fixed in the compose file, each pinned by digest as well as tag. The object-storage image and Traefik can be overridden with `S3_IMAGE` and `TRAEFIK_IMAGE`, and the cell controller and provider with `OPENFLARE_CELL_CONTROLLER_IMAGE` and `OPENFLARE_PROVIDER_IMAGE`. See [Services and ports](/docker/services-and-ports/).
 
@@ -86,7 +95,7 @@ Optional parts of the stack are Compose *profiles* (opt-in groups of services: a
 | Profile | Adds | Notes |
 | --- | --- | --- |
 | `tls` | `traefik` | Public HTTPS on ports 80 and 443. Needs rendered Traefik files and Cloudflare token files, see [Public TLS by hand](#public-tls-by-hand). |
-| `update` | `updater` | The in-console upgrader. Mounts the Docker socket. |
+| `update` | `updater` | The in-console upgrader. Mounts the Docker socket; it expects the installer-managed external env-file layout, not the quickstart `.env`-in-checkout layout. |
 | `gitdeploy` | `git-runner` | GitHub push deploy. Mounts the Docker socket and launches build containers. See [Git push deploy](/docker/git-push-deploy/). |
 | `builds` | `build-registry`, `build-registry-upstream`, `build-runner` | First-party image builds. `build-registry` publishes a loopback port (default `127.0.0.1:5000`); `build-runner` mounts the Docker socket. |
 
@@ -94,7 +103,7 @@ Optional parts of the stack are Compose *profiles* (opt-in groups of services: a
 # in .env
 COMPOSE_PROFILES=update
 # or per command
-docker compose -f docker-compose.all-in-one.yml --profile update up -d
+docker compose --project-directory . -f "$compose_file" --profile update up -d
 ```
 
 The compose file also defines a `failover` profile (a second SQL service used by the project's own CI). It is not intended for self-hosters; leave it off.
@@ -108,10 +117,10 @@ The compose file also defines a `failover` profile (a second SQL service used by
 Run from the repository root:
 
 ```bash
-docker compose -f docker-compose.all-in-one.yml up -d
+docker compose --project-directory . -f "$compose_file" up -d
 ```
 
-You should see containers being created and started (the first run also pulls images, so it can take a few minutes); step 5 below confirms everything is healthy. Without `--env-file`, Compose reads `.env` from the compose file's directory. Compose resolves dependencies for you, so the order is:
+You should see containers being created and started (the first run also pulls images, so it can take a few minutes); step 5 below confirms everything is healthy. Without `--env-file`, Compose reads `.env` from the project directory (the checkout root in these commands). Compose resolves dependencies for you, so the order is:
 
 1. `postgres`, `redis`, `silo` start and become healthy; `silo-init` creates the bucket and its policy and user, then exits.
 2. `plane` starts once Postgres is healthy.
@@ -127,7 +136,7 @@ You should see containers being created and started (the first run also pulls im
 ## Step 5: verify
 
 ```bash
-docker compose -f docker-compose.all-in-one.yml ps
+docker compose --project-directory . -f "$compose_file" ps
 ```
 
 Services with health checks should report `healthy`; `cell-init` and `silo-init` exit after finishing (that is normal).
@@ -197,9 +206,9 @@ Read the table below before running anything: the last row, `down -v`, is irreve
 
 | Command | Effect |
 | --- | --- |
-| `docker compose -f docker-compose.all-in-one.yml stop` | Stops containers; keeps containers and all data. |
-| `docker compose -f docker-compose.all-in-one.yml down` | Removes containers and networks; **keeps** the named volumes (database, bundles, assets, cell state, object storage). |
-| `docker compose -f docker-compose.all-in-one.yml down -v` | Also deletes the named volumes. This destroys all data. |
+| `docker compose --project-directory . -f "$compose_file" stop` | Stops containers; keeps containers and all data. |
+| `docker compose --project-directory . -f "$compose_file" down` | Removes containers and networks; **keeps** the named volumes (database, bundles, assets, cell state, object storage). |
+| `docker compose --project-directory . -f "$compose_file" down -v` | Also deletes the named volumes. This destroys all data. |
 
 The volumes and what they hold are listed in [Services and ports](/docker/services-and-ports/#named-volumes).
 

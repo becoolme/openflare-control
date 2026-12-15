@@ -282,6 +282,8 @@ const missingWiring = [
   'install.sh.sha256',
   'ofctl.sha256',
   'install.sha256',
+  'scripts/release/stamp-compose-digests.mjs',
+  '# compose-sha256:',
   'gh release upload',
   'release-assets:',
 ].filter((marker) => !releaseWorkflow.includes(marker))
@@ -331,6 +333,7 @@ next:
   1. watch the publish:  gh run list --workflow release-images.yml --limit 1
      (approve the release-publish deployment when prompted; the
      release-assets job then publishes ofctl, install.sh, the install
-     bootstrap, their checksums and image-digests.txt onto the ${tag} release)
+     bootstrap, their checksums, image-digests.txt and the compose bundle it
+     pins onto the ${tag} release)
   2. when it completes:  node scripts/cut-release.mjs ${tag} --verify
 `)
