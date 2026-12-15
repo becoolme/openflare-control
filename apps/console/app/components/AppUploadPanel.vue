@@ -349,7 +349,8 @@ async function pollStatus(): Promise<boolean> {
     pollFailures++
     pollError.value =
       `Could not refresh the build status (${error instanceof Error ? error.message : String(error)}).` +
-      ' Showing the last known status.'
+      ' Showing the last known status.' +
+      (pollFailures > 1 ? ` (${pollFailures} consecutive failures)` : '')
     return false
   }
 }
@@ -358,7 +359,12 @@ async function refreshStatusManually() {
   if (pollRefreshing.value || disposed) return
   pollRefreshing.value = true
   try {
-    if (await pollStatus()) schedulePoll()
+    if (await pollStatus()) {
+      // A successful manual check re-arms automatic polling, including
+      // after the attempt cap stopped it.
+      pollAttempts = 0
+      schedulePoll()
+    }
   } finally {
     pollRefreshing.value = false
   }

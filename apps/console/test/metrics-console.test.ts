@@ -141,6 +141,26 @@ describe('MetricAlertBanner', () => {
     expect(w.find('[data-alert-banner]').exists()).toBe(false)
   })
 
+  it('pauses polling while hidden and refreshes on return', async () => {
+    const mockHidden = (hidden: boolean) =>
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+    metricAlerts.mockResolvedValue({ alerts: [] })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(metricAlerts).toHaveBeenCalledTimes(2)
+    w.unmount()
+    mockHidden(false)
+  })
+
   it('stops polling when unmounted', async () => {
     metricAlerts.mockResolvedValue({ alerts: [] })
     const w = mount(MetricAlertBanner)
