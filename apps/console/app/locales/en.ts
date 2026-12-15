@@ -1291,6 +1291,9 @@ export const en = {
   'gitPreviews.saved': 'Saved',
   'gitPreviews.saveSettings': 'Save preview settings',
   'gitPreviews.showClosed': 'Show closed and expired previews',
+  'gitPreviews.listCount': '{shown} shown · {fetched} fetched',
+  'gitPreviews.listTruncated':
+    'the {limit}-preview server limit is reached, so older previews may be missing',
   'gitPreviews.pullRequest': 'Pull request',
   'gitPreviews.preview': 'Preview',
   'gitPreviews.expires': 'Expires',

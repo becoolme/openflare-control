@@ -93,13 +93,16 @@ describe('Pull request previews panel', () => {
       preview(3, 'CLOSED'),
     ])
     const panel = await open()
-    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=100')
+    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=200')
     expect(panel.findAll('tr[data-preview]').map((r) => r.attributes('data-preview'))).toEqual([
       '7',
       '9',
     ])
     expect(panel.text()).toContain('pr-7--shop.preview.test')
     expect(panel.text()).toContain('pr-<n>--shop.preview.test')
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('2 shown · 3 fetched')
+    expect(count).not.toContain('server limit')
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
   })
@@ -199,5 +202,15 @@ describe('Pull request previews panel', () => {
     // Editing the form afterwards invalidates the stale saved/teardown note.
     await panel.get('input[name="ttl"]').setValue(5)
     expect(panel.text()).not.toContain('previews torn down')
+  })
+
+  it('states the fetched count and warns when the server-side list limit is full', async () => {
+    respond(Array.from({ length: 200 }, (_, index) => preview(index + 1, 'ACTIVE')))
+    const panel = await open()
+
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('200 shown · 200 fetched')
+    expect(count).toContain('200-preview server limit is reached')
+    expect(count).toContain('older previews may be missing')
   })
 })
