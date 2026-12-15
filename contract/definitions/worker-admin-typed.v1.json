@@ -97,6 +97,36 @@
   ],
   "responseCoverage": [
     {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": [
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the same deploy object on create, detail and list responses."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/workers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": [
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the method, path and attempt id body in the template create response."
+    },
+    {
       "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
       "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",

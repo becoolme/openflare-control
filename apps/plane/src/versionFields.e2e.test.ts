@@ -627,7 +627,12 @@ maybe('version-scoped fields', () => {
       quotas: true,
       quotasOutboundConnections: true,
     })
-    expect((await activate('outbound')).status).toBe(200)
+    const activatedOutbound = await activate('outbound')
+    expect(activatedOutbound.status).toBe(200)
+    expect(activatedOutbound.body.data.deploymentState).toEqual({
+      revision: activatedOutbound.body.data.revision,
+      path: path + '/deployment-state?revision=' + activatedOutbound.body.data.revision,
+    })
     const current = (await peek()).body.data
     const published = await pool.query(
       'select revision::text, ack_status from plane_publications where cell_id=$1 and version_id=$2 order by revision desc limit 1',
@@ -688,6 +693,10 @@ maybe('version-scoped fields', () => {
       compatibilityFlags: ['nodejs_compat'],
     })
     expect(initial.status).toBe(201)
+    expect(initial.body.data.deploymentState).toEqual({
+      revision: initial.body.data.revision,
+      path: path + '/deployment-state?revision=' + initial.body.data.revision,
+    })
     const active = initial.body.data.version
     const count = async () =>
       Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
@@ -727,6 +736,8 @@ maybe('version-scoped fields', () => {
       publish: false,
     })
     expect(saved.status).toBe(201)
+    expect(saved.body.data.revision).toBeNull()
+    expect(saved.body.data.deploymentState).toBeUndefined()
     const candidate = saved.body.data.version.versionId
     await pool.query(
       `update plane_versions set row=jsonb_set(row,'{compatibilityFlags}','["nodejs_compat","no_nodejs_compat"]') where worker_id=$1 and version_id=$2`,
@@ -1159,8 +1170,25 @@ maybe('version-scoped fields', () => {
       call('POST', root + '/workers', { ...creation, ...overrides })
     const first = await create()
     expect(first.status).toBe(201)
+    expect(first.body.data.worker.status).toBe('PENDING_TEMPLATE')
     const { attemptId } = first.body.data.worker.pendingTemplate
-    expect((await create()).body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    expect(first.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'shop/template-deployment',
+      body: { attemptId },
+    })
+    const resumedCreate = await create()
+    expect(resumedCreate.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(resumedCreate.body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    const pendingDetail = (await call('GET', path + 'shop')).body.data.worker
+    expect(pendingDetail.status).toBe('PENDING_TEMPLATE')
+    expect(pendingDetail.pendingTemplate.deploy).toEqual(
+      first.body.data.worker.pendingTemplate.deploy
+    )
+    const pendingList = await call('GET', root + '/workers?teamId=' + owner)
+    const listedShop = pendingList.body.data.workers.find((worker: any) => worker.name === 'shop')
+    expect(listedShop.status).toBe('PENDING_TEMPLATE')
+    expect(listedShop.pendingTemplate.deploy).toEqual(first.body.data.worker.pendingTemplate.deploy)
     expect((await create({ template: 'hello' })).status).toBe(409)
     const finish = (attempt = attemptId) =>
       call('POST', path + 'shop/template-deployment', { attemptId: attempt })
@@ -1224,11 +1252,16 @@ maybe('version-scoped fields', () => {
     expect(results.map((r) => r.status).sort(), JSON.stringify(results)).toEqual([200, 201])
     const receipt = results[0]!.body.data
     expect(receipt).toEqual(results[1]!.body.data)
+    expect(receipt.deploymentState).toEqual({
+      revision: receipt.revision,
+      path: path + 'shop/deployment-state?revision=' + receipt.revision,
+    })
     expect((await finish()).body.data).toEqual(receipt)
     const kv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
     expect(kv.status).toBe(201)
     expect(kv.body.data.namespace.namespace_id).toBe((await namespaces()).rows[0].namespace_id)
     const details = (await call('GET', path + 'shop')).body.data
+    expect(details.worker.status).toBe('ACTIVE')
     expect(details.worker.pendingTemplate).toBeUndefined()
     expect(details.worker.activeVersionId).toBe(receipt.versionId)
     expect(details.versions[0].bindings).toEqual(

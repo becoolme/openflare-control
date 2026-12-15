@@ -193,7 +193,7 @@ curl -sS -X POST \
   }'
 ```
 
-The response contains the new `version`, whether it was `created` and `activated`, the cell `revision` and the `bundleDigest`. `publish: true` requires the plane to have a signing key; otherwise it returns `501`. Create the worker first with `POST /api/v1/cells/{cell}/workers` (body `{teamId, name, ...}`). Full details are in the [Management API guide](/guides/management-api/).
+The response contains the new `version`, whether it was `created` and `activated`, the cell `revision`, the `bundleDigest` and, for an activated published deploy, a `deploymentState` readiness pointer. `publish: true` requires the plane to have a signing key; otherwise it returns `501`. Poll `deploymentState.path` after a published deploy: `readiness.hostnameReady` becomes true when the cell has applied a publication containing the Worker and an enabled verified route, and `readiness.versionId` shows which version that publication serves. Create the worker first with `POST /api/v1/cells/{cell}/workers` (body `{teamId, name, ...}`). Full details are in the [Management API guide](/guides/management-api/).
 
 Send `"activate": false, "publish": false` to save a candidate version without changing what is served; activate it later with `POST .../versions/{id}/activate`. To read a version's modules back, call `GET .../versions/{id}/source`.
 
@@ -214,7 +214,7 @@ curl -sS -X POST \
   -d '{"baseVersionId":"<active version id>","modules":[{"name":"index.js","type":"esModule","text":"..."}],"activate":true}'
 ```
 
-A token deploy preserves the worker's existing configuration (bindings, vars) and rejects any other fields with `403`. If the active version changed since your base, you get `409`; fetch `.../deployment-state` and retry. A revoked or expired token gets `401`.
+A token deploy preserves the worker's existing configuration (bindings, vars) and rejects any other fields with `403`. If the active version changed since your base, you get `409`; fetch `.../deployment-state` and retry. A revoked or expired token gets `401`. The deploy response's `deploymentState.path` is also the readiness poll for the new publication.
 
 Read the state to find the base:
 

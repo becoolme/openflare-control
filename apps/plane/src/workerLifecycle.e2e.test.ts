@@ -111,6 +111,11 @@ maybe('worker lifecycle e2e', () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
     expect((await call('POST', `${base}/workers`, { teamId: team, name: worker })).status).toBe(201)
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind)
+       values ($1,$2,$3,'VERIFIED','MANAGED')`,
+      [`host-${suffix}`, `edge-${suffix}.workers.example.com`, id]
+    )
 
     // A deploy without an uploaded bundle fails closed.
     expect(
@@ -160,7 +165,69 @@ maybe('worker lifecycle e2e', () => {
     expect(deployed.status).toBe(201)
     expect(deployed.body.data).toMatchObject({ created: true, activated: true })
     expect(deployed.body.data.revision).toBeGreaterThan(0)
+    const revision = deployed.body.data.revision as number
+    const statePath = `${base}/teams/${team}/workers/${worker}/deployment-state?revision=${revision}`
+    expect(deployed.body.data.deploymentState).toEqual({ revision, path: statePath })
     expect(await desiredWorkerIds()).toContain(id)
+
+    const beforeAck = await call('GET', statePath)
+    expect(beforeAck.status).toBe(200)
+    expect(beforeAck.body.data).toMatchObject({
+      workerId: id,
+      activeVersionId: `v1-${suffix}`,
+      publication: { revision, ackStatus: 'PENDING' },
+      readiness: {
+        publicationRevision: null,
+        versionId: null,
+        routeCount: 0,
+        hostnameReady: false,
+      },
+    })
+    const detailPub = await call('GET', `${base}/publications/${revision}`)
+    expect(detailPub.status).toBe(200)
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/desired/ack`, {
+      revision,
+      payloadDigest: detailPub.body.data.publication.payloadDigest,
+      envelopeDigest: detailPub.body.data.publication.envelopeDigest,
+      fenceRevision: revision,
+      status: 'APPLIED',
+    })
+    expect(ack.status).toBe(200)
+    const afterAck = await call('GET', statePath)
+    expect(afterAck.body.data).toMatchObject({
+      publication: { revision, ackStatus: 'APPLIED' },
+      readiness: {
+        publicationRevision: revision,
+        versionId: `v1-${suffix}`,
+        routeCount: 1,
+        hostnameReady: true,
+      },
+    })
+    const current = await call('GET', `${base}/teams/${team}/workers/${worker}/deployment-state`)
+    expect(current.body.data).toMatchObject({
+      publication: null,
+      readiness: {
+        publicationRevision: revision,
+        versionId: `v1-${suffix}`,
+        routeCount: 1,
+        hostnameReady: true,
+      },
+    })
+    await pool.query(
+      'update plane_publications set ack_tenant_failures=$3::jsonb where cell_id=$1 and revision=$2',
+      [cell, revision, JSON.stringify([{ tenant: team, code: 'config-load' }])]
+    )
+    const failedApply = await call('GET', statePath)
+    expect(failedApply.body.data.readiness).toMatchObject({
+      publicationRevision: revision,
+      versionId: `v1-${suffix}`,
+      routeCount: 1,
+      hostnameReady: false,
+    })
+    await pool.query(
+      "update plane_publications set ack_tenant_failures='[]'::jsonb where cell_id=$1 and revision=$2",
+      [cell, revision]
+    )
 
     // Metadata update is visible, and status is honored by the desired builder
     // (a suspended worker must not be served).

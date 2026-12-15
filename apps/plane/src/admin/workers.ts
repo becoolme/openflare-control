@@ -9,6 +9,7 @@ import {
   templateRequiredCapabilities,
   provisionTemplateResources,
   TemplateReplay,
+  type TemplateReceipt,
   type WorkerTemplatePlan,
 } from '../workerTemplates.js'
 import { nextCronTimes } from '../cronPreview.js'
@@ -31,7 +32,15 @@ import {
 } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { deleteFailedDeployBytes } from '../bundleRetention.js'
-import { type AdminDeps, parse, readJson, readBoundedStream, rows, workerId } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  readBoundedStream,
+  rows,
+  workerDeploymentStatePointer,
+  workerId,
+} from './context.js'
 import {
   activateVersionInTransaction,
   activateVersionWithVarsAndPublish,
@@ -343,7 +352,17 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       }
     )
     return c.json(
-      { data: { ...mutation.result, revision: mutation.revision } },
+      {
+        data: {
+          ...mutation.result,
+          revision: mutation.revision,
+          ...(mutation.revision === null || !mutation.result.activated
+            ? {}
+            : {
+                deploymentState: workerDeploymentStatePointer(cell, team, name, mutation.revision),
+              }),
+        },
+      },
       mutation.result.created ? 201 : 200
     )
   })
@@ -363,7 +382,17 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       const version = await deps.store.getVersionByVersionId(id, versionId)
       if (!version) throw new OfControlError(404, 'Version not found')
       const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
-      return c.json({ data: { workerId: id, versionId, activated: true, revision } })
+      return c.json({
+        data: {
+          workerId: id,
+          versionId,
+          activated: true,
+          revision,
+          ...(revision === null
+            ? {}
+            : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
+        },
+      })
     }
   )
 
@@ -391,13 +420,17 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     if (!worker) throw new OfControlError(404, 'Worker not found')
     const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
+    const templateReceiptData = (receipt: TemplateReceipt) => ({
+      ...receipt,
+      deploymentState: workerDeploymentStatePointer(cell, team, name, receipt.revision),
+    })
     let template: WorkerTemplatePlan | undefined
     if (fromTemplate) {
       const { attemptId } = parse(templateDeploymentBody, input)
       const plan = worker.creation_template as WorkerTemplatePlan | null
       if (!plan || plan.attemptId !== attemptId)
         throw new OfControlError(409, 'Template attempt no longer matches this Worker')
-      if (plan.receipt) return c.json({ data: plan.receipt })
+      if (plan.receipt) return c.json({ data: templateReceiptData(plan.receipt) })
       template = plan
       // Re-check at deployment time, not only at Worker creation: version
       // creation re-checks bindings/crons/containers, but a workflow
@@ -632,18 +665,31 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       await deleteFailedDeployBytes(deps.pool, deps.bundleStore, bundle.digest).catch(() => false)
       throw error
     })
-    if (mutation instanceof TemplateReplay) return c.json({ data: mutation.receipt })
-    if (template)
+    if (mutation instanceof TemplateReplay)
+      return c.json({ data: templateReceiptData(mutation.receipt) })
+    if (template) {
+      if (mutation.revision === null) throw new Error('template deployment did not publish')
       return c.json(
-        { data: { versionId: mutation.result.version.versionId, revision: mutation.revision } },
+        {
+          data: templateReceiptData({
+            versionId: mutation.result.version.versionId,
+            revision: mutation.revision,
+          }),
+        },
         201
       )
+    }
     return c.json(
       {
         data: {
           ...mutation.result,
           ...(actor ? { version: { versionId: mutation.result.version.versionId } } : {}),
           revision: mutation.revision,
+          ...(mutation.revision === null || !mutation.result.activated
+            ? {}
+            : {
+                deploymentState: workerDeploymentStatePointer(cell, team, name, mutation.revision),
+              }),
           bundleDigest: bundle.digest,
         },
       },

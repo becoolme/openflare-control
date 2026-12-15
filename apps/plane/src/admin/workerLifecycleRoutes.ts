@@ -55,7 +55,13 @@ export const createWorkerInput = z
   .object({
     teamId,
     name: workerName,
-    creationKey: z.string().uuid().optional(),
+    creationKey: z
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        'Client-generated idempotency key. Retrying worker creation with the same key and the same source returns the existing Worker (`resumed: true`) instead of creating a duplicate or reporting a name conflict.'
+      ),
     template: z.enum(templateNames).optional(),
     git: z
       .object({

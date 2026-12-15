@@ -9734,6 +9734,36 @@
           "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker detail and asserts the deploy method, path and attempt id body."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "workers[].pendingTemplate.deploy.body.attemptId",
+            "workers[].pendingTemplate.deploy.method",
+            "workers[].pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker list and asserts the deploy method, path and attempt id body."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
@@ -9742,13 +9772,17 @@
             "publication.ackStatus",
             "publication.publishedById",
             "publication.revision",
+            "readiness.hostnameReady",
+            "readiness.publicationRevision",
+            "readiness.routeCount",
+            "readiness.versionId",
             "workerId"
           ],
           "owner": "workers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+          "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -16300,6 +16334,36 @@
       ],
       "responseCoverage": [
         {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the same deploy object on create, detail and list responses."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the method, path and attempt id body in the template create response."
+        },
+        {
           "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
           "method": "DELETE",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
@@ -16597,6 +16661,34 @@
       ],
       "responseCoverage": [
         {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+          "fields": [
+            "deploymentState.path",
+            "deploymentState.revision"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/workers.ts adds the exact revisioned deployment-state poll when deploy activates a version and publishes that cell revision; apps/plane/src/workerLifecycle.e2e.test.ts asserts the pointer, follows it before and after the cell ack, and observes readiness become true."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "fields": [
+            "deploymentState.path",
+            "deploymentState.revision"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/workers.ts returns the exact revisioned deployment-state poll when activation publishes that cell revision; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response."
+        },
+        {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
@@ -16604,6 +16696,8 @@
             "activated",
             "bundleDigest",
             "created",
+            "deploymentState.path",
+            "deploymentState.revision",
             "revision",
             "version"
           ],
@@ -16611,13 +16705,15 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision and bundleDigest (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP."
+          "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision, bundleDigest and, when the deploy activates a version and publishes that cell revision, the exact revisioned deployment-state poll (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP, and apps/plane/src/versionFields.e2e.test.ts asserts the deployment-state pointer and its omission for publish:false."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
           "fields": [
+            "deploymentState.path",
+            "deploymentState.revision",
             "revision",
             "versionId"
           ],
@@ -16625,7 +16721,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes."
+          "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision, deploymentState} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes and the exact revisioned deployment-state path."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
