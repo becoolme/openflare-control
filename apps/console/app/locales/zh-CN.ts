@@ -1053,6 +1053,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflowDetail.terminate': '终止',
   'workflowDetail.eventType': '事件类型',
   'workflowDetail.payload': '负载（JSON）',
+  'workflowDetail.payloadAria': '事件负载（JSON）',
   'workflowDetail.sendEvent': '发送事件',
   'workflowDetail.createTitle': '{name} 的新实例',
   'workflowDetail.params': '参数（JSON）',

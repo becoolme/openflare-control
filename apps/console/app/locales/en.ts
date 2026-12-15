@@ -1093,6 +1093,7 @@ export const en = {
   'workflowDetail.terminate': 'Terminate',
   'workflowDetail.eventType': 'Event type',
   'workflowDetail.payload': 'Payload (JSON)',
+  'workflowDetail.payloadAria': 'Event payload (JSON)',
   'workflowDetail.sendEvent': 'Send event',
   'workflowDetail.createTitle': 'New instance of {name}',
   'workflowDetail.params': 'Params (JSON)',

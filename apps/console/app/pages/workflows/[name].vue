@@ -212,7 +212,7 @@ async function sendAction(verb: string) {
         <pre class="dlg-pre mono">{{ inspecting.body }}</pre>
         <form class="pnl-form wf-event" @submit.prevent="sendEvent">
           <label class="control-field">{{ t('workflowDetail.eventType') }}<input v-model="eventType" :aria-label="t('workflowDetail.eventType')" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></label>
-          <label class="control-field">{{ t('workflowDetail.payload') }}<textarea v-model="eventPayload" :aria-label="t('workflowDetail.payload')" class="mono" rows="2" required /></label>
+          <label class="control-field">{{ t('workflowDetail.payload') }}<textarea v-model="eventPayload" :aria-label="t('workflowDetail.payloadAria')" class="mono" rows="2" required /></label>
           <UiButton type="submit" size="sm" :disabled="action.pending.value">{{ t('workflowDetail.sendEvent') }}</UiButton>
         </form>
       </div>
