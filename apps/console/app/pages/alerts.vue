@@ -77,6 +77,10 @@ const showForm = ref(false)
 const submitted = ref(false)
 const submitError = ref<string | null>(null)
 const editingRule = ref<AlertRule | null>(null)
+// The match text the edit form opened with. The text rendering is lossy (a
+// stored value containing ',' or edge whitespace does not survive
+// parseMatch), so an untouched match field must never be re-parsed.
+const initialMatchText = ref('')
 const defaults = () => ({
   name: '',
   scope: teams.value[0]?.teamId ?? '', // '' = platform-global
@@ -154,6 +158,7 @@ function openEdit(rule: AlertRule) {
     match: matchText(rule),
     rate: rule.rate,
   }
+  initialMatchText.value = draft.value.match
   submitted.value = false
   submitError.value = null
   showForm.value = true
@@ -192,11 +197,14 @@ async function submit() {
     // Send only the fields that changed: untouched values (a match value
     // containing ',', say) keep their stored form instead of being re-parsed
     // from the text rendering, and the audit entry still records the update.
+    // The match field is compared as text first for that reason: re-parsing
+    // the untouched rendering would drop a ',' value and look like a change.
     const patch: Record<string, unknown> = {}
     // Compare trimmed names so an untouched stored name with surrounding
     // whitespace is not silently rewritten by an unrelated edit.
     if (name !== editing.name.trim()) patch.name = name
-    if (!sameMatch(match, editing.match)) patch.match = match
+    if (draft.value.match !== initialMatchText.value && !sameMatch(match, editing.match))
+      patch.match = match
     if (!sameList(groupBy, editing.groupBy)) patch.groupBy = groupBy
     if (draft.value.comparison !== editing.comparison) patch.comparison = draft.value.comparison
     if (draft.value.threshold !== editing.threshold) patch.threshold = draft.value.threshold

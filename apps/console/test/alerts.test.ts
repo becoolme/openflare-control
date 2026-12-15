@@ -172,6 +172,22 @@ describe('alerts page edit', () => {
     expect(rule.name).toBe(' Memory high ')
   })
 
+  it('does not re-parse an untouched match whose values contain "," or edge whitespace', async () => {
+    // The API accepts these values; the "k=v, k2=v2" text rendering cannot
+    // round-trip them, so an unrelated edit must leave the stored match alone.
+    const stored = { service: 'a,b', zone: ' eu ' }
+    const rule = ruleFixture({ match: { ...stored } })
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+    await w.get('input[aria-label="Threshold"]').setValue(0.7)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
+    expect(patch[1].body).toEqual({ threshold: 0.7 })
+    expect(rule.match).toEqual(stored)
+  })
+
   it('shows stored scope and bucket values that fall outside the create-mode lists', async () => {
     const rule = ruleFixture({ teamId: 'gone-team', bucket: 'host' })
     const w = mountPage(rule)
