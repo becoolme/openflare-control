@@ -262,7 +262,13 @@ describe('tcp ports and public TCP', () => {
     for (const good of ['fe80::1', '::1', '::ffff:192.0.2.1']) {
       expect(parseIpv6(good), good).not.toBeNull()
     }
-    for (const bad of ['fe80::1%lo0', '::1%25lo', '::ffff:010.0.0.1', '12345::']) {
+    for (const bad of [
+      'fe80::1%lo0',
+      'FE80::1%Uplink0',
+      '::1%25lo',
+      '::ffff:010.0.0.1',
+      '12345::',
+    ]) {
       expect(parseIpv6(bad), bad).toBeNull()
     }
   })

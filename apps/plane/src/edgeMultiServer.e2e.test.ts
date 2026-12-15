@@ -123,6 +123,7 @@ maybe('multi-server management e2e', () => {
       '00.0.0.1:8080',
       '256.0.0.1:8080',
       '[fe80::1%lo0]:8080',
+      '[FE80::1%Uplink0]:8080',
       '[::1%25lo]:8080',
     ]) {
       const res = await call('PUT', `/api/v1/cells/${cell}/endpoint`, { endpoints: [endpoint] })
