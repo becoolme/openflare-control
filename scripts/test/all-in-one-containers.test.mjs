@@ -241,6 +241,11 @@ test('Containers platform requirements are written where developers look', () =>
   assert.match(quickstart, /NET_ADMIN/)
   assert.match(quickstart, /\/var\/run\/docker\.sock/)
   assert.match(quickstart, /--enable-standalone-containers/)
+  assert.ok(
+    quickstart.indexOf(':::caution[Containers are not part of the macOS loopback path]') <
+      quickstart.indexOf('## Prerequisites'),
+    'quickstart warning must appear before the setup steps'
+  )
 
   const manualCompose = readFileSync(
     join(root, 'docs-site', 'src', 'content', 'docs', 'docker', 'manual-compose.md'),
@@ -248,6 +253,11 @@ test('Containers platform requirements are written where developers look', () =>
   )
   assert.match(manualCompose, /Containers overlays are Linux-only/)
   assert.match(manualCompose, /not supported on macOS Docker services/)
+  assert.ok(
+    manualCompose.indexOf(':::caution[Containers overlays are Linux-only]') <
+      manualCompose.indexOf('## Step 4: start the stack'),
+    'manual Compose warning must appear before the start command'
+  )
 
   const guide = readFileSync(
     join(root, 'docs-site', 'src', 'content', 'docs', 'guides', 'containers.md'),
@@ -255,6 +265,11 @@ test('Containers platform requirements are written where developers look', () =>
   )
   assert.match(guide, /## Platform constraints before enabling either feature/)
   assert.match(guide, /### Manual Compose overlay on a Linux development host/)
+  assert.ok(
+    guide.indexOf('## Platform constraints before enabling either feature') <
+      guide.indexOf('### Manual Compose overlay on a Linux development host'),
+    'containers guide must state platform constraints before manual overlay steps'
+  )
   assert.match(guide, /Linux host networking/)
   assert.match(guide, /NET_ADMIN/)
   assert.match(guide, /OF_CONTAINER_ALLOW_RUNC_DEV=1/)
