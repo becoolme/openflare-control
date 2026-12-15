@@ -7,13 +7,8 @@ import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
 import { signInHref } from '~/composables/useConsoleAuth'
-import {
-  accountCall,
-  accountError,
-  passwordIssue,
-  PASSWORD_MIN_LENGTH,
-  signInAfter,
-} from '~/utils/accountLinks'
+import { accountCall, accountError, passwordIssue, signInAfter } from '~/utils/accountLinks'
+import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
 

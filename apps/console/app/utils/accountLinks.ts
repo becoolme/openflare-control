@@ -7,8 +7,6 @@
 
 import { PASSWORD_MIN_LENGTH, passwordWeakness, type PasswordWeakness } from './passwordStrength'
 
-export { PASSWORD_MIN_LENGTH }
-
 export interface AccountResult<T> {
   ok: boolean
   status: number

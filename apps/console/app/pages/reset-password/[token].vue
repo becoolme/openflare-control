@@ -5,7 +5,8 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
-import { accountCall, accountError, passwordIssue, PASSWORD_MIN_LENGTH } from '~/utils/accountLinks'
+import { accountCall, accountError, passwordIssue } from '~/utils/accountLinks'
+import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
 

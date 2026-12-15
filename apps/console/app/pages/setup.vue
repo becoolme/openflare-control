@@ -11,10 +11,10 @@ import {
   accountCall,
   accountError,
   passwordIssue,
-  PASSWORD_MIN_LENGTH,
   setupRequired,
   signInAfter,
 } from '~/utils/accountLinks'
+import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
 
