@@ -256,11 +256,16 @@ planned
 rolling-back → rolled-back
 ```
 
-`rolling-back` is reachable from every state before `cutover`. Entering `cutover` is the
-point of no return: if the placement transaction does not commit the migration remains in
-`awaiting-cutover` and can still roll back, but once it commits the migration only retries
-forward. Returning after cutover is a new reverse migration or an operator disaster-
-recovery procedure, not rollback of the finished move.
+`rolling-back` is reachable from every state before `cutover`. One executor-internal
+safety edge is not part of the general transition API: when endpoint-plan invalidation
+is detected before any ownership mutation in the cutover placement transaction, that
+transaction may return `cutover` to `awaiting-cutover` only when the same update clears
+the stale confirmation and source retention has not been armed. That reset exists solely
+so the refreshed endpoint can be confirmed again; it is not rollback after placement.
+
+The cutover placement commit is the point of no return: once it commits the migration only
+retries forward. Returning after cutover is a new reverse migration or an operator
+disaster-recovery procedure, not rollback of the finished move.
 
 There is no separate user-visible `failed` state. A step failure is recorded on that step
 while the migration remains in its current state. Retryable failures are retried with
