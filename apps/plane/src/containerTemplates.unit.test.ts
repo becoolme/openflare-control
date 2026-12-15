@@ -394,6 +394,8 @@ describe('container templates', () => {
     expect(templatePasswordEnv('mariadb', legacySpec, ['MARIADB_ROOT_PASSWORD'])).toBe(
       'MARIADB_ROOT_PASSWORD'
     )
+    // Without secret names, only the legacy any-host root marker counts.
+    expect(templatePasswordEnv('mariadb', legacySpec, [])).toBe('MARIADB_ROOT_PASSWORD')
 
     const current = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } }).body
     const currentSpec = {
@@ -427,6 +429,7 @@ describe('container templates', () => {
     expect(templatePasswordEnv('mysql', legacySpec, ['MYSQL_ROOT_PASSWORD'])).toBe(
       'MYSQL_ROOT_PASSWORD'
     )
+    expect(templatePasswordEnv('mysql', legacySpec, [])).toBe('MYSQL_ROOT_PASSWORD')
     // Secret names stay authoritative once the credential has been renamed
     // by the redeploy migration, even if an older deployment is rolled back.
     expect(templatePasswordEnv('mysql', legacySpec, ['MYSQL_PASSWORD'])).toBe('MYSQL_PASSWORD')
