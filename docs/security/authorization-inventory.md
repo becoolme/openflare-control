@@ -269,6 +269,15 @@ creating a D1 export and minting its download URL are the
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
 control is on minting it.
 
+Secret-returning notification routes are protected in both scopes. Creating
+a channel returns a generated generic-webhook signing secret once and
+rotating replaces it, so `notifications.channel.create`,
+`notifications.channel.rotate_secret`, `teams.notification_channel.create`
+and `teams.notification_channel.rotate_secret` are Recommended `grace` for
+an interactive console session (the team pair is in the secrets category at
+medium risk). Changing, deleting or testing a team channel returns no
+secret and stays routine (`off` under Recommended).
+
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
   asked to step up before the handler's own authorization refuses it.
