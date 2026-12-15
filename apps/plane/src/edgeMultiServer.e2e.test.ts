@@ -104,11 +104,6 @@ maybe('multi-server management e2e', () => {
       ['host:80/path'],
       ['white space:80'],
       ['[12345::]:80'],
-      ['010.0.0.1:8080'],
-      ['00.0.0.1:8080'],
-      ['256.0.0.1:8080'],
-      ['[fe80::1%lo0]:8080'],
-      ['[::1%25lo]:8080'],
       ['UPPERCASE..com:80'],
       ['10.0.0.1:80', '10.0.0.1:80'],
       ['-bad-dns:80'],
@@ -120,6 +115,20 @@ maybe('multi-server management e2e', () => {
       endpoints: ['10.0.0.1:8080'],
     })
     expect(missing.status).toBe(404)
+  })
+
+  it('rejects address literals the runtime socket parser rejects', async () => {
+    for (const endpoint of [
+      '010.0.0.1:8080',
+      '00.0.0.1:8080',
+      '256.0.0.1:8080',
+      '[fe80::1%lo0]:8080',
+      '[::1%25lo]:8080',
+    ]) {
+      const res = await call('PUT', `/api/v1/cells/${cell}/endpoint`, { endpoints: [endpoint] })
+      expect(res.status, endpoint).toBe(400)
+      expect(res.body.error.message, endpoint).toContain('Invalid endpoints')
+    }
   })
 
   it('registers, canonicalizes and reads back endpoints', async () => {
