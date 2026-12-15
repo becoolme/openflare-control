@@ -191,7 +191,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       </div>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <div class="br-metrics">
       <UiMetricCard label="Browser capability">
         <template #value>{{ overview?.capability ? 'Ready' : overview?.capabilitiesKnown ? 'Off' : 'Unknown' }}</template>
         <UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot>
@@ -250,7 +250,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.</div>
         </div>
       </div>
-      <form style="display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 0.8fr) auto; gap: 10px; padding: 14px 16px; align-items: end" @submit.prevent="submitAttach">
+      <form class="br-attach" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Worker</span>
           <UiSelect v-model="selectedWorker">
@@ -270,10 +270,10 @@ const restSnippet = `# OpenFlare control-plane binding record
     </section>
 
     <section class="card" style="padding: 0">
-      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
-        <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+      <div class="br-searchbar" style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+        <div class="inp br-search">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter by worker or binding…" aria-label="Filter browser workers" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" placeholder="Filter by worker or binding…" aria-label="Filter browser workers" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; min-width: 0; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
         <span class="muted" style="font-size: 12.5px">{{ filteredWorkers.length }} of {{ browserWorkers.length }}</span>
@@ -298,7 +298,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       </table>
     </section>
 
-    <div style="display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); gap: 12px; align-items: start">
+    <div class="br-bottom">
       <section class="card" style="padding: 0">
         <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1)"><span class="t" style="font-weight: 600">Cloudflare Browser Run semantics</span></div>
         <table class="tbl">
@@ -358,6 +358,61 @@ const restSnippet = `# OpenFlare control-plane binding record
 </template>
 
 <style scoped>
+.br-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.br-attach {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
+  gap: 10px;
+  padding: 14px 16px;
+  align-items: end;
+}
+.br-attach > * {
+  min-width: 0;
+}
+.br-search {
+  width: 280px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+}
+.br-searchbar {
+  flex-wrap: wrap;
+}
+.br-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 12px;
+  align-items: start;
+}
+.br-bottom > * {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .br-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .br-attach {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .br-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .br-search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 420px) {
+  .br-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .codeblock {
   overflow: auto;
   padding: 10px 12px;

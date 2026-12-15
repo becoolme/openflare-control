@@ -12,7 +12,10 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import {
+  allowGitHubBinding,
+  createGitHubBindingTestDeps,
+} from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -427,6 +430,48 @@ maybe('GitHub git-deploy plane foundation', () => {
         ])
       ).rows
     ).toEqual([])
+  })
+
+  it('rechecks the installation status under the binding lock after the GitHub probe', async () => {
+    const f = await createFixture()
+    const workerName = 'suspend-' + f.suffix
+    await insertWorker(f.cell, f.team, workerName)
+    // The bind-time probe runs after the fail-fast status check. Suspending
+    // the installation while that probe is in flight must not be overwritten
+    // by an ACTIVE binding.
+    githubBinding.setHandler(async (call) => {
+      await pool.query(
+        "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+        [f.installationId]
+      )
+      return allowGitHubBinding(call)
+    })
+    try {
+      const res = await api(
+        'PUT',
+        `/api/v1/cells/${f.cell}/teams/${f.team}/workers/${workerName}/git-deploy/binding`,
+        {
+          installationId: f.installationId,
+          repositoryOwner: f.owner,
+          repositoryName: f.repo,
+          branch: f.branch,
+          rootDirectory: 'apps/suspended',
+          installCommand: 'pnpm install',
+          buildCommand: 'pnpm build',
+        }
+      )
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
+      expect(
+        (
+          await pool.query('select binding_id from plane_git_repositories where worker_id=$1', [
+            `${f.team}:${workerName}`,
+          ])
+        ).rows
+      ).toEqual([])
+    } finally {
+      githubBinding.setHandler()
+    }
   })
 
   it('serializes a concurrent first claim of an unclaimed installation to one team', async () => {

@@ -53,7 +53,7 @@ function start() {
   es.addEventListener('dropped', (event) => {
     dropped.value += Number(JSON.parse((event as MessageEvent).data).count ?? 0)
   })
-  es.onopen = () => { connected.value = true }
+  es.onopen = () => { connected.value = true; error.value = '' }
   es.onerror = () => {
     connected.value = false
     if (!error.value) error.value = 'Connection interrupted; the browser will retry automatically.'

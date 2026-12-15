@@ -1055,9 +1055,11 @@ Add nullable columns to `plane_team_quotas`; `null` means the platform default,
 Quota checks are plane-side. A runner cannot bypass them by claiming a job.
 The checks are:
 
-- Upload: current upload bytes + this body <= the team upload quota. The check
-  is serialized with a per-team advisory lock so concurrent uploads cannot
-  overshoot.
+- Upload: before the first byte is stored, the request reserves its declared
+  length (or, for a chunked body, the bytes the team quota still allows) in a
+  per-team in-flight ledger. The committed bytes are then rechecked under the
+  per-team advisory lock. Concurrent uploads therefore cannot overshoot the
+  team quota, and a declared body that cannot fit is refused before it is read.
 - Enqueue: the team has fewer than `build_concurrency` non-terminal builds and
   has not exceeded the monthly build count or estimated minutes. A refusal is
   `429 OF_BUILD_QUOTA_EXCEEDED` with the limiting dimension.

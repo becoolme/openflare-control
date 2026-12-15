@@ -326,8 +326,12 @@ const prettyJson = computed(() => {
   }
 })
 async function copyText(text: string, what: string) {
-  await navigator.clipboard.writeText(text)
-  toasts.ok(`${what} copied`)
+  try {
+    await navigator.clipboard.writeText(text)
+    toasts.ok(`${what} copied`)
+  } catch {
+    toasts.err('copy failed — clipboard unavailable')
+  }
 }
 function downloadValue() {
   const v = viewing.value
@@ -550,8 +554,12 @@ async function submitDeleteKey() {
 /* namespace */
 async function copyId() {
   if (!ns.value) return
-  await navigator.clipboard.writeText(ns.value.namespace_id)
-  toasts.ok('namespace id copied')
+  try {
+    await navigator.clipboard.writeText(ns.value.namespace_id)
+    toasts.ok('namespace id copied')
+  } catch {
+    toasts.err('copy failed — clipboard unavailable')
+  }
 }
 const confirmNsDelete = ref(false)
 async function submitNsDelete() {
