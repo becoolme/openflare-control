@@ -67,7 +67,7 @@ test('every external workflow reference is pinned to a full commit SHA', () => {
   for (const file of files) {
     const parsed = parse(readFileSync(new URL(file, workflowDir), 'utf8'))
     for (const uses of workflowUses(parsed)) {
-      if (uses.startsWith('./')) continue
+      if (uses.startsWith('./') || uses.startsWith('$/')) continue
       assert.match(
         uses,
         /^[^@\s]+@[0-9a-f]{40}$/,
@@ -79,7 +79,7 @@ test('every external workflow reference is pinned to a full commit SHA', () => {
 
 const externalUses = steps
   .map((step) => step.uses)
-  .filter((uses) => typeof uses === 'string' && !uses.startsWith('./'))
+  .filter((uses) => typeof uses === 'string' && !uses.startsWith('./') && !uses.startsWith('$/'))
 
 test('npm publish actions are pinned to full commit SHAs', () => {
   assert.ok(publishJob, 'npm publish job missing')

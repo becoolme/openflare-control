@@ -341,6 +341,35 @@ test('every shipped Dockerfile uses the digest-pinned syntax frontend', () => {
   }
 })
 
+test('release builds force the digest-pinned syntax frontend', () => {
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  const workflowSyntaxArgs = [...workflow.matchAll(/--build-arg "BUILDKIT_SYNTAX=([^"\n]+)"/g)].map(
+    (match) => match[1]
+  )
+  assert.deepEqual(
+    workflowSyntaxArgs,
+    [dockerfileFrontendReference],
+    'control-plane release image builds must force exactly one digest-pinned Dockerfile frontend'
+  )
+
+  const bake = readFileSync(join(root, 'scripts', 'of-build-images.sh'), 'utf8')
+  assert.ok(
+    bake.includes(`DOCKERFILE_FRONTEND='${dockerfileFrontendReference}'`),
+    'cell image bake must use the same digest-pinned Dockerfile frontend'
+  )
+  const bakeSyntaxAssignments = bake.match(/BUILDKIT_SYNTAX\s*:/g) ?? []
+  assert.equal(
+    bakeSyntaxAssignments.length,
+    1,
+    'cell image bake targets must pass the pinned frontend as exactly one BUILDKIT_SYNTAX build arg'
+  )
+  assert.match(
+    bake,
+    /BUILDKIT_SYNTAX:\s*dockerfileFrontend/,
+    'cell image bake targets must pass the pinned frontend as BUILDKIT_SYNTAX'
+  )
+})
+
 test('every Dockerfile base image resolves to a digest-pinned reference', () => {
   const files = collectDockerfiles(join(root, 'apps'))
   assert.ok(files.length >= 8, 'Dockerfile discovery must include the shipped app images')

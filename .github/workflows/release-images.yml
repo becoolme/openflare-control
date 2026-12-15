@@ -368,6 +368,9 @@ jobs:
             --build-arg "OPENFLARE_VERSION=${OF_IMAGE_TAG}"
             --build-arg "OPENFLARE_REVISION=${RELEASE_SHA}"
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}"
+            # Force the same digest-pinned frontend the Dockerfiles declare,
+            # so the release build never re-resolves a mutable syntax tag.
+            --build-arg "BUILDKIT_SYNTAX=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183"
             --cache-from "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}-${OF_ARCH}"
             --cache-to "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}-${OF_ARCH},mode=max"
             # BuildKit provenance and SBOM attestations travel with the image.

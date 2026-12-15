@@ -191,7 +191,12 @@ Every shipped control-plane Dockerfile is interpreted by the external
 BuildKit Dockerfile frontend. The frontend is not part of the final image,
 but it executes with builder privileges during release builds, so its exact
 version and registry digest are pinned in the first `# syntax=` parser
-directive of every shipped Dockerfile.
+directive of every shipped Dockerfile. The release image workflow and the
+cell-image bake entrypoint also pass the same reference as the predefined
+`BUILDKIT_SYNTAX` build argument. That override covers the runtime-repository
+Dockerfiles used for the cell and container-agent images, so every release
+build resolves the exact pinned frontend even when the Dockerfile is outside
+this repository.
 
 The `openflare-build-runner` release image additionally embeds two
 third-party build images. They are build inputs rather than compose services,
@@ -207,7 +212,8 @@ client and the BuildKit client/daemon used for application builds:
 The client and daemon references must stay identical in
 `apps/build-runner/Dockerfile` and the `Release images` workflow inputs, and
 must remain digest-pinned. `scripts/test/image-pinning.test.mjs` enforces
-that alignment and the frontend syntax directive in every shipped Dockerfile;
+that alignment, the frontend syntax directive in every shipped Dockerfile,
+and the matching frontend override in both release-build entrypoints;
 `scripts/test/build-runner-container.test.mjs` enforces the resulting image
 contents (a non-root runtime user, both client binaries and no baked
 credential or socket).
@@ -221,8 +227,8 @@ unit is **upstream reference + digest + tests/docs**:
 2. Resolve the digest with `docker buildx imagetools inspect` as above. For a
    multi-architecture image this is the manifest-list/index digest.
 3. Update every compose/e2e/drill occurrence in the same commit. For the
-   Dockerfile frontend, update every shipped Dockerfile syntax directive in
-   the same commit instead.
+   Dockerfile frontend, update every shipped Dockerfile syntax directive and
+   both release-build `BUILDKIT_SYNTAX` overrides in the same commit instead.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
    test suite. The regression test discovers every compose YAML file in the

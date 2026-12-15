@@ -8,7 +8,7 @@ Publishing a release is authorized in two layers.
    source checkout. This document describes the settings they require;
    it is not evidence that the settings have been applied — an
    environment that has never been configured collects no approval.
-2. **Workflows from the default branch (this repository).** A workflow
+2. **Reviewed workflow revisions (this repository).** A workflow
    file runs from the ref that triggered it, so the publishing workflows
    are dispatched from `main`; the npm dispatcher additionally references
    its publish logic by an immutable commit SHA. A person who can push a
