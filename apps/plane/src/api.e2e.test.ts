@@ -535,6 +535,18 @@ maybe('management API e2e', () => {
     })
     expect(duplicate.status).toBe(400)
     expect(await publicationCount()).toBe(beforeBatch + 2)
+    // A batch that would cross the 128-entry environment budget is rejected
+    // whole: no partial import and no publication.
+    const overBudget = await call('PUT', `${base}/teams/${team}/workers/${worker}/vars`, {
+      entries: Array.from({ length: 128 }, (_, i) => ({ key: `BUDGET_${i}`, value: 'x' })),
+    })
+    expect(overBudget.status).toBe(409)
+    expect(overBudget.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
+    expect(await publicationCount()).toBe(beforeBatch + 2)
+    const varsAfterBudget = await call('GET', `${base}/teams/${team}/workers/${worker}/vars`)
+    expect(varsAfterBudget.body.data.vars.some((v: { key: string }) => v.key === 'BUDGET_0')).toBe(
+      false
+    )
 
     // version + activate
     const created = await call('POST', `${base}/teams/${team}/workers/${worker}/versions`, {

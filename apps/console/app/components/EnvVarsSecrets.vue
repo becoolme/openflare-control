@@ -279,9 +279,12 @@ async function applyPaste() {
   }
   if (done === undefined) {
     // The batch is all-or-nothing, so nothing was saved: keep the pasted
-    // text intact for correction and retry.
+    // text intact for correction and retry. A large paste would otherwise
+    // list every key, so truncate long failure lists.
+    const failedKeys = entries.map((entry) => entry.key)
     pasteError.value = t('envVars.error.saveFailed', {
-      keys: entries.map((entry) => entry.key).join(', '),
+      keys:
+        failedKeys.length > 10 ? `${failedKeys.slice(0, 10).join(', ')}, …` : failedKeys.join(', '),
     })
     return
   }
