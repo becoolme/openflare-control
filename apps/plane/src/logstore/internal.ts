@@ -37,6 +37,7 @@ export function isInternalPollUrl(value: unknown): boolean {
   try {
     url = new URL(value)
   } catch {
+    // ignore: an unparsable URL is never an internal poll, so it stays visible.
     return false
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
