@@ -1,12 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import {
   generateMatrix,
   loadDefinitions,
   renderPlan,
+  sha256,
+  stripMatrixDigests,
   verifyPairwiseCoverage,
 } from '../../contract/lib/matrix.mjs'
 import { generateDerivedZodOperationCases } from '../../contract/lib/derivedParser.mjs'
@@ -21,6 +24,107 @@ test('matrix generation is deterministic and byte stable', () => {
   assert.equal(renderPlan(a), renderPlan(b))
   assert.equal(a.planDigest, b.planDigest)
   assert.match(a.planDigest, /^[0-9a-f]{64}$/)
+})
+
+test('stable plan rendering omits volatile digests but preserves the logical plan digest', () => {
+  const matrix = generateMatrix(root)
+  const rendered = renderPlan(matrix)
+  const lines = rendered.split('\n')
+  assert.ok(lines.length > matrix.cases.length, 'stable plan must be line-oriented')
+  const casesStart = lines.indexOf('  "cases": [')
+  assert.match(lines[casesStart + 1], /^ {4}\{.*\},$/, 'each generated case must be one line')
+  const definitionsStart = lines.indexOf('  "definitions": [')
+  assert.equal(lines[definitionsStart + 1], '    {', 'definitions must stay mergeable')
+  assert.ok(!rendered.includes('"planDigest"'))
+  assert.ok(!rendered.includes('"definitionsDigest"'))
+  const parsed = JSON.parse(rendered)
+  assert.equal(sha256(parsed), matrix.planDigest)
+})
+
+test('committed generated artifacts omit whole-run volatile summaries', () => {
+  const plan = JSON.parse(readFileSync(path.join(root, 'contract/generated/plan.json'), 'utf8'))
+  assert.equal(plan.planDigest, undefined)
+  assert.equal(plan.definitionsDigest, undefined)
+  assert.equal(plan.derivedParser.generatedCases, undefined)
+  const securityScope = JSON.parse(
+    readFileSync(path.join(root, 'contract/generated/security-scope.json'), 'utf8')
+  )
+  assert.equal(securityScope.scopedTeamRouteCount, undefined)
+  const coverage = readFileSync(path.join(root, 'contract/generated/coverage.md'), 'utf8')
+  assert.doesNotMatch(coverage, /digest:/i)
+})
+
+test('unrelated generated plan insertions merge without conflicts', () => {
+  const base = {
+    schemaVersion: 1,
+    definitions: [
+      { id: 'alpha', owner: 'test', entries: [] },
+      { id: 'mike', owner: 'test', entries: [] },
+      { id: 'zulu', owner: 'test', entries: [] },
+    ],
+    operations: [
+      { id: 'alpha.operation', method: 'GET', path: '/alpha' },
+      { id: 'mike.operation', method: 'GET', path: '/mike' },
+      { id: 'zulu.operation', method: 'GET', path: '/zulu' },
+    ],
+    pairwise: [],
+    derivedParser: { deferred: [] },
+    cases: [
+      { id: 'alpha.case', layer: 'structure' },
+      { id: 'mike.case', layer: 'structure' },
+      { id: 'zulu.case', layer: 'structure' },
+    ],
+    definitionsDigest: '0'.repeat(64),
+    planDigest: '0'.repeat(64),
+  }
+  const ours = structuredClone(base)
+  ours.definitions.splice(1, 0, { id: 'bravo', owner: 'test', entries: [] })
+  ours.operations.splice(1, 0, { id: 'bravo.operation', method: 'GET', path: '/bravo' })
+  ours.cases.splice(1, 0, { id: 'bravo.case', layer: 'structure' })
+  const theirs = structuredClone(base)
+  theirs.definitions.splice(2, 0, { id: 'yankee', owner: 'test', entries: [] })
+  theirs.operations.splice(2, 0, { id: 'yankee.operation', method: 'GET', path: '/yankee' })
+  theirs.cases.splice(2, 0, { id: 'yankee.case', layer: 'structure' })
+
+  const temp = mkdtempSync(path.join(tmpdir(), 'contract-matrix-merge-'))
+  try {
+    const files = {
+      base: renderPlan(base),
+      ours: renderPlan(ours),
+      theirs: renderPlan(theirs),
+    }
+    for (const [name, content] of Object.entries(files)) {
+      writeFileSync(path.join(temp, name), content)
+    }
+    const merged = spawnSync(
+      'git',
+      [
+        'merge-file',
+        '-p',
+        path.join(temp, 'ours'),
+        path.join(temp, 'base'),
+        path.join(temp, 'theirs'),
+      ],
+      { encoding: 'utf8' }
+    )
+    assert.equal(merged.status, 0, merged.stderr || merged.stdout)
+    assert.ok(!merged.stdout.includes('<<<<<<<'))
+    const expected = structuredClone(base)
+    expected.definitions.splice(1, 0, { id: 'bravo', owner: 'test', entries: [] })
+    expected.definitions.splice(3, 0, { id: 'yankee', owner: 'test', entries: [] })
+    expected.operations.splice(1, 0, { id: 'bravo.operation', method: 'GET', path: '/bravo' })
+    expected.operations.splice(3, 0, { id: 'yankee.operation', method: 'GET', path: '/yankee' })
+    expected.cases.splice(1, 0, { id: 'bravo.case', layer: 'structure' })
+    expected.cases.splice(3, 0, { id: 'yankee.case', layer: 'structure' })
+    assert.equal(merged.stdout, renderPlan(expected))
+    const plan = JSON.parse(merged.stdout)
+    assert.deepEqual(
+      plan.cases.map((testCase) => testCase.id),
+      ['alpha.case', 'bravo.case', 'mike.case', 'yankee.case', 'zulu.case']
+    )
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
 })
 
 test('queue delay expands the fixed acceptance inputs across all four entries', () => {
@@ -132,17 +236,14 @@ test('definition loading fails closed when definitions are absent or inconsisten
   }
 })
 
-test('definition mutations change the deterministic digest', () => {
+test('definition mutations change the deterministic digests', () => {
   const matrix = generateMatrix(root)
-  const mutated = JSON.parse(
-    JSON.stringify(matrix.definitions.find((definition) => definition.id === 'queue-delay'))
-  )
-  mutated.domains['queue.delay-seconds'].max = 86399
-  assert.notEqual(
-    JSON.stringify(mutated),
-    JSON.stringify(matrix.definitions.find((definition) => definition.id === 'queue-delay'))
-  )
-  assert.notEqual(matrix.definitionsDigest, '')
+  const mutated = structuredClone(stripMatrixDigests(matrix))
+  mutated.definitions.find((definition) => definition.id === 'queue-delay').domains[
+    'queue.delay-seconds'
+  ].max = 86399
+  assert.notEqual(sha256(mutated), matrix.planDigest)
+  assert.notEqual(sha256(mutated.definitions), matrix.definitionsDigest)
 })
 
 test('report validation never converts missing or skipped required cases into passes', () => {

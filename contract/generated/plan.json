@@ -11893,7 +11893,6 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4228,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -356312,7 +356311,5 @@
       ],
       "status": "supported"
     }
-  ],
-  "definitionsDigest": "a7b6d322b024067657222200abe2588dcd5ead51bdf92aea3dc512429c93ae88",
-  "planDigest": "d2b6166fff2405f77749174bfed76d4ba76822968c72eedfdad6c373505b61c4"
+  ]
 }
