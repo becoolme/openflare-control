@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
 
 const fetchMock = vi.fn()
 vi.stubGlobal('$fetch', fetchMock)
@@ -124,5 +125,51 @@ describe('metrics api methods', () => {
     fetchMock.mockResolvedValue({ data: { alerts: [{ rule: 'x' }] } })
     expect(await metricAlerts('firing')).toEqual({ alerts: [{ rule: 'x' }] })
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/metrics/alerts?state=firing')
+  })
+})
+
+describe('useTeamSelection failures', () => {
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('computed', computed)
+    vi.stubGlobal('useCookie', () => ref(null))
+    vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
+  })
+
+  it('stores a refresh error instead of throwing away the failure state', async () => {
+    const { useTeamSelection } = await import('~/composables/useConsoleApi')
+    const selection = useTeamSelection()
+    fetchMock.mockRejectedValueOnce({ statusCode: 503, data: { error: { message: 'teams down' } } })
+    await expect(selection.refresh()).resolves.toBeUndefined()
+    expect(selection.error.value).toContain('teams down')
+    expect(selection.pending.value).toBe(false)
+    expect(selection.teams.value).toEqual([])
+
+    fetchMock.mockResolvedValueOnce({ data: { teams: [{ teamId: 'team-1', name: 'Team 1' }] } })
+    await selection.refresh()
+    expect(selection.error.value).toBeNull()
+    expect(selection.teams.value).toEqual([{ teamId: 'team-1', name: 'Team 1' }])
+    expect(selection.activeTeam.value).toBe('team-1')
+  })
+
+  it('dedupes concurrent refreshes so one response owns the shared error state', async () => {
+    const { useTeamSelection } = await import('~/composables/useConsoleApi')
+    const selection = useTeamSelection()
+    let resolveFetch!: (value: { data: { teams: { teamId: string }[] } }) => void
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFetch = resolve
+      })
+    )
+    const first = selection.refresh()
+    const second = selection.refresh()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    resolveFetch({ data: { teams: [] } })
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
+    expect(selection.pending.value).toBe(false)
+
+    fetchMock.mockResolvedValueOnce({ data: { teams: [] } })
+    await selection.refresh()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

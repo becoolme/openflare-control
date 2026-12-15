@@ -51,10 +51,32 @@ export async function accountCall<T>(
   }
 }
 
+export interface SetupRequiredCheck {
+  state: 'required' | 'closed' | 'error'
+  status: number
+  message?: string
+  retryAfterSeconds?: number
+}
+
+/** Check first-run setup without collapsing a relay failure into “closed”. */
+export async function checkSetupRequired(
+  fetcher: typeof fetch = fetch
+): Promise<SetupRequiredCheck> {
+  const result = await accountCall<{ required?: boolean }>('/api/v1/setup', undefined, fetcher)
+  if (result.ok)
+    return { state: result.data?.required === true ? 'required' : 'closed', status: result.status }
+  const retryAfter = Number(result.retryAfter)
+  return {
+    state: 'error',
+    status: result.status,
+    message: result.message,
+    retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+  }
+}
+
 /** Whether this installation still waits for its first-run setup. */
 export async function setupRequired(fetcher: typeof fetch = fetch): Promise<boolean> {
-  const result = await accountCall<{ required?: boolean }>('/api/v1/setup', undefined, fetcher)
-  return result.ok && result.data?.required === true
+  return (await checkSetupRequired(fetcher)).state === 'required'
 }
 
 const WEAKNESS_MESSAGES: Record<Exclude<PasswordWeakness, 'short'>, string> = {

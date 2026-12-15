@@ -124,11 +124,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   async function openPage(
     path: string,
     c = cellId,
-    beforeOpen?: (page: Page) => Promise<void>
+    beforeOpen?: (page: Page) => Promise<void>,
+    session?: { login: string; password: string }
   ): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
+      ...session,
     })
     await ctx.addCookies([
       { name: 'openflare-cell', value: c, url: origin },
@@ -159,7 +161,11 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     projectName: 'web',
     environmentName: 'production',
   }
-  async function mockStandalone(page: Page, detailOverrides: Record<string, unknown> = {}) {
+  async function mockStandalone(
+    page: Page,
+    detailOverrides: Record<string, unknown> = {},
+    behavior: { failImageBuilds?: () => boolean } = {}
+  ) {
     const row = { ...STANDALONE, teamId: team }
     const json = (data: unknown, status = 200) => ({
       status,
@@ -179,9 +185,15 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     )
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
-    await page.route('**/api/v1/image-builds/settings', (route) =>
-      route.fulfill(json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }))
-    )
+    await page.route('**/api/v1/image-builds/settings', async (route) => {
+      if (behavior.failImageBuilds?.()) {
+        await route.fulfill(json({ error: { message: 'image build settings unavailable' } }, 503))
+        return
+      }
+      await route.fulfill(
+        json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 })
+      )
+    })
     await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
       route.fulfill(
         json({
@@ -401,6 +413,72 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
     await page.context().close()
   })
+
+  it('app deployments show an image-build settings fetch failure with retry', async () => {
+    let failImageBuilds = true
+    const page = await openPage('/apps')
+    await mockStandalone(page, {}, { failImageBuilds: () => failImageBuilds })
+    try {
+      await page.goto(`/apps/web/deployments?team=${team}`, { waitUntil: 'domcontentloaded' })
+      const failure = page.locator('[data-upload-deploy-error]')
+      await failure.waitFor(T)
+      expect(await failure.innerText()).toContain('Could not load image build settings')
+      expect(await failure.innerText()).toContain('image build settings unavailable')
+      expect(await page.locator('[data-upload-deploy-disabled]').count()).toBe(0)
+      expect(await page.locator('[data-upload-panel]').count()).toBe(0)
+
+      failImageBuilds = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-upload-deploy-error]').count(), T).toBe(0)
+      await page.locator('[data-upload-panel]').waitFor(T)
+    } finally {
+      await page.context().close()
+    }
+  })
+
+  it('app deployments show a member-role fetch failure with retry', async () => {
+    const login = `member-${suffix}`
+    const created = await ok('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+    const password = String(created.credential)
+    let failIdentity = true
+    const page = await openPage(
+      '/workspace',
+      cellId,
+      async (newPage) => {
+        await newPage.route('**/api/v1/identity/workers', async (route) => {
+          if (!failIdentity) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'identity unavailable' } }),
+          })
+        })
+      },
+      { login, password }
+    )
+    await mockStandalone(page)
+    try {
+      // Member document loads are limited to the workspace, so exercise the
+      // member-only branch through the SPA router rather than a second
+      // document navigation that the console server would redirect back.
+      await page.evaluate((path) => {
+        window.history.pushState({}, '', path)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }, `/apps/web/deployments?team=${team}`)
+      const failure = page.locator('[data-member-role-error]')
+      await failure.waitFor(T)
+      expect(await failure.innerText()).toContain('Could not verify write access')
+      expect(await failure.innerText()).toContain('identity unavailable')
+      expect(await page.locator('[data-upload-panel]').count()).toBe(0)
+
+      failIdentity = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-member-role-error]').count(), T).toBe(0)
+      await page.locator('[data-upload-panel]').waitFor(T)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
 
   it('/apps/new asks for a source first, then the image form creates the app', async () => {
     const page = await openPage('/apps/new')

@@ -24,18 +24,19 @@ const action = useAction()
 /* Upload deployments are gated by the plane-wide build flag, not by a per-cell
  * capability: read the limits once so the panel can refuse an oversized pack
  * before it sends bytes. */
-const { data: buildSettings } = useLazyAsyncData(
-  () => 'image-build-settings',
-  async () => {
-    try {
-      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
-    } catch {
-      return null
-    }
-  }
+const {
+  data: buildSettings,
+  pending: buildSettingsPending,
+  error: buildSettingsError,
+  refresh: refreshBuildSettings,
+} = useLazyAsyncData(
+  () => 'image-build-settings:deployments',
+  () => consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
-const buildsKnown = computed(() => buildSettings.value !== undefined)
+const buildsKnown = computed(
+  () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
+)
 const auth = useConsoleAuth()
 const deployments = ref<StandaloneDeployment[]>([])
 const loading = ref(false)
@@ -60,20 +61,30 @@ watch(apiPath, () => void load(), { immediate: true })
 const activeId = computed(() => detail.value?.container.activeDeploymentId ?? deployments.value.find((d) => d.active)?.deploymentId ?? null)
 
 const memberRole = ref<string | null>(null)
+const memberRolePending = ref(false)
+const memberRoleError = ref<string | null>(null)
 let roleSeq = 0
+async function loadMemberRole() {
+  const mine = ++roleSeq
+  memberRole.value = null
+  memberRoleError.value = null
+  if (auth.legacyBasicAuth.value || auth.principal.value?.kind !== 'member' || !teamId.value) {
+    memberRolePending.value = false
+    return
+  }
+  memberRolePending.value = true
+  try {
+    const res = await consoleApi<{ teams?: { teamId: string; role: string }[] }>('/api/v1/identity/workers')
+    if (mine === roleSeq) memberRole.value = res.teams?.find((t) => t.teamId === teamId.value)?.role ?? 'viewer'
+  } catch (e) {
+    if (mine === roleSeq) memberRoleError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (mine === roleSeq) memberRolePending.value = false
+  }
+}
 watch(
   [teamId, () => auth.principal.value, () => auth.legacyBasicAuth.value],
-  async () => {
-    const mine = ++roleSeq
-    memberRole.value = null
-    if (auth.legacyBasicAuth.value || auth.principal.value?.kind !== 'member' || !teamId.value) return
-    try {
-      const res = await consoleApi<{ teams?: { teamId: string; role: string }[] }>('/api/v1/identity/workers')
-      if (mine === roleSeq) memberRole.value = res.teams?.find((t) => t.teamId === teamId.value)?.role ?? 'viewer'
-    } catch {
-      if (mine === roleSeq) memberRole.value = null
-    }
-  },
+  () => void loadMemberRole(),
   { immediate: true }
 )
 const canWrite = computed(() => {
@@ -316,25 +327,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="canWrite && activeCell && teamId" class="card csf-sec" data-upload-deploy>
+  <section v-if="activeCell && teamId && (canWrite || memberRolePending || memberRoleError)" class="card csf-sec" data-upload-deploy>
     <div class="ch-h">
       <span class="t">Deploy from an upload</span>
       <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>{{ buildsEnabled ? 'available' : 'disabled' }}</UiBadge>
     </div>
-    <AppUploadPanel
-      v-if="buildsEnabled"
-      :cell="activeCell"
-      :team-id="teamId"
-      :app-name="name"
-      mode="deploy"
-      :max-upload-bytes="buildSettings?.maxUploadBytes"
-      @deployed="load()"
-    />
-    <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>
-    <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
-      Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
-      so upload deployments are refused.
-    </UiBanner>
+    <p v-if="memberRoleError" role="alert" class="csf-hint" data-member-role-error style="color: var(--err)">
+      Could not verify write access for this team: {{ memberRoleError }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">Retry</UiButton>
+    </p>
+    <p v-else-if="memberRolePending" class="csf-hint" data-member-role-checking>Checking write access…</p>
+    <template v-if="canWrite">
+      <div v-if="buildSettingsError" role="alert" data-upload-deploy-error class="csf-hint" style="color: var(--err)">
+        Could not load image build settings: {{ buildSettingsError.message }}
+        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+      </div>
+      <AppUploadPanel
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="teamId"
+        :app-name="name"
+        mode="deploy"
+        :max-upload-bytes="buildSettings?.maxUploadBytes"
+        @deployed="load()"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
+        so upload deployments are refused.
+      </UiBanner>
+    </template>
   </section>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>

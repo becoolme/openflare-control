@@ -174,9 +174,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await h?.close()
   })
 
-  async function openPage(path: string): Promise<Page> {
+  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort)
     const page = await ctx.newPage()
+    if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -503,6 +504,41 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   // ---------------------------------------------------------------- Workflow detail
+  it('workflow detail shows an instances fetch failure with retry instead of an empty state', async () => {
+    let failInstances = true
+    const page = await openPage(
+      `/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`,
+      async (newPage) => {
+        await newPage.route(`**${shopPath}/workflows/order-flow/instances**`, async (route) => {
+          if (!failInstances) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'workflow instances unavailable' } }),
+          })
+        })
+      }
+    )
+    try {
+      await expect.poll(() => page.locator('h1').textContent(), T).toBe('order-flow')
+      const observed = page
+        .locator('section.card')
+        .filter({ hasText: 'Recently observed instances' })
+      const failure = observed.getByRole('alert')
+      await failure.waitFor()
+      expect(await failure.textContent()).toContain('Could not load instances')
+      expect(await failure.textContent()).toContain('workflow instances unavailable')
+      expect(await observed.getByText('No instances observed', { exact: false }).count()).toBe(0)
+
+      failInstances = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => failure.count(), T).toBe(0)
+      await observed.getByText('No instances observed', { exact: false }).first().waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
   it('workflow detail: New instance, filter/Refresh, Inspect, Pause/Resume/Restart/Terminate, Send event', async () => {
     const page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('order-flow')

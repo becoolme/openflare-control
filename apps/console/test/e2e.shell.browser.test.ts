@@ -113,7 +113,11 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
 
   async function openPage(
     path: string,
-    opts: { cookies?: Record<string, string>; context?: BrowserContextOptions } = {}
+    opts: {
+      cookies?: Record<string, string>
+      context?: BrowserContextOptions
+      beforeOpen?: (page: Page) => Promise<void>
+    } = {}
   ): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
@@ -128,6 +132,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         }))
       )
     const page = await ctx.newPage()
+    if (opts.beforeOpen) await opts.beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -141,6 +146,37 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     const u = new URL(page.url())
     return u.pathname + u.search
   }
+
+  it('setup check failure renders an error with retry instead of the setup form', async () => {
+    const ctx = await browser.newContext({
+      baseURL: `http://127.0.0.1:${h.consolePort}`,
+    })
+    const page = await ctx.newPage()
+    let failSetupCheck = true
+    try {
+      await page.route('**/api/v1/setup', async (route) => {
+        if (!failSetupCheck || route.request().method() !== 'GET') return route.fallback()
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'setup state unavailable' } }),
+        })
+      })
+      await page.goto('/setup', { waitUntil: 'domcontentloaded', timeout: 20_000 })
+      const failure = page.locator('[data-test="setup-check-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('control plane is unreachable')
+      expect(await page.locator('[data-test="setup-token"]').count()).toBe(0)
+      expect(await page.locator('[data-test="setup-closed"]').count()).toBe(0)
+
+      failSetupCheck = false
+      await page.locator('[data-test="setup-check-retry"]').click()
+      await expect.poll(() => page.locator('[data-test="setup-check-error"]').count()).toBe(0)
+      await page.locator('[data-test="setup-closed"]').waitFor()
+    } finally {
+      await ctx.close()
+    }
+  })
 
   it('`/` redirects to /workers', async () => {
     const page = await openPage('/')
@@ -248,6 +284,94 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.getByText(/No metered traffic in this window yet/).waitFor()
       const cookies = await page.context().cookies()
       expect(cookies.find((c) => c.name === 'openflare-cell')?.value).toBe(cellB)
+    } finally {
+      await page.context().close()
+    }
+  })
+
+  it('top bar surfaces team and cell fetch failures with retry', async () => {
+    let failTeams = true
+    let failCells = true
+    const page = await openPage('/workers', {
+      cookies: { 'openflare-cell': cellA },
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/api/v1/teams', async (route) => {
+          if (!failTeams) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'teams unavailable' } }),
+          })
+        })
+        await newPage.route('**/api/v1/cells', async (route) => {
+          if (!failCells) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'cells unavailable' } }),
+          })
+        })
+      },
+    })
+    try {
+      await page.locator('[data-test="team-load-error"]').waitFor()
+      await page.locator('[data-test="cell-load-error"]').waitFor()
+      expect(await page.getByLabel('Team', { exact: true }).count()).toBe(0)
+      expect(await page.getByLabel('Cell', { exact: true }).count()).toBe(0)
+      expect(await page.locator('[data-test="cell-status"]').count()).toBe(0)
+
+      failTeams = false
+      failCells = false
+      await page
+        .locator('.crumb:has([data-test="team-load-error"])')
+        .getByRole('button', { name: 'Retry', exact: true })
+        .click()
+      await page
+        .locator('.crumb:has([data-test="cell-load-error"])')
+        .getByRole('button', { name: 'Retry', exact: true })
+        .click()
+      await expect.poll(() => page.locator('[data-test="team-load-error"]').count()).toBe(0)
+      await expect.poll(() => page.locator('[data-test="cell-load-error"]').count()).toBe(0)
+      await expect.poll(() => page.getByLabel('Cell', { exact: true }).inputValue()).toBe(cellA)
+      await expect.poll(() => page.getByLabel('Team', { exact: true }).inputValue()).not.toBe('')
+      await expect.poll(() => page.locator('[data-test="cell-status"]').innerText()).toBe('active')
+    } finally {
+      await page.context().close()
+    }
+  })
+
+  it('analytics shows a capability fetch failure with retry instead of a disabled state', async () => {
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ analyticsEngine: true }), cellA]
+    )
+    let failCells = true
+    const page = await openPage('/observability/analytics', {
+      cookies: { 'openflare-cell': cellA },
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/api/v1/cells', async (route) => {
+          if (!failCells) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'cells unavailable' } }),
+          })
+        })
+      },
+    })
+    try {
+      const failure = page.getByTestId('ae-capabilities-error')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('Could not load cell capabilities')
+      expect(await failure.innerText()).toContain('cells unavailable')
+      expect(
+        await page.getByText('Analytics Engine is not enabled', { exact: false }).count()
+      ).toBe(0)
+
+      failCells = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.getByTestId('ae-capabilities-error').count()).toBe(0)
+      await page.getByRole('button', { name: 'Run query', exact: true }).waitFor()
     } finally {
       await page.context().close()
     }

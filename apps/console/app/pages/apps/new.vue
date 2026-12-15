@@ -89,18 +89,19 @@ const action = useAction()
  * plane-wide flag once instead of guessing from the cell capabilities: the
  * build pipeline is a plane feature, not something a cell reports.
  */
-const { data: buildSettings } = useLazyAsyncData(
-  () => 'image-build-settings',
-  async () => {
-    try {
-      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
-    } catch {
-      return null
-    }
-  }
+const {
+  data: buildSettings,
+  pending: buildSettingsPending,
+  error: buildSettingsError,
+  refresh: refreshBuildSettings,
+} = useLazyAsyncData(
+  () => 'image-build-settings:new',
+  () => consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
-const buildsKnown = computed(() => buildSettings.value !== undefined)
+const buildsKnown = computed(
+  () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
+)
 
 /* ---------- browser upload ----------
  * The Upload card accepts a drop directly. Opening the panel on the same page
@@ -692,6 +693,23 @@ async function focusFirstInvalid() {
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before uploading a project.
       </UiBanner>
+      <div
+        v-else-if="buildSettingsError"
+        role="alert"
+        class="csf-hint"
+        data-build-settings-error
+        style="color: var(--err)"
+      >
+        Could not load image build settings: {{ buildSettingsError.message }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          :disabled="buildSettingsPending"
+          @click="refreshBuildSettings()"
+          >Retry</UiButton
+        >
+      </div>
       <AppUploadPanel
         v-else-if="buildsEnabled"
         :cell="activeCell"
@@ -720,6 +738,23 @@ async function focusFirstInvalid() {
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before importing a repository.
       </UiBanner>
+      <div
+        v-else-if="buildSettingsError"
+        role="alert"
+        class="csf-hint"
+        data-build-settings-error
+        style="color: var(--err)"
+      >
+        Could not load image build settings: {{ buildSettingsError.message }}
+        <UiButton
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          :disabled="buildSettingsPending"
+          @click="refreshBuildSettings()"
+          >Retry</UiButton
+        >
+      </div>
       <AppGitImport
         v-else-if="buildsEnabled"
         :cell="activeCell"
@@ -746,7 +781,7 @@ async function focusFirstInvalid() {
       </NuxtLink>
       <article
         class="card nc-src nc-upload"
-        :data-builds="buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
+        :data-builds="buildSettingsError ? 'error' : buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
         data-upload-card
       >
         <div class="nc-upload-top">
@@ -771,7 +806,24 @@ async function focusFirstInvalid() {
           <code class="mono" data-upload-command>{{ uploadCommand }}</code>
           <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
         </div>
-        <p v-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+        <div
+          v-if="buildSettingsError"
+          role="alert"
+          class="csf-hint"
+          data-build-settings-error
+          style="color: var(--err)"
+        >
+          Could not load image build settings: {{ buildSettingsError.message }}
+          <UiButton
+            variant="secondary"
+            size="sm"
+            style="margin-left: 10px"
+            :disabled="buildSettingsPending"
+            @click="refreshBuildSettings()"
+            >Retry</UiButton
+          >
+        </div>
+        <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
         <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
           Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>). The command is shown for reference but will be refused until an operator enables builds.
         </p>

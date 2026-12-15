@@ -107,16 +107,15 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
 async function refreshGitInstallations() {
   gitInstallationsError.value = null
   gitInstallationsActionError.value = null
+  gitInstallationsUnavailable.value = false
+  gitInstallationsLoading.value = true
   try {
     const data = await apiGitInstallations()
     gitInstallations.value = data.installations
     gitInstallationsUnavailable.value = false
   } catch (error) {
-    gitInstallations.value = []
-    if (
-      error instanceof ConsoleApiError &&
-      (error.status === 404 || [0, 502, 503].includes(error.status))
-    ) {
+    if (error instanceof ConsoleApiError && error.status === 404) {
+      gitInstallations.value = []
       gitInstallationsUnavailable.value = true
     } else {
       gitInstallationsError.value = error instanceof Error ? error.message : String(error)
@@ -333,7 +332,7 @@ const gitConnectionFormDisplayError = computed(
 )
 
 const gitInstallationsDisplayError = computed(
-  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+  () => gitInstallationsActionError.value?.message ?? null
 )
 const gitInstallationFormDisplayError = computed(
   () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
@@ -1065,6 +1064,7 @@ onBeforeUnmount(() => {
       :loading="gitInstallationsLoading"
       :unavailable="gitInstallationsUnavailable"
       :error="gitInstallationsDisplayError"
+      :load-error="gitInstallationsError"
       :error-code="gitInstallationsActionError?.code ?? null"
       :pending="gitInstallationAction.pending.value"
       :dialog-open="gitInstallationDialogOpen"
@@ -1076,6 +1076,7 @@ onBeforeUnmount(() => {
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"
       @transition="transitionGitInstallation"
+      @refresh="refreshGitInstallations"
     />
 
     <GitHubAppSettings

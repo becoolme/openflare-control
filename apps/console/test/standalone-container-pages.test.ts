@@ -29,11 +29,13 @@ const api = vi.fn()
 const push = vi.fn()
 const refresh = vi.fn()
 const copy = vi.fn()
+const refreshBuildSettings = vi.fn()
 let hasStandalone = true
 let caps: Record<string, unknown> = {}
 let templateCatalog: unknown = null
 let appCatalog: unknown = null
 let buildSettings: unknown = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+let buildSettingsError: string | null = null
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
 let principalKind: 'admin' | 'member' | null = 'admin'
@@ -54,11 +56,13 @@ beforeEach(() => {
   push.mockReset()
   refresh.mockReset()
   copy.mockReset()
+  refreshBuildSettings.mockReset()
   hasStandalone = true
   caps = {}
   templateCatalog = null
   appCatalog = null
   buildSettings = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+  buildSettingsError = null
   routeQuery = { team: 'team-1', source: 'image' }
   principalKind = 'admin'
   for (const [name, value] of Object.entries({
@@ -89,20 +93,23 @@ beforeEach(() => {
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
       refresh: vi.fn(),
     }),
-    useLazyAsyncData: (key: () => string) => ({
-      data: ref(
-        key().startsWith('container-templates')
-          ? templateCatalog
-          : key().startsWith('app-catalog')
-            ? appCatalog
-            : key().startsWith('image-build-settings')
-              ? buildSettings
-              : []
-      ),
-      pending: ref(false),
-      error: ref(null),
-      refresh: vi.fn(),
-    }),
+    useLazyAsyncData: (key: () => string) => {
+      const builds = key().startsWith('image-build-settings')
+      return {
+        data: ref(
+          key().startsWith('container-templates')
+            ? templateCatalog
+            : key().startsWith('app-catalog')
+              ? appCatalog
+              : builds
+                ? buildSettings
+                : []
+        ),
+        pending: ref(false),
+        error: ref(builds && buildSettingsError ? { message: buildSettingsError } : null),
+        refresh: builds ? refreshBuildSettings : vi.fn(),
+      }
+    },
     useRoute: () => ({ params: { name: 'api' }, query: routeQuery }),
     useRouter: () => ({ push }),
     useStandaloneContainer: () => ({
@@ -214,6 +221,22 @@ describe('new app source chooser', () => {
     expect(card.attributes('data-builds')).toBe('disabled')
     expect(card.get('[data-upload-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
     expect(card.get('[data-upload-command]').text()).toContain('of apps deploy')
+  })
+
+  it('shows an image-build settings failure with retry instead of the disabled state', async () => {
+    buildSettings = null
+    buildSettingsError = 'image build settings unavailable'
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('error')
+    const failure = card.get('[data-build-settings-error]')
+    expect(failure.text()).toContain('Could not load image build settings')
+    expect(failure.text()).toContain('image build settings unavailable')
+    expect(card.find('[data-upload-disabled]').exists()).toBe(false)
+    await failure.find('button').trigger('click')
+    expect(refreshBuildSettings).toHaveBeenCalled()
   })
 
   it('opens the compose review screen for ?source=compose', async () => {

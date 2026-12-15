@@ -9,6 +9,14 @@ const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const caps = useCellCapabilities()
 const enabled = computed(() => caps.has('analyticsEngine'))
+const capabilitiesPending = computed(() => caps.pending?.value === true)
+const capabilitiesError = computed(() => caps.error?.value ?? null)
+const capabilitiesLoading = computed(
+  () => capabilitiesPending.value && caps.caps?.value == null
+)
+function retryCapabilities() {
+  void caps.refresh?.()
+}
 // Datasets are created on first write by a Worker binding (Cloudflare
 // semantics); the platform itself writes none, so the default is an
 // obvious placeholder rather than a name that looks built-in.
@@ -46,7 +54,7 @@ const { data: declaredData, pending: declaredPending, error: declaredError, refr
     )
     return res.datasets
   },
-  { watch: [activeCell, activeTeam] }
+  { watch: [activeCell, activeTeam, enabled] }
 )
 const declared = computed(() => declaredData.value ?? [])
 function escapeRegExp(v: string) {
@@ -151,7 +159,12 @@ async function run() {
 <template>
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
     <div><div class="gl" style="margin-bottom:6px">Observability</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">Analytics Engine</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">Run SQL against cell-reported Analytics Engine datasets.</p></div>
-    <section v-if="!enabled" class="card" style="padding:18px"><strong>Analytics Engine is not enabled on the active cell.</strong><p class="muted">The page requires the cell capability <span class="mono">analyticsEngine=true</span>.</p></section>
+    <section v-if="capabilitiesError" class="card" style="padding:18px" role="alert" data-testid="ae-capabilities-error">
+      <strong>Could not load cell capabilities.</strong>
+      <p class="muted">Analytics Engine availability is unknown: {{ capabilitiesError }} <UiButton size="sm" style="margin-left:10px" :disabled="capabilitiesPending" @click="retryCapabilities">Retry</UiButton></p>
+    </section>
+    <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>Checking Analytics Engine availability…</strong></section>
+    <section v-else-if="!enabled" class="card" style="padding:18px"><strong>Analytics Engine is not enabled on the active cell.</strong><p class="muted">The page requires the cell capability <span class="mono">analyticsEngine=true</span>.</p></section>
     <template v-else>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
         <label style="display:flex;gap:8px;align-items:center">Dataset <input v-model="dataset" class="mono" list="ae-declared-datasets" style="max-width:260px"></label>

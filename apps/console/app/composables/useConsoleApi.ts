@@ -743,20 +743,30 @@ export function useCellSelection() {
   const cells = useState<CellInfo[]>('openflare-cells', () => [])
   const pending = useState('openflare-cells-pending', () => false)
   const error = useState<string | null>('openflare-cells-error', () => null)
+  const inflight = useState<Promise<void> | null>('openflare-cells-inflight', () => null)
 
   async function refresh() {
-    pending.value = true
-    error.value = null
-    try {
-      const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
-      cells.value = data.cells
-      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
-        cellId.value = data.cells[0]?.cellId ?? null
+    if (inflight.value) return inflight.value
+    const run = (async () => {
+      pending.value = true
+      error.value = null
+      try {
+        const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
+        cells.value = data.cells
+        if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
+          cellId.value = data.cells[0]?.cellId ?? null
+        }
+      } catch (e) {
+        error.value = e instanceof Error ? e.message : String(e)
+      } finally {
+        pending.value = false
       }
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
+    })()
+    inflight.value = run
+    try {
+      await run
     } finally {
-      pending.value = false
+      if (inflight.value === run) inflight.value = null
     }
   }
 
@@ -768,11 +778,11 @@ export function useCellSelection() {
  *  explicit `true`. Opt-in features (containers) are shown only then: a
  *  cell that has not reported capabilities does not count as enabled. */
 export function useCellCapabilities() {
-  const { activeCell, cells } = useCellSelection()
+  const { activeCell, cells, pending, error, refresh } = useCellSelection()
   const caps = computed(
     () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
   )
-  return { caps, has: (key: string) => caps.value?.[key] === true }
+  return { caps, pending, error, refresh, has: (key: string) => caps.value?.[key] === true }
 }
 
 /** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops). */
@@ -1562,22 +1572,36 @@ export function useTeamSelection() {
   })
   const teams = useState<TeamInfo[]>('openflare-teams', () => [])
   const pending = useState('openflare-teams-pending', () => false)
+  const error = useState<string | null>('openflare-teams-error', () => null)
+  const inflight = useState<Promise<void> | null>('openflare-teams-inflight', () => null)
 
   async function refresh() {
-    pending.value = true
-    try {
-      const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
-      teams.value = data.teams
-      if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
-        teamId.value = data.teams[0]?.teamId ?? null
+    if (inflight.value) return inflight.value
+    const run = (async () => {
+      pending.value = true
+      error.value = null
+      try {
+        const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
+        teams.value = data.teams
+        if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
+          teamId.value = data.teams[0]?.teamId ?? null
+        }
+      } catch (e) {
+        error.value = e instanceof Error ? e.message : String(e)
+      } finally {
+        pending.value = false
       }
+    })()
+    inflight.value = run
+    try {
+      await run
     } finally {
-      pending.value = false
+      if (inflight.value === run) inflight.value = null
     }
   }
 
   const activeTeam = computed(() => teamId.value ?? teams.value[0]?.teamId ?? '')
-  return { teamId, activeTeam, teams, pending, refresh }
+  return { teamId, activeTeam, teams, pending, error, refresh }
 }
 
 /** Worker detail aggregate — one call returns everything the tabs need. */

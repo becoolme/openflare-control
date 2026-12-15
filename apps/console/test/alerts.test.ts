@@ -10,11 +10,18 @@ import { useAction } from '~/composables/useAction'
 const api = vi.fn()
 const metricAlerts = vi.fn()
 const teams = ref<{ teamId: string; name: string }[]>([{ teamId: 'team-1', name: 'Team One' }])
+const teamsPending = ref(false)
+const teamsError = ref<string | null>(null)
+const refreshTeams = vi.fn()
 
 beforeEach(() => {
   api.mockReset()
   metricAlerts.mockReset()
   teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+  teamsPending.value = false
+  teamsError.value = null
+  refreshTeams.mockReset()
+  refreshTeams.mockResolvedValue(undefined)
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -28,7 +35,12 @@ beforeEach(() => {
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     consoleApi: api,
     metricAlerts,
-    useTeamSelection: () => ({ teams, refresh: vi.fn().mockResolvedValue(undefined) }),
+    useTeamSelection: () => ({
+      teams,
+      pending: teamsPending,
+      error: teamsError,
+      refresh: refreshTeams,
+    }),
     alertRuleLabel: (a: { rule: string }, name?: string) => name ?? a.rule,
     alertValue: () => '',
     sinceLabel: () => '1m ago',
@@ -120,6 +132,17 @@ async function openEdit(w: ReturnType<typeof mount>) {
 }
 
 describe('alerts page edit', () => {
+  it('surfaces a team-scope fetch failure with retry', async () => {
+    teamsError.value = 'teams endpoint down'
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    const failure = w.get('[data-test="alert-team-scope-error"]')
+    expect(failure.text()).toContain('Could not load team scopes')
+    expect(failure.text()).toContain('teams endpoint down')
+    await failure.find('button').trigger('click')
+    expect(refreshTeams).toHaveBeenCalled()
+  })
+
   it('populates the form from the rule, locks identity fields, and patches only the changed threshold', async () => {
     const rule = ruleFixture()
     const w = mountPage(rule)
