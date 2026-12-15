@@ -9,7 +9,15 @@ import { readFileSync } from 'node:fs'
 // files edited by hand rarely keep the installer's exact uppercase style,
 // and a lowercase `openflare_api_token` holds the same credential.
 const KEY_LINE = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)$/
-const SECRET_KEY_PATTERN = /TOKEN|SECRET|PASSWORD|PRIVATE_KEY/i
+// Key-material names: the R2 access keys (OF_R2_ACCESS_KEY and the binding
+// pair) end in ACCESS_KEY, not in one of the classic secret words, yet their
+// values are half of a credential pair that failing commands can echo after
+// interpolation. `_KEY` covers them and every other key-shaped secret —
+// including the hand-edited `accessKey` spelling, which `ACCESS_?KEY`
+// catches — and over-redacting a rare non-secret key-shaped value in an
+// error is the safe direction. Keep in step with the reconcile registry in
+// scripts/all-in-one-reconcile.mjs.
+const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_?KEY|_KEY)/i
 
 /**
  * Read the content of a double-quoted value the way Compose does: the value
