@@ -241,6 +241,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       status: 'ACTIVE',
       activeDeploymentId: 'dep_2',
       runsAsRoot: true,
+      diskEnforced: false,
       spec: {
         image: 'ghcr.io/acme/web:1',
         ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
@@ -374,7 +375,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await mockStandalone(page)
     await page.goto(`/apps/web?team=${team}`, { waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
-    expect(await page.locator('[data-warn="root"]').count()).toBe(1)
+    expect(await page.locator('[data-warn="root"]').count()).toBe(0)
+    expect(await page.getByText('disk unlimited (not enforced)').count()).toBe(0)
+    expect(await page.getByText('per replica', { exact: true }).count()).toBe(0)
     await expect.poll(() => page.locator('[data-instance="web-0"]').count(), T).toBe(1)
     expect(await page.locator('[data-replicas]').innerText()).toBe('1 / 1')
     for (const tab of [
