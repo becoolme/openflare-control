@@ -914,7 +914,7 @@ const timelineMetaOf = (row: LogRow) => {
               variant="secondary"
               @click="copyRequestBody"
               >{{
-                bodyCopied ? t('workerHostnames.copied') : t('logsExplorer.requestBody.copyBody')
+                bodyCopied ? t('common.copied') : t('logsExplorer.requestBody.copyBody')
               }}</UiButton
             >
           </div>

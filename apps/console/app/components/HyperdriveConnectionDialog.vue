@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
 
 /** Edit a Hyperdrive config's connection. Host, port, database and sslmode
  *  start from the current origin; the credentials are write-only in the plane,
@@ -30,15 +31,27 @@ const error = ref<string | null>(null)
 const sslmodeOptions = SSLMODE_OPTIONS
 const pasteUrl = ref('')
 const pasteProblem = ref<string | null>(null)
+function paramIssueText(issue: HyperdriveParamIssue) {
+  if (issue.kind === 'unsupportedParam')
+    return t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
+  if (issue.kind === 'duplicateParam')
+    return t('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
+  if (issue.kind === 'invalidSslmode')
+    return t('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
+  return t('hyperdriveConnection.paramIssue.invalidSslrootcert')
+}
 /** Fill the fields from a pasted connection URL, then clear the paste box so
  *  the password does not linger in a plain-text input. */
 function fillFromUrl() {
   pasteProblem.value = null
   const raw = pasteUrl.value.trim()
   if (!raw) return
-  const encoding = userinfoEncodingProblem(raw)
+  const encoding = userinfoEncodingProblemDetails(raw)
   if (encoding) {
-    pasteProblem.value = t('hyperdriveConnection.encodingProblem', { problem: encoding })
+    pasteProblem.value = t('hyperdriveConnection.error.userinfoEncoding', {
+      chars: encoding.characters.join(' '),
+      fixes: encoding.fixes,
+    })
     return
   }
   const parsed = parseHyperdriveOrigin(raw)
@@ -49,7 +62,7 @@ function fillFromUrl() {
   }
   if (parsed.paramIssues.length > 0) {
     pasteProblem.value = t('hyperdriveConnection.error.connectionParameters', {
-      issues: parsed.paramIssues.join('; '),
+      issues: parsed.paramIssueDetails.map(paramIssueText).join('; '),
     })
     return
   }

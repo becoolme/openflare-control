@@ -1003,10 +1003,19 @@ export const en = {
   'hyperdriveConnection.save': 'Save connection',
   'hyperdriveConnection.updated': 'Connection updated',
   'hyperdriveConnection.updateFailed': 'Update failed',
-  'hyperdriveConnection.encodingProblem': '{problem}.',
+  'hyperdriveConnection.error.userinfoEncoding':
+    'The username or password contains {chars} unencoded — percent-encode it in the URL ({fixes}), or leave the credentials out of the URL and use the Username/Password fields.',
   'hyperdriveConnection.error.notPostgresUrl':
     'Not a postgres URL, like postgres://user:pass@host:5432/dbname.',
   'hyperdriveConnection.error.connectionParameters': 'Connection parameters: {issues}.',
+  'hyperdriveConnection.paramIssue.unsupported':
+    '"{key}" is not supported — the runtime applies sslmode and sslrootcert only',
+  'hyperdriveConnection.paramIssue.duplicate':
+    '"{key}" appears twice — a TLS posture must be unambiguous',
+  'hyperdriveConnection.paramIssue.invalidSslmode':
+    'sslmode "{value}" is invalid — expected disable, allow, prefer, require, verify-ca or verify-full',
+  'hyperdriveConnection.paramIssue.invalidSslrootcert':
+    'sslrootcert must be percent-encoded PEM certificate content, not a file path',
   'hyperdriveConnection.error.hostDatabaseRequired': 'Host and database are required.',
   'hyperdriveConnection.error.portRange': 'Port must be a number from 1 to 65535.',
   'hyperdriveConnection.error.credentialsRequired':
@@ -1330,6 +1339,8 @@ export const en = {
     'Certificate issuance is in progress — this typically completes within a few minutes of DNS propagating.',
   'workerHostnames.tls.hintNoCert':
     'No certificate has been issued — ACME issuance is failing. Check the CNAME target and that port 80 is publicly reachable for the HTTP-01 challenge.',
+  'workerHostnames.tls.hintRenewalOverdue':
+    'Automatic renewal should have completed by now — check the edge’s ACME state and logs.',
   'workerHostnames.tls.hintCertExpired':
     'The served certificate has expired — automatic renewal is failing. Check the edge’s ACME state and logs.',
   'workerHostnames.tls.hintCertMismatch':

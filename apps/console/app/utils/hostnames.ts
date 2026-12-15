@@ -104,13 +104,27 @@ export function domainConnectApplyUrl(state: DomainConnectState): string | null 
 }
 
 /**
- * Muted fallback text for a definitive "not available" answer. Transient
- * failures and disabled configurations stay silent so the universal manual
- * instructions are not framed as an error the operator caused.
+ * Reason for a definitive "not available" answer. Transient failures and
+ * disabled configurations stay silent so the universal manual instructions
+ * are not framed as an error the operator caused. The console translates the
+ * returned reason in its locale catalog.
  */
-export function domainConnectFallback(state: DomainConnectState): string | null {
+export function domainConnectFallbackReason(state: DomainConnectState): string | null {
   if (!state || state === 'loading' || state.supported || !state.reason) return null
   switch (state.reason) {
+    case 'no_domain_connect':
+    case 'template_not_supported':
+    case 'no_synchronous_flow':
+    case 'apex_not_supported':
+    case 'unavailable':
+      return state.reason
+    default:
+      return null
+  }
+}
+
+export function domainConnectFallback(state: DomainConnectState): string | null {
+  switch (domainConnectFallbackReason(state)) {
     case 'no_domain_connect':
       return 'This domain’s DNS provider does not offer one-click setup. Add the records below manually.'
     case 'template_not_supported':
@@ -139,6 +153,8 @@ export interface TlsStateView {
   label: string
   /** Factual one-line detail: certificate expiry or the probe's own error. */
   detail?: string
+  /** Structured certificate expiry detail, when `detail` describes expiry. */
+  certExpiry?: { date: string; renewalOverdue: boolean }
   /** Remediation guidance keyed to the failure kind — never claims the
    * platform knows more than the probe observed. */
   hint?: string
@@ -275,6 +291,9 @@ export function tlsStateView(
             expiringSoon ? ' — renewal appears overdue' : ''
           }`
         : undefined,
+      ...(host.certExpiresAt
+        ? { certExpiry: { date: formatExpiry(host.certExpiresAt), renewalOverdue: expiringSoon } }
+        : {}),
       hint: expiringSoon
         ? 'Automatic renewal should have completed by now — check the edge’s ACME state and logs.'
         : undefined,

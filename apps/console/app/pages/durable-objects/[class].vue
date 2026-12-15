@@ -233,7 +233,6 @@ async function copy(text: string) {
       <div class="do-acts">
         <label class="do-filter" :title="t('doClass.autoRefreshTitle')"
           ><input v-model="auto" type="checkbox" /> {{ t('doClass.autoRefresh') }}</label>
-        >
         <UiButton variant="secondary" :disabled="refreshing" @click="refreshAll()"
           ><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton
         >

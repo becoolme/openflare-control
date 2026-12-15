@@ -10,6 +10,7 @@ import { useI18n } from '~/composables/useI18n'
 import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
+  domainConnectFallbackReason,
   hostnameTone,
   isRoutedHostname,
   tlsStateView,
@@ -64,17 +65,16 @@ function tlsLabel(view: ReturnType<typeof tlsView>) {
   return t('workerHostnames.tls.failed')
 }
 function tlsDetail(view: ReturnType<typeof tlsView>) {
-  if (!view.detail) return ''
-  if (!view.detail.startsWith('cert expires ')) return view.detail
-  const overdue = view.detail.endsWith(' — renewal appears overdue')
-  const date = overdue
-    ? view.detail.slice('cert expires '.length, -' — renewal appears overdue'.length)
-    : view.detail.slice('cert expires '.length)
-  return overdue
-    ? t('workerHostnames.tls.certExpiresOverdue', { date })
-    : t('workerHostnames.tls.certExpires', { date })
+  if (view.certExpiry) {
+    return view.certExpiry.renewalOverdue
+      ? t('workerHostnames.tls.certExpiresOverdue', { date: view.certExpiry.date })
+      : t('workerHostnames.tls.certExpires', { date: view.certExpiry.date })
+  }
+  return view.detail ?? ''
 }
-function tlsHint(h: WorkerHostname) {
+function tlsHint(h: WorkerHostname, view: ReturnType<typeof tlsView>) {
+  if (view.state === 'active' && view.expiringSoon)
+    return t('workerHostnames.tls.hintRenewalOverdue')
   const pending = h.tlsStatus === 'PENDING'
   switch (h.tlsErrorKind) {
     case 'dns':
@@ -122,8 +122,9 @@ function domainConnectHref(h: WorkerHostname) {
 }
 function domainConnectNote(h: WorkerHostname) {
   const state = domainConnectState(h)
-  if (!state || state === 'loading' || state.supported || !state.reason) return null
-  switch (state.reason) {
+  const reason = domainConnectFallbackReason(state)
+  if (!reason) return null
+  switch (reason) {
     case 'no_domain_connect':
       return t('workerHostnames.domainConnect.noProvider')
     case 'template_not_supported':
@@ -215,7 +216,7 @@ function domainConnectProvider(h: WorkerHostname) {
                   >
                 </div>
                 <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsDetail(tlsView(h)) }}</div>
-                <div v-if="tlsView(h).hint" class="tls-hint">{{ tlsHint(h) }}</div>
+                <div v-if="tlsView(h).hint" class="tls-hint">{{ tlsHint(h, tlsView(h)) }}</div>
               </template>
               <UiButton v-else size="sm" :disabled="pending" @click="emit('renew', h.hostname)">{{
                 t('workerHostnames.verifyOwnership')

@@ -9,7 +9,7 @@ import IconButton from '~/components/ui/IconButton.vue'
 import {
   canonicalHostname,
   domainConnectApplyUrl,
-  domainConnectFallback,
+  domainConnectFallbackReason,
   hasObviousHostnameInputError,
   hostnameTone,
   relativeAge,
@@ -322,22 +322,27 @@ describe('domainConnect helpers', () => {
     ).toBeNull()
   })
 
-  it('explains definitive fallbacks but stays quiet for transient or disabled states', () => {
-    expect(domainConnectFallback({ supported: false, reason: 'no_domain_connect' })).toContain(
-      'does not offer one-click setup'
+  it('classifies definitive fallbacks but stays quiet for transient or disabled states', () => {
+    expect(domainConnectFallbackReason({ supported: false, reason: 'no_domain_connect' })).toBe(
+      'no_domain_connect'
     )
-    expect(domainConnectFallback({ supported: false, reason: 'template_not_supported' })).toContain(
-      'has not enabled automatic setup'
+    expect(
+      domainConnectFallbackReason({ supported: false, reason: 'template_not_supported' })
+    ).toBe('template_not_supported')
+    expect(domainConnectFallbackReason({ supported: false, reason: 'no_synchronous_flow' })).toBe(
+      'no_synchronous_flow'
     )
-    expect(domainConnectFallback({ supported: false, reason: 'apex_not_supported' })).toContain(
-      'needs a subdomain'
+    expect(domainConnectFallbackReason({ supported: false, reason: 'apex_not_supported' })).toBe(
+      'apex_not_supported'
     )
-    expect(domainConnectFallback({ supported: false, reason: 'unavailable' })).toContain(
-      'could not be reached'
+    expect(domainConnectFallbackReason({ supported: false, reason: 'unavailable' })).toBe(
+      'unavailable'
     )
-    expect(domainConnectFallback({ supported: false, reason: 'not_configured' })).toBeNull()
-    expect(domainConnectFallback({ supported: false, reason: 'verification_expired' })).toBeNull()
-    expect(domainConnectFallback({ supported: true })).toBeNull()
+    expect(domainConnectFallbackReason({ supported: false, reason: 'not_configured' })).toBeNull()
+    expect(
+      domainConnectFallbackReason({ supported: false, reason: 'verification_expired' })
+    ).toBeNull()
+    expect(domainConnectFallbackReason({ supported: true })).toBeNull()
   })
 })
 

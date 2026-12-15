@@ -980,10 +980,18 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdriveConnection.save': '保存连接',
   'hyperdriveConnection.updated': '连接已更新',
   'hyperdriveConnection.updateFailed': '更新失败',
-  'hyperdriveConnection.encodingProblem': '{problem}。',
+  'hyperdriveConnection.error.userinfoEncoding':
+    '用户名或密码包含未编码的 {chars} — 请在 URL 中进行百分号编码（{fixes}），或不要在 URL 中包含凭据，改用“用户名/密码”字段。',
   'hyperdriveConnection.error.notPostgresUrl':
     '不是 postgres URL，例如 postgres://user:pass@host:5432/dbname。',
   'hyperdriveConnection.error.connectionParameters': '连接参数：{issues}。',
+  'hyperdriveConnection.paramIssue.unsupported':
+    '不支持参数“{key}” — 运行时仅应用 sslmode 和 sslrootcert',
+  'hyperdriveConnection.paramIssue.duplicate': '参数“{key}”出现两次 — TLS 策略必须明确无歧义',
+  'hyperdriveConnection.paramIssue.invalidSslmode':
+    'sslmode“{value}”无效 — 应为 disable、allow、prefer、require、verify-ca 或 verify-full',
+  'hyperdriveConnection.paramIssue.invalidSslrootcert':
+    'sslrootcert 必须是经过百分号编码的 PEM 证书内容，而不是文件路径',
   'hyperdriveConnection.error.hostDatabaseRequired': '主机和数据库为必填项。',
   'hyperdriveConnection.error.portRange': '端口必须是 1 到 65535 之间的数字。',
   'hyperdriveConnection.error.credentialsRequired':
@@ -1297,6 +1305,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workerHostnames.tls.hintNoCertPending': '证书签发正在进行 — 通常在 DNS 传播后几分钟内完成。',
   'workerHostnames.tls.hintNoCert':
     '尚未签发证书 — ACME 签发失败。请检查 CNAME 目标，以及 80 端口是否可公开访问以完成 HTTP-01 质询。',
+  'workerHostnames.tls.hintRenewalOverdue':
+    '自动续期现在应该已经完成 — 请检查边缘的 ACME 状态和日志。',
   'workerHostnames.tls.hintCertExpired':
     '提供的证书已过期 — 自动续期失败。请检查边缘的 ACME 状态和日志。',
   'workerHostnames.tls.hintCertMismatch': '提供的证书覆盖其他名称 — 主机名可能没有指向此边缘。',

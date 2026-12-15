@@ -321,7 +321,6 @@ async function copyEnv() {
       <UiButton class="card-h-acts" variant="secondary" size="sm" @click="openPaste('secrets')"
         ><UiIcon name="upload" :size="12" />{{ t('envVars.pasteEnv') }}</UiButton
       >
-      >
     </div>
     <table v-if="secretKeys.length" class="tbl">
       <tbody>

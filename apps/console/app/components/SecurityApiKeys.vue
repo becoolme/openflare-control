@@ -320,7 +320,6 @@ const teamText = (key: MemberApiKey) =>
       </div>
       <p v-else class="pnl-note">{{ t('apiKeys.empty') }}</p>
       <p class="pnl-note">{{ t('apiKeys.permissionsHint') }}</p>
-      >
     </template>
   </section>
 </template>

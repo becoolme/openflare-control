@@ -4,6 +4,7 @@
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
 import { useI18n } from '~/composables/useI18n'
+import { formatCount } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import type { D1BoundWorker } from '~/components/D1Settings.vue'
 import {
@@ -386,8 +387,11 @@ async function submitCreate() {
           </template>
           <UiMetricFoot>
             <template v-if="stats?.queries24h">
-              {{ t('d1db.rowsReadWritten', { read: stats.queries24h.rowsRead, written: stats.queries24h.rowsWritten }) }}<template v-if="errorTotal(stats.queries24h)">
-                · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: errorTotal(stats.queries24h) }) }}</span></template>
+              {{ t('d1db.rowsReadWritten', {
+                read: formatCount(stats.queries24h.rowsRead),
+                written: formatCount(stats.queries24h.rowsWritten),
+              }) }}<template v-if="errorTotal(stats.queries24h)">
+                · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
             <template v-else>{{ t('d1db.notReported') }}</template>
           </UiMetricFoot>
