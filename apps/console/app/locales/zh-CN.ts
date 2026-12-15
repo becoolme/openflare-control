@@ -212,6 +212,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'invite.acceptedBody': '用户 {login} 已创建，但自动登录未完成。请使用刚设置的密码登录。',
   'invite.error.invalid': '邀请无效、已被使用、已撤销或已过期。',
   'invite.error.loginTaken': '该登录名不可用。',
+  'invite.error.emailMismatch': '此邀请发送到了另一个邮箱地址。',
+  'invite.error.nothingToAdd': '此邀请不会为现有控制台用户增加任何权限。',
+  'invite.error.sessionExpired': '你的登录已过期。请重新登录，然后再次打开此邀请。',
   'invite.error.loginFormat':
     '请使用不超过 63 个字符的小写登录名：字母、数字、连字符和下划线，并以字母开头。',
   'invite.error.acceptFailed': '无法接受邀请，请重试。',
@@ -275,7 +278,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'users.link.resetFor': '重置 {login} 的密码',
   'users.link.expires': '过期时间：{at}',
   'users.link.emailed': '邀请邮件也已发送。',
-  'users.link.notEmailed': '无法发送邮件，请自行将此链接交给用户。',
+  'users.link.notEmailed': '邀请邮件未发送，请自行将此链接交给用户。',
   'users.link.value': '一次性链接',
   'users.link.copy': '复制链接',
   'users.link.done': '完成',

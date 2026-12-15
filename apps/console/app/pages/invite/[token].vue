@@ -105,7 +105,15 @@ function classifyAcceptError(error: unknown): string {
   if (error.status === 429) return rateLimited(error.retryAfter)
   if (error.code === 'OF_INVITE_INVALID') return t('invite.error.invalid')
   if (error.code === 'OF_USER_EXISTS') return t('invite.error.loginTaken')
+  if (error.code === 'OF_INVITE_EMAIL_MISMATCH') return t('invite.error.emailMismatch')
+  if (error.code === 'OF_INVITE_NOTHING_TO_ADD') return t('invite.error.nothingToAdd')
   if (error.code === 'OF_PASSWORD_WEAK') return error.message
+  if (
+    error.status === 401 ||
+    error.code === 'OF_SESSION_REQUIRED' ||
+    error.code === 'OF_SESSION_INVALID'
+  )
+    return t('invite.error.sessionExpired')
   if (error.status === 0) return t('accountLinks.error.consoleUnreachable')
   if (error.status === 502 || error.status === 503) return t('accountLinks.error.unavailable')
   return t('invite.error.acceptFailed')

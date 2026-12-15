@@ -177,6 +177,88 @@ describe('invite acceptance page', () => {
     })
     expect(assign).toHaveBeenCalledWith('/workspace')
   })
+
+  it('explains when the signed-in email does not match the invitation', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ data: inviteInspection({ existingUser: true }) })
+      }
+      if (url === '/api/v1/auth/session') {
+        return json({
+          data: { principal: { kind: 'member', login: 'member1' }, secondFactorRequired: false },
+        })
+      }
+      if (url === '/api/v1/auth/invites/accept') {
+        return json(
+          {
+            error: {
+              code: 'OF_INVITE_EMAIL_MISMATCH',
+              message: 'This invitation was sent to another email address',
+            },
+          },
+          403
+        )
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This invitation was sent to another email address.')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('explains when an existing-user invitation has no team grant to add', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ data: inviteInspection({ existingUser: true }) })
+      }
+      if (url === '/api/v1/auth/session') {
+        return json({
+          data: { principal: { kind: 'member', login: 'member1' }, secondFactorRequired: false },
+        })
+      }
+      if (url === '/api/v1/auth/invites/accept') {
+        return json(
+          {
+            error: {
+              code: 'OF_INVITE_NOTHING_TO_ADD',
+              message: 'You already have a console user; this invitation adds nothing to it',
+            },
+          },
+          409
+        )
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This invitation adds nothing to the existing console user.')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('explains when the existing user session expired before acceptance', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ data: inviteInspection({ existingUser: true }) })
+      }
+      if (url === '/api/v1/auth/session') {
+        return json({
+          data: { principal: { kind: 'member', login: 'member1' }, secondFactorRequired: false },
+        })
+      }
+      if (url === '/api/v1/auth/invites/accept') {
+        return json({ error: { code: 'OF_SESSION_REQUIRED', message: 'sign in' } }, 401)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Your sign-in expired')
+    expect(assign).not.toHaveBeenCalled()
+  })
 })
 
 describe('password reset page', () => {

@@ -220,6 +220,10 @@ export const en = {
     'The user {login} was created, but automatic sign-in did not complete. Sign in with the password you just chose.',
   'invite.error.invalid': 'The invitation is invalid, already used, revoked or expired.',
   'invite.error.loginTaken': 'That login is not available.',
+  'invite.error.emailMismatch': 'This invitation was sent to another email address.',
+  'invite.error.nothingToAdd': 'This invitation adds nothing to the existing console user.',
+  'invite.error.sessionExpired':
+    'Your sign-in expired. Sign in again, then open this invitation again.',
   'invite.error.loginFormat':
     'Use a lowercase login of up to 63 characters: letters, digits, dashes and underscores, starting with a letter.',
   'invite.error.acceptFailed': 'Could not accept the invitation. Try again.',
@@ -285,7 +289,7 @@ export const en = {
   'users.link.resetFor': 'Password reset for {login}',
   'users.link.expires': 'Expires {at}',
   'users.link.emailed': 'The invitation email was sent too.',
-  'users.link.notEmailed': 'Email delivery is unavailable, so hand this link to the user yourself.',
+  'users.link.notEmailed': 'No invitation email was sent, so hand this link to the user yourself.',
   'users.link.value': 'One-time link',
   'users.link.copy': 'Copy link',
   'users.link.done': 'Done',

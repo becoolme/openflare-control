@@ -2,9 +2,9 @@
 /**
  * Browser end-to-end coverage for the account-link console flow. The real
  * console server and real generated SPA run against an in-process plane
- * implementing the invite/reset contract: this keeps the test independent of
- * the still-separate plane rollout while exercising every console hop,
- * cookie, form and redirect exactly as a browser does.
+ * implementing the invite/reset contract: this exercises every console hop,
+ * cookie, form and redirect exactly as a browser does, without needing the
+ * Postgres fixture the plane's own API tests already use.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -124,6 +124,15 @@ function startFakePlane() {
     code: string,
     message: string
   ) => send(res, status, { data: null, error: { code, message } })
+  const sessionPrincipal = (req: IncomingMessage) => {
+    const token = req.headers.authorization?.replace(/^Session /, '') ?? ''
+    return sessions.get(token) ?? null
+  }
+  const requireSession = (req: IncomingMessage, res: import('node:http').ServerResponse) => {
+    if (sessionPrincipal(req)) return true
+    error(res, 401, 'OF_SESSION_REQUIRED', 'A session is required')
+    return false
+  }
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://plane.local')
@@ -167,18 +176,22 @@ function startFakePlane() {
     }
 
     if (method === 'GET' && url.pathname === '/api/v1/users') {
+      if (!requireSession(req, res)) return
       return send(res, 200, { data: { users: [...users.values()].map(mapUser) } })
     }
 
     if (method === 'GET' && url.pathname === '/api/v1/teams') {
+      if (!requireSession(req, res)) return
       return send(res, 200, { data: { teams: [{ teamId: 'team-1', name: 'Core' }] } })
     }
 
     if (method === 'GET' && url.pathname === '/api/v1/invites') {
+      if (!requireSession(req, res)) return
       return send(res, 200, { data: { invites: [...invites.values()].map(mapInvite) } })
     }
 
     if (method === 'POST' && url.pathname === '/api/v1/invites') {
+      if (!requireSession(req, res)) return
       const token = 'ofi_' + randomBytes(32).toString('hex')
       const invite: FakeInvite = {
         id: 'inv_' + randomBytes(12).toString('hex'),
@@ -209,6 +222,7 @@ function startFakePlane() {
 
     const inviteMatch = /^\/api\/v1\/invites\/(inv_[0-9a-f]{24})$/.exec(url.pathname)
     if (method === 'DELETE' && inviteMatch) {
+      if (!requireSession(req, res)) return
       const invite = invites.get(inviteMatch[1]!)
       if (!invite) return error(res, 404, 'OF_INVITE_NOT_FOUND', 'Invitation not found')
       invite.revokedAt = new Date().toISOString()
@@ -290,6 +304,7 @@ function startFakePlane() {
       url.pathname
     )
     if (method === 'POST' && resetLinkMatch) {
+      if (!requireSession(req, res)) return
       const user = users.get(resetLinkMatch[1]!)
       if (!user) return error(res, 404, 'OF_USER_NOT_FOUND', 'User not found')
       const token = 'ofr_' + randomBytes(32).toString('hex')
