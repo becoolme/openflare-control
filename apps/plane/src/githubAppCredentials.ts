@@ -191,10 +191,10 @@ export async function resolveGitHubWebhookSecret(
     if (secret) return { secret, appId: targetAppId }
   }
   if (legacySecret && legacyAppId && /^[0-9]{1,39}$/.test(legacyAppId)) {
-    // The unauthenticated target header only selects a secret; it is not the
-    // scope proof. When the fallback is selected, the legacy App id below is
-    // the identity the payload installation must match.
-    return { secret: legacySecret, appId: legacyAppId }
+    if (!targetAppId || targetAppId === legacyAppId) {
+      return { secret: legacySecret, appId: legacyAppId }
+    }
+    return undefined
   }
   if (!targetAppId) {
     const result = await pool.query(

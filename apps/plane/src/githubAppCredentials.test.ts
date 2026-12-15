@@ -54,7 +54,7 @@ describe('resolveGitHubWebhookSecret', () => {
     ).resolves.toEqual({ secret: 'legacy-secret', appId: '123456' })
   })
 
-  it('fails closed when the legacy App id is absent or invalid', async () => {
+  it('fails closed when the legacy App id is absent, invalid, or mismatched', async () => {
     const pool = poolWithApps([])
     await expect(
       resolveGitHubWebhookSecret(pool as never, undefined, 'legacy-secret', { secrets })
@@ -68,13 +68,9 @@ describe('resolveGitHubWebhookSecret', () => {
         'not-an-app'
       )
     ).resolves.toBeUndefined()
-  })
-
-  it('keeps the fallback scoped to the legacy App rather than the caller-controlled target header', async () => {
-    const pool = poolWithApps([])
     await expect(
       resolveGitHubWebhookSecret(pool as never, '987654', 'legacy-secret', { secrets }, '123456')
-    ).resolves.toEqual({ secret: 'legacy-secret', appId: '123456' })
+    ).resolves.toBeUndefined()
   })
 
   it('returns the single active stored App for headerless deliveries', async () => {
