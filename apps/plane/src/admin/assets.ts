@@ -157,38 +157,45 @@ export async function uploadPlaneAssetObject(
     }
     throw error
   }
-  const client = await deps.pool.connect()
   try {
-    await client.query('begin')
-    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-assets:${team}`])
-    const used = await client.query(
-      `select coalesce(sum(bytes),0)::bigint as n
-         from plane_asset_objects where team_id=$1 and digest<>$2`,
-      [team, d]
-    )
-    if (Number(used.rows[0]?.n ?? 0) + bytes.byteLength > PLANE_TEAM_ASSET_QUOTA) {
-      throw new OfControlError(409, 'Asset quota exceeded')
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-assets:${team}`])
+      const used = await client.query(
+        `select coalesce(sum(bytes),0)::bigint as n
+           from plane_asset_objects where team_id=$1 and digest<>$2`,
+        [team, d]
+      )
+      if (Number(used.rows[0]?.n ?? 0) + bytes.byteLength > PLANE_TEAM_ASSET_QUOTA) {
+        throw new OfControlError(409, 'Asset quota exceeded')
+      }
+      await client.query(
+        `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
+         values ($1,$2,$3,now())
+         on conflict (team_id, digest) do update set
+           bytes=excluded.bytes,
+           last_referenced_at=now()`,
+        [team, d, bytes.byteLength]
+      )
+      if (!(await store.hasObject(team, d))) await store.putObject(team, d, bytes)
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
     }
-    await client.query(
-      `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
-       values ($1,$2,$3,now())
-       on conflict (team_id, digest) do update set
-         bytes=excluded.bytes,
-         last_referenced_at=now()`,
-      [team, d, bytes.byteLength]
-    )
-    if (!(await store.hasObject(team, d))) await store.putObject(team, d, bytes)
-    await client.query('commit')
   } catch (error) {
-    await client.query('rollback').catch(() => undefined)
+    // The row client is already back in the pool here. The guarded recheck
+    // needs a second connection, and taking it while the first is still
+    // checked out can deadlock a size-one (or saturated) pool.
     try {
       await deleteUnclaimedPlaneAssetObject(deps, team, d)
     } catch (cleanupError) {
       console.warn('asset object cleanup failed', cleanupError)
     }
     throw error
-  } finally {
-    client.release()
   }
 }
 

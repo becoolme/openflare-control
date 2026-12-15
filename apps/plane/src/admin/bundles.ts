@@ -29,41 +29,45 @@ export async function uploadPlaneBundle(
   // admission and retention, then commit the row only after the bytes are
   // known to exist. A crash before commit leaves unreferenced bytes rather than a
   // phantom registry row; ordinary registration failures are cleaned up below.
-  let client: PoolClient | null = null
   try {
     await deps.bundleStore.put(key, bytes)
-    client = await deps.pool.connect()
-    await client.query('begin')
-    await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
-    const present = deps.bundleStore.has ? await deps.bundleStore.has(key) : false
-    if (!present) await deps.bundleStore.put(key, bytes)
-    await (
-      deps.store as unknown as {
-        registerBundleObject(
-          input: { digest: string; bytes: number; createdById?: string | null },
-          client?: PoolClient
-        ): Promise<void>
-      }
-    ).registerBundleObject(
-      {
-        digest: d,
-        bytes: bytes.byteLength,
-        createdById: 'plane-api',
-      },
-      client
-    )
-    await client.query('commit')
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
+      const present = deps.bundleStore.has ? await deps.bundleStore.has(key) : false
+      if (!present) await deps.bundleStore.put(key, bytes)
+      await (
+        deps.store as unknown as {
+          registerBundleObject(
+            input: { digest: string; bytes: number; createdById?: string | null },
+            client?: PoolClient
+          ): Promise<void>
+        }
+      ).registerBundleObject(
+        {
+          digest: d,
+          bytes: bytes.byteLength,
+          createdById: 'plane-api',
+        },
+        client
+      )
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
   } catch (error) {
-    if (client) await client.query('rollback').catch(() => undefined)
     // The registry transaction rolls back for ordinary failures; for an
     // uncertain commit failure this recheck is exactly what keeps bytes owned
     // by a row that did commit. Unreferenced bytes are not useful without the
     // registry row, so reclaim them rather than shifting the leak to the
-    // object store.
+    // object store. The transaction client is always released before this
+    // second pool connection is requested, so a size-one pool cannot deadlock.
     await deleteFailedDeployBytes(deps.pool, deps.bundleStore, d).catch(() => false)
     throw error
-  } finally {
-    client?.release()
   }
 }
 

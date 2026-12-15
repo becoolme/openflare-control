@@ -44,17 +44,25 @@ function deps(
   events: string[],
   options: { failRegister?: boolean } = {}
 ) {
-  const client = {
-    query: async (text: string) => {
-      events.push(text.includes('pg_advisory_xact_lock') ? 'db:lock' : `db:${text.split(/\s+/)[0]}`)
-      if (text.includes('as referenced')) return { rows: [{ referenced: false }], rowCount: 1 }
-      return { rows: [], rowCount: 0 }
-    },
-    release: () => events.push('release'),
-  }
+  let connections = 0
   return {
     pool: {
-      connect: async () => client,
+      connect: async () => {
+        const id = ++connections
+        events.push(`connect${id}`)
+        return {
+          query: async (text: string) => {
+            events.push(
+              text.includes('pg_advisory_xact_lock') ? 'db:lock' : `db:${text.split(/\s+/)[0]}`
+            )
+            if (text.includes('as referenced')) {
+              return { rows: [{ referenced: false }], rowCount: 1 }
+            }
+            return { rows: [], rowCount: 0 }
+          },
+          release: () => events.push(`release${id}`),
+        }
+      },
     },
     store: {
       registerBundleObject: async () => {
@@ -83,13 +91,17 @@ describe('uploadPlaneBundle durability', () => {
   it('removes unreferenced bytes when registration fails after they were stored', async () => {
     const bytes = new TextEncoder().encode('bundle bytes')
     const digest = sha256(bytes)
-    const bundles = new RecordingBundles()
     const events: string[] = []
+    const bundles = new RecordingBundles(events)
 
     await expect(
       uploadPlaneBundle(deps(bundles, events, { failRegister: true }), digest, bytes)
     ).rejects.toThrow('registry unavailable')
     expect(bundles.calls).toEqual(['put1', 'has', 'delete'])
+    // The cleanup recheck uses a second pooled connection. The registration
+    // client must be released first, or a size-one pool cannot make progress.
+    expect(events.indexOf('release1')).toBeLessThan(events.indexOf('connect2'))
+    expect(events.indexOf('release1')).toBeLessThan(events.indexOf('delete'))
   })
 
   it('repairs bytes under the mutation lock before committing registration', async () => {
@@ -103,13 +115,14 @@ describe('uploadPlaneBundle durability', () => {
     expect(bundles.calls).toEqual(['put1', 'has', 'put2'])
     expect(events).toEqual([
       'put1',
+      'connect1',
       'db:begin',
       'db:lock',
       'has',
       'put2',
       'register',
       'db:commit',
-      'release',
+      'release1',
     ])
     expect(bundleKeyFor(digest)).toContain(digest)
   })

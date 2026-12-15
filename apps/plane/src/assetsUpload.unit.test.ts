@@ -127,29 +127,42 @@ describe('asset upload cleanup guards', () => {
     const bytes = new TextEncoder().encode('object bytes')
     const digest = sha(bytes)
     const queries: string[] = []
-    const client = clientWith((text) => {
-      if (text.includes('coalesce(sum(bytes),0)')) {
-        return { rows: [{ n: PLANE_TEAM_ASSET_QUOTA }], rowCount: 1 }
-      }
-      if (text.includes('from plane_asset_objects')) {
-        return { rows: rowExists ? [{ '?column?': 1 }] : [], rowCount: rowExists ? 1 : 0 }
-      }
-      return undefined
-    }, queries)
+    const events: string[] = []
+    let connections = 0
+    const pool = {
+      connect: async () => {
+        const id = ++connections
+        events.push(`connect${id}`)
+        const client = clientWith((text) => {
+          if (text.includes('coalesce(sum(bytes),0)')) {
+            return { rows: [{ n: PLANE_TEAM_ASSET_QUOTA }], rowCount: 1 }
+          }
+          if (text.includes('from plane_asset_objects')) {
+            return { rows: rowExists ? [{ '?column?': 1 }] : [], rowCount: rowExists ? 1 : 0 }
+          }
+          return undefined
+        }, queries)
+        client.release = () => events.push(`release${id}`)
+        return client
+      },
+    }
     const deps = {
       assetStore: store,
-      pool: { connect: async () => client },
+      pool,
       store: {},
     } as unknown as Parameters<typeof uploadPlaneAssetObject>[0]
     await expect(uploadPlaneAssetObject(deps, team, digest, bytes)).rejects.toThrow(
       'Asset quota exceeded'
     )
-    return { store, team, digest }
+    return { store, team, digest, events }
   }
 
   it('removes bytes after a rollback when no object row exists', async () => {
-    const { store, team, digest } = await uploadOverQuota(false)
+    const { store, team, digest, events } = await uploadOverQuota(false)
     expect(await store.hasObject(team, digest)).toBe(false)
+    // The cleanup recheck uses a second pooled connection. The transaction
+    // client must be released first, or a size-one pool cannot make progress.
+    expect(events.indexOf('release1')).toBeLessThan(events.indexOf('connect2'))
   })
 
   it('keeps bytes after a rollback when a competing upload committed the row', async () => {

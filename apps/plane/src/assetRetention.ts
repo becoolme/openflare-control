@@ -186,6 +186,7 @@ async function deleteExpiredRow(
 }
 
 const ORPHAN_FILE_QUERY_BATCH = 500
+const ORPHAN_FILE_DELETE_CONCURRENCY = 16
 /** Orphan bytes are not live data, so they use a fixed grace window even
  * when row retention is disabled or configured much longer. One day is far
  * beyond any sane upload transaction while still bounding rollback/crash
@@ -246,11 +247,27 @@ export async function pruneOrphanedAssetFiles(
           )
           for (const row of rows as { digest: string }[]) live.add(`${kind}:${row.digest}`)
         }
-        for (const file of batch) {
-          if (file.digest !== null && live.has(`${file.kind}:${file.digest}`)) continue
-          await assets.deleteFile(file.teamId, file.kind, file.key)
-          if (file.kind === 'manifests') manifests++
-          else objects++
+        const unreferenced = batch.filter(
+          (file) => file.digest === null || !live.has(`${file.kind}:${file.digest}`)
+        )
+        // Delete bounded parallel slices. Hundreds of sequential slow object
+        // store calls would otherwise hold the team upload lock for minutes;
+        // allSettled still waits for a started slice before an error can
+        // release that lock.
+        for (const slice of chunks(unreferenced, ORPHAN_FILE_DELETE_CONCURRENCY)) {
+          const results = await Promise.allSettled(
+            slice.map(async (file) => {
+              await assets.deleteFile(file.teamId, file.kind, file.key)
+              return file
+            })
+          )
+          for (const result of results) {
+            if (result.status !== 'fulfilled') continue
+            if (result.value.kind === 'manifests') manifests++
+            else objects++
+          }
+          const failed = results.find((result) => result.status === 'rejected')
+          if (failed) throw (failed as PromiseRejectedResult).reason
         }
       })
     }

@@ -570,6 +570,12 @@ export class SignInLimiter {
     }
     evictHeld(false)
     if (this.entries.size > max) evictHeld(true)
+    // A tiny configured bound can be smaller than the keys of one attempt.
+    // Even then the memory bound wins over remembering the attempt.
+    for (const [key] of this.entries) {
+      if (this.entries.size <= max) break
+      this.entries.delete(key)
+    }
   }
 }
 

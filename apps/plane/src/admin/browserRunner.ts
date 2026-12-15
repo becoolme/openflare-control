@@ -222,7 +222,11 @@ async function installEgressGuard(cdp, sessionId, input) {
 export const browserRunRunnerSource = `${browserRunRunnerEgressSource}
 
 const ACTIONS = new Set(["content", "screenshot", "pdf"])
-const MAX_REQUEST_BODY_BYTES = 256 * 1024
+// Bound the body before JSON parsing without rejecting valid input: the
+// 128 KiB html check below is a JavaScript string-length check, and UTF-8 or
+// JSON escaping can make a valid maximum-size document several times larger
+// on the wire.
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024
 const MAX_RESULT_BODY_BYTES = 16 * 1024 * 1024
 
 const textEncoder = new TextEncoder()

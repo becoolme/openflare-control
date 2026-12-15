@@ -114,6 +114,13 @@ describe('SignInLimiter', () => {
     expect(limiter.retryAfter(['login:held-0'])).toBe(0)
     expect(limiter.retryAfter(['login:held-19'])).toBeGreaterThan(0)
   })
+
+  it("keeps the hard bound even when it is smaller than one attempt's keys", () => {
+    const t = clock()
+    const limiter = new SignInLimiter({ now: t.now, maxEntries: 1 })
+    limiter.fail(['login-at:192.0.2.1 user', 'ip:192.0.2.1', 'login:user'])
+    expect((limiter as unknown as { entries: Map<string, unknown> }).entries.size).toBe(1)
+  })
 })
 
 describe('sign-in limiter keys', () => {

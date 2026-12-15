@@ -298,7 +298,7 @@ describe('browser-run runner memory bounds', () => {
         headers: { authorization: `Bearer ${token}` },
         body: JSON.stringify({
           action: 'content',
-          input: { html: 'x'.repeat(300 * 1024) },
+          input: { html: 'x'.repeat(1024 * 1024) },
         }),
       }),
       {
@@ -315,6 +315,16 @@ describe('browser-run runner memory bounds', () => {
     expect(response.status).toBe(413)
     expect(await response.json()).toEqual({ error: 'request body too large' })
     expect(browserConnects).toBe(0)
+  })
+
+  it('accepts valid unicode HTML whose wire form is larger than 256 KiB', async () => {
+    const html = `<html><body>${'界'.repeat(90_000)}</body></html>`
+    const wire = JSON.stringify({ action: 'content', input: { html } })
+    expect(Buffer.byteLength(wire, 'utf8')).toBeGreaterThan(256 * 1024)
+    expect(Buffer.byteLength(wire, 'utf8')).toBeLessThan(1024 * 1024)
+
+    const result = await runEmbeddedQuickAction({ html })
+    expect(result.response.status).toBe(200)
   })
 
   it('rejects oversized HTML captures before serializing the result', async () => {

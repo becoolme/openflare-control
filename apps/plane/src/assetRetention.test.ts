@@ -167,6 +167,41 @@ maybe('asset retention', () => {
     expect(await store.hasObject(orphanTeam, liveDigest)).toBe(true)
   })
 
+  it('deletes orphaned files with bounded parallelism inside each lock batch', async () => {
+    class TimedStore extends MemoryAssetStore {
+      activeDeletes = 0
+      maxActiveDeletes = 0
+
+      override async deleteFile(
+        teamId: string,
+        kind: 'manifests' | 'objects',
+        key: string
+      ): Promise<void> {
+        this.activeDeletes += 1
+        this.maxActiveDeletes = Math.max(this.maxActiveDeletes, this.activeDeletes)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        try {
+          await super.deleteFile(teamId, kind, key)
+        } finally {
+          this.activeDeletes -= 1
+        }
+      }
+    }
+    const parallelTeam = `parallel-orphan-${suffix}`
+    const store = new TimedStore()
+    for (let index = 0; index < 40; index++) {
+      const bytes = new TextEncoder().encode(`parallel-orphan-${suffix}-${index}`)
+      await store.putObject(parallelTeam, createHash('sha256').update(bytes).digest('hex'), bytes)
+    }
+    const writeTimes = (store as unknown as { writeTimes: Map<string, number> }).writeTimes
+    for (const key of writeTimes.keys()) writeTimes.set(key, Date.now() - 2 * 86_400_000)
+
+    const report = await pruneAssets(pool, store, 7)
+    expect(report.orphanedObjectFilesDeleted).toBe(40)
+    expect(store.maxActiveDeletes).toBeGreaterThan(1)
+    expect(store.maxActiveDeletes).toBeLessThanOrEqual(16)
+  })
+
   it('claiming an expired manifest repins the manifest and object closure', async () => {
     const manifest = sha(`claim-${suffix}`)
     const object = sha(`claim-object-${suffix}`)
