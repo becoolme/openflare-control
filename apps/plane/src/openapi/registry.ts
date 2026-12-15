@@ -109,6 +109,7 @@ import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflo
 import { cronRunInput } from '../admin/cronRun.js'
 import { cachePurgeInput } from '../admin/services/cache.js'
 import { browserRunQuickActionInput, QUICK_ACTIONS } from '../admin/browserRun.js'
+import { MAX_BROWSER_RUN_EXPIRY_SECONDS } from '../browserRunPayload.js'
 import {
   connectBody,
   installStartBody,
@@ -2457,7 +2458,8 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
       'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
-      'is given; `jsonVars` requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token ' +
+      'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
+      'and cannot be combined with `vars`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
       '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
     body: deploySourceInput,
@@ -2862,7 +2864,7 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Run a Browser Run quick action',
     description:
       'Enqueues one `content`, `screenshot` or `pdf` capture through the team runner bridge. Exactly ' +
-      'one of `input.url` (http/https) or `input.html` is required. `expiresAt` may be at most 300 ' +
+      `one of \`input.url\` (http/https) or \`input.html\` is required. \`expiresAt\` may be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} ` +
       'seconds in the future. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
     body: browserRunQuickActionInput,
     status: 202,
