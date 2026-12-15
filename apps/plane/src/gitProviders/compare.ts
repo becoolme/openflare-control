@@ -15,6 +15,7 @@ import { readBoundedResponseJson } from '../httpResponse.js'
 import {
   addressGuardFor,
   createPinnedLookup,
+  loopbackOrMetadataHostname,
   unbracketIpLiteral,
   type OutboundDnsLookup,
 } from '../outboundUrl.js'
@@ -154,7 +155,7 @@ export function createPinnedForgeFetch(
   maxBytes = DEFAULT_MAX_BYTES
 ): CompareFetch {
   const guard = addressGuardFor('private-network')
-  const lookup = createPinnedLookup(resolve, 'git compare', guard)
+  const lookup = createPinnedLookup(resolve, 'git compare', guard, loopbackOrMetadataHostname)
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
     if (url.protocol !== 'https:') throw new Error('git compare requires https')

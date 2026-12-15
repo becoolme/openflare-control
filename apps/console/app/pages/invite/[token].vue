@@ -7,11 +7,12 @@
  *  happens in another tab on plain `/sign-in`: the token is never copied
  *  into a `next` target (the console refuses to for account-link paths) or
  *  into browser storage. Coming back to this tab checks the session again. */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
-import { accountCall, accountError, passwordIssue, signInAfter } from '~/utils/accountLinks'
+import { accountCall, accountError, passwordFieldIssue, signInAfter } from '~/utils/accountLinks'
+import { focusFirstInvalidControl } from '~/utils/formValidation'
 import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
@@ -43,6 +44,25 @@ const password = ref('')
 const confirm = ref('')
 const doneHref = ref('/')
 const signInFailed = ref(false)
+const fieldErrors = reactive({ login: '', password: '', confirm: '' })
+
+function clearFieldErrors() {
+  fieldErrors.login = ''
+  fieldErrors.password = ''
+  fieldErrors.confirm = ''
+}
+
+function applyPasswordIssue() {
+  const issue = passwordFieldIssue(password.value, confirm.value, t, {
+    login: login.value.trim(),
+    email: invite.value?.email,
+  })
+  if (!issue) return false
+  error.value = null
+  if (issue.fields.includes('password')) fieldErrors.password = issue.message
+  if (issue.fields.includes('confirm')) fieldErrors.confirm = issue.message
+  return true
+}
 
 const teamLine = computed(() =>
   invite.value?.teamId
@@ -101,11 +121,12 @@ onMounted(async () => {
 
 async function create() {
   if (pending.value) return
-  error.value = passwordIssue(password.value, confirm.value, t, {
-    login: login.value.trim(),
-    email: invite.value?.email,
-  })
-  if (error.value) return
+  error.value = null
+  clearFieldErrors()
+  if (applyPasswordIssue()) {
+    await focusFirstInvalidControl()
+    return
+  }
   pending.value = true
   const chosen = login.value.trim()
   const result = await accountCall('/api/v1/invites/accept', {
@@ -116,7 +137,11 @@ async function create() {
   })
   if (!result.ok) {
     pending.value = false
-    error.value = accountError(result, t)
+    const message = accountError(result, t)
+    if (result.code === 'OF_PASSWORD_WEAK') fieldErrors.password = message
+    else if (result.code === 'OF_USER_EXISTS') fieldErrors.login = message
+    else error.value = message
+    if (!error.value) await focusFirstInvalidControl()
     return
   }
   const signedIn = await signInAfter(chosen, password.value)
@@ -186,6 +211,7 @@ async function acceptAsUser() {
         <label class="control-field"
           >{{ t('signIn.login')
           }}<input
+            id="invite-login"
             v-model="login"
             name="login"
             class="inp"
@@ -195,7 +221,13 @@ async function acceptAsUser() {
             required
             pattern="[a-z][a-z0-9_\-]{0,62}"
             maxlength="63"
+            :aria-invalid="fieldErrors.login ? 'true' : undefined"
+            :aria-describedby="fieldErrors.login ? 'invite-login-error' : undefined"
+            @input="fieldErrors.login = ''"
         /></label>
+        <p v-if="fieldErrors.login" id="invite-login-error" role="alert" class="account-error">
+          {{ fieldErrors.login }}
+        </p>
         <p class="muted account-hint">{{ t('invite.loginHint') }}</p>
         <label class="control-field"
           >{{ t('account.displayNameOptional')
@@ -209,6 +241,7 @@ async function acceptAsUser() {
         <label class="control-field"
           >{{ t('account.newPassword')
           }}<input
+            id="invite-password"
             v-model="password"
             name="password"
             type="password"
@@ -216,11 +249,18 @@ async function acceptAsUser() {
             autocomplete="new-password"
             required
             maxlength="1024"
+            :aria-invalid="fieldErrors.password ? 'true' : undefined"
+            :aria-describedby="fieldErrors.password ? 'invite-password-error' : undefined"
+            @input="fieldErrors.password = ''"
         /></label>
+        <p v-if="fieldErrors.password" id="invite-password-error" role="alert" class="account-error">
+          {{ fieldErrors.password }}
+        </p>
         <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
         <label class="control-field"
           >{{ t('account.confirmPassword')
           }}<input
+            id="invite-confirm"
             v-model="confirm"
             name="confirm"
             type="password"
@@ -228,7 +268,13 @@ async function acceptAsUser() {
             autocomplete="new-password"
             required
             maxlength="1024"
+            :aria-invalid="fieldErrors.confirm ? 'true' : undefined"
+            :aria-describedby="fieldErrors.confirm ? 'invite-confirm-error' : undefined"
+            @input="fieldErrors.confirm = ''"
         /></label>
+        <p v-if="fieldErrors.confirm" id="invite-confirm-error" role="alert" class="account-error">
+          {{ fieldErrors.confirm }}
+        </p>
         <p v-if="error" role="alert" class="account-error">{{ error }}</p>
         <UiButton variant="primary" type="submit" :disabled="pending">{{
           pending ? t('invite.creating') : t('invite.create')

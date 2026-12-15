@@ -304,7 +304,7 @@ async function submitDelete() {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('d1.loading')" />
           <tr v-else-if="error"
-            ><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
+            ><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
           >
           <tr v-else-if="databases.length === 0"
             ><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr

@@ -210,9 +210,21 @@ function discard() {
   note.value = ''
 }
 
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await load()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (isAdmin.value) await run(load)
+  if (isAdmin.value) await loadInitial()
 })
 const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â€”')
 </script>
@@ -224,7 +236,17 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         >Which management actions ask for a second factor again</span
       ></summary
     >
-    <p v-if="error" role="alert" data-test="step-up-policy-error">{{ error }}</p>
+    <p v-if="error" role="alert" data-test="step-up-policy-error"
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
+    >
     <p v-else-if="note" class="pnl-note" role="status" data-test="step-up-policy-note">{{
       note
     }}</p>
