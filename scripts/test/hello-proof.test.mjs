@@ -7,7 +7,9 @@
 //   node --test scripts/test/hello-proof.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -90,6 +92,71 @@ test('wrapper and in-container proof share one phase contract', () => {
   assert.match(wrapperSource, /helloFailureKind/)
   assert.doesNotMatch(wrapperSource, /stdio: 'inherit'/)
 })
+
+// Behavioural wrapper check with a stub `docker` that plays back a fixed
+// proof outcome: the wrapper must stream the proof output, classify the
+// phase, print the matching hint, and preserve the exit code. Unix-only
+// (the stub is a /bin/sh script); skipped where sh is unavailable.
+const wrapperPath = join(root, 'scripts/hello-all-in-one.mjs')
+function runWrapperWithStub(script) {
+  const dir = mkdtempSync(join(tmpdir(), 'hello-proof-test-'))
+  try {
+    const stub = join(dir, 'docker')
+    writeFileSync(stub, `#!/bin/sh\n${script}\n`)
+    chmodSync(stub, 0o755)
+    return spawnSync('node', [wrapperPath], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test(
+  'wrapper streams output and splits verify failures from stack failures',
+  { skip: process.platform === 'win32' && 'stub docker needs /bin/sh' },
+  () => {
+    // Verification fetch failed after apply (pinned exit code).
+    const verify = runWrapperWithStub(
+      [
+        'echo "cell applied the publication"',
+        'echo "verification fetch failed after the cell applied the publication (revision 4): boom" >&2',
+        'exit 2',
+      ].join('\n')
+    )
+    assert.equal(verify.status, 2, verify.stderr)
+    assert.match(verify.stdout, /cell applied the publication/, 'proof output is streamed')
+    assert.match(verify.stderr, /verification failed after the cell applied the publication/)
+    assert.doesNotMatch(verify.stderr, /Is the stack up/)
+
+    // Same phase against an older proof image: marker only, exit 1.
+    const stale = runWrapperWithStub(
+      [
+        'echo "cell applied the publication"',
+        'echo "Error: getaddrinfo ENOTFOUND of-host" >&2',
+        'exit 1',
+      ].join('\n')
+    )
+    assert.equal(stale.status, 1, stale.stderr)
+    assert.match(stale.stderr, /verification failed after the cell applied the publication/)
+    assert.doesNotMatch(stale.stderr, /Is the stack up/)
+
+    // Failure before anything applied: generic hint, exit preserved.
+    const down = runWrapperWithStub('echo "no such service" >&2\nexit 1')
+    assert.equal(down.status, 1, down.stderr)
+    assert.match(down.stderr, /Is the stack up\?/)
+    assert.doesNotMatch(down.stderr, /verification failed/)
+
+    // Success: streamed output, no hint, exit 0.
+    const ok = runWrapperWithStub(
+      'echo "cell applied the publication"\necho "worker response: hello from openflare: one click works"\nexit 0'
+    )
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(ok.stdout, /worker response: hello from openflare: one click works/)
+    assert.doesNotMatch(ok.stderr, /hello failed|verification failed/)
+  }
+)
 
 test('proof resolves the registered cell endpoint instead of hardcoding of-host', () => {
   // No unconditional of-host default remains in the proof...

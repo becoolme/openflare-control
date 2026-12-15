@@ -159,7 +159,7 @@ if (!process.env.INGRESS) {
 const ingress = resolveHelloIngress(process.env.INGRESS, endpoints)
 console.log(`verifying through ${ingress} (Host: ${hostname})`)
 
-let body: string
+let body: string | undefined
 try {
   body = await new Promise<string>((resolve, reject) => {
     const req = request(ingress, { headers: { host: hostname, connection: 'close' } }, (res) => {
@@ -188,11 +188,15 @@ try {
       'ingress address above is reachable from the plane container (under the ' +
       'containers overlay it is the registered bridge-gateway endpoint).'
   )
-  process.exit(HELLO_VERIFY_FAILED_EXIT_CODE)
+  // exitCode, not process.exit(): the lines above must flush to a piped
+  // stdout/stderr before the process ends.
+  process.exitCode = HELLO_VERIFY_FAILED_EXIT_CODE
 }
 
-console.log('')
-console.log(`worker response: ${body.trim()}`)
-console.log('')
-console.log('hello world complete. Invoke it yourself:')
-console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.OF_PORT ?? '8080'}/`)
+if (body !== undefined) {
+  console.log('')
+  console.log(`worker response: ${body.trim()}`)
+  console.log('')
+  console.log('hello world complete. Invoke it yourself:')
+  console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.OF_PORT ?? '8080'}/`)
+}
