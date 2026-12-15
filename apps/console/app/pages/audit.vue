@@ -39,7 +39,9 @@ const pending = ref(false)
 const error = ref<string | null>(null)
 const expanded = ref<string | null>(null)
 
+let loadSeq = 0
 async function load(append = false) {
+  const seq = ++loadSeq
   pending.value = true
   error.value = null
   try {
@@ -47,12 +49,13 @@ async function load(append = false) {
       '/api/v1/audit-events' +
         auditQuery(filters, { limit: PAGE_SIZE, cursor: append ? nextCursor.value : null })
     )
+    if (seq !== loadSeq) return
     events.value = append ? [...events.value, ...page.events] : page.events
     nextCursor.value = page.nextCursor
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (seq === loadSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === loadSeq) pending.value = false
   }
 }
 

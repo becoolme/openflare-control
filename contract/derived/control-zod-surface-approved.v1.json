@@ -1584,6 +1584,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/notifications/channels/{channelId}/reveal-secret"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/notifications/channels/{channelId}/rotate-secret"
     },
     {
@@ -1625,6 +1629,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/notifications/channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret"
     },
     {
       "method": "POST",
@@ -55319,7 +55327,9 @@
               "durable-object",
               "container",
               "analytics-engine",
-              "r2"
+              "r2",
+              "workflow",
+              "queue"
             ]
           },
           "values": [
@@ -55331,7 +55341,9 @@
             "durable-object",
             "container",
             "analytics-engine",
-            "r2"
+            "r2",
+            "workflow",
+            "queue"
           ]
         }
       ],
@@ -57888,6 +57900,28 @@
       ]
     },
     {
+      "key": "POST /api/v1/notifications/channels/{channelId}/reveal-secret",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secret",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/notifications/channels/{channelId}/rotate-secret",
       "typed": true,
       "bodyFields": [],
@@ -59130,6 +59164,28 @@
           "path": "url",
           "type": "string",
           "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secret",
+          "type": "string",
+          "optional": false,
           "nullable": false,
           "defaulted": false
         }

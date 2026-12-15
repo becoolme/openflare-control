@@ -18267,7 +18267,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_compose_deploy",
         "summary": "Deploy a reviewed compose file",
-        "description": "Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.",
+        "description": "Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. A durable deploy intent records the planned names before the first create. If a plane restart interrupts the loop, retrying the same revision adopts the services tagged with that intent instead of reporting `OF_COMPOSE_NAME_CONFLICT`, and creates only the missing ones. A same-name container from another deployment still conflicts. Within one live request, when a later service fails, services this request created are deleted newest first and the original error is returned. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed; an abandoned intent is marked interrupted and rolled back after a grace period by the job sweeper.",
         "tags": [
           "cells",
           "teams"
@@ -38770,7 +38770,9 @@
                       "durable-object",
                       "container",
                       "analytics-engine",
-                      "r2"
+                      "r2",
+                      "workflow",
+                      "queue"
                     ]
                   },
                   "git": {
@@ -43277,7 +43279,7 @@
       "post": {
         "operationId": "post_notifications_channels",
         "summary": "Create a global notification channel",
-        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.",
         "tags": [
           "management"
         ],
@@ -44076,11 +44078,82 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/notifications/channels/{channelId}/reveal-secret": {
+      "post": {
+        "operationId": "post_notifications_channels_by_channelId_reveal_secret",
+        "summary": "Reveal a global webhook channel signing secret",
+        "description": "Authorized recovery read for the current secret; the secret itself is never written to audit details.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "secret"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "notifications:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "notifications:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/notifications/channels/{channelId}/rotate-secret": {
       "post": {
         "operationId": "post_notifications_channels_by_channelId_rotate_secret",
         "summary": "Rotate a global webhook channel signing secret",
-        "description": "The new secret is returned once, by this call only.",
+        "description": "The new secret is returned in this response and can be re-read through the audited reveal-secret operation.",
         "tags": [
           "management"
         ],
@@ -47866,7 +47939,7 @@
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels",
         "summary": "Create a team notification channel",
-        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.",
         "tags": [
           "teams"
         ],
@@ -48707,11 +48780,90 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret": {
+      "post": {
+        "operationId": "post_teams_by_teamId_notifications_channels_by_channelId_reveal_secret",
+        "summary": "Reveal a team webhook channel signing secret",
+        "description": "Authorized recovery read for the current secret; the secret itself is never written to audit details.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "secret"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "notifications:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "notifications:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret": {
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels_by_channelId_rotate_secret",
         "summary": "Rotate a team webhook channel signing secret",
-        "description": "The new secret is returned once, by this call only.",
+        "description": "The new secret is returned in this response and can be re-read through the audited reveal-secret operation.",
         "tags": [
           "teams"
         ],

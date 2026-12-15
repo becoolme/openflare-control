@@ -1,12 +1,13 @@
 import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import {
+  MAX_WORKFLOWS_PER_WORKER,
   OfControlError,
   containerCapabilityNeeds,
   requiredCapabilities,
   type OfCellCapabilityKey,
 } from 'openflare-control'
-import { generatedId } from './admin/context.js'
+import { generatedId, sha256 } from './admin/context.js'
 
 const sources = {
   hello:
@@ -139,6 +140,89 @@ const sources = {
     '}',
     '',
   ].join('\n'),
+  workflow: [
+    'import { WorkflowEntrypoint } from "cloudflare:workers"',
+    '',
+    'export class OrderWorkflow extends WorkflowEntrypoint {',
+    '  async run(event, step) {',
+    '    const payload = event.payload ?? {}',
+    '    const order = await step.do("create-order", async () => ({',
+    '      id: String(payload.id ?? "order-1"),',
+    '      item: String(payload.item ?? "book"),',
+    '    }))',
+    '    await step.sleep("wait-payment", "2 seconds")',
+    '    return step.do("charge-order", async () => ({',
+    '      orderId: order.id,',
+    '      item: order.item,',
+    '      total: 42,',
+    '      charged: true,',
+    '    }))',
+    '  }',
+    '}',
+    '',
+    'export default {',
+    '  async fetch(req, env) {',
+    '    const url = new URL(req.url)',
+    '    if (url.pathname === "/start") {',
+    '      if (req.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405, headers: { allow: "POST" } })',
+    '      const text = await req.text()',
+    '      let params = {}',
+    '      if (text) {',
+    '        try {',
+    '          params = JSON.parse(text)',
+    '        } catch {',
+    '          return Response.json({ error: "request body must be JSON" }, { status: 400 })',
+    '        }',
+    '      }',
+    '      const instance = await env.ORDER_WORKFLOW.create({ params })',
+    '      return Response.json({ id: instance.id })',
+    '    }',
+    '    if (url.pathname === "/status") {',
+    '      if (req.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405, headers: { allow: "GET" } })',
+    '      const id = url.searchParams.get("id")',
+    '      if (!id) return Response.json({ error: "id query parameter is required" }, { status: 400 })',
+    '      try {',
+    '        const instance = await env.ORDER_WORKFLOW.get(id)',
+    '        return Response.json(await instance.status())',
+    '      } catch (error) {',
+    '        const message = error instanceof Error ? error.message : String(error)',
+    '        if (message.includes("instance.not_found")) {',
+    '          return Response.json({ error: "workflow instance not found", id }, { status: 404 })',
+    '        }',
+    '        throw error',
+    '      }',
+    '    }',
+    '    return new Response("POST /start (JSON params) creates an order workflow instance; GET /status?id=<id> reports it\\n")',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
+  queue: [
+    'export default {',
+    '  async fetch(req, env) {',
+    '    const url = new URL(req.url)',
+    '    if (url.pathname === "/enqueue") {',
+    '      if (req.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405, headers: { allow: "POST" } })',
+    '      const body = await req.text()',
+    '      if (!body) return Response.json({ error: "message body is required" }, { status: 400 })',
+    '      await env.QUEUE.send(body)',
+    '      return Response.json({ queued: true })',
+    '    }',
+    '    if (url.pathname === "/" && req.method === "GET") {',
+    '      return new Response("POST /enqueue sends the request body to this Worker queue; the queue handler logs each message - open Logs in the console to see them\\n")',
+    '    }',
+    '    return Response.json({ error: "not found", routes: ["GET /", "POST /enqueue"] }, { status: 404 })',
+    '  },',
+    '  async queue(batch, env) {',
+    '    for (const message of batch.messages) {',
+    '      const body = typeof message.body === "string" ? message.body : JSON.stringify(message.body)',
+    '      console.log(`queue message ${message.id}: ${body}`)',
+    '      message.ack()',
+    '    }',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
 } as const
 export type TemplateName = keyof typeof sources
 export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
@@ -215,6 +299,8 @@ export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
     ]
   if (plan.name === 'r2')
     return [{ name: 'BUCKET', type: 'R2', resourceId: `${templateWorkerName(workerId)}-bucket` }]
+  if (plan.name === 'queue')
+    return [{ name: 'QUEUE', type: 'QUEUE', resourceId: templateQueueId(plan) }]
   if (plan.name !== 'kv-d1') return []
   return [
     { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
@@ -227,6 +313,34 @@ export function templateCrons(plan: WorkerTemplatePlan) {
   return plan.name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : []
 }
 
+/** Deterministic per-attempt queue id, so the QUEUE binding and the queue
+ *  consumer registration name the same provisioned queue on every replay. */
+function templateQueueId(plan: WorkerTemplatePlan): string {
+  return generatedId(plan.attemptId + ':queue')
+}
+
+/** Queue consumer registrations a template ships on its first version; the
+ *  `queue` template both produces into and consumes its provisioned queue. */
+export function templateQueueConsumers(plan: WorkerTemplatePlan, workerId: string) {
+  if (plan.name !== 'queue') return []
+  return [
+    {
+      queueId: templateQueueId(plan),
+      queueName: `${templateWorkerName(workerId)}-queue`,
+    },
+  ]
+}
+
+/** Workflow declarations a template ships; the `workflow` template declares
+ *  its single engine class so the first version's `ORDER_WORKFLOW` binding
+ *  resolves. Workflow declarations are worker-scoped rows, not version
+ *  fields, so provisioning inserts them (see provisionTemplateResources). */
+export function templateWorkflows(plan: WorkerTemplatePlan) {
+  return plan.name === 'workflow'
+    ? [{ name: 'order-workflow', binding: 'ORDER_WORKFLOW', className: 'OrderWorkflow' }]
+    : []
+}
+
 /** Cell capabilities the template's first version needs. Checked when the
  * Worker is created, so a cell that cannot run the template refuses up front
  * instead of leaving a Worker with no deployable version behind. */
@@ -234,8 +348,8 @@ export function templateRequiredCapabilities(plan: WorkerTemplatePlan): OfCellCa
   return requiredCapabilities({
     cronCount: templateCrons(plan).length,
     bindingTypes: templateBindings(plan, '').map((b) => b.type),
-    queueConsumerCount: 0,
-    workflowCount: 0,
+    queueConsumerCount: templateQueueConsumers(plan, '').length,
+    workflowCount: templateWorkflows(plan).length,
     crossWorkerWorkflowCount: 0,
     serviceEntrypointCount: 0,
     ...containerCapabilityNeeds(templateContainers(plan)),
@@ -255,30 +369,115 @@ export async function provisionTemplateResources(
     (x) => x.type !== 'DO' && x.type !== 'ANALYTICS_ENGINE'
   )) {
     const kv = b.type === 'KV'
-    const title = b.type === 'R2' ? b.resourceId : name + (kv ? '-kv' : '-db')
-    const inserted = kv
-      ? await client.query(
-          `insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title,shared_storage)
+    const title =
+      b.type === 'R2'
+        ? b.resourceId
+        : b.type === 'QUEUE'
+          ? `${name}-queue`
+          : name + (kv ? '-kv' : '-db')
+    let inserted
+    if (kv) {
+      inserted = await client.query(
+        `insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title,shared_storage)
           values($1,'ofkv_'||$1,$2,$3,$4,true) on conflict do nothing`,
-          [b.resourceId, team, cell, title]
-        )
-      : b.type === 'R2'
-        ? await client.query(
-            `insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id,shared_storage)
+        [b.resourceId, team, cell, title]
+      )
+    } else if (b.type === 'R2') {
+      inserted = await client.query(
+        `insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id,shared_storage)
             values($1,$2,$3,$4,true) on conflict do nothing`,
-            [title, 'of-' + generatedId(plan.attemptId + ':r2'), team, cell]
-          )
-        : await client.query(
-            `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
+        [title, 'of-' + generatedId(plan.attemptId + ':r2'), team, cell]
+      )
+    } else if (b.type === 'QUEUE') {
+      inserted = await client.query(
+        `insert into plane_queues (queue_id,team_id,cluster_id,name)
+         values ($1,$2,$3,$4) on conflict do nothing`,
+        [b.resourceId, team, cell, title]
+      )
+    } else {
+      inserted = await client.query(
+        `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
             values($1,$2,$3,$4) on conflict do nothing`,
-            [b.resourceId, team, cell, title]
-          )
+        [b.resourceId, team, cell, title]
+      )
+    }
     if (!inserted.rowCount)
       throw new OfControlError(
         409,
         `${b.type} resource already exists: ${title}`,
         'OF_TEMPLATE_RESOURCE_CONFLICT'
       )
+  }
+  // Workflow declarations are worker-scoped rows published with the first
+  // version, so they are provisioned here in the same transaction. The
+  // workflow id and unique key derive deterministically (the same formulas
+  // the workflows service uses), so a retry after a rollback — or a manual
+  // declaration of exactly this workflow — adopts the row instead of
+  // duplicating it; any other name/binding collision conflicts.
+  const worker = `${team}:${name}`
+  for (const wf of templateWorkflows(plan)) {
+    const uniqueKey = sha256(`${worker}:workflow:${wf.name}`)
+    const conflict = () =>
+      new OfControlError(
+        409,
+        `Workflow resource already exists: ${wf.name}`,
+        'OF_TEMPLATE_RESOURCE_CONFLICT'
+      )
+    const [collision] = (
+      await client.query(
+        `select 1 from plane_workflows
+          where worker_id=$1
+            and ((name=$2 and (class_name is distinct from $3 or binding is distinct from $4
+                                or unique_key is distinct from $5 or service_worker_id is not null))
+                 or (name<>$2 and binding=$4))`,
+        [worker, wf.name, wf.className, wf.binding, uniqueKey]
+      )
+    ).rows
+    const [targetCollision] = (
+      await client.query(
+        `select 1 from plane_workflows
+          where worker_id<>$1 and coalesce(service_worker_id,worker_id)=$1 and name=$2`,
+        [worker, wf.name]
+      )
+    ).rows
+    if (collision || targetCollision) throw conflict()
+    // Adopting an identical declaration adds no row; a fresh one must keep
+    // the per-Worker cap the workflows service enforces.
+    const [sameName] = (
+      await client.query('select name from plane_workflows where worker_id=$1 and name=$2', [
+        worker,
+        wf.name,
+      ])
+    ).rows
+    if (!sameName) {
+      const [count] = (
+        await client.query('select count(*)::int as n from plane_workflows where worker_id=$1', [
+          worker,
+        ])
+      ).rows
+      if (Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
+        throw new OfControlError(
+          409,
+          'Too many workflows for this worker',
+          'OF_TEMPLATE_RESOURCE_CONFLICT'
+        )
+      }
+    }
+    await client.query(
+      `insert into plane_workflows
+       (workflow_id,worker_id,team_id,cluster_id,name,class_name,binding,unique_key)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (worker_id,name) do nothing`,
+      [
+        generatedId(`${cell}:${worker}:workflow:${wf.name}`),
+        worker,
+        team,
+        cell,
+        wf.name,
+        wf.className,
+        wf.binding,
+        uniqueKey,
+      ]
+    )
   }
 }
 

@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest'
-import { normalizeOfContainers, serializeBinding, type OfBindingRecord } from 'openflare-control'
+import { describe, it, expect, vi } from 'vitest'
+import type { PoolClient } from 'pg'
+import {
+  MAX_WORKFLOWS_PER_WORKER,
+  normalizeOfContainers,
+  serializeBinding,
+  type OfBindingRecord,
+} from 'openflare-control'
 import {
   templateNames,
   planTemplate,
@@ -8,7 +14,10 @@ import {
   templateCrons,
   templateDurableObjects,
   templateCompatibilityFlags,
+  provisionTemplateResources,
+  templateQueueConsumers,
   templateRequiredCapabilities,
+  templateWorkflows,
   type TemplateName,
 } from './workerTemplates.js'
 
@@ -263,5 +272,258 @@ describe('worker templates', () => {
       ).status
     ).toBe(405)
     expect((await mod.fetch(new Request('http://worker/elsewhere'), env)).status).toBe(404)
+  })
+  it('the workflow and queue templates bind QUEUE/declare OrderWorkflow and require their cell capabilities', async () => {
+    const workflow = planTemplate('workflow', 'main.js', '2025-01-01')
+    // No version binding: the ORDER_WORKFLOW env name comes from the
+    // worker-scoped workflow declaration the template provisions.
+    expect(templateBindings(workflow, 'team:my-box')).toEqual([])
+    expect(templateWorkflows(workflow)).toEqual([
+      { name: 'order-workflow', binding: 'ORDER_WORKFLOW', className: 'OrderWorkflow' },
+    ])
+    expect(templateQueueConsumers(workflow, 'team:my-box')).toEqual([])
+    expect(templateRequiredCapabilities(workflow)).toEqual(['workflows'])
+    expect(workflow.source).toContain('class OrderWorkflow extends WorkflowEntrypoint')
+    expect(workflow.source).toContain('env.ORDER_WORKFLOW.create({ params })')
+
+    const queue = planTemplate('queue', 'main.js', '2025-01-01')
+    const [binding] = templateBindings(queue, 'team:my-box')
+    expect(binding).toMatchObject({ name: 'QUEUE', type: 'QUEUE' })
+    expect(binding!.resourceId).toMatch(/^[a-f0-9]{26}$/)
+    // The consumer registration names the same provisioned queue as the
+    // producer binding, with the worker-derived queue name.
+    expect(templateQueueConsumers(queue, 'team:my-box')).toEqual([
+      { queueId: binding!.resourceId, queueName: 'my-box-queue' },
+    ])
+    expect(templateWorkflows(queue)).toEqual([])
+    // A QUEUE binding is served by of-sql (`d1`) and the consumer needs the
+    // `queue` dispatch capability.
+    expect(templateRequiredCapabilities(queue)).toEqual(['d1', 'queue'])
+    expect(
+      serializeBinding(
+        {
+          ...(binding as OfBindingRecord),
+          permissionRead: true,
+          permissionWrite: true,
+        },
+        'team:my-box',
+        null,
+        []
+      )
+    ).toEqual({
+      type: 'queue',
+      name: 'QUEUE',
+      queueId: binding!.resourceId,
+      queueName: binding!.resourceId,
+      permissions: { read: true, write: true },
+    })
+
+    // Provisioning a fresh workflow declaration respects the per-Worker cap
+    // the workflows service enforces (adopting an identical one adds no row).
+    const workflowClient = (existing: number, sameName: boolean) => {
+      const queries: string[] = []
+      const client = {
+        query: async (sql: string) => {
+          queries.push(sql)
+          if (sql.includes('count(*)')) return { rows: [{ n: existing }] }
+          if (sql.includes('select name from plane_workflows')) {
+            return { rows: sameName ? [{ name: 'order-workflow' }] : [] }
+          }
+          return { rows: [], rowCount: 1 }
+        },
+      } as unknown as PoolClient
+      return { client, queries }
+    }
+    const capped = workflowClient(MAX_WORKFLOWS_PER_WORKER, false)
+    await expect(
+      provisionTemplateResources(
+        capped.client,
+        planTemplate('workflow', 'main.js', '2025-01-01'),
+        'team',
+        'cell',
+        'orders'
+      )
+    ).rejects.toMatchObject({ status: 409, errorCode: 'OF_TEMPLATE_RESOURCE_CONFLICT' })
+    expect(capped.queries.some((q) => q.includes('insert into plane_workflows'))).toBe(false)
+    const adopting = workflowClient(MAX_WORKFLOWS_PER_WORKER, true)
+    await expect(
+      provisionTemplateResources(
+        adopting.client,
+        planTemplate('workflow', 'main.js', '2025-01-01'),
+        'team',
+        'cell',
+        'orders'
+      )
+    ).resolves.toBeUndefined()
+
+    // No other template picks up the new hooks or capability requirements.
+    for (const name of templateNames) {
+      const plan = planTemplate(name, 'main.js', '2025-01-01')
+      expect(templateWorkflows(plan), name).toEqual(
+        name === 'workflow'
+          ? [{ name: 'order-workflow', binding: 'ORDER_WORKFLOW', className: 'OrderWorkflow' }]
+          : []
+      )
+      expect(templateQueueConsumers(plan, 'team:box'), name).toHaveLength(name === 'queue' ? 1 : 0)
+      const required = templateRequiredCapabilities(plan)
+      if (name !== 'workflow') expect(required, name).not.toContain('workflows')
+      if (name !== 'queue') expect(required, name).not.toContain('queue')
+    }
+  })
+  it('the workflow template runs durable steps and starts/reports instances over fetch', async () => {
+    const plan = planTemplate('workflow', 'main.js', '2025-01-01')
+    class FakeWorkflowEntrypoint {
+      constructor(readonly env: unknown) {}
+    }
+    const factory = new Function(
+      'WorkflowEntrypoint',
+      plan.source
+        .replace(/^import .*$/gm, '')
+        .replace('export class OrderWorkflow', 'class OrderWorkflow')
+        .replace('export default', 'const __default =') +
+        '\nreturn { default: __default, OrderWorkflow }'
+    )
+    const loaded = factory(FakeWorkflowEntrypoint) as {
+      default: TemplateModule
+      OrderWorkflow: new (env: unknown) => {
+        run: (event: { payload?: Record<string, unknown> }, step: unknown) => Promise<unknown>
+      }
+    }
+    const calls: string[] = []
+    const step = {
+      do: async (name: string, fn: () => unknown) => {
+        calls.push(`do:${name}`)
+        return fn()
+      },
+      sleep: async (name: string, duration: string) => {
+        calls.push(`sleep:${name}:${duration}`)
+      },
+    }
+    const workflow = new loaded.OrderWorkflow({})
+    await expect(workflow.run({ payload: { id: 'order-9', item: 'pen' } }, step)).resolves.toEqual({
+      orderId: 'order-9',
+      item: 'pen',
+      total: 42,
+      charged: true,
+    })
+    expect(calls).toEqual(['do:create-order', 'sleep:wait-payment:2 seconds', 'do:charge-order'])
+    calls.length = 0
+    await expect(workflow.run({ payload: {} }, step)).resolves.toMatchObject({
+      orderId: 'order-1',
+      item: 'book',
+    })
+
+    const createdWith: unknown[] = []
+    const env = {
+      ORDER_WORKFLOW: {
+        create: async (opts: unknown) => {
+          createdWith.push(opts)
+          return { id: `instance-${createdWith.length}` }
+        },
+        get: async (id: string) => {
+          if (id === 'missing') throw new Error('instance.not_found')
+          return {
+            status: async () => ({
+              status: 'complete',
+              output: { orderId: 'order-9', item: 'pen', total: 42, charged: true },
+            }),
+          }
+        },
+      },
+    }
+    const fetch = loaded.default.fetch
+    const started = await fetch(
+      new Request('http://worker/start', {
+        method: 'POST',
+        body: JSON.stringify({ id: 'order-9', item: 'pen' }),
+      }),
+      env
+    )
+    expect(started.status).toBe(200)
+    await expect(started.json()).resolves.toEqual({ id: 'instance-1' })
+    expect(createdWith).toEqual([{ params: { id: 'order-9', item: 'pen' } }])
+
+    // An empty body starts with default params; malformed JSON refuses
+    // without creating an instance.
+    const defaulted = await fetch(new Request('http://worker/start', { method: 'POST' }), env)
+    expect(defaulted.status).toBe(200)
+    expect(createdWith[1]).toEqual({ params: {} })
+    const malformed = await fetch(
+      new Request('http://worker/start', { method: 'POST', body: '{nope' }),
+      env
+    )
+    expect(malformed.status).toBe(400)
+    expect(createdWith).toHaveLength(2)
+    expect((await fetch(new Request('http://worker/start'), env)).status).toBe(405)
+
+    const status = await fetch(new Request('http://worker/status?id=instance-1'), env)
+    expect(status.status).toBe(200)
+    await expect(status.json()).resolves.toMatchObject({
+      status: 'complete',
+      output: { total: 42 },
+    })
+    expect((await fetch(new Request('http://worker/status'), env)).status).toBe(400)
+    expect((await fetch(new Request('http://worker/status?id=missing'), env)).status).toBe(404)
+    expect(
+      (await fetch(new Request('http://worker/status?id=instance-1', { method: 'POST' }), env))
+        .status
+    ).toBe(405)
+    const index = await fetch(new Request('http://worker/'), env)
+    expect(index.status).toBe(200)
+    await expect(index.text()).resolves.toContain('POST /start')
+  })
+  it('the queue template enqueues over fetch and logs + acks each consumed message', async () => {
+    type QueueModule = TemplateModule & {
+      queue: (
+        batch: { messages: { id: string; body: unknown; ack: () => void }[] },
+        env: Record<string, unknown>
+      ) => Promise<void>
+    }
+    const mod = loadTemplate('queue') as QueueModule
+    const sent: unknown[] = []
+    const env = {
+      QUEUE: {
+        send: async (body: unknown) => {
+          sent.push(body)
+        },
+      },
+    }
+    const enqueued = await mod.fetch(
+      new Request('http://worker/enqueue', { method: 'POST', body: 'hello queue' }),
+      env
+    )
+    expect(enqueued.status).toBe(200)
+    await expect(enqueued.json()).resolves.toEqual({ queued: true })
+    expect(sent).toEqual(['hello queue'])
+
+    expect(
+      (await mod.fetch(new Request('http://worker/enqueue', { method: 'POST' }), env)).status
+    ).toBe(400)
+    expect(sent).toEqual(['hello queue'])
+    expect((await mod.fetch(new Request('http://worker/enqueue'), env)).status).toBe(405)
+    const index = await mod.fetch(new Request('http://worker/'), env)
+    expect(index.status).toBe(200)
+    await expect(index.text()).resolves.toContain('Logs')
+    expect((await mod.fetch(new Request('http://worker/elsewhere'), env)).status).toBe(404)
+
+    const logged: string[] = []
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logged.push(args.join(' '))
+    })
+    try {
+      const acked: string[] = []
+      const message = (id: string, body: unknown) => ({
+        id,
+        body,
+        ack: () => {
+          acked.push(id)
+        },
+      })
+      await mod.queue({ messages: [message('m1', 'hello'), message('m2', { kind: 'job' })] }, env)
+      expect(acked).toEqual(['m1', 'm2'])
+      expect(logged).toEqual(['queue message m1: hello', 'queue message m2: {"kind":"job"}'])
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

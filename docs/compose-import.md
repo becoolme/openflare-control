@@ -28,6 +28,29 @@ canDeploy }`. It does not write state.
    itself fails, the request answers `500 OF_COMPOSE_DEPLOY_PARTIAL` naming
    the services left behind.
 
+## Crash recovery and retry
+
+Before the first service is created, the plane commits a durable deploy intent
+keyed by the cell, team and reviewed revision. Each created container records
+that intent id. If the plane restarts or the client disconnects in the middle
+of the loop:
+
+- Re-importing the same revision marks the containers owned by that intent as
+  `resume` instead of `conflict`; deploying adopts them and creates only the
+  services that are still missing. A same-name container from any other
+  deployment still reports `OF_COMPOSE_NAME_CONFLICT`.
+- The startup and periodic job sweeper marks an orphaned `deploying` intent
+  `interrupted` in the audit log. A retry may still resume it during a
+  15-minute grace period.
+- After the grace period, an abandoned intent's tagged containers are deleted
+  in reverse dependency order with the normal delete semantics, and the
+  intent becomes `rolled_back`. A failed rollback stays visible with its
+  remaining container names in the intent error and a failed audit outcome.
+
+An advisory lock serializes all retries of one revision across plane
+replicas. The recovery sweeper only acts when it can take that same lock, so a
+live deploy is never mistaken for a crashed one.
+
 The revision is an HMAC-SHA256 over the exact authored text, keyed from the
 plane secrets root with the `compose-import-v1` domain. The compose text is
 not stored by the import endpoints.
@@ -99,7 +122,7 @@ the import response.
 
 ## Not yet supported
 
-- Updating an existing app from compose (import is create-only).
+- Updating an existing app from compose (import is create-only; adopting the same revision's own interrupted stack is the one exception).
 - Building images from a compose `build:` section.
 - Compose profiles selected at deploy time.
 - Multiple compose files, `extends`, and `include`.

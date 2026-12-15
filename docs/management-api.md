@@ -113,9 +113,9 @@ The spec can feed other consumers:
 
 ### Resume a template deployment
 
-Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine` and `r2`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. The `analytics-engine` template binds `ANALYTICS` to a dataset named after the Worker (hyphens become underscores); datasets are created on first write, so nothing is provisioned. The `r2` template binds `BUCKET` to a bucket named `<worker-name>-bucket`, provisioned when the template deploys. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
+Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` and `queue`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. The `analytics-engine` template binds `ANALYTICS` to a dataset named after the Worker (hyphens become underscores); datasets are created on first write, so nothing is provisioned. The `r2` template binds `BUCKET` to a bucket named `<worker-name>-bucket`, provisioned when the template deploys. The `workflow` template declares an `OrderWorkflow` workflow (binding `ORDER_WORKFLOW`) whose first version starts instances from `POST /start` and reports them at `GET /status?id=`; the declaration is provisioned when the template deploys. The `queue` template binds `QUEUE` to a queue named `<worker-name>-queue` and registers the same Worker as its consumer on the first version: `POST /enqueue` sends the request body, and the `queue()` handler logs and acknowledges each message. A cell without the capabilities a template needs (`workflows` for `workflow`; `d1` and `queue` for `queue`) refuses the create before any Worker row exists. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
 
-`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1/R2 when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1/R2/queues and workflow declarations when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
 
 ### Worker dependencies
 
@@ -222,7 +222,11 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
-or rotation. Use it with the login to sign in to the console, or as a Bearer
+or rotation and is not recoverable later. If that response is lost, an operator
+must rotate the member credential again and capture that response: rotation
+revokes the member's sessions and personal API keys, so the second
+operator-mediated rotation is the documented lockout recovery path.
+Use it with the login to sign in to the console, or as a Bearer
 token against the management API. Console-session (and deprecated Basic-auth)
 mutations require `X-OpenFlare-Console-Request: 1`.
 
@@ -1401,9 +1405,15 @@ certificate, cell and quota events, either installation-wide or per team:
   `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
   channels;
 - `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
+- channel create, update, delete, secret rotation and secret reveal are audited
+  in the platform log; audit details identify the action but never include the
+  secret value;
 - `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
-  secret, returned once (Slack, Discord and Gotify channels are rotated by patching a
+  secret (Slack, Discord and Gotify channels are rotated by patching a
   replacement webhook URL);
+- `POST .../{channelId}/reveal-secret` is the audited recovery read of the
+  current generic-webhook signing secret when the create/rotate response was
+  lost;
 - `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
   per minute;
 - `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
@@ -1413,7 +1423,11 @@ team's channels and, as `deployer`, manage them. For an interactive console
 session, creating a channel and `rotate-secret` are step-up actions in both
 scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
 `teams.notification_channel.create` / `.rotate_secret` per team), Recommended
-`grace` because the generic-webhook forms return the signing secret. Payload format, signature
+`grace` because the generic-webhook forms return the signing secret.
+`reveal-secret` is a separate critical sensitive-read step-up action
+(`notifications.channel.reveal_secret` /
+`teams.notification_channel.reveal_secret`) and is unavailable through the MCP
+bridge. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 

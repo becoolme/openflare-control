@@ -23,7 +23,7 @@ import {
   containerDockerfilePath,
 } from '../appBuildSchemas.js'
 export { containerBuildArgs, containerDockerfilePath }
-import { recordAudit, type AuditActor } from '../audit.js'
+import { insertAuditEvent, recordAudit, type AuditActor } from '../audit.js'
 import { assertReleaseCooldownClear } from '../hostnames.js'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -330,6 +330,39 @@ export const composeDeployInput = z
   })
   .strict()
 export type ComposeDeployInput = z.infer<typeof composeDeployInput>
+
+/** Stable natural id of one compose deploy retry family. The revision already
+ * commits to the exact compose text and project/environment target; cell and
+ * team scope keep the same file on another placement independent. */
+export function composeDeployIntentId(cell: string, team: string, revision: string): string {
+  return 'cmpd_' + createHash('sha256').update(`${cell}\0${team}\0${revision}`).digest('hex')
+}
+
+const composeDeployLockKey = (cell: string, team: string, revision: string): string =>
+  `compose-deploy:${cell}:${team}:${revision}`
+
+/** Abandoned interrupted deploys get this long for a same-revision retry to
+ * adopt their partial progress before the reconciler rolls those containers
+ * back. The delay is intentionally internal policy, not deployment wiring. */
+export const COMPOSE_DEPLOY_RECOVERY_GRACE_MS = 15 * 60_000
+
+function composeRecoveryContext(deps: Pick<AdminDeps, 'pool'>): Context {
+  const values = new Map<string, unknown>([
+    ['auditPool', deps.pool],
+    ['auditActor', { kind: 'system', id: 'compose-deploy-recovery' }],
+  ])
+  return {
+    get: (key: string) => values.get(key),
+    set: (key: string, value: unknown) => {
+      values.set(key, value)
+    },
+    req: {
+      header: () => undefined,
+      param: () => undefined,
+    },
+    env: {},
+  } as unknown as Context
+}
 
 export const containerUploadBuildSourceInput = z
   .object({
@@ -1877,6 +1910,431 @@ function catalogManagedHostname(
   return defaultHostnameFor(deps, label)
 }
 
+type StandaloneContainerMutationDeps = Pick<
+  AdminDeps,
+  'pool' | 'signing' | 'metrics' | 'advisoryLockTimeoutMs'
+>
+
+interface ContainerMutationOptions {
+  allocateRevisionFirst?: boolean
+  lockKeys?: readonly string[]
+  /** Explicit target for callers whose request params do not carry the
+   * container name (for example compose-deploy compensation/recovery). */
+  target?: { cell: string; team: string; name: string }
+  /** Caller-owned connection that already holds this operation's advisory
+   * locks. Used by the compose loop so it never waits for a second pool
+   * connection while holding the deploy lock. */
+  lockClient?: PoolClient
+}
+
+/**
+ * Run a mutation of one existing container: per-container xact lock, row
+ * lock, capability check, publication targeted at the container.
+ */
+async function mutateStandaloneContainer<T>(
+  deps: StandaloneContainerMutationDeps,
+  c: Context,
+  cause: string,
+  fn: (client: PoolClient, row: Row, revision: number | null) => Promise<T>,
+  opts: ContainerMutationOptions = {}
+): Promise<{ result: T; revision: number | null }> {
+  const explicit = opts.target
+  const cell = explicit?.cell ?? c.req.param('cellId')!
+  const team = explicit?.team ?? c.req.param('teamId')!
+  const name = explicit?.name ?? c.req.param('name')!
+  const [pre] = await rows(
+    deps,
+    `select container_id from plane_containers
+      where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
+    [team, cell, name]
+  )
+  if (!pre) throw notFound()
+  const run = (lockClient?: PoolClient) =>
+    mutateCellAndPublish(
+      deps,
+      {
+        cellId: cell,
+        cause,
+        target: opts.allocateRevisionFirst
+          ? { requestTeamId: team }
+          : { workerId: s(pre.container_id), requestTeamId: team },
+        beforeCellLock: containerLock(team, cell, name),
+        allocateRevisionFirst: opts.allocateRevisionFirst,
+        client: lockClient,
+      },
+      async (client, _tx, revision) => {
+        await assertCapability(client, cell)
+        // Only a route request carries a `member`, and routes pass the full
+        // AdminDeps; system callers (interrupted-compose recovery) carry no
+        // member, so the grant check returns before it reads deps.
+        await assertMemberContainerDeployGrant(client, c, team, deps as AdminDeps)
+        const row = await loadContainer(client, team, cell, name, true)
+        await assertNoActiveContainerMigration(client, s(row.container_id))
+        return fn(client, row, revision)
+      }
+    )
+  if (opts.lockClient) return run(opts.lockClient)
+  if (opts.lockKeys?.length) return withAdvisoryLocks(deps, opts.lockKeys, (client) => run(client))
+  return run()
+}
+
+/**
+ * Soft-delete one container and publish the tombstone. Shared by the DELETE
+ * route, compose-deploy compensation and interrupted-compose rollback, so all
+ * of them free names with exactly the normal delete semantics.
+ */
+async function deleteStandaloneContainer(
+  deps: StandaloneContainerMutationDeps,
+  c: Context,
+  target: { cell: string; team: string; name: string },
+  purge: boolean,
+  opts: { lockClient?: PoolClient } = {}
+): Promise<{ result: string; revision: number | null }> {
+  const { team, name } = target
+  const mutation = await mutateStandaloneContainer(
+    deps,
+    c,
+    'CONTAINER_DELETE',
+    async (client, row, revision) => {
+      const id = s(row.container_id)
+      const [ref] = await rows(
+        client,
+        `select w.name from plane_workers w
+           join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+          where w.team_id=$1 and w.cluster_id=$2 and w.status<>'DELETED'
+            and jsonb_typeof(v.row->'bindings')='array'
+            and exists (select 1 from jsonb_array_elements(v.row->'bindings') b
+                         where b->>'type'='SERVICE' and b->>'resourceId'=$3)
+          limit 1`,
+        [team, row.cluster_id, workerId(team, name)]
+      )
+      if (ref)
+        throw new OfControlError(
+          409,
+          `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
+          'OF_CONTAINER_REFERENCED'
+        )
+      // Clear the sealed build environment with the runtime secrets: a
+      // deleted container never builds again, and the row is retained for
+      // volume retention, so its ciphertext must not linger. The revision is
+      // cleared too, so a re-created container starts from its own identity.
+      await client.query(
+        `update plane_containers
+            set deleted_at=now(), status='DELETED',
+                build_environment=null, build_env_revision=null, updated_at=now()
+          where container_id=$1`,
+        [id]
+      )
+      await client.query('delete from plane_hostnames where container_id=$1', [id])
+      await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
+      await client.query('delete from plane_container_secrets where container_id=$1', [id])
+      const releasedPorts = await releasePublicPorts(client, id)
+      const tombRevision = revision ?? 0
+      await client.query(
+        `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
+         values ($1,$2,$3,$4)`,
+        [team, row.cluster_id, id, tombRevision]
+      )
+      if (purge) {
+        const purged = await rows(
+          client,
+          `update plane_container_volumes set deleted_at=now(), purged_at=now()
+            where container_id=$1 and purged_at is null returning volume_id`,
+          [id]
+        )
+        for (const v of purged)
+          await client.query(
+            `insert into plane_container_deletions (team_id, cluster_id, container_id, volume_id, revision)
+             values ($1,$2,$3,$4,$5)`,
+            [team, row.cluster_id, id, v.volume_id, tombRevision]
+          )
+      } else {
+        await client.query(
+          `update plane_container_volumes set deleted_at=now(), retain_until=$2
+            where container_id=$1 and purged_at is null`,
+          [id, new Date(Date.now() + CONTAINER_VOLUME_RETENTION_MS)]
+        )
+      }
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.delete',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          name,
+          purgeVolumes: purge,
+          ...(releasedPorts.length
+            ? { releasedPublicPorts: releasedPorts.map((p) => Number(p.host_port)) }
+            : {}),
+        },
+      })
+      return id
+    },
+    {
+      allocateRevisionFirst: true,
+      lockKeys: [projectLockKey(team)],
+      target,
+      lockClient: opts.lockClient,
+    }
+  )
+  // The metrics store is not transactional with Postgres: drop the series
+  // once the delete has committed, and never fail a committed delete on it.
+  try {
+    deps.metrics.deleteSeries('container', { container_id: mutation.result })
+  } catch (error) {
+    console.warn('container metrics cleanup failed', { container: mutation.result, error })
+  }
+  return mutation
+}
+
+export interface ComposeDeployRecoveryResult {
+  /** Still owned by a live deployer lock; left untouched. */
+  active: number
+  /** Orphaned `deploying` rows visibly marked as interrupted. */
+  interrupted: number
+  /** Abandoned partial stacks rolled back with normal container deletion. */
+  rolledBack: number
+  /** Rollback was due but at least one container could not be deleted. */
+  failed: number
+}
+
+/**
+ * Startup/periodic recovery for compose deploy intents. A live deploy holds
+ * the same advisory lock as the API route, so `pg_try_advisory_lock` is the
+ * crash fence: acquiring it proves no replica is still advancing that intent.
+ * Newly orphaned intents first become `interrupted` (visible in audit), which
+ * gives a same-revision retry the chance to adopt their partial progress. If
+ * nobody resumes within the grace window, owned containers are deleted in
+ * reverse service order and the intent becomes `rolled_back`.
+ */
+export async function reconcileInterruptedComposeDeploys(
+  deps: StandaloneContainerMutationDeps,
+  opts: { now?: number; graceMs?: number } = {}
+): Promise<ComposeDeployRecoveryResult> {
+  const now = opts.now ?? Date.now()
+  const graceMs = opts.graceMs ?? COMPOSE_DEPLOY_RECOVERY_GRACE_MS
+  const result: ComposeDeployRecoveryResult = {
+    active: 0,
+    interrupted: 0,
+    rolledBack: 0,
+    failed: 0,
+  }
+  const candidates = await rows(
+    deps,
+    `select intent_id, team_id, cell_id, revision, status, planned_names,
+            created_at, updated_at, interrupted_at
+       from plane_compose_deploy_intents
+      where status in ('deploying','interrupted','failed')
+      order by created_at, intent_id`
+  )
+  for (const candidate of candidates) {
+    const intentId = s(candidate.intent_id)
+    const team = s(candidate.team_id)
+    const cell = s(candidate.cell_id)
+    const key = composeDeployLockKey(cell, team, s(candidate.revision))
+    const lockKeys = [projectLockKey(team), key].sort()
+    const client = await deps.pool.connect()
+    let broken: Error | undefined
+    const inTransaction = async <T>(work: () => Promise<T>): Promise<T> => {
+      await client.query('begin')
+      try {
+        const result = await work()
+        await client.query('commit')
+        return result
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined)
+        throw error
+      }
+    }
+    try {
+      const held: string[] = []
+      for (const lockKey of lockKeys) {
+        const locked = await client.query<{ locked: boolean }>(
+          'select pg_try_advisory_lock(hashtextextended($1, 0)) as locked',
+          [lockKey]
+        )
+        if (locked.rows[0]?.locked !== true) break
+        held.push(lockKey)
+      }
+      if (held.length !== lockKeys.length) {
+        try {
+          for (const lockKey of held.reverse()) {
+            const unlocked = await client.query<{ unlocked: boolean }>(
+              'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+              [lockKey]
+            )
+            if (unlocked.rows[0]?.unlocked !== true)
+              broken = new Error(`advisory lock ${lockKey} was not held at unlock time`)
+          }
+        } catch (error) {
+          // A session that may still hold a lock must not go back to the pool.
+          broken = error as Error
+          throw error
+        }
+        result.active += 1
+        continue
+      }
+      try {
+        const [current] = await rows(
+          client,
+          `select intent_id, status, planned_names, updated_at, interrupted_at, error
+             from plane_compose_deploy_intents where intent_id=$1`,
+          [intentId]
+        )
+        if (!current || !['deploying', 'interrupted', 'failed'].includes(s(current.status)))
+          continue
+        const status = s(current.status)
+        if (status === 'deploying') {
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set status='interrupted', interrupted_at=now(), updated_at=now(),
+                      error='plane restart or lock loss interrupted the deploy loop'
+                where intent_id=$1 and status='deploying'`,
+              [intentId]
+            )
+            await insertAuditEvent(client, {
+              actorKind: 'system',
+              actorId: 'compose-deploy-recovery',
+              teamId: team,
+              action: 'compose.deploy.interrupted',
+              resourceKind: 'compose_deploy',
+              resourceId: intentId,
+              details: {
+                cell,
+                revision: s(candidate.revision),
+                plannedNames: (current.planned_names as string[] | null) ?? [],
+              },
+            })
+          })
+          result.interrupted += 1
+          continue
+        }
+
+        const since = new Date(String(current.interrupted_at ?? current.updated_at)).getTime()
+        if (!Number.isFinite(since) || now - since < graceMs) continue
+        const plannedNames = Array.isArray(current.planned_names)
+          ? current.planned_names.map((name) => s(name))
+          : []
+        const live = await rows(
+          client,
+          `select name from plane_containers
+            where compose_intent_id=$1 and deleted_at is null`,
+          [intentId]
+        )
+        if (live.length === 0) {
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set status='rolled_back', updated_at=now(), completed_at=now()
+                where intent_id=$1 and status in ('interrupted','failed')`,
+              [intentId]
+            )
+            await insertAuditEvent(client, {
+              actorKind: 'system',
+              actorId: 'compose-deploy-recovery',
+              teamId: team,
+              action: 'compose.deploy.rolled_back',
+              resourceKind: 'compose_deploy',
+              resourceId: intentId,
+              details: { cell, rollbackNames: [] },
+            })
+          })
+          result.rolledBack += 1
+          continue
+        }
+        const order = new Map(plannedNames.map((name, index) => [name, index] as const))
+        const rollbackNames = live
+          .map((row) => s(row.name))
+          .sort((a, b) => (order.get(b) ?? -1) - (order.get(a) ?? -1))
+        const failures: { name: string; reason: string }[] = []
+        const systemContext = composeRecoveryContext(deps)
+        for (const name of rollbackNames) {
+          try {
+            await deleteStandaloneContainer(deps, systemContext, { cell, team, name }, true, {
+              lockClient: client,
+            })
+          } catch (error) {
+            // Already gone: nothing left to roll back for this name.
+            if (error instanceof OfControlError && error.errorCode === 'OF_CONTAINER_NOT_FOUND')
+              continue
+            const reason = error instanceof Error ? error.message : String(error)
+            console.error(
+              `[openflare-plane] compose rollback could not delete '${name}' for intent ${intentId}:`,
+              reason
+            )
+            failures.push({ name, reason })
+          }
+        }
+        if (failures.length > 0) {
+          const message = `compose rollback could not delete ${failures
+            .map((failure) => `'${failure.name}' (${failure.reason})`)
+            .join(', ')}`
+          // Back off another full grace window before retrying a rollback
+          // that cannot currently delete a container (for example one still
+          // bound by a worker), and report the same failure only once.
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set error=$2, interrupted_at=now(), updated_at=now()
+                where intent_id=$1`,
+              [intentId, message]
+            )
+            if (current.error !== message)
+              await insertAuditEvent(client, {
+                actorKind: 'system',
+                actorId: 'compose-deploy-recovery',
+                teamId: team,
+                action: 'compose.deploy.rollback',
+                resourceKind: 'compose_deploy',
+                resourceId: intentId,
+                outcome: 'failed',
+                details: { cell, failures: failures.map((failure) => failure.name) },
+              })
+          })
+          result.failed += 1
+          continue
+        }
+        await inTransaction(async () => {
+          await client.query(
+            `update plane_compose_deploy_intents
+                set status='rolled_back', updated_at=now(), completed_at=now()
+              where intent_id=$1 and status in ('interrupted','failed')`,
+            [intentId]
+          )
+          await insertAuditEvent(client, {
+            actorKind: 'system',
+            actorId: 'compose-deploy-recovery',
+            teamId: team,
+            action: 'compose.deploy.rolled_back',
+            resourceKind: 'compose_deploy',
+            resourceId: intentId,
+            details: { cell, rollbackNames },
+          })
+        })
+        result.rolledBack += 1
+      } finally {
+        try {
+          for (const lockKey of [...lockKeys].reverse()) {
+            const unlocked = await client.query<{ unlocked: boolean }>(
+              'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+              [lockKey]
+            )
+            if (unlocked.rows[0]?.unlocked !== true)
+              broken = new Error(`advisory lock ${lockKey} was not held at unlock time`)
+          }
+        } catch (error) {
+          // ignore: a failed unlock marks the session broken; the client is then discarded via release(broken)
+          broken = error as Error
+        }
+      }
+    } finally {
+      client.release(broken)
+    }
+  }
+  return result
+}
+
 export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/containers'
   const resolveDigest: ResolveImageDigest = deps.resolveImageDigest ?? createImageDigestResolver()
@@ -1918,57 +2376,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     )
   }
 
-  /**
-   * Run a mutation of one existing container: per-container xact lock, row
-   * lock, capability check, publication targeted at the container.
-   */
   async function mutateContainer<T>(
     c: Context,
     cause: string,
     fn: (client: PoolClient, row: Row, revision: number | null) => Promise<T>,
-    opts: {
-      allocateRevisionFirst?: boolean
-      lockKeys?: readonly string[]
-      /** Explicit target for callers whose request params do not carry the
-       * container name (for example compose-deploy compensation). */
-      target?: { cell: string; team: string; name: string }
-    } = {}
+    opts: ContainerMutationOptions = {}
   ): Promise<{ result: T; revision: number | null }> {
-    const explicit = opts.target
-    const cell = explicit?.cell ?? c.req.param('cellId')!
-    const team = explicit?.team ?? c.req.param('teamId')!
-    const name = explicit?.name ?? c.req.param('name')!
-    const [pre] = await rows(
-      deps,
-      `select container_id from plane_containers
-        where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
-      [team, cell, name]
-    )
-    if (!pre) throw notFound()
-    const run = (lockClient?: PoolClient) =>
-      mutateCellAndPublish(
-        deps,
-        {
-          cellId: cell,
-          cause,
-          target: opts.allocateRevisionFirst
-            ? { requestTeamId: team }
-            : { workerId: s(pre.container_id), requestTeamId: team },
-          beforeCellLock: containerLock(team, cell, name),
-          allocateRevisionFirst: opts.allocateRevisionFirst,
-          client: lockClient,
-        },
-        async (client, _tx, revision) => {
-          await assertCapability(client, cell)
-          await assertMemberContainerDeployGrant(client, c, team, deps)
-          const row = await loadContainer(client, team, cell, name, true)
-          await assertNoActiveContainerMigration(client, s(row.container_id))
-          return fn(client, row, revision)
-        }
-      )
-    if (opts.lockKeys?.length)
-      return withAdvisoryLocks(deps, opts.lockKeys, (client) => run(client))
-    return run()
+    return mutateStandaloneContainer(deps, c, cause, fn, opts)
   }
 
   /**
@@ -2176,7 +2590,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     cell: string,
     team: string,
     body: CreateContainerInput,
-    opts: { template?: ExpandedTemplate | ExpandedCatalogTemplate | null } = {}
+    opts: {
+      template?: ExpandedTemplate | ExpandedCatalogTemplate | null
+      composeIntentId?: string
+      /** Caller holds the team project lock and the compose deploy lock. */
+      lockClient?: PoolClient
+    } = {}
   ) {
     const template = opts.template ?? null
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
@@ -2219,7 +2638,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const containerId = newContainerId()
     const project = body.project ?? body.name
     const environment = body.environment ?? DEFAULT_ENVIRONMENT
-    const mutation = await withAdvisoryLocks(deps, [projectLockKey(team)], (lockClient) =>
+    const runCreate = (lockClient: PoolClient) =>
       mutateCellAndPublish(
         deps,
         {
@@ -2262,8 +2681,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             await client.query('savepoint ctr_insert')
             await client.query(
               `insert into plane_containers
-                 (container_id, team_id, cluster_id, environment_id, name, template_id, template_major)
-               values ($1,$2,$3,$4,$5,$6,$7)`,
+                 (container_id, team_id, cluster_id, environment_id, name, template_id, template_major, compose_intent_id)
+               values ($1,$2,$3,$4,$5,$6,$7,$8)`,
               [
                 containerId,
                 team,
@@ -2272,6 +2691,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                 body.name,
                 template?.templateId ?? null,
                 template?.major ?? null,
+                opts.composeIntentId ?? null,
               ]
             )
             await client.query('release savepoint ctr_insert')
@@ -2374,9 +2794,17 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           return deployment
         }
       )
-    )
+    const mutation = opts.lockClient
+      ? await runCreate(opts.lockClient)
+      : await withAdvisoryLocks(deps, [projectLockKey(team)], runCreate)
     scheduleTlsAudit(containerId, s(mutation.result.deployment_id))
-    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    const container = await viewOf(
+      opts.lockClient ?? deps,
+      team,
+      cell,
+      body.name,
+      deps.tlsVerification?.intervalMs
+    )
     return {
       container,
       deployment: mapDeployment(mutation.result, container.activeDeploymentId),
@@ -2439,7 +2867,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const cleanupFailures: { name: string; reason: string }[] = []
       for (const { name } of [...created].reverse()) {
         try {
-          await deleteStandaloneContainer(c, { cell, team, name }, true)
+          await deleteStandaloneContainer(deps, c, { cell, team, name }, true)
         } catch (cleanupError) {
           const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
           cleanupFailures.push({ name, reason })
@@ -2923,6 +3351,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   interface ExistingComposeTarget {
     containerId: string | null
+    composeIntentId: string | null
     projectName: string
     environmentName: string
     spec: ContainerSpec | null
@@ -2932,13 +3361,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   async function existingComposeTargets(
     cell: string,
     team: string,
-    names: readonly string[]
+    names: readonly string[],
+    db: Db = deps
   ): Promise<Map<string, ExistingComposeTarget>> {
     const out = new Map<string, ExistingComposeTarget>()
     if (names.length === 0) return out
     const list = await rows(
-      deps,
-      `select c.container_id, c.name, d.spec, p.name as project_name, e.name as environment_name,
+      db,
+      `select c.container_id, c.name, c.compose_intent_id, d.spec,
+              p.name as project_name, e.name as environment_name,
               coalesce((select jsonb_agg(s.key order by s.key)
                           from plane_container_secrets s where s.container_id=c.container_id),
                        '[]'::jsonb) as secret_keys
@@ -2953,6 +3384,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     for (const row of list)
       out.set(s(row.name), {
         containerId: row.container_id == null ? null : s(row.container_id),
+        composeIntentId: row.compose_intent_id == null ? null : s(row.compose_intent_id),
         projectName: s(row.project_name),
         environmentName: s(row.environment_name),
         spec: (row.spec as ContainerSpec | null) ?? null,
@@ -2964,11 +3396,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   async function workerNamesInUse(
     cell: string,
     team: string,
-    names: readonly string[]
+    names: readonly string[],
+    db: Db = deps
   ): Promise<Set<string>> {
     if (names.length === 0) return new Set()
     const list = await rows(
-      deps,
+      db,
       `select name from plane_workers
         where team_id=$1 and cluster_id=$2 and status<>'DELETED' and name = any($3::text[])`,
       [team, cell, names]
@@ -2983,6 +3416,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     await assertCapability(deps, cell)
     const folded = foldCompose(input.compose)
     const target = composeTarget(input, folded.name)
+    const revision = composeRevision(deps.secrets, input.compose, target)
+    const intentId = composeDeployIntentId(cell, team, revision)
     const names = folded.services.map((service) => service.name)
     const [existing, workers] = await Promise.all([
       existingComposeTargets(cell, team, names),
@@ -2992,7 +3427,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const services = folded.services.map((service) => {
       const current = existing.get(service.name)
       const changes = current ? diffComposeService(service, current) : []
-      if (current) {
+      const resumable = current?.composeIntentId === intentId && changes.length === 0
+      if (current && !resumable) {
         issues.push({
           severity: 'error',
           code: 'compose_service_exists',
@@ -3013,14 +3449,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       return {
         name: service.name,
         composeName: service.composeName,
-        action: current ? ('conflict' as const) : ('create' as const),
+        action: current
+          ? resumable
+            ? ('resume' as const)
+            : ('conflict' as const)
+          : ('create' as const),
         changes,
         service: publicComposeService(service),
       }
     })
     return c.json({
       data: {
-        revision: composeRevision(deps.secrets, input.compose, target),
+        revision,
         compose: { name: folded.name, ...target },
         services,
         skippedServices: folded.skipNames,
@@ -3051,18 +3491,6 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         `Compose import has blocking issues: ${errors.map((issue) => issue.code).join(', ')}`,
         'OF_COMPOSE_IMPORT_BLOCKED'
       )
-    const names = folded.services.map((service) => service.name)
-    const [existing, workers] = await Promise.all([
-      existingComposeTargets(cell, team, names),
-      workerNamesInUse(cell, team, names),
-    ])
-    const conflicts = names.filter((name) => existing.has(name) || workers.has(name))
-    if (conflicts.length > 0)
-      throw new OfControlError(
-        409,
-        `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
-        'OF_COMPOSE_NAME_CONFLICT'
-      )
 
     // Every derived body goes through the same schema as a direct create, and
     // all of them are validated before the first container is created.
@@ -3070,32 +3498,196 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       service,
       body: parse(createContainerInput, composeServiceCreateInput(service, target)),
     }))
-    const deployed = await deployContainerSet(
-      c,
-      cell,
-      team,
-      planned.map(({ service, body }) => ({ name: service.name, body, template: null })),
-      'Compose deploy',
-      'OF_COMPOSE_DEPLOY_PARTIAL'
-    )
-    const created = deployed.map(({ name, result }, index) => ({
-      name,
-      composeName: planned[index]!.service.composeName,
-      container: result.container,
-      deployment: result.deployment,
-      revision: result.revision,
-    }))
-    return c.json(
-      {
-        data: {
-          revision,
-          compose: { name: folded.name, ...target },
-          services: created,
-          skippedServices: folded.skipNames,
-          issues: folded.issues,
-        },
-      },
-      201
+    const names = planned.map(({ service }) => service.name)
+    const intentId = composeDeployIntentId(cell, team, revision)
+
+    // One retry family runs at a time across every plane replica. The intent
+    // row commits before the first service mutation: if the plane dies after
+    // any per-service commit, the next same-revision request can tell its own
+    // tagged partial stack apart from an unrelated name collision.
+    // A revision that already reached 'deployed' keeps that status on a
+    // replay: its tagged containers are a finished stack, not partial
+    // progress, so a replay that fails (a 409 after the user edited one
+    // service, a lock timeout) must not turn the intent 'failed' and hand
+    // the live stack to the recovery sweeper's rollback.
+    return withAdvisoryLocks(
+      deps,
+      [projectLockKey(team), composeDeployLockKey(cell, team, revision)],
+      async (lockClient) => {
+        await rows(
+          lockClient,
+          `insert into plane_compose_deploy_intents
+           (intent_id, team_id, cell_id, project_name, environment_name, revision, status, planned_names)
+         values ($1,$2,$3,$4,$5,$6,'deploying',$7::jsonb)
+         on conflict (intent_id) do update set
+           status='deploying', planned_names=excluded.planned_names,
+           completed_names='[]'::jsonb, error=null,
+           updated_at=now(), interrupted_at=null, completed_at=null
+         where plane_compose_deploy_intents.status <> 'deployed'`,
+          [
+            intentId,
+            team,
+            cell,
+            target.project,
+            target.environment,
+            revision,
+            JSON.stringify(names),
+          ]
+        )
+        const markFailed = async (error: unknown) => {
+          try {
+            await rows(
+              lockClient,
+              `update plane_compose_deploy_intents
+                set status='failed', error=$2, updated_at=now(), completed_at=now()
+              where intent_id=$1 and status='deploying'`,
+              [intentId, error instanceof Error ? error.message : String(error)]
+            )
+          } catch (statusError) {
+            console.error(
+              '[openflare-plane] compose deploy status update failed:',
+              statusError instanceof Error ? statusError.message : String(statusError)
+            )
+          }
+        }
+
+        try {
+          // One caller-owned connection cannot run two queries at once.
+          const existing = await existingComposeTargets(cell, team, names, lockClient)
+          const workers = await workerNamesInUse(cell, team, names, lockClient)
+          const adoptable = new Map<string, ExistingComposeTarget>()
+          const conflicts: string[] = []
+          for (const { service } of planned) {
+            const current = existing.get(service.name)
+            if (
+              current &&
+              current.composeIntentId === intentId &&
+              diffComposeService(service, current).length === 0
+            )
+              adoptable.set(service.name, current)
+            else if (current || workers.has(service.name)) conflicts.push(service.name)
+          }
+          if (conflicts.length > 0)
+            throw new OfControlError(
+              409,
+              `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
+              'OF_COMPOSE_NAME_CONFLICT'
+            )
+
+          const completed: string[] = []
+          const createdNames: string[] = []
+          const services = []
+          try {
+            for (const { service, body } of planned) {
+              if (adoptable.has(service.name)) {
+                const container = await viewOf(
+                  lockClient,
+                  team,
+                  cell,
+                  service.name,
+                  deps.tlsVerification?.intervalMs
+                )
+                const activeId = container.activeDeploymentId
+                const [deploymentRow] = activeId
+                  ? await rows(
+                      lockClient,
+                      'select * from plane_container_deployments where deployment_id=$1',
+                      [activeId]
+                    )
+                  : []
+                if (!activeId || !deploymentRow)
+                  throw new Error(
+                    `compose service '${service.name}' has no active deployment to adopt`
+                  )
+                const [cellRow] = await rows(
+                  lockClient,
+                  'select revision from plane_cells where cluster_id=$1',
+                  [cell]
+                )
+                services.push({
+                  name: service.name,
+                  composeName: service.composeName,
+                  container,
+                  deployment: mapDeployment(deploymentRow, activeId),
+                  revision: Number(cellRow?.revision ?? 0),
+                })
+              } else {
+                const result = await createStandaloneContainer(c, cell, team, body, {
+                  composeIntentId: intentId,
+                  lockClient,
+                })
+                createdNames.push(service.name)
+                services.push({
+                  name: service.name,
+                  composeName: service.composeName,
+                  container: result.container,
+                  deployment: result.deployment,
+                  revision: result.revision,
+                })
+              }
+              completed.push(service.name)
+              await rows(
+                lockClient,
+                `update plane_compose_deploy_intents
+                  set completed_names=$2::jsonb, updated_at=now()
+                where intent_id=$1`,
+                [intentId, JSON.stringify(completed)]
+              )
+            }
+          } catch (error) {
+            // Compensate only what this attempt created. Services adopted from
+            // an interrupted attempt are prior progress of the same intent and
+            // remain available to the next same-revision retry.
+            const cleanupFailures: { name: string; reason: string }[] = []
+            for (const name of [...createdNames].reverse()) {
+              try {
+                await deleteStandaloneContainer(deps, c, { cell, team, name }, true, { lockClient })
+              } catch (cleanupError) {
+                const reason =
+                  cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+                cleanupFailures.push({ name, reason })
+                console.error(
+                  `[openflare-plane] compose deploy could not delete '${name}' after a later service failed:`,
+                  reason
+                )
+              }
+            }
+            if (cleanupFailures.length > 0)
+              throw new OfControlError(
+                500,
+                `Compose deploy failed and left ${cleanupFailures
+                  .map((failure) => `'${failure.name}' (${failure.reason})`)
+                  .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
+                'OF_COMPOSE_DEPLOY_PARTIAL'
+              )
+            throw error
+          }
+
+          await rows(
+            lockClient,
+            `update plane_compose_deploy_intents
+              set status='deployed', completed_names=$2::jsonb, error=null,
+                  updated_at=now(), completed_at=now()
+            where intent_id=$1`,
+            [intentId, JSON.stringify(completed)]
+          )
+          return c.json(
+            {
+              data: {
+                revision,
+                compose: { name: folded.name, ...target },
+                services,
+                skippedServices: folded.skipNames,
+                issues: folded.issues,
+              },
+            },
+            201
+          )
+        } catch (error) {
+          await markFailed(error)
+          throw error
+        }
+      }
     )
   })
 
@@ -4760,107 +5352,6 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   })
 
   // ---------------------------------------------------------------- delete
-  /**
-   * Soft-delete one container and publish the tombstone. Shared by the DELETE
-   * route and compose-deploy compensation, so a failed multi-service deploy
-   * frees the names it already took with exactly the normal delete semantics.
-   */
-  async function deleteStandaloneContainer(
-    c: Context,
-    target: { cell: string; team: string; name: string },
-    purge: boolean
-  ): Promise<{ result: string; revision: number | null }> {
-    const { team, name } = target
-    const mutation = await mutateContainer(
-      c,
-      'CONTAINER_DELETE',
-      async (client, row, revision) => {
-        const id = s(row.container_id)
-        const [ref] = await rows(
-          client,
-          `select w.name from plane_workers w
-             join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-            where w.team_id=$1 and w.cluster_id=$2 and w.status<>'DELETED'
-              and jsonb_typeof(v.row->'bindings')='array'
-              and exists (select 1 from jsonb_array_elements(v.row->'bindings') b
-                           where b->>'type'='SERVICE' and b->>'resourceId'=$3)
-            limit 1`,
-          [team, row.cluster_id, workerId(team, name)]
-        )
-        if (ref)
-          throw new OfControlError(
-            409,
-            `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
-            'OF_CONTAINER_REFERENCED'
-          )
-        // Clear the sealed build environment with the runtime secrets: a
-        // deleted container never builds again, and the row is retained for
-        // volume retention, so its ciphertext must not linger. The revision is
-        // cleared too, so a re-created container starts from its own identity.
-        await client.query(
-          `update plane_containers
-              set deleted_at=now(), status='DELETED',
-                  build_environment=null, build_env_revision=null, updated_at=now()
-            where container_id=$1`,
-          [id]
-        )
-        await client.query('delete from plane_hostnames where container_id=$1', [id])
-        await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
-        await client.query('delete from plane_container_secrets where container_id=$1', [id])
-        const releasedPorts = await releasePublicPorts(client, id)
-        const tombRevision = revision ?? 0
-        await client.query(
-          `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
-           values ($1,$2,$3,$4)`,
-          [team, row.cluster_id, id, tombRevision]
-        )
-        if (purge) {
-          const purged = await rows(
-            client,
-            `update plane_container_volumes set deleted_at=now(), purged_at=now()
-              where container_id=$1 and purged_at is null returning volume_id`,
-            [id]
-          )
-          for (const v of purged)
-            await client.query(
-              `insert into plane_container_deletions (team_id, cluster_id, container_id, volume_id, revision)
-               values ($1,$2,$3,$4,$5)`,
-              [team, row.cluster_id, id, v.volume_id, tombRevision]
-            )
-        } else {
-          await client.query(
-            `update plane_container_volumes set deleted_at=now(), retain_until=$2
-              where container_id=$1 and purged_at is null`,
-            [id, new Date(Date.now() + CONTAINER_VOLUME_RETENTION_MS)]
-          )
-        }
-        await writeAudit(client, c, {
-          teamId: team,
-          action: 'container.delete',
-          targetKind: 'container',
-          targetId: id,
-          detail: {
-            name,
-            purgeVolumes: purge,
-            ...(releasedPorts.length
-              ? { releasedPublicPorts: releasedPorts.map((p) => Number(p.host_port)) }
-              : {}),
-          },
-        })
-        return id
-      },
-      { allocateRevisionFirst: true, lockKeys: [projectLockKey(team)], target }
-    )
-    // The metrics store is not transactional with Postgres: drop the series
-    // once the delete has committed, and never fail a committed delete on it.
-    try {
-      deps.metrics.deleteSeries('container', { container_id: mutation.result })
-    } catch (error) {
-      console.warn('container metrics cleanup failed', { container: mutation.result, error })
-    }
-    return mutation
-  }
-
   app.delete(`${base}/:name`, async (c) => {
     const {
       cellId: cell,
@@ -4872,7 +5363,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       name: string
     }
     const purge = c.req.query('purgeVolumes') === '1' || c.req.query('purgeVolumes') === 'true'
-    const mutation = await deleteStandaloneContainer(c, { cell, team, name }, purge)
+    const mutation = await deleteStandaloneContainer(deps, c, { cell, team, name }, purge)
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

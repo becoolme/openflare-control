@@ -145,6 +145,24 @@ describe('UiDialog keyboard interaction', () => {
     expect(panel.getAttribute('aria-labelledby')).toBe(heading.id)
     w.unmount()
   })
+
+  it('prefers a target-naming title slot over a generic label', async () => {
+    const w = mount(UiDialog, {
+      attachTo: document.body,
+      props: { open: true, label: 'Delete', alert: true },
+      slots: {
+        title: 'Delete mydb?',
+        default: '<p>This cannot be undone.</p>',
+      },
+    })
+    await flushPromises()
+    const panel = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!
+    const heading = panel.querySelector<HTMLElement>('.dlg-h')!
+    expect(heading.textContent).toBe('Delete mydb?')
+    expect(panel.getAttribute('aria-label')).toBeNull()
+    expect(panel.getAttribute('aria-labelledby')).toBe(heading.id)
+    w.unmount()
+  })
 })
 
 describe('RowMenu keyboard interaction', () => {

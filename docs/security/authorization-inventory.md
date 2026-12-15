@@ -279,13 +279,16 @@ but for `TOKEN` previews its answer decrypts the persistent preview access
 token into the share URL, like `containers.secret.reveal`.
 
 Secret-returning notification routes are protected in both scopes. Creating
-a channel returns a generated generic-webhook signing secret once and
-rotating replaces it, so `notifications.channel.create`,
+a channel returns a generated generic-webhook signing secret and rotating
+replaces it, so `notifications.channel.create`,
 `notifications.channel.rotate_secret`, `teams.notification_channel.create`
 and `teams.notification_channel.rotate_secret` are Recommended `grace` for
 an interactive console session (the team pair is in the secrets category at
-medium risk). Changing, deleting or testing a team channel returns no
-secret and stays routine (`off` under Recommended).
+medium risk). Re-reading the current secret is a separate critical
+sensitive-read action, `notifications.channel.reveal_secret` or
+`teams.notification_channel.reveal_secret`, also Recommended `grace`.
+Changing, deleting or testing a team channel returns no secret and stays
+routine (`off` under Recommended).
 
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
@@ -727,7 +730,7 @@ API, and only allowlisted file reads).
 `/api/v1/notifications/channels/...` (installation-wide) and
 `/api/v1/teams/:teamId/notifications/channels/...` (per team) share the
 `notifications` API-key resource: `notifications:read` for GET,
-`notifications:write` for create/update/delete/`rotate-secret`/`test`. Like
+`notifications:write` for create/update/delete/`rotate-secret`/`reveal-secret`/`test`. Like
 every key, it is installation-wide and is not pinned to a team.
 
 Members reach only their own team's channels: any grant reads them, and
@@ -737,8 +740,9 @@ member surface, and they are the only ones that receive operator events
 (`backup.failed`, `cell.*`). `GET /api/v1/notifications/event-types` is open
 to every member and every key with `notifications:read`.
 
-Responses never return the generic-webhook signing secret except from create and
-`rotate-secret`, and they mask the stored URL. Slack, Discord and Gotify webhook URLs are
+Responses never return the generic-webhook signing secret except from create,
+`rotate-secret` and the audited `reveal-secret` recovery read, and they mask
+the stored URL. Slack, Discord and Gotify webhook URLs are
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.

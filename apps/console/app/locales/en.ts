@@ -453,6 +453,10 @@ export const en = {
   'workers.template.analytics.blurb': 'one data point per request · query in Observability',
   'workers.template.r2.title': 'R2 object storage',
   'workers.template.r2.blurb': 'PUT/GET/DELETE /objects/:key · list',
+  'workers.template.workflow.title': 'Workflow',
+  'workers.template.workflow.blurb': 'POST /start · GET /status?id= · durable steps',
+  'workers.template.queue.title': 'Queue',
+  'workers.template.queue.blurb': 'POST /enqueue · consumer logs each message',
   'workers.openDetails': 'Open details',
   'workers.copyUrl': 'Copy URL',
   'workers.deleteWorker': 'Delete worker',
@@ -1154,6 +1158,10 @@ export const en = {
   'gitBuild.settingsTitle': 'Git build variables and secrets',
   'gitBuild.settingsSubtitle': 'Injected into new builds only',
   'gitBuild.savedForNewBuilds': 'Saved for new builds',
+  'gitBuild.conflictKeptEdits':
+    'The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
+  'gitBuild.conflictRefreshFailed':
+    'The latest revision could not be loaded. Reload to load it before saving again.',
   'gitBuild.saveSettings': 'Save build settings',
   'gitBuild.variableNameAria': 'Build variable name',
   'gitBuild.variableValueAria': 'Build variable value',
@@ -2414,6 +2422,12 @@ export const en = {
   'workflows.deleted': 'workflow {name} deleted',
   'workflows.deleteTitle': 'Delete {name}?',
   'workflows.deleteBody': 'This removes the workflow declaration and its management operations.',
+  'workflows.deleteConflictRefreshed':
+    'The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
+  'workflows.deleteConflictRefreshFailed':
+    'The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
+  'workflows.deleteGoneNotice':
+    'That workflow is no longer in the list, so there is nothing to delete.',
 
   'workflowDetail.notFoundTitle': 'Workflow not found',
   'workflowDetail.back': '← Back to workflows',
@@ -2490,8 +2504,7 @@ export const en = {
   'notifications.useActiveTeam': 'Use active team',
   'notifications.teamScopesLoadFailed':
     'Could not load team scopes, so the channel scope may be wrong: {message}',
-  'notifications.secretTitle':
-    'Signing secret for {name} — copy it now, it will not be shown again',
+  'notifications.secretTitle': 'Signing secret for {name} — copy it and store it securely',
   'notifications.done': 'Done',
   'notifications.newChannel': 'New channel',
   'notifications.type': 'Type',
@@ -2524,6 +2537,7 @@ export const en = {
   'notifications.sendTest': 'Send test',
   'notifications.history': 'History',
   'notifications.rotateSecret': 'Rotate secret',
+  'notifications.revealSecret': 'Reveal secret',
   'notifications.delivery.event': 'Event',
   'notifications.delivery.attempts': 'Attempts',
   'notifications.delivery.result': 'Result',
