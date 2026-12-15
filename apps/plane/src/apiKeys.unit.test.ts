@@ -105,10 +105,12 @@ describe('vectorize scope', () => {
 
   it('never inherits the broad cells scope', () => {
     for (const shape of [VX, [...VX_ID, 'binding']]) {
-      expect(staticScopeRequirement('GET', shape), `GET ${shape.join('/')}`).toEqual({
-        type: 'anyOf',
-        scopes: ['vectorize:read'],
-      })
+      for (const method of ['GET', 'HEAD']) {
+        expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+          type: 'anyOf',
+          scopes: ['vectorize:read'],
+        })
+      }
     }
     expect(staticScopeRequirement('POST', VX)).toEqual({
       type: 'anyOf',
