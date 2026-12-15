@@ -1,15 +1,20 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from '~/composables/useI18n'
+
 /** Page-shaped placeholder: optional metric tiles plus content cards. */
-withDefaults(defineProps<{ tiles?: number; cards?: number; label?: string }>(), {
+const props = withDefaults(defineProps<{ tiles?: number; cards?: number; label?: string }>(), {
   tiles: 0,
   cards: 2,
-  label: 'Loading…',
+  label: undefined,
 })
+const { t } = useI18n()
+const labelText = computed(() => props.label ?? t('common.loading'))
 </script>
 
 <template>
   <div class="sk-page" role="status" aria-busy="true">
-    <span class="sr-only">{{ label }}</span>
+    <span class="sr-only">{{ labelText }}</span>
     <div v-if="tiles" class="sk-tiles" aria-hidden="true">
       <div v-for="t in tiles" :key="t" class="card sk-tile">
         <span class="sk" style="width: 46%"></span>

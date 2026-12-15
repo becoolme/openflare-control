@@ -6,7 +6,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
     {
-      label: paramText(r.params.name),
+      label: paramText(r.params.name), dynamic: true,
       to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'migration' },

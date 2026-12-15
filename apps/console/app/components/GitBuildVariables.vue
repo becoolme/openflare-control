@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
+const { t } = useI18n()
 const entries = defineModel<GitBuildVariable[]>({ required: true })
 const confirmRemove = ref<{
   index: number
@@ -56,7 +59,7 @@ watch(entries, () => {
       <input
         :value="v.name"
         class="mono"
-        aria-label="Build variable name"
+        :aria-label="t('gitBuild.variableNameAria')"
         placeholder="NAME"
         required
         :disabled="readonly"
@@ -65,8 +68,8 @@ watch(entries, () => {
       />
       <textarea
         :value="v.value"
-        aria-label="Build variable value"
-        :placeholder="v.value === undefined ? 'Stored secret' : 'Value'"
+        :aria-label="t('gitBuild.variableValueAria')"
+        :placeholder="v.value === undefined ? t('gitBuild.storedSecret') : t('gitBuild.value')"
         :class="{ masked: v.secret }"
         :disabled="readonly"
         rows="1"
@@ -78,30 +81,32 @@ watch(entries, () => {
         ><input
           type="checkbox"
           :checked="v.secret"
-          aria-label="Build secret"
+          :aria-label="t('gitBuild.secretAria')"
           :disabled="readonly || v.value === undefined"
           @change="set(i, { secret: ($event.target as HTMLInputElement).checked })"
         />
-        Secret</label
+        {{ t('gitBuild.secret') }}</label
       >
       <template v-if="isArmed(i, v)">
         <UiButton
           size="sm"
           class="danger"
           :disabled="readonly"
-          :aria-label="`Confirm remove build variable ${v.name || i + 1}`"
+          :aria-label="t('gitBuild.confirmRemoveAria', { name: v.name || i + 1 })"
           @click="requestRemove(i, v)"
-          >Confirm remove</UiButton
+          >{{ t('common.confirmRemove') }}</UiButton
         >
-        <UiButton size="sm" :disabled="readonly" @click="confirmRemove = null">Cancel</UiButton>
+        <UiButton size="sm" :disabled="readonly" @click="confirmRemove = null">{{
+          t('common.cancel')
+        }}</UiButton>
       </template>
-      <UiButton v-else size="sm" class="danger" :disabled="readonly" @click="requestRemove(i, v)"
-        >Remove</UiButton
-      >
+      <UiButton v-else size="sm" class="danger" :disabled="readonly" @click="requestRemove(i, v)">{{
+        t('jsonEditor.remove')
+      }}</UiButton>
     </div>
-    <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
+    <p v-if="!entries.length" class="pnl-empty bv-empty">{{ t('gitBuild.empty') }}</p>
     <UiButton size="sm" :disabled="readonly || entries.length >= 64" @click="addRow"
-      ><UiIcon name="plus" :size="12" />Add build variable</UiButton
+      ><UiIcon name="plus" :size="12" />{{ t('gitBuild.addVariable') }}</UiButton
     >
   </div>
 </template>

@@ -36,11 +36,13 @@
 ### Task 1: Bundle schema and loader validation
 
 **Files:**
+
 - Modify: `apps/plane/src/appCatalog.ts` (schemas ~93-215, loader checks ~260-275)
 - Create: `apps/plane/test-fixtures/app-catalog-stack.v1.json` (a small 2-service stack: `db` + primary `web`, one shared password token, one `serviceHost` token)
 - Test: `apps/plane/src/appCatalog.stack.unit.test.ts`
 
 **Interfaces:**
+
 - Produces: template field `stack: { tokens: CatalogToken[]; services: { key: string; primary?: boolean; dependsOn: string[]; recipe: Recipe }[] }`; token helper `'serviceHost'` with field `service: string`; `export type CatalogStackService`; `export function catalogStackOf(template: CatalogTemplate): CatalogStack | null`.
 
 - [ ] **Step 1: Write failing tests** (load via `OPENFLARE_APP_CATALOG_FILE` + `resetCatalogCacheForTests()`, mutating a copy of the fixture per case):
@@ -56,10 +58,12 @@
 ### Task 2: Stack expansion
 
 **Files:**
+
 - Modify: `apps/plane/src/appCatalog.ts` (`createFromCatalogTemplateInput` ~36-91, `expandCatalogTemplate` ~594-811)
 - Test: `apps/plane/src/appCatalog.stack.unit.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 schema.
 - Produces:
   - Input: `templateInput.services?: Record<serviceKey, { values?: templateValues; volumes?: volumeSizes }>`; `domains[].service?: string` (defaults to primary).
@@ -91,11 +95,13 @@
 ### Task 3: Shared deploy helper and stack create route
 
 **Files:**
+
 - Create: `apps/plane/src/dependencyOrder.ts`, `apps/plane/src/dependencyOrder.unit.test.ts`
 - Modify: `apps/plane/src/composeImport.ts` (`orderServices` ~1921 delegates to the new helper), `apps/plane/src/admin/standaloneContainers.ts` (catalog branch ~2637-2665, compose deploy ~2809-2900, `createStandaloneContainer` ~2085 so `template_id` comes from the per-service expansion)
 - Test: `apps/plane/src/standaloneContainers.e2e.test.ts` (catalog section ~2804), fixture from Task 1
 
 **Interfaces:**
+
 - Consumes: Task 2 `expandCatalogStack`, `isCatalogStack`.
 - Produces:
   - `export function orderByDependencies<T>(items: readonly T[], keyOf: (t: T) => string, depsOf: (t: T) => readonly string[]): T[]` (stable: ties by input order).
@@ -116,11 +122,13 @@
 ### Task 4: Catalog list/detail API and contract
 
 **Files:**
+
 - Modify: `apps/plane/src/appCatalog.ts` (`catalogTemplateSummary` ~330, `catalogTemplateDetail` ~384), `apps/plane/src/openapi/registry.ts` (~3939-4030), `contract/definitions/app-catalog.v1.json`
 - Regenerate: `docs/openapi.json`, `apps/console/app/types/generated/plane-openapi*.v1.ts`, contract generated files
 - Test: `apps/plane/src/appCatalog.stack.unit.test.ts`, `apps/plane/src/standaloneContainers.e2e.test.ts`
 
 **Interfaces:**
+
 - Produces: summary `available` = every service deployable (tcp check over all services' ports); detail for stacks: `stack: { services: { key, primary, dependsOn, recipe: <same shape as today's detail recipe> }[] }`, no top-level `recipe`; setting `editable` is false for domain-backed **or** shared-token/serviceHost-backed values.
 
 - [ ] **Step 1: Write failing tests:** `summary marks a stack unavailable when any service needs tcp` (capabilities `containerTcpPorts:false`, one service with a tcp port → `available:false`, `unavailableReason:'container_tcp_ports_unsupported'`); `detail lists services and locks shared settings` (web `DATABASE_URL` `editable:false`, `defaultValue` shows `<generated password>` not a value); e2e GET detail for the stack fixture returns `stack.services.length === 2`.
@@ -132,10 +140,12 @@
 ### Task 5: Console
 
 **Files:**
+
 - Modify: `apps/console/app/pages/apps/new.vue` (catalog grid ~811-850, detail ~340-420 + template, success section ~680-695), `apps/console/app/utils/standaloneContainers.ts` (~1078 catalog types, `catalogDraftFor`, `catalogDraftErrors`, request builder), `apps/console/app/locales/en.ts`, `apps/console/app/locales/zh-CN.ts`
 - Test: `apps/console/test/standalone-container-pages.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 4 generated types.
 - Produces: `CatalogDraft` gains `services: Record<string, { values: Record<string,string>; volumes: Record<string,number> }>`; request builder emits `templateInput.services` for stacks and the old shape otherwise.
 
@@ -148,9 +158,11 @@
 ### Task 6: Plausible stack in the bundled catalog
 
 **Files:**
+
 - Modify: `apps/plane/src/appCatalog.default.v1.json` (replace `plausible`), `apps/plane/src/appCatalog.bundled.unit.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 1-5 deployed on colo001 (see memory `colo001-test-env`).
 
 - [ ] **Step 1: Write failing test** `bundled plausible is a three-service stack` → keys `['db','events-db','web']`, primary `web`, `features.multiService === true`, no settings requiring pasted connection strings, `expandCatalogStack` produces `DATABASE_URL` pointing at `<name>-db.internal:5432/plausible_db` and `CLICKHOUSE_DATABASE_URL` at `http://<name>-events-db.internal:8123/plausible_events_db`.

@@ -93,7 +93,7 @@ onMounted(() => load())
   <div class="wrap pg-audit" style="display: flex; flex-direction: column; gap: 20px">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Access</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('audit.access') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('audit.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           {{ t('audit.subtitle') }}
@@ -108,21 +108,21 @@ onMounted(() => load())
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
-        <label class="control-field">Since<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
-        <label class="control-field">Until<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
-        <label class="control-field">Team<input v-model="filters.team" class="inp" name="team" placeholder="team id"></label>
-        <label class="control-field">Action<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
-        <label class="control-field">Actor<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
-        <label class="control-field">Resource<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
-        <label class="control-field">Outcome
-          <UiSelect v-model="filters.outcome" aria-label="Outcome">
-            <option value="">any</option>
+        <label class="control-field">{{ t('ops.since') }}<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
+        <label class="control-field">{{ t('ops.until') }}<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
+        <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" :placeholder="t('audit.teamIdPlaceholder')"></label>
+        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
+        <label class="control-field">{{ t('audit.actor') }}<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
+        <label class="control-field">{{ t('audit.resource') }}<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
+        <label class="control-field">{{ t('audit.outcome') }}
+          <UiSelect v-model="filters.outcome" :aria-label="t('audit.outcome')">
+            <option value="">{{ t('audit.anyOutcome') }}</option>
             <option v-for="o in AUDIT_OUTCOMES" :key="o" :value="o">{{ o }}</option>
           </UiSelect>
         </label>
         <div class="pnl-form-acts span-all">
-          <UiButton size="sm" type="button" @click="reset">Clear</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">Apply</UiButton>
+          <UiButton size="sm" type="button" @click="reset">{{ t('common.clear') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">{{ t('common.apply') }}</UiButton>
         </div>
       </form>
     </section>
@@ -130,13 +130,13 @@ onMounted(() => load())
     <section class="card" style="padding: 0; overflow-x: auto">
       <table class="tbl audit-tbl">
         <thead>
-          <tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th><th>Team</th><th>Outcome</th><th>Source</th></tr>
+          <tr><th>{{ t('common.time') }}</th><th>{{ t('audit.actor') }}</th><th>{{ t('audit.action') }}</th><th>{{ t('audit.resource') }}</th><th>{{ t('audit.team') }}</th><th>{{ t('audit.outcome') }}</th><th>{{ t('audit.source') }}</th></tr>
         </thead>
         <tbody v-if="error || events.length === 0">
           <UiSkeletonRows v-if="pending && events.length === 0" :cols="7" />
           <tr v-else-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
           <tr v-else-if="events.length === 0">
-            <td colspan="7" class="muted" style="padding: 18px">No audit events match these filters.</td>
+            <td colspan="7" class="muted" style="padding: 18px">{{ t('audit.empty') }}</td>
           </tr>
         </tbody>
         <template v-else>
@@ -161,7 +161,7 @@ onMounted(() => load())
             </tr>
             <tr v-if="expanded === event.id" :id="`audit-detail-${index}`" class="audit-detail tbl-sub">
               <td colspan="7">
-                <div class="sm muted">request {{ event.requestId ?? '—' }} · event {{ event.id }}</div>
+                <div class="sm muted">{{ t('audit.requestEvent', { request: event.requestId ?? '—', id: event.id }) }}</div>
                 <pre class="mono sm" style="margin: 6px 0 0; white-space: pre-wrap; word-break: break-all">{{ JSON.stringify(event.details, null, 2) }}</pre>
               </td>
             </tr>
@@ -171,7 +171,7 @@ onMounted(() => load())
     </section>
 
     <div v-if="nextCursor" style="display: flex; justify-content: center">
-      <UiButton size="sm" :disabled="pending" data-more @click="load(true)">Load more</UiButton>
+      <UiButton size="sm" :disabled="pending" data-more @click="load(true)">{{ t('common.loadMore') }}</UiButton>
     </div>
   </div>
 </template>

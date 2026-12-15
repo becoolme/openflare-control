@@ -4033,7 +4033,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/audit-events': {
     summary: 'Report a console-side audit event',
-    description: 'Master token only. Restricted to `console.*` and `update.*` actions.',
+    description:
+      'Master bearer token only (console sessions are refused). Restricted to `console.*` and `update.*` actions.',
     body: reportAuditEventInput,
     status: 201,
     response: z.looseObject({ recorded: z.literal(true) }),
@@ -4076,7 +4077,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/git-deploy/connections': {
     summary: 'Create a GitLab/Gitea connection',
     description:
-      'A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.',
+      'Master token only. A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.',
     body: createGitConnectionInput,
     status: 201,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
@@ -4087,7 +4088,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/git-deploy/connections/:connectionId': {
     summary: 'Update a GitLab/Gitea connection',
-    description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
+    description:
+      'Master token only. With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
   },

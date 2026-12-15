@@ -57,17 +57,26 @@ const DURATION_STEPS: [limit: number, size: number, unit: string][] = [
   [Infinity, 86_400_000, 'd'],
 ]
 
-/** Milliseconds scaled to ms / s / min / h / d: `1389730` → `23.2 min`. */
-export function formatDuration(ms: NumericInput): string {
+export type DurationUnit = 'ms' | 's' | 'min' | 'h' | 'd'
+
+/** Structured form of a compact duration, for callers that localize units. */
+export function durationParts(ms: NumericInput): { value: string; unit: DurationUnit } | null {
   const n = toNumber(ms)
-  if (n === null) return DASH
+  if (n === null) return null
   const abs = Math.abs(n)
-  if (abs < 1_000) return upToOneDecimal.format(n) + ' ms'
+  if (abs < 1_000) return { value: upToOneDecimal.format(n), unit: 'ms' }
   for (const [limit, size, unit] of DURATION_STEPS) {
     // promote when rounding would print e.g. "60.0 s"
-    if (abs / size < limit / size - 0.05) return oneDecimal.format(n / size) + ' ' + unit
+    if (abs / size < limit / size - 0.05)
+      return { value: oneDecimal.format(n / size), unit: unit as DurationUnit }
   }
-  return DASH
+  return null
+}
+
+/** Milliseconds scaled to ms / s / min / h / d: `1389730` → `23.2 min`. */
+export function formatDuration(ms: NumericInput): string {
+  const parts = durationParts(ms)
+  return parts ? `${parts.value} ${parts.unit}` : DASH
 }
 
 /** `1389730` → `1,389,730 ms`. */
