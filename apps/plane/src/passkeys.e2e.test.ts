@@ -1270,6 +1270,87 @@ maybe('passkeys as a second factor e2e', () => {
     await register(token, credential, new SoftAuthenticator(), 'Second')
   })
 
+  it('passkeys and recovery codes survive a rename and a move to owner/admin', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('rk')
+    const key = new SoftAuthenticator()
+    const registered = await register(
+      (await signIn(login, credential)).token,
+      credential,
+      key,
+      'Key'
+    )
+    const originalHandle = (
+      await pool.query(
+        'select user_handle from plane_mfa_passkeys where principal_kind=$1 and login=$2',
+        ['member', login]
+      )
+    ).rows[0].user_handle as string
+    expect(originalHandle).toMatch(/^[A-Za-z0-9_-]+$/)
+
+    // Rename (as an operator): factors move, the old login is retired.
+    const renamed = `${login}-n`.slice(0, 60)
+    const res = await call('POST', `/api/v1/users/${login}/rename`, admin, { login: renamed })
+    expect(res.status, res.text).toBe(200)
+    expect(res.body.data).toMatchObject({ user: { login: renamed, role: 'member' } })
+    expect((await audit('user.rename', since))[0]).toMatchObject({
+      resource_id: login,
+      details: expect.objectContaining({ from: login, to: renamed }),
+    })
+    expect(
+      (await call('POST', '/api/v1/members', admin, { login, teamId: team, role: 'viewer' })).status
+    ).toBe(409)
+    // The team grant follows the user (the credential is checked below).
+    const { rows: grants } = await pool.query(
+      'select login from plane_team_members where team_id=$1 and login in ($2, $3)',
+      [team, login, renamed]
+    )
+    expect(grants).toEqual([{ login: renamed }])
+
+    let token = await signInWithPasskey(renamed, credential, key)
+    const pending = await signIn(renamed, credential)
+    const recovered = await call('POST', '/api/v1/auth/verify', session(pending.token), {
+      method: 'recovery',
+      code: registered.recoveryCodes[0],
+    })
+    expect(recovered.status, recovered.text).toBe(200)
+    // A new passkey of the renamed user gets the handle its first one has.
+    await confirmFactor(token, key)
+    const options = await registrationOptions(token, credential)
+    expect(options.user.id).toBe(originalHandle)
+    expect(options.user.name).toBe(renamed)
+
+    // Set a password, then move the user to admin: same factors still work.
+    await confirmFactor(token, key)
+    const password = 'renamed member passphrase ok'
+    const changed = await call('POST', '/api/v1/auth/password', session(token), {
+      currentPassword: credential,
+      newPassword: password,
+    })
+    expect(changed.status, changed.text).toBe(200)
+    const promoted = await call('PATCH', `/api/v1/users/${renamed}`, admin, { role: 'admin' })
+    expect(promoted.status, promoted.text).toBe(200)
+    expect(promoted.body.data).toMatchObject({ role: 'admin', hasSecondFactor: true })
+    expect(
+      (await pool.query('select 1 from plane_team_members where login=$1', [renamed])).rowCount
+    ).toBe(0)
+    token = await signInWithPasskey(renamed, password, key)
+    const described = await call('GET', '/api/v1/auth/session', session(token))
+    expect(described.body.data.principal).toEqual({ kind: 'admin', login: renamed })
+    const adminPending = await signIn(renamed, password)
+    const adminRecovered = await call('POST', '/api/v1/auth/verify', session(adminPending.token), {
+      method: 'recovery',
+      code: registered.recoveryCodes[1],
+    })
+    expect(adminRecovered.status, adminRecovered.text).toBe(200)
+    // The handle stays put across both moves.
+    const { rows } = await pool.query(
+      'select principal_kind, user_handle from plane_mfa_passkeys where login=$1',
+      [renamed]
+    )
+    expect(rows).toEqual([{ principal_kind: 'admin', user_handle: originalHandle }])
+  })
+
   it('is unavailable, with the reason, when CONSOLE_PUBLIC_ORIGIN is unset', async () => {
     const { login, credential } = await newMember('unset')
     const { token } = await signIn(login, credential, unconfigured)

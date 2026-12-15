@@ -168,14 +168,20 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     // map (scraped from of-provider's own exposition via the cell's
     // meter_sources). Fold them per bucket with the same delta-sum semantics
     // as the sibling counters; a point with no binding traffic carries {}.
+    // The team row bounds the window from below (as in teamUsage and the
+    // quota evaluator): rollups key on the deterministic worker id with no
+    // FK to plane_teams, so buckets from a previous owner of a recycled team
+    // id must not become readable by a same-named worker under the new team.
+    // A missing team row yields no points rather than unguarded history.
     const samples = await rows(
       deps,
       `with entries as materialized (
         select floor(extract(epoch from r.bucket_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
           r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
         from plane_meter_usage_rollups r
+        join plane_teams t on t.team_id=$5
         where r.cell_id=$1 and r.worker_id=$3
-          and r.bucket_start>=date_trunc('minute',(now() - $2::bigint * interval '1 millisecond') at time zone 'UTC') at time zone 'UTC'
+          and r.bucket_start>=date_trunc('minute',(greatest(now() - $2::bigint * interval '1 millisecond', t.created_at)) at time zone 'UTC') at time zone 'UTC'
           and r.bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
       ), totals as (
         select start_ms,
@@ -192,7 +198,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       select totals.start_ms,requests,errors,response_bytes,crons,
         coalesce(kinds.subrequests,'{}') as subrequests
       from totals left join kinds using(start_ms) order by 1`,
-      [cellId, windowMs, workerId(teamId, name), stepMs]
+      [cellId, windowMs, workerId(teamId, name), stepMs, teamId]
     )
     return c.json({
       data: {
