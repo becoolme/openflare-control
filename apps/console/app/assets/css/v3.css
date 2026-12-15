@@ -74,6 +74,11 @@
   border: 1px solid var(--b2);
   color: var(--t3);
   white-space: nowrap;
+  /* Chips carry ids: cap at the row and ellipsize rather than overflow. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 .bgrp {
   font-family: 'Geist Mono', monospace;
@@ -470,8 +475,11 @@
 .ch-h .t {
   font-size: 13px;
   font-weight: 500;
+  min-width: 0;
 }
 .ch-h .v {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: 'Geist Mono', monospace;
   font-size: 12px;
   color: var(--t3);
