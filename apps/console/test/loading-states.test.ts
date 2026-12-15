@@ -143,6 +143,18 @@ describe('CachePurges loading', () => {
     await flushPromises()
     expect(w.text()).toContain('No purges yet.')
   })
+
+  it('does not claim there are no purges when the first load fails', async () => {
+    api.mockRejectedValue(new Error('purges unavailable'))
+    const w = mount(CachePurges, {
+      props: { cell: 'cell-1', team: 'team-1', worker: 'shop' },
+      global: { components: ui },
+    })
+    await flushPromises()
+    expect(w.text()).toContain('purges unavailable')
+    expect(w.text()).not.toContain('No purges yet.')
+    expect(w.text()).not.toContain('Loading purge history…')
+  })
 })
 
 describe('D1Settings writer loading', () => {
@@ -355,6 +367,21 @@ describe('WorkerApiTokens loading', () => {
     await flushPromises()
     expect(w.text()).toContain('No API tokens yet.')
   })
+
+  it('does not claim there are no tokens when the first load fails', async () => {
+    api.mockRejectedValue(new Error('tokens unavailable'))
+    const w = mount(WorkerApiTokens, {
+      props: { cell: 'cell-1', team: 'team-1', worker: 'shop' },
+      global: { components: ui },
+    })
+    const details = w.get('details')
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    expect(w.text()).toContain('tokens unavailable')
+    expect(w.text()).not.toContain('No API tokens yet.')
+    expect(w.text()).not.toContain('Loading API tokens…')
+  })
 })
 
 describe('WorkerEnvironments loading', () => {
@@ -457,5 +484,42 @@ describe('WorkerVersionSettings resource loading', () => {
       .trigger('click')
     await flushPromises()
     expect(w.get('select[aria-label="Resource"]').text()).toContain('No resources available')
+  })
+
+  it('clears the loading label and re-enables the dropdown when the catalog fails', async () => {
+    api.mockRejectedValue(new Error('catalog unavailable'))
+    vi.stubGlobal('useAsyncData', () => ({ data: ref(null), error: ref(null), refresh: vi.fn() }))
+    vi.stubGlobal('useTemplateRef', () => ref(null))
+    const w = mount(WorkerVersionSettings, {
+      props: {
+        cell: 'cell-1',
+        team: 'team-1',
+        worker: 'shop',
+        workerId: 'team-1:shop',
+        current: {},
+        modelValue: {},
+        invalid: false,
+      },
+      global: {
+        stubs: {
+          UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
+          UiSelect: {
+            props: ['modelValue'],
+            emits: ['update:modelValue'],
+            template:
+              '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
+          },
+        },
+      },
+    })
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('Choose resource'))!
+      .trigger('click')
+    await flushPromises()
+    const resourceSelect = w.get('select[aria-label="Resource"]')
+    expect(resourceSelect.text()).not.toContain('Loading resources…')
+    expect((resourceSelect.element as HTMLSelectElement).disabled).toBe(false)
+    expect(w.text()).toContain('catalog unavailable')
   })
 })

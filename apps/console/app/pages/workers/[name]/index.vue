@@ -56,7 +56,9 @@ const {
   () => 'worker-metrics:' + metricsPath.value,
   () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
-const metricsUnavailable = computed(() => Boolean(metricsError.value))
+const metricsUnavailable = computed(
+  () => Boolean(metricsError.value) || (!metricsPending.value && !workerMetrics.value)
+)
 const metricsLoading = computed(() => metricsPending.value && !workerMetrics.value)
 const errRate = computed(() => {
   const m = workerMetrics.value

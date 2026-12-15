@@ -316,6 +316,16 @@ describe('worker overview metrics loading', () => {
     expect(w.text()).not.toContain('no traffic yet')
     const loadingValues = w.findAll('.met .val').map((card) => card.text().trim())
     expect(loadingValues.slice(0, 3)).toEqual(['—', '—', '—'])
+    // A completed load with no metrics payload is unavailable, not zero.
+    metricsPending.value = false
+    await nextTick()
+    expect(w.text()).toContain('metrics unavailable')
+    expect(
+      w
+        .findAll('.met .val')
+        .slice(0, 3)
+        .map((card) => card.text().trim())
+    ).toEqual(['—', '—', '—'])
     // A real zero response still renders as zero.
     metricsData.value = {
       requests: 0,
