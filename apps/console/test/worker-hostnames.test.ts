@@ -173,6 +173,24 @@ describe('WorkerHostnames', () => {
     expect(groups[1]!.text()).toContain('DNS TXT record not found yet')
     expect(w.find('[data-host-error="demo.example.com"]').exists()).toBe(false)
   })
+
+  it('renders the default hostname error once whether or not it is also listed', () => {
+    const listed = setup({
+      defaultHostname: 'demo.example.com',
+      errors: { 'demo.example.com': 'routing switch failed' },
+    })
+    expect(listed.findAll('[data-host-error="demo.example.com"]')).toHaveLength(1)
+
+    const unlisted = setup({
+      hostnames: [{ hostname: 'api.example.com', status: 'PENDING', kind: 'CUSTOM' }],
+      defaultHostname: 'demo.example.com',
+      errors: { 'demo.example.com': 'routing switch failed' },
+    })
+    expect(unlisted.findAll('[data-host-error="demo.example.com"]')).toHaveLength(1)
+    expect(unlisted.get('[data-host-error="demo.example.com"]').text()).toContain(
+      'routing switch failed'
+    )
+  })
 })
 
 describe('custom hostname DNS table', () => {

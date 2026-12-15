@@ -328,7 +328,14 @@ function domainConnectProvider(h: WorkerHostname) {
             ></td
           >
         </tr>
-        <tr v-if="defaultHostname && errors?.[defaultHostname]" class="tbl-sub">
+        <tr
+          v-if="
+            defaultHostname &&
+            !hostnames.some((h) => h.hostname === defaultHostname) &&
+            errors?.[defaultHostname]
+          "
+          class="tbl-sub"
+        >
           <td colspan="4">
             <p
               role="alert"

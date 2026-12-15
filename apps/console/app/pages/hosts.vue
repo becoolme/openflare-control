@@ -107,7 +107,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       <span class="mono">PLANE_HOST_METRICS=on</span>.
     </p>
     <template v-else-if="data">
-      <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" role="status" data-last-known>
+      <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" data-last-known>
         Showing last known data.
       </p>
       <div class="mc-grid-wrap">
