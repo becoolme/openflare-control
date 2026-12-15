@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
-import { opSubmitter, requireBearerMasterToken, requireMasterToken } from './context.js'
+import { opSubmitter, requireBearerMasterToken, requireMasterToken, workerName } from './context.js'
 
 const ADMIN = 'context-admin-token-0123456789'
 
@@ -36,6 +36,23 @@ async function call(
   const res = await app.request('/gate', { method: 'POST', headers })
   return { status: res.status, body: (await res.json()) as { ok?: boolean; code?: string } }
 }
+
+describe('workerName schema', () => {
+  it('accepts canonical names up to 63 characters', () => {
+    for (const name of ['a', '1', 'api', 'a-b', 'a-1-b', 'a'.repeat(63), 'a-' + 'b'.repeat(61)]) {
+      expect(workerName.safeParse(name).success, name).toBe(true)
+    }
+  })
+
+  it('rejects `--` and leading/trailing hyphens the snapshot validator excludes', () => {
+    // `--` is the `<worker>--<team>` separator: `a--b` used to be created and
+    // then silently dropped from every snapshot. Trailing hyphens are
+    // excluded by the same canonical rule.
+    for (const name of ['a--b', 'a---b', 'a-', 'ab-', '-a', 'a'.repeat(64), 'Api', 'a_b', '']) {
+      expect(workerName.safeParse(name).success, name).toBe(false)
+    }
+  })
+})
 
 describe('requireMasterToken', () => {
   it('refuses every bearer when the deployment has no admin token', async () => {

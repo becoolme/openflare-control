@@ -709,8 +709,10 @@ maybe('pull request previews', () => {
       teamId: fixture.team,
       name: 'pr-99--squat',
     })
+    // `--` is outside the canonical worker-name shape, so the preview label
+    // can never be claimed: the name is refused before the reservation check.
     expect(create.status).toBe(400)
-    expect(JSON.stringify(create.body)).toContain('reserved for previews')
+    expect(JSON.stringify(create.body)).toMatch(/Invalid request: name|reserved for previews/)
   })
 
   it('disabling previews and the orphan sweep tear down live previews', async () => {

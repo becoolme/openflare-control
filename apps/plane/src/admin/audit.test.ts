@@ -113,6 +113,27 @@ describe('GET /api/v1/audit-events', () => {
     expect(body.data.events).toEqual([])
   })
 
+  it('accepts a cursor at the i64 maximum but rejects one above it with a 400', async () => {
+    // 9223372036854775807 is the largest Postgres bigint; one more overflows
+    // the `id < $n::bigint` cast and used to surface as a 500.
+    const { app, inserts } = harness()
+    const atMax = await app.request('/api/v1/audit-events?cursor=9223372036854775807', {
+      headers: { authorization: `Session ${SESSION}` },
+    })
+    expect(atMax.status).toBe(200)
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0]!.values).toContain('9223372036854775807')
+
+    inserts.length = 0
+    for (const cursor of ['9223372036854775808', '9999999999999999999']) {
+      const res = await app.request(`/api/v1/audit-events?cursor=${cursor}`, {
+        headers: { authorization: `Session ${SESSION}` },
+      })
+      expect(res.status, cursor).toBe(400)
+    }
+    expect(inserts).toEqual([])
+  })
+
   it('refuses a caller with no master principal', async () => {
     const { app } = harness()
     const res = await app.request('/api/v1/audit-events', {

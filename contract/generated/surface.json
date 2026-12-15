@@ -2955,7 +2955,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -6063,7 +6063,8 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "check:custom": true
           }
         },
         {
@@ -33065,7 +33066,6 @@
           "defaulted": false,
           "constraints": {
             "minLength": 1,
-            "maxLength": 100,
             "check:custom": true
           }
         },
@@ -39906,8 +39906,10 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         }
       ],
@@ -53997,7 +53999,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54008,7 +54010,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54029,7 +54031,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54040,7 +54042,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54839,7 +54841,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54850,7 +54852,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54871,7 +54873,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54882,7 +54884,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -54991,7 +54993,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         }
       ],
@@ -55166,8 +55168,10 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -55342,8 +55346,10 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -57713,7 +57719,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -57724,7 +57730,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -57745,7 +57751,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -57756,7 +57762,7 @@
           "defaulted": false,
           "constraints": {
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -58569,8 +58575,10 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         {
@@ -59062,7 +59070,6 @@
           "defaulted": false,
           "constraints": {
             "minLength": 1,
-            "maxLength": 100,
             "check:custom": true
           }
         },

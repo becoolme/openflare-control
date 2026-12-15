@@ -36,6 +36,7 @@ import {
   templatePayload,
   templatesApiPath,
   validHostnameText,
+  volumeSizeError as volumeSizeProblem,
   type AppCatalogResponse,
   type CatalogDraft,
   type CatalogTemplateDetail,
@@ -681,8 +682,7 @@ function volumeMountError(index: number): string {
   return ''
 }
 function volumeSizeError(index: number): string {
-  const size = draft.volumes[index]?.sizeGb
-  return !Number.isInteger(size) || size! < 1 ? 'Enter a size of at least 1 GB.' : ''
+  return volumeSizeProblem(draft.volumes[index]?.sizeGb) ?? ''
 }
 /** DOM-id-safe suffix for catalog field errors; stack services prefix their key. */
 function catalogDomId(...parts: Array<string | null | undefined>): string {

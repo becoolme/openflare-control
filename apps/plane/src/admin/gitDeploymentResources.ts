@@ -96,7 +96,8 @@ const BINDING_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
 const MAX_RESOURCE_BINDINGS = 64
 
 const RESOURCE_ID_SHAPE = /^[a-z0-9]{26}$/
-const PLANE_WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
+// Canonical worker name (no `--`, no leading/trailing hyphen, ≤63 chars).
+const PLANE_WORKER_NAME = /^(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SERVICE_RESOURCE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 const SECRETS_STORE_IDENTIFIER = /^[A-Za-z0-9_.-]{1,100}$/
 

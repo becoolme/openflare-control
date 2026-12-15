@@ -86,11 +86,34 @@ function r2CellPayload(
       throw new OfControlError(400, 'key or keys is required')
     }
     case 'R2_LIST': {
+      // Same boundary as KV_LIST: the cell accepts `limit` only in 1..=1000
+      // and prefixes of at most 512 bytes. Anything else must fail here with
+      // a field-level 400, not as a dead async op. The cursor is a
+      // cell-issued opaque token, so it gets a generous bound instead of the
+      // prefix bound — a token the cell itself issued must always round-trip.
+      const list = parse(
+        z.object({
+          prefix: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'prefix exceeds 512 bytes')
+            .optional(),
+          cursor: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 4096, 'cursor exceeds 4096 bytes')
+            .optional(),
+          limit: z.number().int().min(1).max(1000).optional(),
+          delimiter: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'delimiter exceeds 512 bytes')
+            .optional(),
+        }),
+        payload
+      )
       const out: Record<string, unknown> = {}
-      if (typeof payload.prefix === 'string') out.prefix = payload.prefix
-      if (typeof payload.cursor === 'string') out.cursor = payload.cursor
-      if (typeof payload.limit === 'number') out.limit = payload.limit
-      if (typeof payload.delimiter === 'string') out.delimiter = payload.delimiter
+      if (list.prefix !== undefined) out.prefix = list.prefix
+      if (list.cursor !== undefined) out.cursor = list.cursor
+      if (list.limit !== undefined) out.limit = list.limit
+      if (list.delimiter !== undefined) out.delimiter = list.delimiter
       return out
     }
   }
