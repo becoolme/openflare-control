@@ -727,7 +727,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     // delete gamma via row menu → DROP op on the cell → row retired
     await rowOf(`gamma-db-${suffix}`).getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Delete database' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete gamma-db-${suffix}?` })
     await shown(confirm.getByText(`Delete gamma-db-${suffix}?`))
     await confirm.getByRole('button', { name: 'Delete database' }).click()
     await shown(toast(page, `database gamma-db-${suffix} deleted`))
@@ -962,7 +962,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
     // delete: typed confirmation, DROP on the cell, back to the list
     await page.getByRole('button', { name: 'Delete database' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete set-db-${suffix}?` })
     const submit = confirm.getByRole('button', { name: 'Delete database' })
     expect(await submit.isDisabled()).toBe(true)
     await confirm.getByRole('textbox').fill(`set-db-${suffix}`)
@@ -1229,7 +1229,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
     /* ---- confirm dialog: consequences + typed db name ---- */
     await page.getByRole('button', { name: 'Restore to this point…' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Restore database' })
+    const confirm = page.getByRole('alertdialog', { name: `Restore tt-db-${suffix}?` })
     await shown(confirm.getByText(`Restore tt-db-${suffix}?`))
     expect(squash(await confirm.textContent())).toContain(
       '56 commits written after that point discarded'
