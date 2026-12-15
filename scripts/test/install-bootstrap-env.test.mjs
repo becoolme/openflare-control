@@ -103,7 +103,9 @@ test('a malformed mirror-mode value does not unlock a non-canonical repo', async
 })
 
 test('a malformed OPENFLARE_RELEASE_REPO is refused even in mirror mode', async () => {
-  for (const repo of ['../evil', 'a/b/c', 'a b/c', 'a/@evil', '/repo']) {
+  // The newline case matters: a line-anchored shape check would accept a
+  // value whose first line is a well-formed slug and smuggle the rest.
+  for (const repo of ['../evil', 'a/b/c', 'a b/c', 'a/@evil', '/repo', `${CANONICAL}\nevil/x`]) {
     const r = await runCase({
       OPENFLARE_RELEASE_REPO: repo,
       OPENFLARE_ALLOW_MIRROR_RELEASE_REPO: '1',
@@ -139,7 +141,7 @@ test('an unpaired cosign sha is refused even under the unsigned-assets hatch', a
 })
 
 test('a non-lowercase-hex OPENFLARE_COSIGN_SHA256 is refused', async () => {
-  for (const sha of ['A'.repeat(64), 'abc123', 'g'.repeat(64)]) {
+  for (const sha of ['A'.repeat(64), 'abc123', 'g'.repeat(64), `${VALID_SHA}\nextra`]) {
     const r = await runCase({
       OPENFLARE_COSIGN_SHA256: sha,
       OPENFLARE_COSIGN_BIN: '/bin/true',

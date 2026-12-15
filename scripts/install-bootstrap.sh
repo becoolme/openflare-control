@@ -39,7 +39,7 @@
 #   OPENFLARE_RELEASE_REPO   owner/repo release source. Only the canonical
 #                            becoolme/openflare-control is accepted by
 #                            default; any other value is refused unless
-#                            mirror mode below is set explicitly (below).
+#                            mirror mode is set explicitly.
 #   OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1
 #                            explicit mirror mode: accept a non-canonical
 #                            OPENFLARE_RELEASE_REPO and derive the sigstore
@@ -109,7 +109,11 @@ validate_bootstrap_trust_env_or_die() {
     0|1) ;;
     *) die 'OPENFLARE_ALLOW_MIRROR_RELEASE_REPO must be 0 or 1' ;;
   esac
+  # The shape checks below are whole-string: reject whitespace first so a
+  # value whose first line happens to match (an embedded newline) cannot
+  # pass a line-anchored grep while smuggling a second line through.
   case $REPO_SLUG in
+    *[[:space:]]*) die 'refusing a malformed OPENFLARE_RELEASE_REPO containing whitespace' ;;
     *..*) die "refusing a malformed OPENFLARE_RELEASE_REPO: $REPO_SLUG" ;;
   esac
   printf '%s' "$REPO_SLUG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$' || \
@@ -121,6 +125,9 @@ validate_bootstrap_trust_env_or_die() {
     die 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'
   fi
   if [ -n "${OPENFLARE_COSIGN_SHA256:-}" ]; then
+    case ${OPENFLARE_COSIGN_SHA256} in
+      *[[:space:]]*) die 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters' ;;
+    esac
     printf '%s' "${OPENFLARE_COSIGN_SHA256}" | grep -Eq '^[0-9a-f]{64}$' || \
       die 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
     if [ -z "${OPENFLARE_COSIGN_URL:-}" ] && [ -z "${OPENFLARE_COSIGN_BIN:-}" ]; then
