@@ -112,6 +112,8 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['POST', /^\/api\/v1\/auth\/password$/],
   ['GET', /^\/api\/v1\/auth\/profile$/],
   ['PATCH', /^\/api\/v1\/auth\/profile$/],
+  // Self-rename only: the handler refuses anyone else's login to a member.
+  ['POST', /^\/api\/v1\/users\/[a-z][a-z0-9_-]{0,62}\/rename$/],
 ]
 
 export function memberAuthRoute(method: string, pathname: string): boolean {
@@ -377,13 +379,16 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     })
     const credential = newCredential()
     // The login is shared with console users: an owner or admin user of the
-    // same name blocks it, and a new member is a member user too.
+    // same name blocks it, so does a login a renamed user gave up, and a new
+    // member is a member user too.
     const [created] = await rows(
       deps,
       `with account as (
       insert into plane_members(login,credential_hash)
       select $1,$2 from plane_teams
        where team_id=$3 and not exists (select 1 from plane_users where login=$1)
+         and not exists (select 1 from plane_retired_logins where login=$1)
+         and $1 <> 'master'
       on conflict(login) do nothing returning login),
       grant_row as (
       insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login)

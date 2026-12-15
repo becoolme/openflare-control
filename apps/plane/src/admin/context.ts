@@ -99,6 +99,9 @@ export interface AdminDeps {
   d1TransferTeamQuotaBytes?: number
   /** Per-team live transfer artifact count ceiling. */
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Undefined constructs one scoped to the service registration. */
+  d1TransferQuota?: import('../d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
