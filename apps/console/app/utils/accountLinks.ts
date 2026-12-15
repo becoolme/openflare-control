@@ -82,6 +82,10 @@ export async function postConsoleJson<T>(path: string, body: unknown): Promise<T
     response = await fetch(path, {
       method: 'POST',
       credentials: 'same-origin',
+      // Belt and braces: the page response already sets no-referrer, but a
+      // bearer token must never depend on a future caller using this helper
+      // from a page with the console's ordinary referrer policy.
+      referrerPolicy: 'no-referrer',
       headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
       body: JSON.stringify(body),
     })
@@ -110,7 +114,10 @@ export async function currentConsoleSession(): Promise<{
   secondFactorRequired?: boolean
 } | null> {
   try {
-    const response = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
+    const response = await fetch('/api/v1/auth/session', {
+      credentials: 'same-origin',
+      referrerPolicy: 'no-referrer',
+    })
     if (!response.ok) return null
     const envelope = (await response.json().catch(() => null)) as {
       data?: {

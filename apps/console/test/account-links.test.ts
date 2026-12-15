@@ -24,6 +24,7 @@ describe('account link console client', () => {
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(path).toBe('/api/v1/auth/password-reset')
     expect(init.credentials).toBe('same-origin')
+    expect(init.referrerPolicy).toBe('no-referrer')
     expect((init.headers as Record<string, string>)['x-openflare-console-request']).toBe('1')
     expect(JSON.parse(init.body as string)).toEqual({ email: 'a@example.com' })
   })

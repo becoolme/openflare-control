@@ -297,7 +297,11 @@ function startFakePlane() {
         })
         lastResetToken = token
       }
-      return send(res, 202, { data: { accepted: true, emailDelivery: false } })
+      // The browser flow models an installation with mail delivery: the
+      // token stands in for the one the email would carry. The no-mail copy
+      // is covered in the sign-in page unit test; without mail the real
+      // plane deliberately creates no self-service token at all.
+      return send(res, 202, { data: { accepted: true, emailDelivery: true } })
     }
 
     const resetLinkMatch = /^\/api\/v1\/users\/([a-z][a-z0-9_-]{0,62})\/password-reset-link$/.exec(
@@ -456,7 +460,7 @@ describe.skipIf(!run)('account-link browser e2e', () => {
     await page.locator('[data-test="forgot-password"]').click()
     await page.locator('input[name="reset-email"]').fill('invitee@example.com')
     await page.locator('.signin-reset-form button[type="submit"]').click()
-    await page.getByText('ask an administrator for a reset link').waitFor()
+    await page.getByText('a reset link is on its way').waitFor()
     expect(plane.lastResetToken).toMatch(/^ofr_[0-9a-f]{64}$/)
 
     await page.goto(`${origin}/reset-password/${plane.lastResetToken}`)

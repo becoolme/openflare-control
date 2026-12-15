@@ -96,7 +96,7 @@ describe('console browser security headers', () => {
   it('uses no-referrer on account-link pages', async () => {
     const invite = 'ofi_' + 'a'.repeat(64)
     const reset = 'ofr_' + 'b'.repeat(64)
-    for (const path of [`/invite/${invite}`, `/reset-password/${reset}`]) {
+    for (const path of [`/invite/${invite}`, `/reset-password/${reset}`, `/%69nvite/${invite}`]) {
       const response = await fetch(`http://127.0.0.1:${consolePort}${path}`)
       expect(response.status).toBe(200)
       expect(response.headers.get('referrer-policy')).toBe('no-referrer')
@@ -125,7 +125,7 @@ describe('console browser security headers', () => {
       headers: {
         'content-type': 'application/json',
         'x-openflare-console-request': '1',
-        authorization: 'Bearer attacker-supplied',
+        authorization: 'Bearer ofp_' + 'e'.repeat(48),
         cookie: 'of_session=ofs_' + 'a'.repeat(64),
       },
       body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),

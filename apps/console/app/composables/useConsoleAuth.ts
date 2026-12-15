@@ -45,7 +45,16 @@ export { safeNext }
 export function signInHref(next: string): string {
   // Never copy an account-link bearer token into a second URL, even when an
   // API failure asks for a session while such a page is open.
-  const path = next.split('?')[0] ?? ''
+  let path = next.split('?')[0] ?? ''
+  try {
+    // Match the server's redirect scrubber even when the namespace itself is
+    // percent-encoded (`/%69nvite/<token>`). This decoding is only for the
+    // bearer-path test; the original `next` is what safeNext evaluates below.
+    path = decodeURIComponent(path).replace(/\/+/g, '/')
+  } catch {
+    // Malformed encoding cannot make the plain-text namespace safer; test
+    // the raw path below.
+  }
   if (/^\/(?:invite|reset-password)(?:\/|$)/i.test(path)) return '/sign-in'
   const target = safeNext(next)
   return target === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(target)}`

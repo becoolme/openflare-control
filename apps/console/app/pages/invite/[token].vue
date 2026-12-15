@@ -170,9 +170,20 @@ async function acceptNewUser() {
       state.value = 'accepted'
     }
   } catch (error) {
-    formError.value = classifyAcceptError(error)
-    if (error instanceof AccountLinkError && error.code === 'OF_INVITE_INVALID') {
-      state.value = 'invalid'
+    if (error instanceof AccountLinkError && error.code === 'OF_USER_EMAIL_TAKEN') {
+      // Someone registered the invited address between inspection and
+      // acceptance. Re-inspect instead of leaving the visitor on a form that
+      // can never succeed: the same link now belongs to the existing-user
+      // team-grant flow (or is honestly invalid/unavailable).
+      formError.value = null
+      await inspect()
+      if (state.value === 'ready' && inspection.value?.existingUser !== true)
+        formError.value = t('invite.error.acceptFailed')
+    } else {
+      formError.value = classifyAcceptError(error)
+      if (error instanceof AccountLinkError && error.code === 'OF_INVITE_INVALID') {
+        state.value = 'invalid'
+      }
     }
   } finally {
     password.value = ''
@@ -190,6 +201,9 @@ async function acceptAsExistingUser() {
     window.location.assign('/workspace')
   } catch (error) {
     formError.value = classifyAcceptError(error)
+    if (error instanceof AccountLinkError && error.code === 'OF_INVITE_INVALID') {
+      state.value = 'invalid'
+    }
   } finally {
     pending.value = false
   }

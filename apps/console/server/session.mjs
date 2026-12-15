@@ -203,7 +203,13 @@ export function memberPage(path) {
  *  this also catches malformed extra segments: they can still embed a bearer
  *  token, so redirects and `next` targets must not pass them on. */
 export function accountLinkBearerPath(path) {
-  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(path)
+  const raw = String(path)
+  // Percent-encoding must not be a way to smuggle the same bearer URL past
+  // the redirect scrubber: /%69nvite/<token> is still the invite namespace
+  // once a browser or router decodes it. Decode only for classification; the
+  // original path is never rewritten here.
+  const canonical = canonicalPath(raw)
+  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(canonical ?? raw)
 }
 
 /** Single-use account-link pages. Malformed tokens must render the public
@@ -212,7 +218,12 @@ export function accountLinkBearerPath(path) {
  *  Those paths can still be bearer secrets, so they also get a stricter
  *  Referrer-Policy than the rest of the console. */
 export function accountLinkPage(path) {
-  return /^\/(?:invite|reset-password)\/[^/?#]+\/?$/.test(path)
+  // Classify the decoded spelling: percent-encoding is transport encoding,
+  // not a different page. Extra segments produced by an encoded slash still
+  // fail this exact one-token-route test, while accountLinkBearerPath above
+  // continues to treat them as secrets for redirects and Referrer-Policy.
+  const canonical = canonicalPath(path)
+  return /^\/(?:invite|reset-password)\/[^/?#]+\/?$/.test(canonical ?? String(path))
 }
 
 /** Public plane routes the account-link pages call before a session exists.

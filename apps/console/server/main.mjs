@@ -40,7 +40,6 @@ import {
   ROTATING_PATHS,
   VERIFY_PATH,
   accountLinkBearerPath,
-  accountLinkPage,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -360,7 +359,7 @@ function serveSpa(req, res, url) {
   // Account-link URLs are bearer secrets. The page must never pass them on
   // as a Referer — neither to the plane nor to any third-party asset.
   const pathname = new URL(url, 'http://console.local').pathname
-  if (accountLinkPage(pathname)) res.setHeader('referrer-policy', 'no-referrer')
+  if (accountLinkBearerPath(pathname)) res.setHeader('referrer-policy', 'no-referrer')
   const file = safePath(url)
   if (file && sendFile(req, res, file)) return
   // SPA fallback (Nuxt generate emits 200.html for client routes).
@@ -785,11 +784,14 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
-      canonicalPath(new URL(url, 'http://console.local').pathname)
-    )
+    const canonical = canonicalPath(new URL(url, 'http://console.local').pathname)
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(canonical)
     const bearerTarget =
       !authRoute &&
+      // Public redemption endpoints are unauthenticated even when the caller
+      // volunteers a scoped bearer credential; the session-mode branch below
+      // is the one that strips it before proxying.
+      !publicAccountApi((req.method ?? 'GET').toUpperCase(), canonical) &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)

@@ -133,6 +133,29 @@ describe('invite acceptance page', () => {
     expect(wrapper.find('input[name="new-password"]').exists()).toBe(false)
   })
 
+  it('rejects a malformed invite token locally without calling the plane', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite('ofi_short')
+    expect(wrapper.text()).toContain('This invitation is no longer valid')
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('shows an unavailable state when invite inspection cannot reach the plane', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ error: { code: 'PLANE_UNAVAILABLE', message: 'unavailable' } }, 503)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    expect(wrapper.text()).toContain('The link cannot be checked right now')
+    expect(wrapper.text()).toContain('The control plane is unavailable')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
   it('shows the plane password-policy error when acceptance rejects a weak password', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/v1/invites/inspect') return json({ data: inviteInspection() })
@@ -150,6 +173,37 @@ describe('invite acceptance page', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('Use at least 12 characters')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('moves to the existing-user flow when the invited email is registered during acceptance', async () => {
+    let inspections = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        inspections += 1
+        return json({ data: inviteInspection({ existingUser: inspections > 1 }) })
+      }
+      if (url === '/api/v1/invites/accept') {
+        return json(
+          { error: { code: 'OF_USER_EMAIL_TAKEN', message: 'That email belongs to another user' } },
+          409
+        )
+      }
+      if (url === '/api/v1/auth/session') {
+        return json({
+          data: { principal: { kind: 'member', login: 'member1' }, secondFactorRequired: false },
+        })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    await wrapper.get('input[name="login"]').setValue('newuser')
+    await fillPasswords(wrapper, 'correct horse battery')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(inspections).toBe(2)
+    expect(wrapper.text()).toContain('Accept as member1')
+    expect(wrapper.find('input[name="login"]').exists()).toBe(false)
     expect(assign).not.toHaveBeenCalled()
   })
 
@@ -205,6 +259,29 @@ describe('invite acceptance page', () => {
     await wrapper.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('This invitation was sent to another email address.')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('moves to the invalid-link state when an existing-user acceptance loses the race', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ data: inviteInspection({ existingUser: true }) })
+      }
+      if (url === '/api/v1/auth/session') {
+        return json({
+          data: { principal: { kind: 'member', login: 'member1' }, secondFactorRequired: false },
+        })
+      }
+      if (url === '/api/v1/auth/invites/accept') {
+        return json({ error: { code: 'OF_INVITE_INVALID', message: 'invalid' } }, 404)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This invitation is no longer valid')
+    expect(wrapper.find('input[name="new-password"]').exists()).toBe(false)
     expect(assign).not.toHaveBeenCalled()
   })
 
@@ -331,6 +408,19 @@ describe('password reset page', () => {
     })
     const wrapper = await mountReset()
     expect(wrapper.text()).toContain('This reset link is no longer valid')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('shows an unavailable state when reset inspection cannot reach the plane', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/auth/password-reset/complete') {
+        return json({ error: { code: 'PLANE_UNAVAILABLE', message: 'unavailable' } }, 503)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountReset()
+    expect(wrapper.text()).toContain('The link cannot be checked right now')
+    expect(wrapper.text()).toContain('The control plane is unavailable')
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
