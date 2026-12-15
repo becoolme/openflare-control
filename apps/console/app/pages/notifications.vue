@@ -64,8 +64,28 @@ const base = computed(() =>
     : '/api/v1/notifications/channels'
 )
 
-const action = useAction()
-const { data: catalog } = useLazyAsyncData('notification-event-types', () =>
+/* One runner per operation kind: a shared runner drops a second click
+ * while its first run is pending (see useAction), so concurrent actions
+ * on other channels would vanish silently. Row buttons also disable
+ * while their own kind — or any action for their channel — is busy. */
+const createAction = useAction()
+const testAction = useAction()
+const toggleAction = useAction()
+const rotateAction = useAction()
+const removeAction = useAction()
+const deliveriesAction = useAction()
+const busyChannels = reactive<Record<string, boolean>>({})
+const channelBusy = (channel: Channel) => busyChannels[channel.id] === true
+async function withChannelBusy<T>(channel: Channel, run: () => Promise<T>): Promise<T | undefined> {
+  if (channelBusy(channel)) return undefined
+  busyChannels[channel.id] = true
+  try {
+    return await run()
+  } finally {
+    busyChannels[channel.id] = false
+  }
+}
+const { data: catalog, pending: catalogPending, error: catalogError, refresh: refreshCatalog } = useLazyAsyncData('notification-event-types', () =>
   consoleApi<{ smtpConfigured: boolean; eventTypes: EventType[] }>(
     '/api/v1/notifications/event-types'
   )
@@ -157,7 +177,7 @@ async function createChannel() {
           events,
         }
       : { kind: kind.value, name: name.value, url: url.value, events }
-  const created = await action.run(
+  const created = await createAction.run(
     () =>
       consoleApi<Channel & { secret?: string }>(base.value, {
         method: 'POST',
@@ -166,7 +186,7 @@ async function createChannel() {
     { success: 'Channel created' }
   )
   if (created === undefined) {
-    createError.value = action.error.value
+    createError.value = createAction.error.value
     return
   }
   if (created.secret) revealed.value = { name: created.name, secret: created.secret }
@@ -178,22 +198,27 @@ async function createChannel() {
 const channelPath = (channel: Channel) => `${base.value}/${encodeURIComponent(channel.id)}`
 
 async function toggle(channel: Channel) {
-  await action.run(
-    () =>
-      consoleApi(channelPath(channel), {
-        method: 'PATCH',
-        body: JSON.stringify({ enabled: !channel.enabled }),
-      }),
-    { success: `${channel.name} ${channel.enabled ? 'disabled' : 'enabled'}` }
+  if (channelBusy(channel)) return
+  await withChannelBusy(channel, () =>
+    toggleAction.run(
+      () =>
+        consoleApi(channelPath(channel), {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: !channel.enabled }),
+        }),
+      { success: `${channel.name} ${channel.enabled ? 'disabled' : 'enabled'}` }
+    )
   )
   await refresh()
 }
 
 async function sendTest(channel: Channel) {
-  const result = await action.run(() =>
-    consoleApi<{ ok: boolean; statusCode: number | null; error: string | null }>(
-      `${channelPath(channel)}/test`,
-      { method: 'POST' }
+  const result = await withChannelBusy(channel, () =>
+    testAction.run(() =>
+      consoleApi<{ ok: boolean; statusCode: number | null; error: string | null }>(
+        `${channelPath(channel)}/test`,
+        { method: 'POST' }
+      )
     )
   )
   if (result === undefined) return
@@ -204,19 +229,24 @@ async function sendTest(channel: Channel) {
 }
 
 async function rotate(channel: Channel) {
-  const result = await action.run(
-    () =>
-      consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
-    { success: 'Signing secret rotated' }
+  const result = await withChannelBusy(channel, () =>
+    rotateAction.run(
+      () =>
+        consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
+      { success: 'Signing secret rotated' }
+    )
   )
   if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
 }
 
 async function remove(channel: Channel) {
+  if (channelBusy(channel)) return
   if (!window.confirm(`Delete channel '${channel.name}'? Pending deliveries are dropped.`)) return
-  await action.run(() => consoleApi(channelPath(channel), { method: 'DELETE' }), {
-    success: `${channel.name} deleted`,
-  })
+  await withChannelBusy(channel, () =>
+    removeAction.run(() => consoleApi(channelPath(channel), { method: 'DELETE' }), {
+      success: `${channel.name} deleted`,
+    })
+  )
   if (openDeliveries.value === channel.id) openDeliveries.value = null
   await refresh()
 }
@@ -228,7 +258,9 @@ async function showDeliveries(channel: Channel) {
     openDeliveries.value = null
     return
   }
-  const list = await action.run(() => consoleApi<Delivery[]>(`${channelPath(channel)}/deliveries`))
+  const list = await withChannelBusy(channel, () =>
+    deliveriesAction.run(() => consoleApi<Delivery[]>(`${channelPath(channel)}/deliveries`))
+  )
   if (list === undefined) return
   deliveries.value = list
   openDeliveries.value = channel.id
@@ -312,6 +344,9 @@ async function copySecret(secret: string) {
 
         <fieldset class="span-all" style="border: 0; padding: 0; margin: 0; display: grid; gap: 6px">
           <legend class="sm muted" style="margin-bottom: 6px">Events</legend>
+          <div v-if="catalogError" role="alert" style="color: var(--err); font-size: 12.5px">Could not load event types: {{ catalogError.message }}<UiButton size="sm" style="margin-left: 10px" @click="refreshCatalog()">Retry</UiButton></div>
+          <p v-else-if="catalogPending && !catalog" class="muted sm" style="margin: 0">Loading event types…</p>
+          <p v-else-if="eventTypes.length === 0" class="muted sm" style="margin: 0">No event types available for this scope.</p>
           <label v-for="e in eventTypes" :key="e.type" class="chk-inline">
             <input v-model="picked[e.type]" type="checkbox">
             <span><span class="mono">{{ e.type }}</span> <span class="muted sm">— {{ e.description }}</span></span>
@@ -321,7 +356,7 @@ async function copySecret(secret: string) {
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
           <UiButton size="sm" @click="showCreate = false; resetForm()">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">Create channel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="createAction.pending.value || !!catalogError || (catalogPending && !catalog)">Create channel</UiButton>
         </div>
       </form>
     </section>
@@ -358,11 +393,11 @@ async function copySecret(secret: string) {
                 <span v-else class="muted">—</span>
               </td>
               <td><div class="tbl-acts">
-                <UiButton size="sm" @click="sendTest(channel)">Send test</UiButton>
-                <UiButton size="sm" @click="showDeliveries(channel)">History</UiButton>
-                <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
-                <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">Rotate secret</UiButton>
-                <UiButton size="sm" class="danger" @click="remove(channel)">Delete</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || testAction.pending.value" :loading="channelBusy(channel) && testAction.pending.value" @click="sendTest(channel)">Send test</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || deliveriesAction.pending.value" :loading="channelBusy(channel) && deliveriesAction.pending.value" @click="showDeliveries(channel)">History</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || toggleAction.pending.value" :loading="channelBusy(channel) && toggleAction.pending.value" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="rotate(channel)">Rotate secret</UiButton>
+                <UiButton size="sm" class="danger" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="remove(channel)">Delete</UiButton>
               </div></td>
             </tr>
             <tr v-if="openDeliveries === channel.id" class="tbl-sub">

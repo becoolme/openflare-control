@@ -35,20 +35,29 @@ function logsLink(expression?: string) {
 }
 
 const nextRun = ref<Record<string, string | null>>({})
+/* Per-expression preview failures, kept apart from a genuine "no upcoming
+ * run" (null) so a failed lookup reads as unknown, not as no schedule. */
+const nextRunError = ref<Record<string, string>>({})
 const lastRun = ref<Record<string, LastRun>>({})
 const loadError = ref('')
 
+let nextRunSeq = 0
 async function loadNext(list: Trigger[]) {
+  const seq = ++nextRunSeq
   const out: Record<string, string | null> = {}
+  const errors: Record<string, string> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
     try {
       const { times } = await consoleApi<{ times: string[] }>('/api/v1/cron/preview?expression=' + encodeURIComponent(expression))
       out[expression] = times[0] ?? null
-    } catch {
+    } catch (e) {
       out[expression] = null
+      errors[expression] = e instanceof Error ? e.message : String(e)
     }
   }))
+  if (seq !== nextRunSeq) return
   nextRun.value = out
+  nextRunError.value = errors
 }
 
 async function loadLast() {
@@ -100,10 +109,17 @@ function setRun(target: string, state: RunState) {
   runs.value = { ...runs.value, [target]: state }
 }
 
+/* A target whose manual run is queued/pending must not enqueue a second
+ * one: the button disables and runNow refuses to re-enter. */
+const runBusy = (target: string) => {
+  const phase = runs.value[target]?.phase
+  return phase === 'queued' || phase === 'pending'
+}
+
 async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
-  if (!w || !cell) return
+  if (!w || !cell || runBusy(target)) return
   setRun(target, { phase: 'queued', tone: 'info', message: 'trigger queued — waiting for the cell…' })
   try {
     const { opId } = await consoleApi<{ opId: string }>(
@@ -158,7 +174,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
 
 async function runAdhoc() {
   const expression = adhocExpression.value.trim()
-  if (!expression || adhocBusy.value) return
+  if (!expression || adhocBusy.value || runBusy('adhoc')) return
   adhocBusy.value = true
   try {
     await runNow('adhoc', { expression })
@@ -193,7 +209,10 @@ async function runAdhoc() {
           <tr>
             <td class="mono sm">{{ t.scheduleId }}</td>
             <td class="mono sm">{{ t.expression }}</td>
-            <td class="mono sm">{{ fmt(nextRun[t.expression]) }}</td>
+            <td class="mono sm">
+              <template v-if="nextRunError[t.expression]"><span :title="nextRunError[t.expression]">unknown</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">Retry</UiButton></template>
+              <template v-else>{{ fmt(nextRun[t.expression]) }}</template>
+            </td>
             <td class="sm">
               <span v-if="lastRun[t.expression]" class="inline-row">
                 <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
@@ -205,6 +224,8 @@ async function runAdhoc() {
               <UiButton
                 variant="secondary"
                 size="sm"
+                :disabled="runBusy(t.scheduleId)"
+                :loading="runs[t.scheduleId]?.phase === 'queued'"
                 :aria-label="`Run ${t.scheduleId} now`"
                 @click="runNow(t.scheduleId, { scheduleId: t.scheduleId })"
               >Run now</UiButton>
@@ -234,7 +255,7 @@ async function runAdhoc() {
           class="mono"
           style="flex: 0 1 320px"
         />
-        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy" :loading="adhocBusy">Run expression</UiButton>
+        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">Run expression</UiButton>
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ runs['adhoc']!.phase }}</UiBadge>

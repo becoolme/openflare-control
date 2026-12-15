@@ -48,7 +48,11 @@ const { copy } = useCopy()
       <p class="muted" style="font-size: 13.5px">No app named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
       <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">← Back to apps</NuxtLink>
     </div>
-    <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
+    <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+      <span>Could not load this app.</span>
+      <span>{{ error }}</span>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">Retry</UiButton>
+    </div>
     <template v-else-if="container">
       <div class="wk-head">
         <div style="display: flex; gap: 14px; align-items: center; min-width: 0">

@@ -41,7 +41,7 @@ function selectEnv(name: string) {
   void router.replace({ query: { ...route.query, env: name } })
 }
 
-const { data: graph, pending: graphPending, error: graphError } = useLazyAsyncData(
+const { data: graph, pending: graphPending, error: graphError, refresh: refreshGraph } = useLazyAsyncData(
   () => `project-graph:${team.value}:${projectName.value}:${env.value}`,
   () =>
     env.value
@@ -88,17 +88,17 @@ async function createEnv() {
       </div>
       <UiButton variant="secondary" @click="envOpen = true; envError = null"><UiIcon name="plus" :size="13" />New environment</UiButton>
     </div>
-    <p v-if="error" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ error.message }}</p>
+    <p v-if="error" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">Retry</UiButton></p>
 
     <UiSegmented v-if="environments.length" aria-label="Environment">
       <UiSegment v-for="e in environments" :key="e.name" :pressed="e.name === env" @click="selectEnv(e.name)">{{ e.name }}<span v-if="e.egressMode === 'none'" class="dim" style="margin-left: 6px">no egress</span></UiSegment>
     </UiSegmented>
 
-    <p v-if="graphError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ graphError.message }}</p>
+    <p v-if="graphError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ graphError.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refreshGraph()">Retry</UiButton></p>
     <div v-if="env" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">
       <section class="card" style="padding: 16px" data-env-workers>
         <div class="ch-h"><span class="t">Workers</span><span class="mono dim" style="font-size: 12px">{{ workers.length }}</span></div>
-        <p v-if="!graphPending && !workers.length" class="muted" style="font-size: 13px; margin: 0">No Workers in {{ env }}.</p>
+        <p v-if="!graphPending && !graphError && !workers.length" class="muted" style="font-size: 13px; margin: 0">No Workers in {{ env }}.</p>
         <div v-for="w in workers" :key="w.name" style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="workerPath({ name: w.name, teamId: team })" class="mono" style="color: inherit"><UiIcon name="zap" :size="12" /> {{ w.name }}</NuxtLink>
           <UiBadge v-if="w.status" :tone="containerStatusTone(w.status)" dot>{{ w.status }}</UiBadge>
@@ -106,7 +106,7 @@ async function createEnv() {
       </section>
       <section class="card" style="padding: 16px" data-env-containers>
         <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
-        <p v-if="!graphPending && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
+        <p v-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
         <div v-for="c in containers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
           <span style="display: flex; gap: 6px"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>

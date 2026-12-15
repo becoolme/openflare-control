@@ -20,6 +20,7 @@ const emit = defineEmits<{ change: [consumers: Consumer[]] }>()
 const options = ref<QueueInfo[]>([])
 const form = ref<Partial<Consumer>>({})
 const error = ref('')
+const loadError = ref('')
 const loading = ref(false)
 const numericFields = [
   ['maxBatchSize', 'Batch size', 1, 100, 1],
@@ -28,10 +29,10 @@ const numericFields = [
   ['retryDelaySeconds', 'Retry delay (s)', 0, 86400, 1],
   ['maxConcurrency', 'Concurrency', 1, 1000, 1],
 ] as const
-async function load(event: Event) {
-  if (!(event.target as HTMLDetailsElement).open) return
+async function loadQueues() {
+  if (loading.value) return
   loading.value = true
-  error.value = ''
+  loadError.value = ''
   try {
     const { queues } = await consoleApi<{ queues: QueueInfo[] }>(
       '/api/v1/cells/' +
@@ -41,10 +42,14 @@ async function load(event: Event) {
     )
     options.value = queues
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    loadError.value = 'Could not load queues: ' + (e instanceof Error ? e.message : String(e))
   } finally {
     loading.value = false
   }
+}
+function load(event: Event) {
+  if (!(event.target as HTMLDetailsElement).open) return
+  void loadQueues()
 }
 function choose(id: string) {
   form.value = { ...(props.consumers.find((c) => c.queueId === id) ?? { queueId: id }) }
@@ -81,6 +86,24 @@ function save() {
     ><summary
       >Queue consumers<span class="fsec-n"> · {{ consumers.length }}</span></summary
     >
+    <div
+      v-if="loadError"
+      role="alert"
+      style="
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        color: var(--err);
+        font-size: 12.5px;
+        padding: 12px 12px 0;
+      "
+    >
+      <span>{{ loadError }}</span>
+      <UiButton variant="secondary" size="sm" type="button" :disabled="loading" @click="loadQueues"
+        >Retry</UiButton
+      >
+    </div>
     <fieldset :disabled="disabled || loading" class="fsec-b consumer-fields">
       <div v-for="c in consumers" :key="c.queueId" class="qc-row"
         ><code>{{ c.queueName }}</code>

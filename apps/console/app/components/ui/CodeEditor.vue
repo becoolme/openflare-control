@@ -8,7 +8,7 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
 } from '@codemirror/view'
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { javascript } from '@codemirror/lang-javascript'
 import { oneDark } from '@codemirror/theme-one-dark'
@@ -19,6 +19,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const host = ref<HTMLElement | null>(null)
 let view: EditorView | null = null
+/* Compartments let a post-mount `readonly` change reconfigure the two
+ * facets without remounting the editor. */
+const readOnlyCompartment = new Compartment()
+const editableCompartment = new Compartment()
 
 onMounted(() => {
   if (!host.value) return
@@ -33,8 +37,8 @@ onMounted(() => {
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         javascript(),
-        EditorState.readOnly.of(props.readonly === true),
-        EditorView.editable.of(props.readonly !== true),
+        readOnlyCompartment.of(EditorState.readOnly.of(props.readonly === true)),
+        editableCompartment.of(EditorView.editable.of(props.readonly !== true)),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         oneDark,
         EditorView.updateListener.of((u) => {
@@ -50,6 +54,19 @@ onMounted(() => {
     }),
   })
 })
+
+watch(
+  () => props.readonly,
+  (readonly) => {
+    if (!view) return
+    view.dispatch({
+      effects: [
+        readOnlyCompartment.reconfigure(EditorState.readOnly.of(readonly === true)),
+        editableCompartment.reconfigure(EditorView.editable.of(readonly !== true)),
+      ],
+    })
+  }
+)
 
 /* external replacement (file switch) — preserve when the change originated
  * inside the editor itself. */

@@ -9,7 +9,7 @@ import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { OfControlError } from 'openflare-control'
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { containerName } from '../containerSpec.js'
 import { ContainerUploadArchiveError, detectUploadedAppBuild } from '../containerUploadDetection.js'
 import {
@@ -92,39 +92,121 @@ async function expiredReadyUploads(
   return result.rows as UploadRow[]
 }
 
-async function assertUploadQuota(
-  client: PoolClient,
+/** In-flight build-context uploads per team, in bytes. A stream reserves its
+ * declared length (or what the team quota still allows) before the first byte
+ * is stored and releases it once its row commits, so concurrent streams cannot
+ * multiply past the quota before the quota query can see their rows. Mirrors
+ * the D1 transfer reservation ledger. */
+const uploadInflight = new Map<string, number>()
+
+function uploadQuotaDisabled(): OfControlError {
+  return new OfControlError(
+    429,
+    'Build upload quota exceeded: uploadStorageBytes is disabled for this team',
+    'OF_BUILD_QUOTA_EXCEEDED'
+  )
+}
+
+function uploadQuotaExceeded(used: number, quota: number): OfControlError {
+  return new OfControlError(
+    429,
+    `Build upload quota exceeded: uploadStorageBytes (${used}/${quota} bytes)`,
+    'OF_BUILD_QUOTA_EXCEEDED'
+  )
+}
+
+async function readUploadQuota(
+  db: Pool | PoolClient,
   team: string,
-  bytes: number,
   platformDefault: number
-): Promise<void> {
-  const quotaRows = await client.query(
+): Promise<number> {
+  const quotaRows = await db.query(
     'select upload_storage_bytes from plane_team_quotas where team_id=$1',
     [team]
   )
   const configured = quotaRows.rows[0]?.upload_storage_bytes
   const quota = configured == null ? platformDefault : Number(configured)
-  if (quota === 0) {
-    throw new OfControlError(
-      429,
-      'Build upload quota exceeded: uploadStorageBytes is disabled for this team',
-      'OF_BUILD_QUOTA_EXCEEDED'
-    )
-  }
-  const usedRows = await client.query(
+  if (quota === 0) throw uploadQuotaDisabled()
+  return quota
+}
+
+async function readUploadUsage(db: Pool | PoolClient, team: string): Promise<number> {
+  const usedRows = await db.query(
     `select coalesce(sum(bytes),0)::bigint as used
        from plane_container_uploads
       where team_id=$1 and status <> 'EXPIRED'`,
     [team]
   )
-  const used = Number(usedRows.rows[0]?.used ?? 0)
-  if (used + bytes > quota) {
-    throw new OfControlError(
-      429,
-      `Build upload quota exceeded: uploadStorageBytes (${used + bytes}/${quota} bytes)`,
-      'OF_BUILD_QUOTA_EXCEEDED'
-    )
+  return Number(usedRows.rows[0]?.used ?? 0)
+}
+
+interface UploadReservation {
+  /** Hard cap for the streaming write: the declared length, or the bytes the
+   * team quota still allows when the length is not declared (chunked). */
+  maxBytes: number
+  /** True when the cap came from the team quota rather than the per-upload
+   * limit, so a stream that hits it is a quota rejection (429), not a 413. */
+  quotaLimited: boolean
+  quota: number
+  usedAtReservation: number
+  release: () => void
+}
+
+/**
+ * Reserve quota for one stream before it starts. The read and the ledger write
+ * are one synchronous step (no await between them), so concurrent requests in
+ * this process cannot both pass the same free-byte snapshot. A declared length
+ * that cannot fit is refused before the body is read; an undeclared (chunked)
+ * body streams only up to the remaining quota.
+ */
+async function reserveUploadQuota(
+  deps: AdminDeps,
+  team: string,
+  declaredBytes: number | undefined,
+  settings: ReturnType<typeof uploadSettings>
+): Promise<UploadReservation> {
+  const quota = await readUploadQuota(deps.pool, team, settings.storageBytes)
+  const used = await readUploadUsage(deps.pool, team)
+  const inflight = uploadInflight.get(team) ?? 0
+  const available = quota - used - inflight
+  const declared =
+    declaredBytes !== undefined && declaredBytes > 0
+      ? Math.min(declaredBytes, settings.maxBytes)
+      : undefined
+  if (declared !== undefined && declared > available) {
+    throw uploadQuotaExceeded(used + inflight + declared, quota)
   }
+  const wanted = declared ?? settings.maxBytes
+  const maxBytes = Math.min(wanted, available)
+  if (maxBytes <= 0) throw uploadQuotaExceeded(used + inflight, quota)
+  uploadInflight.set(team, inflight + maxBytes)
+  let released = false
+  return {
+    maxBytes,
+    quotaLimited: maxBytes < wanted,
+    quota,
+    usedAtReservation: used + inflight,
+    release: () => {
+      if (released) return
+      released = true
+      const left = (uploadInflight.get(team) ?? 0) - maxBytes
+      if (left > 0) uploadInflight.set(team, left)
+      else uploadInflight.delete(team)
+    },
+  }
+}
+
+async function assertUploadQuota(
+  client: PoolClient,
+  team: string,
+  platformDefault: number
+): Promise<void> {
+  const quota = await readUploadQuota(client, team, platformDefault)
+  const used = await readUploadUsage(client, team)
+  // The reservation ledger already covers every stream in this process whose
+  // row is not committed yet, including this one.
+  const inflight = uploadInflight.get(team) ?? 0
+  if (used + inflight > quota) throw uploadQuotaExceeded(used + inflight, quota)
 }
 
 export interface StoreContainerUploadInput {
@@ -132,16 +214,20 @@ export interface StoreContainerUploadInput {
   cell: string
   name: string
   body: Readable
+  /** Honest Content-Length when the caller has one; absent for chunked bodies,
+   * which then reserve (and stream at most) the remaining team quota. */
+  declaredBytes?: number
   auditActor?: AuditActor
   auditDetailExtra?: Record<string, unknown>
 }
 
 /**
  * Stream one compressed context into the build-context store and record its
- * upload row: byte cap enforced while streaming, same-digest READY rows are
- * replayed idempotently, expired same-digest rows are replaced, the team
- * upload quota is serialized under the per-team advisory lock, and the
- * intake is audited. Shared by the user upload endpoint and the internal
+ * upload row: the team quota is reserved before the first stored byte, the
+ * per-upload byte cap is enforced while streaming, same-digest READY rows are
+ * replayed idempotently, expired same-digest rows are replaced, the committed
+ * bytes are rechecked under the per-team advisory lock, and the intake is
+ * audited. Shared by the user upload endpoint and the internal
  * git-runner context intake; callers own their feature-flag, content-type,
  * declared-length and empty-body prechecks.
  */
@@ -168,12 +254,23 @@ export async function storeContainerUpload(
   let keepStored = false
   let idempotentReplay = false
 
+  // Reserve before the first stored byte: the quota check must not wait for a
+  // complete stream, or concurrent uploads could each fill the shared disk
+  // before any of their rows is visible to the quota query.
+  const reservation = await reserveUploadQuota(deps, team, input.declaredBytes, settings)
   try {
     let storedResult: { sha256: string; bytes: number }
     try {
-      storedResult = await store.putStream(uploadId, input.body, settings.maxBytes)
+      storedResult = await store.putStream(uploadId, input.body, reservation.maxBytes)
     } catch (error) {
       if (error instanceof ContainerUploadTooLargeError) {
+        if (reservation.quotaLimited) {
+          // The stream hit the remaining team quota, not the per-upload cap.
+          throw uploadQuotaExceeded(
+            reservation.usedAtReservation + reservation.maxBytes,
+            reservation.quota
+          )
+        }
         throw new OfControlError(
           413,
           `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
@@ -206,7 +303,7 @@ export async function storeContainerUpload(
           row = existing.rows[0] as UploadRow
           idempotentReplay = true
         } else {
-          await assertUploadQuota(client, team, storedResult.bytes, settings.storageBytes)
+          await assertUploadQuota(client, team, settings.storageBytes)
           const inserted = await client.query(
             `insert into plane_container_uploads
                (upload_id, team_id, cell_id, container_name, sha256, bytes, storage_key, expires_at)
@@ -241,6 +338,8 @@ export async function storeContainerUpload(
   } catch (error) {
     if (stored && !keepStored) await store.delete(uploadId)
     throw error
+  } finally {
+    reservation.release()
   }
 
   if (!row || !stored) throw new OfControlError(500, 'Container upload did not round-trip')
@@ -304,6 +403,7 @@ export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
       cell,
       name,
       body: Readable.fromWeb(c.req.raw.body as never),
+      ...(Number.isFinite(declared) && declared > 0 ? { declaredBytes: declared } : {}),
     })
     return c.json({ data: mapUpload(row) }, 201)
   })

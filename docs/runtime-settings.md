@@ -94,7 +94,9 @@ capture or deletion policies during upgrade.
 - Database pool and migration parameters, worker leases, heartbeats,
   sweep budgets, queue bounds, shutdown grace and process memory ceilings.
   Show sanitized diagnostics where useful. Avoid generic environment editors.
-  Backup child-process wedge bounds (`OPENFLARE_BACKUP_{PG_DUMP,ARCHIVE}_TIMEOUT_MS`)
+  Backup child-process wedge bounds (`OPENFLARE_BACKUP_{PG_DUMP,ARCHIVE}_TIMEOUT_MS`),
+  the pg_dump fast-fail budgets (`OPENFLARE_BACKUP_PG_{CONNECT,LOCK}_TIMEOUT_MS`) and
+  the whole-job master bound (`OPENFLARE_BACKUP_JOB_TIMEOUT_MS`)
   are in the same class: they are read when the runner process starts, so changing
   them requires recreating the runner container; they are not live console policy.
 - Code constants such as `PLANE_TEAM_ASSET_QUOTA` and `PLANE_ASSET_FILES_MAX`
