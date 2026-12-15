@@ -133,7 +133,7 @@ function onTtlInput() {
 async function save() {
   const ttlSeconds = ttlSecondsFromForm()
   if (ttlSeconds === null) {
-    ttlError.value = 'Lifetime must be a whole number between 1 and 90 days'
+    ttlError.value = t('gitPreviews.lifetimeInvalid')
     error.value = ''
     await focusTtl()
     return

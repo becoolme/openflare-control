@@ -74,6 +74,12 @@ function clearCreateFieldErrors() {
     fieldErrors[field] = ''
 }
 
+/** Opening or cancelling the create form starts without stale field errors. */
+function toggleCreate(open: boolean) {
+  clearCreateFieldErrors()
+  showCreate.value = open
+}
+
 function validateCreate(): boolean {
   clearCreateFieldErrors()
   createFormError.value = ''
@@ -220,7 +226,7 @@ function usedLabels(c: RegistryCredential): string[] {
             t.name || t.teamId
           }}</option>
         </UiSelect>
-        <UiButton variant="primary" type="button" @click="showCreate = !showCreate"
+        <UiButton variant="primary" type="button" @click="toggleCreate(!showCreate)"
           ><UiIcon name="plus" />Add credential</UiButton
         >
       </div>
@@ -334,7 +340,7 @@ function usedLabels(c: RegistryCredential): string[] {
       </div>
       <p v-if="createFormError" role="alert" class="csf-error">{{ createFormError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" @click="showCreate = false">Cancel</UiButton>
+        <UiButton variant="secondary" type="button" @click="toggleCreate(false)">Cancel</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value"
           >Save credential</UiButton
         >

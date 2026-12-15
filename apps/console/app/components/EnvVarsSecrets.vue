@@ -140,6 +140,7 @@ function startEditVar(v: { key: string; value: string }) {
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
+  fieldErrors.editVarValue = ''
 }
 async function saveVar(key: string) {
   fieldErrors.editVarValue = ''
@@ -204,6 +205,7 @@ function startEditSecret(key: string) {
   editingVar.value = null
   editingSecret.value = key
   editSecretValue.value = ''
+  fieldErrors.editSecretValue = ''
 }
 async function saveSecret(key: string) {
   fieldErrors.editSecretValue = ''

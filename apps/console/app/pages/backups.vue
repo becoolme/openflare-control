@@ -194,8 +194,7 @@ function validateDestForm(): boolean {
   if (!editing && !destForm.secretKey) destFieldErrors.secretKey = 'Secret key is required.'
   else if (destForm.secretKey.length > 200)
     destFieldErrors.secretKey = 'Secret key must be at most 200 characters.'
-  if (!destForm.region.trim()) destFieldErrors.region = 'Region is required.'
-  else if (destForm.region.trim().length > 60)
+  if (destForm.region.trim().length > 60)
     destFieldErrors.region = 'Region must be at most 60 characters.'
   if (destForm.prefix.length > 200) destFieldErrors.prefix = 'Key prefix must be at most 200 characters.'
   return Object.values(destFieldErrors).every((message) => !message)

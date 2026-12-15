@@ -1234,6 +1234,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitPreviews.subtitle': '每个打开的 pull request 对应一个隔离的 Worker',
   'gitPreviews.enable': '为指向生产分支的 pull request 构建预览',
   'gitPreviews.lifetimeDays': '生命周期（天）',
+  'gitPreviews.lifetimeInvalid': '生命周期必须是 1 到 90 之间的整数天数',
   'gitPreviews.forkApprovalLabel': 'Fork 审批标签',
   'gitPreviews.approvalPlaceholder': '无（在控制台中批准）',
   'gitPreviews.access': '访问方式',

@@ -1274,6 +1274,7 @@ export const en = {
   'gitPreviews.subtitle': 'One isolated Worker per open pull request',
   'gitPreviews.enable': 'Build previews for pull requests to the production branch',
   'gitPreviews.lifetimeDays': 'Lifetime (days)',
+  'gitPreviews.lifetimeInvalid': 'Lifetime must be a whole number between 1 and 90 days',
   'gitPreviews.forkApprovalLabel': 'Fork approval label',
   'gitPreviews.approvalPlaceholder': 'none (approve in console)',
   'gitPreviews.access': 'Access',
