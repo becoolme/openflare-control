@@ -344,6 +344,37 @@ export function httpPortNames(spec: Pick<ContainerSpec, 'ports'>): Set<string> {
   return new Set(spec.ports.filter((p) => p.protocol === 'http').map((p) => p.name))
 }
 
+/** Advisory note on a create response. It never blocks or changes the create. */
+export interface ContainerWarning {
+  code: string
+  message: string
+}
+
+export const CONTAINER_NO_HOSTNAME_WARNING = 'container_no_hostname'
+
+/**
+ * A create with an HTTP port but no claimed hostname leaves an ACTIVE
+ * deployment that no route can reach. The create still succeeds — the caller
+ * may attach a custom domain afterwards through `POST .../domains` — but the
+ * response must say so instead of leaving the caller to notice an empty
+ * `hostnames` list. A container without an HTTP port is internal by design and
+ * is not warned about.
+ */
+export function createWarnings(
+  spec: Pick<ContainerSpec, 'ports'>,
+  assignedHostnames: number
+): ContainerWarning[] {
+  if (assignedHostnames > 0 || !spec.ports.some((port) => port.protocol === 'http')) return []
+  return [
+    {
+      code: CONTAINER_NO_HOSTNAME_WARNING,
+      message:
+        'no hostname assigned: the container has an http port but claimed no hostname, ' +
+        'so no route reaches it. Set autoDomain or domains on create, or attach a custom domain with POST .../domains.',
+    },
+  ]
+}
+
 /** Port names with `protocol: 'tcp'` (raw TCP, may be exposed publicly). */
 export function tcpPortNames(spec: Pick<ContainerSpec, 'ports'>): Set<string> {
   return new Set(spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))

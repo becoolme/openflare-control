@@ -19349,6 +19349,12 @@
                             }
                           ]
                         },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainerWarning"
+                          }
+                        },
                         "generatedSecrets": {
                           "type": "array",
                           "items": {
@@ -19386,13 +19392,20 @@
                               },
                               "deployment": {
                                 "$ref": "#/components/schemas/ContainerDeployment"
+                              },
+                              "warnings": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/ContainerWarning"
+                                }
                               }
                             },
                             "required": [
                               "key",
                               "name",
                               "container",
-                              "deployment"
+                              "deployment",
+                              "warnings"
                             ]
                           }
                         },
@@ -19429,7 +19442,8 @@
                       "required": [
                         "container",
                         "deployment",
-                        "revision"
+                        "revision",
+                        "warnings"
                       ]
                     }
                   },
@@ -58135,6 +58149,22 @@
           "portHintSource"
         ],
         "description": "Build detection for an uploaded gzip tar context. The plan is advisory; build-time detection is authoritative."
+      },
+      "ContainerWarning": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "description": "Advisory note on a create response; it never blocks or changes the create. `container_no_hostname` means the container declares an http port but claimed no hostname, so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`."
       },
       "D1Database": {
         "type": "object",
