@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
   loadRouteIndexSnapshot,
@@ -132,6 +133,9 @@ export interface AppDeps {
   d1TransferArtifactMaxBytes?: number
   d1TransferTeamQuotaBytes?: number
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Normally constructed by createApp. */
+  d1TransferQuota?: import('./d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -262,7 +266,14 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const buildRunnerToken = resolveBuildRunnerToken(deps.buildRunnerToken)
-  const adminApp = createAdminApp({ ...deps, gitRunnerToken, buildRunnerToken })
+  // Import uploads and export ingest are separate routers, but they write the
+  // same artifact store. Compose one reservation ledger so their in-flight
+  // byte budgets are enforced against each other as well as durable rows.
+  const d1TransferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
+  const sharedDeps = { ...deps, d1TransferQuota }
+  const adminApp = createAdminApp({ ...sharedDeps, gitRunnerToken, buildRunnerToken })
   const respondError = (c: Context, error: unknown): Response =>
     errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its
@@ -382,7 +393,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
-  registerInternalCellRoutes(app, deps, (c, error) => respondError(c, error))
+  registerInternalCellRoutes(app, sharedDeps, (c, error) => respondError(c, error))
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
   app.route('/', adminApp)
