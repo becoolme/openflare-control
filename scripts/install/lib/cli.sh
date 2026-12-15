@@ -24,6 +24,7 @@ OFCTL_ROLLBACK_FROM=''
 OFCTL_POLL_INTERVAL=${OFCTL_POLL_INTERVAL:-2}
 OFCTL_UPGRADE_TIMEOUT_SECONDS=${OFCTL_UPGRADE_TIMEOUT_SECONDS:-3600}
 OFCTL_BACKUP_TIMEOUT_SECONDS=${OFCTL_BACKUP_TIMEOUT_SECONDS:-3600}
+OFCTL_CERT_PROBE_TIMEOUT_SECONDS=${OFCTL_CERT_PROBE_TIMEOUT_SECONDS:-10}
 
 # Day-2 configuration keys `ofctl config set` may change through the
 # installer's reconfigure path. Secrets, the release pin and installation
@@ -344,7 +345,10 @@ ofctl_certificate_not_after() {
   [[ -n $host ]] || return 1
   scan="$INSTALLER_TMPDIR/ofctl-cert.pem"
   err="$INSTALLER_TMPDIR/ofctl-cert.err"
-  if ! openssl s_client -connect 127.0.0.1:443 -servername "$host" \
+  # Bound the handshake: a listener that accepts TCP but stalls TLS must
+  # fail this probe closed instead of hanging `ofctl status` forever.
+  if ! installer_exec_with_timeout "$OFCTL_CERT_PROBE_TIMEOUT_SECONDS" \
+      openssl s_client -connect 127.0.0.1:443 -servername "$host" \
       </dev/null >"$scan" 2>"$err"; then
     return 1
   fi
@@ -734,7 +738,10 @@ async function main() {
   const token = readFileSync(tokenFile, 'utf8').trim()
   if (!token) throw new Error('plane admin token secret is empty')
   const headers = { authorization: `Bearer ${token}` }
-  const init = { method, headers }
+  // Bound every request: a plane whose event loop accepts the connection but
+  // never answers must fail the call (and with it the backup poll timeout)
+  // instead of hanging while holding the install lock.
+  const init = { method, headers, signal: AbortSignal.timeout(30000) }
   if (body) {
     headers['content-type'] = 'application/json'
     init.body = body
@@ -1441,7 +1448,10 @@ async function main() {
   const token = readFileSync(tokenFile, 'utf8').trim()
   if (!token) throw new Error('updater token secret is empty')
   const headers = { authorization: `Bearer ${token}` }
-  const init = { method, headers }
+  // Bound every request: an updater whose event loop accepts the connection
+  // but never answers must fail the call (and with it the upgrade/rollback
+  // poll timeout) instead of hanging while holding the install lock.
+  const init = { method, headers, signal: AbortSignal.timeout(30000) }
   if (body) {
     headers['content-type'] = 'application/json'
     init.body = body

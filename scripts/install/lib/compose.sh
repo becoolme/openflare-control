@@ -1000,7 +1000,25 @@ edge_curl() {
   curl "$@"
 }
 
+# s_client is the only network operation behind this seam: bound it so a
+# listener that accepts TCP but stalls the TLS handshake fails closed into
+# the callers' existing error paths (edge post-check, doctor) instead of
+# hanging the installer or doctor indefinitely. x509 parses a local file or
+# stdin and needs no deadline. The bound goes through
+# installer_exec_with_timeout, so hosts without a GNU timeout still get the
+# Perl/Python fallback contract (124 on expiry, 125 when no bounded executor
+# exists — both fail closed at the callers).
+EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS=${EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS:-10}
+
 edge_openssl() {
+  if [[ ${1:-} == s_client ]]; then
+    local rc=0
+    installer_exec_with_timeout "$EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS" openssl "$@" || rc=$?
+    if ((rc == 124)); then
+      printf 'openssl s_client timed out after %s seconds\n' "$EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS" >&2
+    fi
+    return "$rc"
+  fi
   openssl "$@"
 }
 

@@ -58,14 +58,40 @@ installer_err_trap() {
   exit "$status"
 }
 
+# True only while the recorded lock still names this process. The variable
+# is also the re-entry signal for delegating flows, so a lock file that
+# another run has since claimed (or an abandoned stale one) must never be
+# mistaken for a lock this process holds.
+installer_holds_install_lock() {
+  local held=''
+  [[ -n ${INSTALLER_LOCK_DIR:-} ]] || return 1
+  if [[ -d $INSTALLER_LOCK_DIR ]]; then
+    held=$(cat "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || printf '')
+  elif [[ -f $INSTALLER_LOCK_DIR ]]; then
+    held=$(cat "$INSTALLER_LOCK_DIR" 2>/dev/null || printf '')
+  else
+    return 1
+  fi
+  [[ $held == "$$" ]]
+}
+
 installer_cleanup() {
   # The install lock is released here rather than through its own EXIT trap
   # because a second trap assignment would clobber this one; both cleanups
   # must run on every exit path.
   if [[ -n ${INSTALLER_LOCK_DIR:-} && -e ${INSTALLER_LOCK_DIR:-} ]]; then
-    # The lock is a plain file under the current layout; remove never
-    # recursively so a pathological path cannot widen the blast radius.
-    rm -f -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
+    # Remove the lock only when it still names this process: if a peer has
+    # reclaimed and re-acquired the path since, deleting it would release a
+    # live peer's lock. Removal is never recursive so a pathological path
+    # cannot widen the blast radius.
+    if installer_holds_install_lock; then
+      if [[ -d $INSTALLER_LOCK_DIR ]]; then
+        rm -f -- "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || true
+        rmdir -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
+      else
+        rm -f -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
+      fi
+    fi
     INSTALLER_LOCK_DIR=''
   fi
   if [[ -n ${INSTALLER_TMPDIR:-} ]]; then
@@ -499,6 +525,25 @@ fsync_directory_or_die() {
   fi
 }
 
+# A run killed mid-write (SIGKILL, OOM, power loss) cannot run its failure
+# cleanup, so its atomic-write temp files — full secret-bearing copies beside
+# the target — would otherwise accumulate forever. Sweep them before creating
+# a new temp file, but only while this process holds the install lock: any
+# matching sibling is then provably from a dead run, while a lockless caller
+# must leave a live peer's temps alone. Only regular files matching the exact
+# mktemp suffix shape are removed; symlinks and directories are never
+# followed, recursed into, or deleted here.
+installer_sweep_stale_atomic_temps() {
+  local dir=$1 base=$2 candidate
+  [[ ${INSTALLER_DRY_RUN:-0} == 1 ]] && return 0
+  installer_holds_install_lock || return 0
+  [[ -d $dir && ! -L $dir ]] || return 0
+  for candidate in "$dir"/."$base".tmp.??????; do
+    [[ -f $candidate && ! -L $candidate ]] || continue
+    rm -f -- "$candidate" 2>/dev/null || true
+  done
+}
+
 atomic_write_stdin() {
   local path=$1
   local mode=$2
@@ -512,6 +557,7 @@ atomic_write_stdin() {
   base=${path##*/}
   [[ -d $dir ]] || die_input 'E_CONFIG_PATH' "parent directory does not exist: $dir"
 
+  installer_sweep_stale_atomic_temps "$dir" "$base"
   tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
     die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
 
@@ -577,6 +623,7 @@ atomic_copy_file_bounded() {
   base=${path##*/}
   [[ -d $dir ]] || die_input 'E_CONFIG_PATH' "parent directory does not exist: $dir"
 
+  installer_sweep_stale_atomic_temps "$dir" "$base"
   tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
     die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
   if ((max_bytes > 0)); then
