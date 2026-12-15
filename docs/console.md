@@ -307,6 +307,13 @@ removed in a later release. Basic auth stops working for any login with a second
 browser prompt cannot carry the code: the console answers `401` until the
 factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
 
+When the plane is upgraded before the console, the plane also refuses
+console-marked mutations from a console that predates the legacy Basic marker
+(`x-openflare-legacy-basic`), so factor enrollment closes that path without
+waiting for the console update. Those older consoles do not mark GET requests,
+however. If legacy Basic is enabled and the admin has a factor, upgrade the
+console before or together with the plane so unmarked reads are covered too.
+
 ## Worker API tokens
 
 In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The browser itself uses a sign-in session (see above).

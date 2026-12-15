@@ -2,6 +2,7 @@
 import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { workerPath } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
@@ -10,7 +11,7 @@ definePageMeta({
 
 const { t } = useI18n()
 const overlays = useOverlays(['create', 'confirmDelete'] as const)
-const { activeCell, cells } = useCellSelection()
+const { activeCell, cells, pending: cellsPending } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 /** Placement lifecycle hint for the create dialog: the plane is the
  *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
@@ -185,15 +186,13 @@ const templates = computed(() =>
     }))
 )
 
-/** Capabilities the active cell lacks for a template. A cell that has not
- * reported capabilities yet is not gated, the same as the plane. */
+/** Capabilities the active cell lacks for a template. Unreported capabilities
+ * fail closed like the plane; only the cells request still loading is exempt. */
 const cellCapabilities = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
 )
 function templateMissing(t: WorkerTemplate): string[] {
-  const caps = cellCapabilities.value
-  if (!caps) return []
-  return (t.requires ?? []).filter((k) => caps[k] !== true)
+  return missingTemplateCapabilities(t.requires, cellCapabilities.value, !cellsPending.value)
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
   const missing = templateMissing(template)

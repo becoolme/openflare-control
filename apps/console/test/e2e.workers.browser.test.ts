@@ -267,13 +267,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   it('list: the Container template card follows the cell containers capability', async () => {
     // capCell never reported capabilities: the opt-in Container card stays
-    // hidden, and the requires-gated cards are not disabled either -- the
-    // console treats an unreported cell as ungated, the same as the plane.
+    // hidden, and the requires-gated cards are disabled just as the plane
+    // refuses them -- an unreported cell supports no optional bit.
     const bare = await openPage('/workers', capCell)
     await bare.getByRole('button', { name: /^Hello World/ }).waitFor()
     expect(await bare.getByRole('button', { name: /^Container/ }).count()).toBe(0)
-    expect(await bare.getByRole('button', { name: /^Cron job/ }).isDisabled()).toBe(false)
-    expect(await bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(false)
+    const bareCron = bare.getByRole('button', { name: /^Cron job/ })
+    expect(await bareCron.isDisabled()).toBe(true)
+    expect(await bareCron.innerText()).toContain('lacks cron')
+    expect(await bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(true)
     await bare.context().close()
 
     // Once the cell reports containers the card shows and preselects the

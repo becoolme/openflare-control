@@ -340,9 +340,13 @@ describe('tcp ports and public TCP', () => {
       { address: 'a b', portRange: [20000, 20999] },
       { address: 'x', portRange: [20999, 20000] },
       { address: 'x', portRange: [80, 20000] },
-      { address: 'x', portRange: [20000, 20999], extra: 1 },
     ])
       expect(publicTcpCapabilityOf({ standaloneContainersPublicTcp: bad })).toBeNull()
+    expect(
+      publicTcpCapabilityOf({
+        standaloneContainersPublicTcp: { ...cap, extra: 1 },
+      })
+    ).toEqual(cap)
     const normalized = normalizeOfCellCapabilities({
       containerTcpPorts: true,
       standaloneContainersPublicTcp: cap,
