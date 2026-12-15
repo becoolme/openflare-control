@@ -323,9 +323,11 @@ describe('kit api coverage probe error', () => {
 describe('usage metrics load failure', () => {
   const api = vi.fn()
   let failUsage = true
+  let usageWorkers: Record<string, unknown>[] = []
 
   beforeEach(() => {
     failUsage = true
+    usageWorkers = []
     api.mockReset()
     stubVueGlobals()
     vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
@@ -338,7 +340,7 @@ describe('usage metrics load failure', () => {
         if (failUsage) throw new Error('usage down')
         return {
           windowMs: 86_400_000,
-          workers: [],
+          workers: usageWorkers,
           batches: 0,
           entries: 0,
           oldestWindow: null,
@@ -373,6 +375,28 @@ describe('usage metrics load failure', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('usage down')
     expect(wrapper.text()).toContain('No metered traffic in this window yet')
+
+    // A later failed refresh must not keep presenting the stale rows as
+    // current data underneath the error.
+    usageWorkers = [
+      {
+        workerId: 'team-1:zeta-app',
+        requests: 5,
+        errors: 0,
+        requestBytes: 10,
+        responseBytes: 20,
+        cronInvocations: 0,
+        subrequests: {},
+      },
+    ]
+    await buttonWith(wrapper, 'Refresh')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('zeta-app')
+    failUsage = true
+    await buttonWith(wrapper, 'Refresh')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Could not load usage: usage down')
+    expect(wrapper.text()).not.toContain('zeta-app')
   })
 })
 

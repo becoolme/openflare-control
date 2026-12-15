@@ -108,7 +108,7 @@ function errorRate(w: UsageWorker): string {
           <tr v-else-if="!pending && workers.length === 0">
             <td colspan="8" class="muted" style="padding: 18px 16px">No metered traffic in this window yet. Meter batches arrive from the cell every few seconds once workers serve requests.</td>
           </tr>
-          <tr v-for="w in workers" :key="w.workerId">
+          <tr v-for="w in (error ? [] : workers)" :key="w.workerId">
             <td>
               <div style="display: flex; flex-direction: column">
                 <NuxtLink :to="workerPath({ teamId: splitWorker(w.workerId).team, name: splitWorker(w.workerId).name })" style="color: var(--t1); text-decoration: none; font-weight: 500">{{ splitWorker(w.workerId).name }}</NuxtLink>

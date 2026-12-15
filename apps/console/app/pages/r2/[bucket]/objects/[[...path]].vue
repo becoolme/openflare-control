@@ -861,7 +861,7 @@ const publicObjectLinks = computed(() => {
             @keydown.enter="applySearch"
           />
         </div>
-        <UiButton variant="secondary" size="sm" :disabled="listState === 'pending'" @click="applySearch">Search</UiButton>
+        <UiButton variant="secondary" size="sm" @click="applySearch">Search</UiButton>
         <span class="muted" style="font-size: 12px">or press Enter in the filter</span>
         <div style="flex: 1"></div>
         <UiButton

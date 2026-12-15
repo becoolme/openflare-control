@@ -41,7 +41,9 @@ const nextRunError = ref<Record<string, string>>({})
 const lastRun = ref<Record<string, LastRun>>({})
 const loadError = ref('')
 
+let nextRunSeq = 0
 async function loadNext(list: Trigger[]) {
+  const seq = ++nextRunSeq
   const out: Record<string, string | null> = {}
   const errors: Record<string, string> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
@@ -53,6 +55,7 @@ async function loadNext(list: Trigger[]) {
       errors[expression] = e instanceof Error ? e.message : String(e)
     }
   }))
+  if (seq !== nextRunSeq) return
   nextRun.value = out
   nextRunError.value = errors
 }

@@ -152,7 +152,7 @@ const permissions = (b: BindingInfo) =>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">Bindings</span><span class="muted" style="font-size: 12.5px">{{ bindings.length }} on the active version</span></div>
-      <div v-if="lookupsFailed" role="alert" style="color: var(--err); font-size: 12.5px; margin-bottom: 8px">Some binding details could not be loaded.<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryLookups">Retry</UiButton></div>
+      <div v-if="lookupsFailed && bindings.length" role="alert" style="color: var(--err); font-size: 12.5px; margin-bottom: 8px">Some binding details could not be loaded.<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryLookups">Retry</UiButton></div>
       <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">No bindings on the active version.</div>
       <table v-else class="tbl" style="margin-top: 8px">
         <thead><tr><th>Name</th><th>Type</th><th>Resource</th><th>Size</th><th>Perms</th></tr></thead>
