@@ -198,7 +198,7 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     teamId: team,
     title: 'im-' + name,
   })
-  const kvId = namespace.namespace_id ?? namespace.namespaceId
+  const kvId = namespace.namespaceId
 
   const deploy = async (teamId, workerName, withKv) => {
     await data('POST', root + '/workers', { teamId, name: workerName })

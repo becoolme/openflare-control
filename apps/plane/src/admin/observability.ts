@@ -866,7 +866,10 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     // but management operations have no worker row to narrow them to. They are
     // operator/member audit data, not a worker credential surface.
     if (c.get('workerToken')) {
-      throw new OfControlError(403, 'Worker token does not grant this operation')
+      throw new OfControlError(
+        403,
+        'Worker token does not grant this operation (management operations are not available to worker tokens under any scope)'
+      )
     }
     const q = parse(operationsQuery, c.req.query())
     validateOperationsQuery(q)

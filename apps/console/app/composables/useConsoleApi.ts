@@ -291,13 +291,13 @@ export interface R2BucketInfo {
 }
 
 export interface KvNamespaceInfo {
-  shared_storage?: boolean
-  namespace_id: string
-  physical_id: string
-  team_id: string
-  cluster_id: string
+  sharedStorage?: boolean
+  namespaceId: string
+  physicalId: string
+  teamId: string
+  clusterId: string
   title: string
-  created_at: string
+  createdAt: string
 }
 
 export interface QueueInfo {

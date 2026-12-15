@@ -825,7 +825,7 @@ maybe('version-scoped fields', () => {
       compatibilityFlags: ['nodejs_compat'],
       crons: [{ scheduleId: 'hour', expression: '0 * * * *' }],
       vars: { COLOR: 'red', OLD: false },
-      bindings: [{ name: 'DB', type: 'KV', resourceId: kv.namespace_id }],
+      bindings: [{ name: 'DB', type: 'KV', resourceId: kv.namespaceId }],
       modules: [
         {
           name: 'main.js',
@@ -897,7 +897,7 @@ maybe('version-scoped fields', () => {
     )
     const emitted = snap.rows[0].envelope.payload.tenants[0].workers[0].bindings
     expect(emitted).toContainEqual(
-      expect.objectContaining({ type: 'kv', namespaceId: kv.physical_id })
+      expect.objectContaining({ type: 'kv', namespaceId: kv.physicalId })
     )
     for (const [name, value] of Object.entries(vars)) {
       const entry = emitted.find((b: any) => b.type === 'json' && b.name === name)
@@ -1227,7 +1227,7 @@ maybe('version-scoped fields', () => {
     expect((await finish()).body.data).toEqual(receipt)
     const kv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
     expect(kv.status).toBe(201)
-    expect(kv.body.data.namespace.namespace_id).toBe((await namespaces()).rows[0].namespace_id)
+    expect(kv.body.data.namespace.namespaceId).toBe((await namespaces()).rows[0].namespace_id)
     const details = (await call('GET', path + 'shop')).body.data
     expect(details.worker.pendingTemplate).toBeUndefined()
     expect(details.worker.activeVersionId).toBe(receipt.versionId)
@@ -1248,8 +1248,8 @@ maybe('version-scoped fields', () => {
         )
       ).rows
     ).toEqual([{ revision: String(receipt.revision) }])
-    const logical = kv.body.data.namespace.namespace_id
-    const physical = kv.body.data.namespace.physical_id
+    const logical = kv.body.data.namespace.namespaceId
+    const physical = kv.body.data.namespace.physicalId
     const snapshot = await pool.query(
       'select envelope from plane_publications where cell_id=$1 and revision=$2',
       [target, receipt.revision]
@@ -1282,7 +1282,7 @@ maybe('version-scoped fields', () => {
     })
     expect(stale.status).toBe(409)
     const newKv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
-    expect(newKv.body.data.namespace.namespace_id).not.toBe(logical)
+    expect(newKv.body.data.namespace.namespaceId).not.toBe(logical)
     const legacyId = sha256('legacy-' + suffix).slice(0, 26)
     await pool.query(
       'insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title) values($1,$2,$3,$4,$5)',

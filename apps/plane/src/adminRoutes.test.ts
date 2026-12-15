@@ -1310,7 +1310,7 @@ maybe('management API edges', () => {
     // the dead team's queued and resulted ops.
     const doomedDbId = doomedDb.body.data.database.database_id as string
     // KV ops key on physical_id (`ofkv_…`), not namespace_id.
-    const doomedPhysical = doomedNs.body.data.namespace.physical_id as string
+    const doomedPhysical = doomedNs.body.data.namespace.physicalId as string
     await pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
        values ($1,$2,$3,'EXECUTE','{}'::jsonb)`,
@@ -1513,7 +1513,7 @@ maybe('management API edges', () => {
       title: `opd-kv-${suffix}`.slice(0, 63),
     })
     expect(ns.status).toBe(201)
-    const namespaceId = ns.body.data.namespace.namespace_id as string
+    const namespaceId = ns.body.data.namespace.namespaceId as string
     const op = await call(app, 'POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
       kind: 'KV_GET',
       payload: { key: 'k' },

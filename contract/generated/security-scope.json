@@ -727,6 +727,15 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
       "scopes": [
         "cellId",
@@ -737,6 +746,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
       "scopes": [
         "cellId",
         "teamId",

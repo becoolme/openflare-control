@@ -527,7 +527,7 @@ async function seed({ env }) {
     teamId: team,
     title: kvTitle,
   })
-  const namespaceId = kv.namespace.namespace_id
+  const namespaceId = kv.namespace.namespaceId
   await kvOp(namespaceId, 'KV_PUT', { key: 'upgrade-key', value: kvValue })
 
   await data('POST', `/api/v1/cells/${CELL}/r2/buckets`, {

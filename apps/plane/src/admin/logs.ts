@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
-import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
+import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows, workerId } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
 import { createBuildRegistryPushCredentialProvider } from '../buildRegistryCredentialIssuer.js'
 import { createBuildRegistryTagDeleter } from '../imageResolver.js'
@@ -168,6 +168,23 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
     const q = parse(logQuery, numericLogQuery(c.req.query()))
     const owner = c.get('workerToken')?.workerId ?? c.get('member')?.workerId ?? q.workerId
     return c.json({ data: await listLogs(deps, c.req.param('cellId'), owner, q) })
+  })
+
+  // The per-worker shape of the cell log route above: the owner is pinned to
+  // the named worker (a `workerId` query param is ignored), so this is the
+  // route a `logs:read` worker token reads its own logs from without having
+  // to restate its scoped worker id. It serves the same store and response
+  // shape as the cell route narrowed to one worker.
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/logs', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const id = workerId(teamId!, name!)
+    const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cellId,
+    ])
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
+    return c.json({ data: await listLogs(deps, cellId!, id, q) })
   })
 
   app.post('/api/v1/maintenance/prune', async (c) => {

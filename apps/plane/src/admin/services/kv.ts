@@ -134,7 +134,9 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select namespace_id, physical_id, team_id, cluster_id, title, shared_storage, created_at
+      `select namespace_id as "namespaceId", physical_id as "physicalId", team_id as "teamId",
+              cluster_id as "clusterId", title, shared_storage as "sharedStorage",
+              created_at as "createdAt"
          from plane_kv_namespaces
         where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, title`,
@@ -156,7 +158,10 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     )
     const [namespace] = await rows(
       deps,
-      'select * from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3',
+      `select namespace_id as "namespaceId", physical_id as "physicalId", team_id as "teamId",
+              cluster_id as "clusterId", title, shared_storage as "sharedStorage",
+              created_at as "createdAt"
+         from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3`,
       [body.teamId, cell, body.title]
     )
     if (!namespace) throw new OfControlError(409, 'KV namespace id collision; retry create')

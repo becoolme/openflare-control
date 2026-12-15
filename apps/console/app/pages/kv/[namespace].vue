@@ -38,7 +38,7 @@ async function resolveNs() {
       `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces`
     )
     if (request !== namespaceSeq) return
-    ns.value = data.namespaces.find((n) => n.namespace_id === nsId.value) ?? null
+    ns.value = data.namespaces.find((n) => n.namespaceId === nsId.value) ?? null
     nsState.value = ns.value ? 'ready' : 'notfound'
   } catch (error) {
     if (request !== namespaceSeq) return
@@ -48,7 +48,7 @@ async function resolveNs() {
 }
 watch([activeCell, nsId], () => void resolveNs(), { immediate: true })
 const createdAt = computed(() => {
-  const at = ns.value?.created_at ? new Date(ns.value.created_at) : null
+  const at = ns.value?.createdAt ? new Date(ns.value.createdAt) : null
   return at && !Number.isNaN(at.getTime()) ? at.toLocaleString() : null
 })
 
@@ -558,7 +558,7 @@ async function submitDeleteKey() {
 async function copyId() {
   if (!ns.value) return
   try {
-    await navigator.clipboard.writeText(ns.value.namespace_id)
+    await navigator.clipboard.writeText(ns.value.namespaceId)
     toasts.ok('namespace id copied')
   } catch {
     toasts.err('copy failed — clipboard unavailable')
@@ -633,7 +633,7 @@ watch([activeCell, nsId], () => {
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
           <span class="mono">{{ nsId }}</span>
           <UiIconButton icon="copy" label="Copy ID" @click="copyId" />
-          <span v-if="ns">team <span class="mono" style="color: var(--t2)">{{ ns.team_id }}</span></span>
+          <span v-if="ns">team <span class="mono" style="color: var(--t2)">{{ ns.teamId }}</span></span>
           <span v-if="createdAt">created {{ createdAt }}</span>
         </p>
       </div>
@@ -645,7 +645,7 @@ watch([activeCell, nsId], () => {
       </div>
     </div>
 
-    <p v-if="ns?.shared_storage === false" role="status">Legacy namespace. Worker bindings using the logical ID and this key browser use separate storage.</p>
+    <p v-if="ns?.sharedStorage === false" role="status">Legacy namespace. Worker bindings using the logical ID and this key browser use separate storage.</p>
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1); flex-wrap: wrap">
         <div class="inp" style="flex: 1; max-width: 360px; display: flex; align-items: center; gap: 8px; padding: 0 10px">

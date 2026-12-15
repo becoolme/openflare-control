@@ -583,7 +583,7 @@ maybe('trusted-runner resource resolution API', () => {
       title: 'existing-ns',
     })
     expect(created.status).toBe(201)
-    const namespaceId = created.body.data.namespace.namespace_id
+    const namespaceId = created.body.data.namespace.namespaceId
 
     const byId = await resolve(fixture.jobId, { bindings: { kv: { CACHE: namespaceId } } })
     expect(byId.status).toBe(200)

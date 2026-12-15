@@ -376,6 +376,7 @@ export const EXACTLY_ONE_OF = {
  * others; omitting one never forces a rejection. */
 export const AT_MOST_ONE_OF = {
   'GET /api/v1/cells/{cellId}/logs query': ['before', 'afterId'],
+  'GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs query': ['before', 'afterId'],
   'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs query': ['before', 'afterId'],
 }
 

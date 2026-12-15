@@ -904,6 +904,7 @@ catalog mutation.
 | GET/PUT/DELETE | `.../vars[/{key}]`                   | plain vars (`{value}` on PUT)                                             |
 | GET            | `.../secrets`                        | secret **names only**                                                     |
 | PUT/DELETE     | `.../secrets/{key}`                  | set/remove a secret value                                                 |
+| GET            | `.../hostnames`                      | list the worker's hostnames (same entries the worker detail embeds)       |
 | POST           | `.../hostnames`                      | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
 | DELETE         | `.../hostnames/{hostname}`           | remove a hostname                                                         |
 | POST           | `.../hostnames/{hostname}/tls-check` | on-demand TLS probe of a verified custom hostname                         |
@@ -985,6 +986,10 @@ late ack can still land.
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
 | PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                          |
+
+KV namespace responses (`GET` list and `POST` create) use camelCase fields
+(`namespaceId`, `physicalId`, `teamId`, `clusterId`, `title`, `sharedStorage`,
+`createdAt`), matching the rest of the management API.
 
 `PATCH /d1/databases/{id}` and `PATCH /k2/streams/{id}` rename the catalog
 record in place (`{name}`, validated exactly like create). The `database_id` /
@@ -1383,7 +1388,10 @@ workflow metadata.
 
 R2/KV payload scope (`tenantId`, physical `bucketId`/`namespaceId`) is resolved
 server-side and injected; a client-supplied scope is rejected. `R2_DELETE` takes
-`{keys: [...]}`; `R2_PUT` takes `{key, bodyBase64, contentType?}`; KV values use
+`{keys: [...]}`; `R2_PUT` takes `{key, bodyBase64, contentType?}` — `bodyBase64`
+is standard padded base64 as returned by `R2_GET`; unpadded standard base64 and
+base64url input are also accepted and normalized, and anything else is rejected
+with a message naming the expected encoding; KV values use
 `valueBase64` (see the runtime cell-op shapes).
 
 ### Publish and publications
@@ -1549,13 +1557,14 @@ Paths are absolute normalized paths and reject traversal, shell metacharacters, 
 
 ### Operations
 
-| Method   | Path                                         | Purpose                                                                                                                            |
-| -------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle)             |
-| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`) and manual cron runs (`CRON_RUN`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints |
-| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                                                   |
-| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                                                         |
-| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                                                    |
+| Method   | Path                                                    | Purpose                                                                                                                            |
+| -------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`                 | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle)             |
+| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`               | enqueue/list workflow ops (`WF_*`) and manual cron runs (`CRON_RUN`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints |
+| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`               | unified op lookup/long-poll (D1 or cell channel)                                                                                   |
+| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=`            | query ingested worker logs                                                                                                         |
+| GET      | `/api/v1/cells/{cell}/teams/{team}/workers/{name}/logs` | query one worker's ingested logs (owner pinned by the path; a `logs:read` worker token may read its own worker here)               |
+| POST     | `/api/v1/maintenance/prune`                             | `{keepPerCell}` retention prune                                                                                                    |
 
 `POST .../d1/databases/{id}/promote` queues a manual writer promotion
 (`{expectedEpoch?, expectedLsn?, generation?, writerAddr?, reason?, expiresAt?}`;

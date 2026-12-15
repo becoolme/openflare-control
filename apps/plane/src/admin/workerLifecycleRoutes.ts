@@ -90,6 +90,71 @@ export const patchWorkerInput = z
   })
   .strict()
 
+/**
+ * The wire entries for one worker's hostnames: stored claims plus any live
+ * preemption challenges the worker holds against another claimant's
+ * unverified pending claim, mapped exactly as the worker detail payload
+ * has always carried them. Shared by the detail route and the dedicated
+ * `GET .../hostnames` collection so the two read-backs cannot drift.
+ */
+async function listWorkerHostnames(deps: AdminDeps, id: string) {
+  const hosts = await rows(
+    deps,
+    `select hostname, status, kind, route_enabled, route_revision, verified_at as "verifiedAt", verification_token as "verificationToken",
+        verification_expires_at as "verificationExpiresAt", tls_status, tls_error, tls_error_kind,
+        tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at
+          from plane_hostnames where worker_id=$1 order by hostname`,
+    [id]
+  )
+  const claimedHostnames = new Set(hosts.map((host) => String(host.hostname)))
+  for (const challenge of await hostnamePreemptionChallenges(deps.pool, { workerId: id })) {
+    if (claimedHostnames.has(challenge.hostname)) continue
+    hosts.push({
+      hostname: challenge.hostname,
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verificationToken: challenge.token,
+      verificationExpiresAt: challenge.expiresAt,
+      ...(challenge.competing ? { preemption: true } : {}),
+    })
+  }
+  return hosts.map(
+    ({
+      route_enabled,
+      route_revision,
+      verifiedAt,
+      verificationToken,
+      verificationExpiresAt,
+      tls_status,
+      tls_error,
+      tls_error_kind,
+      tls_checked_at,
+      cert_expires_at,
+      tls_action_required,
+      tls_next_retry_at,
+      ...host
+    }) => ({
+      ...(route_enabled === false ? { routeEnabled: false } : {}),
+      ...(route_revision != null ? { routeRevision: Number(route_revision) } : {}),
+      ...host,
+      ...(verifiedAt ? { verifiedAt } : {}),
+      ...(verificationToken ? { verificationToken, verificationExpiresAt } : {}),
+      ...mapTlsWireFields(
+        {
+          tls_status,
+          tls_error,
+          tls_error_kind,
+          tls_checked_at,
+          cert_expires_at,
+          tls_action_required,
+          tls_next_retry_at,
+        },
+        deps.tlsVerification?.intervalMs
+      ),
+    })
+  )
+}
+
 export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
@@ -342,26 +407,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       'select key from plane_secrets where worker_id=$1 order by key',
       [id]
     )
-    const hosts = await rows(
-      deps,
-      `select hostname, status, kind, route_enabled, route_revision, verified_at as "verifiedAt", verification_token as "verificationToken",
-        verification_expires_at as "verificationExpiresAt", tls_status, tls_error, tls_error_kind,
-        tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at
-          from plane_hostnames where worker_id=$1`,
-      [id]
-    )
-    const claimedHostnames = new Set(hosts.map((host) => String(host.hostname)))
-    for (const challenge of await hostnamePreemptionChallenges(deps.pool, { workerId: id })) {
-      if (claimedHostnames.has(challenge.hostname)) continue
-      hosts.push({
-        hostname: challenge.hostname,
-        status: 'PENDING',
-        kind: 'CUSTOM',
-        verificationToken: challenge.token,
-        verificationExpiresAt: challenge.expiresAt,
-        ...(challenge.competing ? { preemption: true } : {}),
-      })
-    }
+    const hostnames = await listWorkerHostnames(deps, id)
     return c.json({
       data: {
         worker: mapWorker(worker),
@@ -382,43 +428,23 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         secretKeys: secrets.map((r) => r.key),
         defaultHostname: defaultHostnameFor(deps, name),
         bindings: activeVersion?.bindings ?? [],
-        hostnames: hosts.map(
-          ({
-            route_enabled,
-            route_revision,
-            verifiedAt,
-            verificationToken,
-            verificationExpiresAt,
-            tls_status,
-            tls_error,
-            tls_error_kind,
-            tls_checked_at,
-            cert_expires_at,
-            tls_action_required,
-            tls_next_retry_at,
-            ...host
-          }) => ({
-            ...(route_enabled === false ? { routeEnabled: false } : {}),
-            ...(route_revision != null ? { routeRevision: Number(route_revision) } : {}),
-            ...host,
-            ...(verifiedAt ? { verifiedAt } : {}),
-            ...(verificationToken ? { verificationToken, verificationExpiresAt } : {}),
-            ...mapTlsWireFields(
-              {
-                tls_status,
-                tls_error,
-                tls_error_kind,
-                tls_checked_at,
-                cert_expires_at,
-                tls_action_required,
-                tls_next_retry_at,
-              },
-              deps.tlsVerification?.intervalMs
-            ),
-          })
-        ),
+        hostnames,
       },
     })
+  })
+
+  // Read-back for `POST .../hostnames` on the same path: the collection the
+  // worker detail payload embeds, without the rest of the detail. Entries
+  // are identical, including live preemption challenges.
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames', async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const id = workerId(team, name)
+    const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cell,
+    ])
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+    return c.json({ data: { hostnames: await listWorkerHostnames(deps, id) } })
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects', async (c) => {
