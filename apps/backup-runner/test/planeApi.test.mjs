@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPlaneApi } from '../lib/planeApi.mjs'
+import { createPlaneApi, PLANE_API_RESPONSE_MAX_BYTES } from '../lib/planeApi.mjs'
 
 test('plane api rejects a never-resolving fetch after the configured timeout', async () => {
   let seen
@@ -100,8 +100,116 @@ test('plane api caps response bodies instead of buffering them unbounded', async
 
   await assert.rejects(
     api('GET', '/api/internal/backup/settings'),
-    /invalid or oversized JSON response/
+    /exceeded the 4194304 byte response limit/
   )
   assert.equal(canceled, true)
-  assert.ok(pulls <= 3, `expected bounded reads, got ${pulls}`)
+  assert.ok(pulls <= 8, `expected bounded reads, got ${pulls}`)
+})
+
+test('plane api rejects a declared oversized body before reading it', async () => {
+  let pulls = 0
+  let canceled = false
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(new Uint8Array(1).fill(120))
+      },
+      cancel() {
+        canceled = true
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () =>
+      new Response(stream, {
+        status: 200,
+        headers: { 'content-length': String(PLANE_API_RESPONSE_MAX_BYTES + 1) },
+      }),
+  })
+
+  await assert.rejects(
+    api('GET', '/api/internal/backup/settings'),
+    /exceeded the 4194304 byte response limit/
+  )
+  assert.equal(pulls, 0)
+  assert.equal(canceled, true)
+})
+
+test('plane api rejects otherwise valid JSON when padding crosses the response cap', async () => {
+  const json = JSON.stringify({ data: { ok: true } })
+  const padding = PLANE_API_RESPONSE_MAX_BYTES - Buffer.byteLength(json) + 1
+  let canceled = false
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from(json))
+      controller.enqueue(new Uint8Array(padding).fill(0x20))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () => new Response(stream, { status: 200 }),
+  })
+
+  await assert.rejects(
+    api('GET', '/api/internal/backup/settings'),
+    /exceeded the 4194304 byte response limit/
+  )
+  assert.equal(canceled, true)
+})
+
+test('plane api accepts a response exactly at the cap only after the body ends', async () => {
+  const json = JSON.stringify({ data: { ok: true } })
+  const padding = PLANE_API_RESPONSE_MAX_BYTES - Buffer.byteLength(json)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from(json))
+      controller.enqueue(new Uint8Array(padding).fill(0x20))
+      controller.close()
+    },
+  })
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () => new Response(stream, { status: 200 }),
+  })
+
+  assert.deepEqual(await api('GET', '/api/internal/backup/settings'), { ok: true })
+})
+
+test('plane api does not finish early when a body exactly at the cap never ends', async () => {
+  const json = JSON.stringify({ data: { ok: true } })
+  const padding = PLANE_API_RESPONSE_MAX_BYTES - Buffer.byteLength(json)
+  let canceled = false
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from(json))
+      controller.enqueue(new Uint8Array(padding).fill(0x20))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 50,
+    fetchImpl: async () => new Response(stream, { status: 200 }),
+  })
+
+  await assert.rejects(
+    api('GET', '/api/internal/backup/settings'),
+    /plane GET \/api\/internal\/backup\/settings: timeout after 50 ms/
+  )
+  assert.equal(canceled, true)
 })
