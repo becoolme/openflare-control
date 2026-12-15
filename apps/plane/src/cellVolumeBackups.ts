@@ -443,7 +443,8 @@ export function registerCellVolumeBackupRoutes(
         // the read-only re-measurement uses the any-state destination
         // rather than the enabled gate for fresh completions below. A
         // mismatch condemns the object, so the recorded completion is
-        // cleared with it — a later DONE ack must not certify it.
+        // cleared with it — a later DONE ack must not certify it. A row a
+        // DONE ack finished while this re-hash ran keeps its record.
         try {
           await verifyCompletedObject(target.dest, String(row.object_key), body)
         } catch (error) {
@@ -451,7 +452,8 @@ export function registerCellVolumeBackupRoutes(
             await deps.pool.query(
               `update plane_volume_backups
                   set bytes=null, sha256=null, upload_completed_at=null
-                where id=$1 and upload_completed_at is not null`,
+                where id=$1 and upload_completed_at is not null
+                  and status in ('PENDING','RUNNING','UPLOADING')`,
               [row.id]
             )
           }
