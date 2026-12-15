@@ -572,10 +572,16 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const body = parse(updateUserInput, await readJson(c))
     const self = c.get('consoleSession')?.login === login
     const result = await withTransaction(deps, async (db) => {
+      // Lock the manager and target rows in login order: two managers
+      // patching each other concurrently must not deadlock on the pair.
+      const managerLogin = c.get('consoleSession')?.login
+      let managerNow: PlatformRole | undefined
+      if (managerLogin && managerLogin !== login && managerLogin < login)
+        managerNow = await lockedManagerRole(c, db)
       const current = await loadUser(db, login, true)
       if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       const fromRole = String(current.platform_role)
-      requireOwnerFor(await lockedManagerRole(c, db), fromRole, body.role)
+      requireOwnerFor(managerNow ?? (await lockedManagerRole(c, db)), fromRole, body.role)
       const changes: Record<string, unknown> = {}
       let revoked: RevokedAccess = {
         sessionsRevoked: 0,
@@ -671,10 +677,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const to = body.login
     if (to === login) throw new OfControlError(400, 'That is already the login', 'OF_BAD_REQUEST')
     const result = await withTransaction(deps, async (db) => {
+      // Same login-ordered manager/target locking as the patch route.
+      let managerNow: PlatformRole | undefined
+      if (manager && session && session.login !== login && session.login < login)
+        managerNow = await lockedManagerRole(c, db)
       const current = await loadUser(db, login, true)
       if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       const role = String(current.platform_role)
-      if (manager) requireOwnerFor(await lockedManagerRole(c, db), role)
+      if (manager) requireOwnerFor(managerNow ?? (await lockedManagerRole(c, db)), role)
       if (self && current.disabled_at != null)
         throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       if (await loginUnavailable(db, to))

@@ -3211,8 +3211,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await client.query('begin')
       inTransaction = true
       await containerLock(team, cell, name)(client)
-      await assertMemberContainerDeployGrant(client, c, team, deps)
       const container = await loadContainer(client, team, cell, name, true)
+      await assertMemberContainerDeployGrant(client, c, team, deps)
       const deploymentRows = await client.query(
         `select * from plane_container_deployments
           where deployment_id=$1 and container_id=$2
