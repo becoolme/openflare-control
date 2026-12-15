@@ -3053,6 +3053,11 @@
           "typed": false
         },
         {
+          "key": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/d1-ops",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -3263,6 +3268,11 @@
           "repo": "control",
           "id": "d1-insights-typed",
           "source": "contract/definitions/d1-insights-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "resource-rename",
+          "source": "contract/definitions/resource-rename.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -3307,6 +3317,10 @@
         "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.null",
         "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.omit",
         "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.wrong-type",
+        "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.null",
+        "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.omit",
+        "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.pattern-negative",
+        "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.name.null",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.name.omit",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.name.pattern-negative",
@@ -4437,6 +4451,11 @@
           "typed": false
         },
         {
+          "key": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/k2/streams",
           "schema": null,
           "typed": false
@@ -4473,6 +4492,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "resource-rename",
+          "source": "contract/definitions/resource-rename.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -4496,7 +4520,11 @@
         "derived.binding.K2.type.invalid-choice",
         "derived.binding.K2.type.null",
         "derived.binding.K2.type.omit",
-        "derived.binding.K2.type.wrong-type"
+        "derived.binding.K2.type.wrong-type",
+        "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.null",
+        "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.omit",
+        "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.pattern-negative",
+        "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.wrong-type"
       ]
     },
     {

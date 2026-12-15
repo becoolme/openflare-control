@@ -303,6 +303,7 @@
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/workers",
+        "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
         "POST /api/v1/cells/{cellId}/d1-ops",
         "POST /api/v1/cells/{cellId}/d1/databases",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
@@ -493,6 +494,7 @@
         "GET /api/v1/cells/{cellId}/k2/streams",
         "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
         "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+        "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
         "POST /api/v1/cells/{cellId}/k2/streams"
       ],
       "bindings": ["K2"],
@@ -1092,6 +1094,7 @@
       "container-stop-start": ["containers"],
       "container-pre-deploy-backups": ["containers"],
       "d1-csv-import-asset": ["d1"],
+      "resource-rename": ["d1", "k2"],
       "git-detection-preview": ["git-deploy"],
       "git-source-discovery": ["containers"],
       "github-app-setup": ["git-deploy"],

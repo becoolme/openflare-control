@@ -1242,6 +1242,14 @@
     {"adapter":"derivedOperationParser","base":{"displayName":"valid","email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":true,"optional":true,"path":"email","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.PATCH_api_v1_auth_profile.body.email.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/auth/profile","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"displayName":"valid","email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":true,"optional":true,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.PATCH_api_v1_auth_profile.body.email.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/auth/profile","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"displayName":"valid","email":"user@example.test"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:overwrite":true,"maxLength":254,"pattern":"^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$","stringFormat":"email"},"defaulted":false,"nullable":true,"optional":true,"path":"email","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_auth_profile.body.email.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/auth/profile","operationPart":"body","owner":"derived-zod-surface","path":"email","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9_-]{1,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9_-]{1,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9_-]{1,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"name":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9_-]{1,256}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"name","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}","operationPart":"body","owner":"derived-zod-surface","path":"name","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"deliveryDelaySeconds":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":86400,"maximumInclusive":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"deliveryDelaySeconds","type":"number"},"expect":{"outcome":"reject","reason":"above-max"},"id":"derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.above-max","input":{"expectReject":true,"kind":"invalid","label":"above-max","reason":"above-max","value":86401},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/queues/{queueId}","operationPart":"body","owner":"derived-zod-surface","path":"deliveryDelaySeconds","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"deliveryDelaySeconds":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":86400,"maximumInclusive":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"deliveryDelaySeconds","type":"number"},"expect":{"outcome":"reject","reason":"below-min"},"id":"derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.below-min","input":{"expectReject":true,"kind":"invalid","label":"below-min","reason":"below-min","value":-1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/queues/{queueId}","operationPart":"body","owner":"derived-zod-surface","path":"deliveryDelaySeconds","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"deliveryDelaySeconds":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":86400,"maximumInclusive":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"deliveryDelaySeconds","type":"number"},"expect":{"outcome":"accept","presence":"value","value":86400},"id":"derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.max","input":{"kind":"valid","label":"max","value":86400},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/cells/{cellId}/queues/{queueId}","operationPart":"body","owner":"derived-zod-surface","path":"deliveryDelaySeconds","status":"supported","surface":"zod-operation-body"},
@@ -7824,7 +7832,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, a missing endpoint-change acknowledgement when the public TCP address changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover.",
+          "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, missing endpoint-change acknowledgement when the public TCP address changes or a same-address target port changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover; apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirmation after an active or cooling-down target port invalidates the confirmed mapping.",
           "fields": [
             "acknowledgeEndpointChange",
             "endpointDiffDigest"
@@ -7842,7 +7850,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal.",
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan with its exact target host-port mapping and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, cooldown-aware target-port planning and target public-port pool exhaustion, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal.",
           "fields": [
             "migration.actorId",
             "migration.actorKind",
@@ -7862,6 +7870,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -7886,7 +7900,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404).",
+          "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404); apps/plane/src/containerMigrationCutover.e2e.test.ts reads back the refreshed target-port plan, confirmation reset and conflict evidence after a post-confirmation port race.",
           "fields": [
             "migration.actorId",
             "migration.actorKind",
@@ -7906,6 +7920,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -7961,6 +7981,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -7984,7 +8010,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, and apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover.",
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover and stale-digest refusal under the migration lock, and apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirming a refreshed endpoint plan after target-port invalidation.",
           "fields": [
             "migration.actorId",
             "migration.actorKind",
@@ -8004,6 +8030,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -14259,6 +14291,111 @@
       "version": 1
     },
     {
+      "file": "resource-rename.v1.json",
+      "id": "resource-rename",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateD1DatabaseInput imported by the OpenAPI registry; derived parser replay plus src/services.e2e.test.ts rename requests.",
+          "fields": [
+            "name"
+          ],
+          "io": "body",
+          "method": "PATCH",
+          "operation": "d1.database.rename",
+          "owner": "d1",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateK2StreamInput imported by the OpenAPI registry; derived parser replay plus src/k2Streams.e2e.test.ts rename requests.",
+          "fields": [
+            "name"
+          ],
+          "io": "body",
+          "method": "PATCH",
+          "operation": "k2.stream.rename",
+          "owner": "k2",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}"
+        }
+      ],
+      "operations": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409.",
+          "evidence": [
+            "apps/plane/src/services.e2e.test.ts"
+          ],
+          "id": "d1.database.rename",
+          "input": [],
+          "method": "PATCH",
+          "owner": "d1",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "source": "admin/services/d1.ts#registerD1Service"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409.",
+          "evidence": [
+            "apps/plane/src/k2Streams.e2e.test.ts"
+          ],
+          "id": "k2.stream.rename",
+          "input": [],
+          "method": "PATCH",
+          "owner": "k2",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "source": "admin/services/k2.ts#registerK2Service"
+        }
+      ],
+      "owner": "d1",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/services.e2e.test.ts asserts the renamed row round-trips through GET with the same database_id.",
+          "fields": [
+            "database.cluster_id",
+            "database.created_at",
+            "database.database_id",
+            "database.name",
+            "database.team_id"
+          ],
+          "method": "PATCH",
+          "operation": "d1.database.rename",
+          "owner": "d1",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/k2Streams.e2e.test.ts asserts the renamed row round-trips through GET with the same stream_id.",
+          "fields": [
+            "stream.cluster_id",
+            "stream.created_at",
+            "stream.name",
+            "stream.stream_id",
+            "stream.team_id"
+          ],
+          "method": "PATCH",
+          "operation": "k2.stream.rename",
+          "owner": "k2",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "runtime-settings.v1.json",
       "id": "runtime-settings",
       "inputCoverage": [
@@ -17838,6 +17975,36 @@
       "owner": "queues",
       "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages",
       "source": "admin/services/queues.ts#sendQueueMessagesInput"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409.",
+      "evidence": [
+        "apps/plane/src/services.e2e.test.ts"
+      ],
+      "id": "d1.database.rename",
+      "input": [],
+      "method": "PATCH",
+      "owner": "d1",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "source": "admin/services/d1.ts#registerD1Service"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409.",
+      "evidence": [
+        "apps/plane/src/k2Streams.e2e.test.ts"
+      ],
+      "id": "k2.stream.rename",
+      "input": [],
+      "method": "PATCH",
+      "owner": "k2",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "source": "admin/services/k2.ts#registerK2Service"
     },
     {
       "basis": {

@@ -1394,6 +1394,16 @@ export function apiCreateD1(cell: string, teamId: string, name: string) {
   })
 }
 
+export function apiRenameD1(cell: string, databaseId: string, name: string) {
+  return consoleApi<{ database: D1DatabaseInfo }>(
+    `/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}`,
+    {
+      method: 'PATCH',
+      body: { name },
+    }
+  )
+}
+
 export function apiDeleteD1(cell: string, databaseId: string) {
   return consoleApi(`/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}`, {
     method: 'DELETE',

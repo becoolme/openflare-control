@@ -2836,7 +2836,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, a missing endpoint-change acknowledgement when the public TCP address changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover."
+          "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, missing endpoint-change acknowledgement when the public TCP address changes or a same-address target port changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover; apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirmation after an active or cooling-down target port invalidates the confirmed mapping."
         }
       ],
       "responseCoverage": [
@@ -2863,6 +2863,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -2882,7 +2888,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan with its exact target host-port mapping and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, cooldown-aware target-port planning and target public-port pool exhaustion, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -2907,6 +2913,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -2937,7 +2949,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404)."
+          "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404); apps/plane/src/containerMigrationCutover.e2e.test.ts reads back the refreshed target-port plan, confirmation reset and conflict evidence after a post-confirmation port race."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
@@ -2962,6 +2974,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -3005,6 +3023,12 @@
             "migration.imageDigest",
             "migration.migrationId",
             "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -3023,7 +3047,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, and apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover and stale-digest refusal under the migration lock, and apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirming a refreshed endpoint plan after target-port invalidation."
         }
       ],
       "file": "container-migration.v1.json"
@@ -9261,6 +9285,111 @@
     },
     {
       "schemaVersion": 1,
+      "id": "resource-rename",
+      "version": 1,
+      "owner": "d1",
+      "operations": [
+        {
+          "id": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "source": "admin/services/d1.ts#registerD1Service",
+          "input": [],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/services.e2e.test.ts"
+          ],
+          "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+        },
+        {
+          "id": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "source": "admin/services/k2.ts#registerK2Service",
+          "input": [],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/k2Streams.e2e.test.ts"
+          ],
+          "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "io": "body",
+          "fields": [
+            "name"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateD1DatabaseInput imported by the OpenAPI registry; derived parser replay plus src/services.e2e.test.ts rename requests."
+        },
+        {
+          "operation": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "io": "body",
+          "fields": [
+            "name"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateK2StreamInput imported by the OpenAPI registry; derived parser replay plus src/k2Streams.e2e.test.ts rename requests."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "fields": [
+            "database.cluster_id",
+            "database.created_at",
+            "database.database_id",
+            "database.name",
+            "database.team_id"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/services.e2e.test.ts asserts the renamed row round-trips through GET with the same database_id."
+        },
+        {
+          "operation": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "fields": [
+            "stream.cluster_id",
+            "stream.created_at",
+            "stream.name",
+            "stream.stream_id",
+            "stream.team_id"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/k2Streams.e2e.test.ts asserts the renamed row round-trips through GET with the same stream_id."
+        }
+      ],
+      "file": "resource-rename.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "runtime-settings",
       "version": 1,
       "owner": "runtime-settings",
@@ -12606,6 +12735,36 @@
         "kind": "status-quo"
       },
       "owner": "queues"
+    },
+    {
+      "id": "d1.database.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "source": "admin/services/d1.ts#registerD1Service",
+      "input": [],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/services.e2e.test.ts"
+      ],
+      "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+    },
+    {
+      "id": "k2.stream.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "source": "admin/services/k2.ts#registerK2Service",
+      "input": [],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/k2Streams.e2e.test.ts"
+      ],
+      "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
     },
     {
       "id": "system.settings.get",
@@ -75068,6 +75227,322 @@
       "base": {
         "displayName": "valid",
         "email": "user@example.test"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
       },
       "input": {
         "kind": "invalid",

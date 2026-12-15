@@ -99,8 +99,10 @@ import {
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
+  updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
+import { updateK2StreamInput } from '../admin/services/k2.js'
 import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
@@ -728,6 +730,17 @@ export const D1Database = named(
   'D1Database',
   z.looseObject({
     database_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    created_at: z.string(),
+  })
+)
+
+export const K2Stream = named(
+  'K2Stream',
+  z.looseObject({
+    stream_id: z.string(),
     team_id: z.string(),
     cluster_id: z.string(),
     name: z.string(),
@@ -1464,6 +1477,33 @@ export const ContainerExec = named(
   'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
 )
 
+export const ContainerMigrationPublicTcpPlan = named(
+  'ContainerMigrationPublicTcpPlan',
+  z.looseObject({
+    ports: z
+      .array(
+        z.looseObject({
+          portName: z.string(),
+          sourceHostPort: z.number().int().min(1024).max(65535),
+          targetHostPort: z
+            .number()
+            .int()
+            .min(1024)
+            .max(65535)
+            .optional()
+            .describe(
+              'Target host port in the reviewed plan. Missing only on legacy plans written before target ports were bound into confirmation.'
+            ),
+          allowCidrs: z.array(z.string()),
+        })
+      )
+      .optional(),
+    sourceAddress: z.string().nullable().optional(),
+    targetAddress: z.string().nullable().optional(),
+  }),
+  'Planned public TCP endpoint mapping for a container migration. Current plans include the exact target host port for every exposure; the cutover transaction recomputes this mapping under the target allocation lock and requires reconfirmation if it changed.'
+)
+
 export const ContainerMigration = named(
   'ContainerMigration',
   z.looseObject({
@@ -1481,11 +1521,11 @@ export const ContainerMigration = named(
     envSnapshotId: z.string().nullable(),
     sourceCommit: z.string().nullable(),
     callerKey: z.string(),
-    publicTcpPlan: z.looseObject({}),
+    publicTcpPlan: ContainerMigrationPublicTcpPlan,
     endpointDiffDigest: z
       .string()
       .describe(
-        'Digest of the planned public TCP endpoint diff; a cutover confirmation must send this exact value.'
+        'Digest of the planned public TCP endpoint diff, including the target host-port mapping; a cutover confirmation must send this exact value.'
       ),
     confirmationDigest: z.string().nullable(),
     cutoverMode: z
@@ -2715,6 +2755,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a D1 database',
     response: z.looseObject({ database: D1Database }),
   },
+  'PATCH /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Rename a D1 database',
+    description:
+      'Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateD1DatabaseInput,
+    response: z.looseObject({ database: D1Database }),
+  },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
     description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
@@ -2790,6 +2837,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Update queue settings',
     body: patchQueueInput,
     response: z.looseObject({ queue: Queue }),
+  },
+  'PATCH /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Rename a K2 stream',
+    description:
+      'Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateK2StreamInput,
+    response: z.looseObject({ stream: K2Stream }),
   },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
@@ -4216,7 +4270,9 @@ export const contracts: Record<string, OperationContract> = {
       'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
       '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
       '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
-      'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
+      'hostnames exist, and have no same-name container or source service-binding consumer. Public TCP ' +
+      'exposures must also fit the target pool after active and cooling-down allocations; otherwise the ' +
+      'request answers 409 `OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the ' +
       'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
       '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
       'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
@@ -4229,7 +4285,7 @@ export const contracts: Record<string, OperationContract> = {
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
       '`manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP ' +
-      'address changes, and the acknowledgement field is accepted only for automatic cutover. ' +
+      'address or host-port mapping changes, and the acknowledgement field is accepted only for automatic cutover. ' +
       '`sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same ' +
       'target and cutover configuration resumes an already-existing migration with 200 and ' +
       '`resumed: true`; reusing the key for different inputs answers 409 ' +
@@ -4270,10 +4326,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${C}/:name/migrations/:migrationId/confirm-cutover`]: {
     summary: 'Confirm cutover of a container migration awaiting confirmation',
     description:
-      'Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when ' +
-      '`endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. ' +
-      'When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The ' +
-      'placement transaction itself is executed by the migration driver.',
+      'Enters `cutover` only from `awaiting-cutover` and only when `endpointDiffDigest` equals the ' +
+      'digest of the planned endpoint diff returned by the get operation. When the public TCP address ' +
+      'or host-port mapping changes, `acknowledgeEndpointChange: true` is also required. The placement ' +
+      'transaction itself is executed by the migration driver; before changing ownership it recomputes ' +
+      'the target allocation, and a stale mapping refreshes the plan, returns the migration to ' +
+      '`awaiting-cutover`, and requires confirmation of the new digest.',
     body: confirmContainerMigrationCutoverInput,
     response: z.looseObject({ migration: ContainerMigration }),
   },

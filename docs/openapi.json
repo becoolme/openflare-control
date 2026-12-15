@@ -6792,6 +6792,99 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      },
+      "patch": {
+        "operationId": "patch_cells_by_cellId_d1_databases_by_databaseId",
+        "summary": "Rename a D1 database",
+        "description": "Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.",
+        "tags": [
+          "cells",
+          "d1"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "database": {
+                          "$ref": "#/components/schemas/D1Database"
+                        }
+                      },
+                      "required": [
+                        "database"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/export": {
@@ -9045,6 +9138,99 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      },
+      "patch": {
+        "operationId": "patch_cells_by_cellId_k2_streams_by_streamId",
+        "summary": "Rename a K2 stream",
+        "description": "Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/K2Stream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/k2/streams/{streamId}/binding": {
@@ -17975,7 +18161,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations",
         "summary": "Validate or resume a cross-cell migration of a standalone container",
-        "description": "New migration creation is currently fail-closed: target preparation (ephemeral migration key material and image pre-pull) and the cell-side volume archive/restore executors are not installed, so an otherwise valid request answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` before any active migration row is persisted or the container mutation freeze begins. The request is still validated first: legacy or incomplete deployments answer 409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified hostnames exist, and have no same-name container or source service-binding consumer. When the frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and `containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup recipients must be configured, and every volume must resolve to an enabled backup destination; otherwise the request answers the matching 409 (`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or `OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before anything is frozen. The same volume readiness is re-checked immediately before the source is stopped. The rollback planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source container is still present for an in-place restore; otherwise the request answers 409 `OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to `manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP address changes, and the acknowledgement field is accepted only for automatic cutover. `sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same target and cutover configuration resumes an already-existing migration with 200 and `resumed: true`; reusing the key for different inputs answers 409 `OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. The former 201 success response remains in the documented contract for compatibility, but new creation does not reach it while the capability is unavailable.",
+        "description": "New migration creation is currently fail-closed: target preparation (ephemeral migration key material and image pre-pull) and the cell-side volume archive/restore executors are not installed, so an otherwise valid request answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` before any active migration row is persisted or the container mutation freeze begins. The request is still validated first: legacy or incomplete deployments answer 409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified hostnames exist, and have no same-name container or source service-binding consumer. Public TCP exposures must also fit the target pool after active and cooling-down allocations; otherwise the request answers 409 `OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and `containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup recipients must be configured, and every volume must resolve to an enabled backup destination; otherwise the request answers the matching 409 (`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or `OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before anything is frozen. The same volume readiness is re-checked immediately before the source is stopped. The rollback planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source container is still present for an in-place restore; otherwise the request answers 409 `OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to `manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP address or host-port mapping changes, and the acknowledgement field is accepted only for automatic cutover. `sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same target and cutover configuration resumes an already-existing migration with 200 and `resumed: true`; reusing the key for different inputs answers 409 `OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. The former 201 success response remains in the documented contract for compatibility, but new creation does not reach it while the capability is unavailable.",
         "tags": [
           "cells",
           "teams",
@@ -18235,7 +18421,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations_by_migrationId_confirm_cutover",
         "summary": "Confirm cutover of a container migration awaiting confirmation",
-        "description": "Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when `endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The placement transaction itself is executed by the migration driver.",
+        "description": "Enters `cutover` only from `awaiting-cutover` and only when `endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. When the public TCP address or host-port mapping changes, `acknowledgeEndpointChange: true` is also required. The placement transaction itself is executed by the migration driver; before changing ownership it recomputes the target allocation, and a stale mapping refreshes the plan, returns the migration to `awaiting-cutover`, and requires confirmation of the new digest.",
         "tags": [
           "cells",
           "teams",
@@ -45065,8 +45251,7 @@
             "type": "string"
           },
           "publicTcpPlan": {
-            "type": "object",
-            "properties": {}
+            "$ref": "#/components/schemas/ContainerMigrationPublicTcpPlan"
           },
           "endpointDiffDigest": {
             "type": "string"
@@ -45213,6 +45398,56 @@
           "terminalAt"
         ],
         "description": "One planned or in-flight cross-cell migration of a standalone container, frozen to one deployment. The state machine advances through planned, quiescing, moving-data, deploying, verifying, awaiting-cutover, cutover and done, with rolling-back reachable before cutover."
+      },
+      "ContainerMigrationPublicTcpPlan": {
+        "type": "object",
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "portName": {
+                  "type": "string"
+                },
+                "sourceHostPort": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                },
+                "targetHostPort": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                },
+                "allowCidrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "portName",
+                "sourceHostPort",
+                "allowCidrs"
+              ]
+            }
+          },
+          "sourceAddress": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetAddress": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "Planned public TCP endpoint mapping for a container migration. Current plans include the exact target host port for every exposure; the cutover transaction recomputes this mapping under the target allocation lock and requires reconfirmation if it changed."
       },
       "ContainerMigrationStep": {
         "type": "object",
@@ -47387,6 +47622,33 @@
           "authType"
         ],
         "description": "The authenticated principal. `key` is present only for API-key callers."
+      },
+      "K2Stream": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stream_id",
+          "team_id",
+          "cluster_id",
+          "name",
+          "created_at"
+        ]
       },
       "KvNamespace": {
         "type": "object",

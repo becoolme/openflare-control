@@ -15,6 +15,8 @@ import {
 const streamName = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/)
 const streamId = z.string().regex(/^[0-9a-f]{32}$/)
 
+export const updateK2StreamInput = z.object({ name: streamName }).strict()
+
 export function registerK2Service(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/k2/streams'
 
@@ -77,6 +79,59 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
     )
     if (!stream) throw new OfControlError(404, 'K2 stream not found')
     return c.json({ data: { stream } })
+  })
+
+  // Rename is a catalog-only update: Workers bind by stream_id and the cell
+  // addresses storage by (stream_id, tenant), so no cell op is needed. The
+  // advisory lock is the same one delete and version creation take, so a
+  // rename cannot slip between a purge enqueue and its catalog retire.
+  app.patch('/api/v1/cells/:cellId/k2/streams/:streamId', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(streamId, c.req.param('streamId'))
+    const body = parse(updateK2StreamInput, await readJson(c))
+    return withAdvisoryLocks(deps, [`k2-stream:${id}`], async (lockClient) => {
+      const [stream] = await rows(
+        lockClient,
+        `select stream_id, team_id, cluster_id, name, created_at
+           from plane_k2_streams
+          where stream_id=$1 and cluster_id=$2`,
+        [id, cell]
+      )
+      if (!stream) throw new OfControlError(404, 'K2 stream not found')
+      const [deleting] = await rows(
+        lockClient,
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+            and payload->>'kind'='k2'
+          limit 1`,
+        [cell, id]
+      )
+      if (deleting) throw new OfControlError(409, 'K2 stream deletion is pending')
+      if (stream.name === body.name) return c.json({ data: { stream } })
+      const [collision] = await rows(
+        lockClient,
+        `select 1 from plane_k2_streams
+          where team_id=$1 and cluster_id=$2 and name=$3 and stream_id<>$4 limit 1`,
+        [stream.team_id, cell, body.name, id]
+      )
+      if (collision) throw new OfControlError(409, 'K2 stream name already exists in this team')
+      try {
+        const [updated] = await rows(
+          lockClient,
+          `update plane_k2_streams set name=$3
+            where stream_id=$1 and cluster_id=$2
+            returning stream_id, team_id, cluster_id, name, created_at`,
+          [id, cell, body.name]
+        )
+        return c.json({ data: { stream: updated } })
+      } catch (error) {
+        // A concurrent create/rename can win the (team, cell, name) unique
+        // index between the check above and the update.
+        if ((error as { code?: string }).code === '23505')
+          throw new OfControlError(409, 'K2 stream name already exists in this team')
+        throw error
+      }
+    })
   })
 
   app.delete(`${base}/:streamId`, async (c) => {

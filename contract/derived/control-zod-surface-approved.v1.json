@@ -1028,6 +1028,14 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/pg/{pgId}"
     },
     {
@@ -11602,6 +11610,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -19044,6 +19110,116 @@
             "values": ["owner", "admin", "member"]
           },
           "values": ["owner", "admin", "member"]
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "database.cluster_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.created_at",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.database_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.team_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]{1,256}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "stream.cluster_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.created_at",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.stream_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.team_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -34087,6 +34263,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -34396,6 +34630,64 @@
           "defaulted": false
         },
         {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "migration.retryCount",
           "type": "number",
           "optional": false,
@@ -34687,6 +34979,64 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

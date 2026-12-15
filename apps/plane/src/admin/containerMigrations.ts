@@ -41,12 +41,20 @@ import {
 import {
   confirmContainerMigrationCutover,
   containerMigrationInputHash,
+  ContainerMigrationConfirmationMismatchError,
   requestContainerMigrationRollback,
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
 } from '../containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from '../containerMigrationStore.js'
 import { preflightContainerMigration } from '../containerMigrationPreflight.js'
+import {
+  allocateMigrationPublicPorts,
+  buildMigrationPublicTcpPlan,
+  containerMigrationEndpointDigest,
+  migrationEndpointChangeNeedsAcknowledgement,
+  type MigrationPublicPortRequest,
+} from '../containerMigrationEndpoints.js'
 import {
   CONTAINER_MIGRATION_CUTOVER_MODES,
   CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT,
@@ -151,19 +159,6 @@ function volumeReadinessError(refusal: MigrationVolumeReadinessRefusal): OfContr
         'OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED'
       )
   }
-}
-
-/** Digest of the exact planned public-TCP endpoint diff a cutover
- * confirmation must bind to. Recomputed from the stored plan, so a change
- * to the plan (or a different target) invalidates earlier confirmations. */
-export function containerMigrationEndpointDigest(input: {
-  targetCellId: string
-  publicTcpPlan: ContainerMigrationJsonObject
-}): string {
-  return containerMigrationInputHash({
-    targetCellId: input.targetCellId,
-    publicTcpPlan: input.publicTcpPlan,
-  })
 }
 
 function bareImageDigest(value: unknown): string | null {
@@ -347,16 +342,6 @@ function createInputMatches(row: Row, body: CreateContainerMigrationInput): bool
   )
 }
 
-function endpointChangeNeedsAcknowledgement(plan: ContainerMigrationJsonObject): boolean {
-  const ports = plan.ports
-  return (
-    Array.isArray(ports) &&
-    ports.length > 0 &&
-    (plan as { sourceAddress?: unknown }).sourceAddress !==
-      (plan as { targetAddress?: unknown }).targetAddress
-  )
-}
-
 /** Load and fully validate the active deployment a migration would freeze. */
 async function frozenActiveDeployment(
   deps: AdminDeps,
@@ -522,6 +507,63 @@ async function checkTargetCell(
   return { capabilities, publicTcp, publicPorts }
 }
 
+/** Compute the target endpoint mapping an operator would review. This is a
+ * plan-time projection, not a reservation: the cutover transaction repeats
+ * the same allocation under the target cell lock and refuses to use this
+ * confirmation when the mapping changed. Released rows still inside their
+ * cooldown are busy here just as they are at cutover. */
+async function planMigrationPublicTcp(
+  deps: AdminDeps,
+  input: {
+    targetCellId: string
+    sourceAddress: string | null
+    targetAddress: string | null
+    targetPoolRange: readonly [number, number] | null
+    publicPorts: Row[]
+  }
+): Promise<ContainerMigrationJsonObject> {
+  const requests: MigrationPublicPortRequest[] = input.publicPorts.map((port) => ({
+    portName: s(port.port_name),
+    sourceHostPort: Number(port.host_port),
+    allowCidrs: (port.allow_cidrs as string[]) ?? [],
+  }))
+  if (requests.length === 0) {
+    return buildMigrationPublicTcpPlan({
+      sourceAddress: null,
+      targetAddress: null,
+      allocations: [],
+    })
+  }
+  const busy = await rows(
+    deps,
+    `select host_port from plane_container_public_ports
+      where cluster_id=$1 and (released_at is null or reusable_after > now())`,
+    [input.targetCellId]
+  )
+  if (!input.targetPoolRange)
+    throw new OfControlError(
+      409,
+      'Target cell lacks capability: standaloneContainersPublicTcp',
+      'public_tcp_unsupported'
+    )
+  const allocations = allocateMigrationPublicPorts({
+    poolRange: input.targetPoolRange,
+    busyHostPorts: busy.map((row) => Number(row.host_port)),
+    requests,
+  })
+  if (!allocations)
+    throw new OfControlError(
+      409,
+      'The target cell cannot place every public TCP exposure of this container',
+      'OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED'
+    )
+  return buildMigrationPublicTcpPlan({
+    sourceAddress: input.sourceAddress,
+    targetAddress: input.targetAddress,
+    allocations,
+  })
+}
+
 async function assertTargetNameFree(
   deps: AdminDeps,
   container: Row,
@@ -575,6 +617,8 @@ async function assertNoServiceConsumers(deps: AdminDeps, container: Row): Promis
 
 function transitionError(error: unknown): OfControlError | undefined {
   if (error instanceof ContainerMigrationTransitionError)
+    return new OfControlError(409, error.message, error.code)
+  if (error instanceof ContainerMigrationConfirmationMismatchError)
     return new OfControlError(409, error.message, error.code)
   if (error instanceof Error && error.message.startsWith('container migration not found'))
     return migrationNotFound()
@@ -722,18 +766,16 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
     })
     if (!readiness.ok) throw volumeReadinessError(readiness)
     const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
-    const publicTcpPlan: ContainerMigrationJsonObject = {
-      ports: target.publicPorts.map((p) => ({
-        portName: s(p.port_name),
-        sourceHostPort: Number(p.host_port),
-        allowCidrs: (p.allow_cidrs as string[]) ?? [],
-      })),
-      sourceAddress: target.publicPorts.length > 0 ? (sourcePool?.address ?? null) : null,
-      targetAddress: target.publicPorts.length > 0 ? (target.publicTcp?.address ?? null) : null,
-    }
+    const publicTcpPlan = await planMigrationPublicTcp(deps, {
+      targetCellId: body.targetCellId,
+      sourceAddress: sourcePool?.address ?? null,
+      targetAddress: target.publicTcp?.address ?? null,
+      targetPoolRange: target.publicTcp?.portRange ?? null,
+      publicPorts: target.publicPorts,
+    })
     if (
       cutoverMode === 'automatic' &&
-      endpointChangeNeedsAcknowledgement(publicTcpPlan) &&
+      migrationEndpointChangeNeedsAcknowledgement(publicTcpPlan) &&
       body.acknowledgeEndpointChange !== true
     )
       throw new OfControlError(
@@ -828,7 +870,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH'
       )
     if (
-      endpointChangeNeedsAcknowledgement(record.publicTcpPlan) &&
+      migrationEndpointChangeNeedsAcknowledgement(record.publicTcpPlan) &&
       body.acknowledgeEndpointChange !== true
     )
       throw new OfControlError(

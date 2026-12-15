@@ -177,6 +177,103 @@ maybe('k2 stream management e2e', () => {
     )
     expect(crossTeam.status).toBe(400)
 
+    // Rename: same id, new name, binding unchanged; names are unique per
+    // team/cell, so another team's name does not collide.
+    const renameMe = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'rename_me',
+    })
+    expect(renameMe.status).toBe(201)
+    const renameId = renameMe.body.data.stream.stream_id as string
+    const renamed = await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${renameId}`, {
+      name: 'events_01',
+    })
+    expect(renamed.status).toBe(409)
+    const renamedOk = await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${renameId}`, {
+      name: 'renamed_stream',
+    })
+    expect(renamedOk.status).toBe(200)
+    expect(renamedOk.body.data.stream).toMatchObject({
+      stream_id: renameId,
+      team_id: team,
+      name: 'renamed_stream',
+    })
+    const gotRenamed = await call('GET', `/api/v1/cells/${cell}/k2/streams/${renameId}`)
+    expect(gotRenamed.body.data.stream.name).toBe('renamed_stream')
+    const renamedBinding = await call('GET', `/api/v1/cells/${cell}/k2/streams/${renameId}/binding`)
+    expect(renamedBinding.body.data.binding.resourceId).toBe(renameId)
+    // Uniqueness is per (team, cell): a name only the other team uses does
+    // not collide for this team.
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+          teamId: otherTeam,
+          name: 'other_only',
+        })
+      ).status
+    ).toBe(201)
+    const shared = await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${renameId}`, {
+      name: 'other_only',
+    })
+    expect(shared.status).toBe(200)
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${renameId}`, {
+          name: 'renamed_stream',
+        })
+      ).status
+    ).toBe(200)
+    // Validation first, then the resource lookup; unknown fields are rejected.
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${'f'.repeat(32)}`, {
+          name: 'bad/name',
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${renameId}`, {
+          name: 'ok_name',
+          x: 1,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/k2/streams/${'f'.repeat(32)}`, {
+          name: 'ok_name',
+        })
+      ).status
+    ).toBe(404)
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}-elsewhere/k2/streams/${renameId}`, {
+          name: 'ok_name',
+        })
+      ).status
+    ).toBe(404)
+
+    // Two streams racing for one name: exactly one rename wins and the
+    // loser is a clean 409 (unique index), never a 500 or a duplicate.
+    const raceA = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'race_a',
+    })
+    const raceB = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'race_b',
+    })
+    const [winA, winB] = await Promise.all([
+      call('PATCH', `/api/v1/cells/${cell}/k2/streams/${raceA.body.data.stream.stream_id}`, {
+        name: 'race_winner',
+      }),
+      call('PATCH', `/api/v1/cells/${cell}/k2/streams/${raceB.body.data.stream.stream_id}`, {
+        name: 'race_winner',
+      }),
+    ])
+    expect([winA.status, winB.status].sort()).toEqual([200, 409])
+
     expect((await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${streamId}`)).status).toBe(409)
 
     // Version creation and delete-purge enqueueing serialize on the same
@@ -257,6 +354,15 @@ maybe('k2 stream management e2e', () => {
     const dupePurge = await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${scratchId}`)
     expect(dupePurge.status).toBe(202)
     expect(dupePurge.body.data.opId).toBe(purge.body.data.opId)
+
+    // A rename must not slip in while the purge is pending.
+    const renameWhilePurging = await call(
+      'PATCH',
+      `/api/v1/cells/${cell}/k2/streams/${scratchId}`,
+      { name: 'too_late' }
+    )
+    expect(renameWhilePurging.status).toBe(409)
+    expect(JSON.stringify(renameWhilePurging.body)).toContain('deletion is pending')
 
     const pendingBinding = await call(
       'POST',

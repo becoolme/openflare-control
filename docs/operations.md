@@ -1164,19 +1164,30 @@ every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
 
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
-  cutover through the API (bound to the endpoint-diff digest) enters the
-  point of no return. Creation can instead set `cutoverMode: automatic`,
-  which records the creation-time endpoint digest and lets the migration
-  reconciler perform that confirmation when `awaiting-cutover` is reached.
-  If the planned public-TCP edge address changes, automatic creation requires
+  cutover through the API binds the exact endpoint-diff digest, including
+  every planned target host port. Creation can instead set
+  `cutoverMode: automatic`, which records the creation-time endpoint digest
+  and lets the migration reconciler perform that confirmation when
+  `awaiting-cutover` is reached. If the planned public-TCP edge address or
+  host-port mapping changes, automatic creation requires
   `acknowledgeEndpointChange: true`, matching the manual confirmation rule.
   `sourceRetentionHours` chooses the source grace window (default 24 hours,
-  bounded to 1-168 hours) and is fixed for the migration. One cutover
-  transaction then moves the container and its live volumes to the target
-  cell, releases the source public-TCP ports into a 24h cooldown, allocates
-  target exposures (same host port preferred; any change is recorded under
+  bounded to 1-168 hours) and is fixed for the migration. Before the cutover
+  transaction changes ownership, it recomputes the target allocation under
+  the target public-port allocation lock, treating active and cooling-down
+  ports as busy. If that exact mapping no longer matches the confirmed
+  digest, the transaction writes the refreshed plan, clears the stale
+  confirmation, returns the migration to `awaiting-cutover`, and makes no
+  ownership, volume, route, source-port-release or target-port-allocation
+  change; an old digest then answers
+  409 `OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH` and the refreshed
+  endpoint must be confirmed again. Once the mapping still matches, the same
+  transaction moves the container and its live volumes to the target cell,
+  releases the source public-TCP ports into a 24h cooldown, allocates target
+  exposures (same host port preferred; any change is recorded under
   `endpointChanges` in the `cutover` step output), and arms
-  `sourceRetainUntil`. Because hostnames stay attached to the container id,
+  `sourceRetainUntil`. That placement commit is the point of no return.
+  Because hostnames stay attached to the container id,
   the edge route index joins them to the new target placement immediately;
   public TCP is likewise absent from the retained source entry. The source
   cell otherwise keeps a byte-for-byte copy of its pre-cutover stopped
