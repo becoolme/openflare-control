@@ -76,6 +76,64 @@ test('a done report failure is retried and never contradicted by a failed report
   ])
 })
 
+test('an upload failure after the artifact landed still records its key and target', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return {
+        destinations: [
+          {
+            id: 'd1',
+            name: 'offsite',
+            endpoint: 'https://s3.example',
+            bucket: 'backups',
+            accessKey: 'access-key-value',
+            secretKey: 'secret-key-value',
+            region: 'auto',
+            prefix: 'p',
+          },
+        ],
+      }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let uploads = 0
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploads += 1
+      if (uploads === 2) throw new Error('sidecar upload lost')
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    destinationStillEnabledImpl: async () => true,
+    throttledDestinationCheckImpl: () => async () => true,
+    logger: silent,
+  })
+  assert.equal(posts[0].uploads[0].status, 'failed')
+  assert.deepEqual(
+    {
+      key: posts[0].uploads[0].key,
+      endpoint: posts[0].uploads[0].endpoint,
+      bucket: posts[0].uploads[0].bucket,
+      region: posts[0].uploads[0].region,
+    },
+    {
+      key: `p/${artifact.file}`,
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    }
+  )
+})
+
 test('an execution failure still reports failed', async () => {
   const posts = []
   const api = async (method, path, body) => {

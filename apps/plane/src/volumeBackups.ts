@@ -546,6 +546,8 @@ export async function notifyVolumeBackupFailed(db: Db, row: Row, outcome: string
   )
 }
 
+const SYSTEM_ACTOR = 'volume-backup-scheduler'
+
 type OrphanedDisposition = Extract<
   RecordedDestinationDisposition,
   { kind: 'orphaned' } | { kind: 'missing' }
@@ -566,7 +568,7 @@ async function flagOrphanedVolumeCopy(
 ): Promise<void> {
   await insertAuditEvent(db, {
     actorKind: 'system',
-    actorId: 'volume-backup-scheduler',
+    actorId: SYSTEM_ACTOR,
     teamId: String(row.team_id),
     action: 'backup.volume.orphaned_copy',
     resourceKind: 'volume_backup',
@@ -639,8 +641,6 @@ export interface VolumeBackupTickResult {
   pruned: number
   restoresExpired: number
 }
-
-const SYSTEM_ACTOR = 'volume-backup-scheduler'
 
 /** Active backups whose op can no longer complete: expired op, or an op
  * that left PENDING without the backup row being finalized. */
