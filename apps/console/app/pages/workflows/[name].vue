@@ -119,6 +119,9 @@ async function sendEvent() {
 }
 /* create instance */
 const createOpen = ref(false)
+function closeCreate() {
+  if (!action.pending.value) createOpen.value = false
+}
 const instanceParams = ref('{}')
 const lastCreated = ref<string | null>(null)
 async function submitCreate() {
@@ -130,7 +133,10 @@ async function submitCreate() {
     return
   }
   const op = await runOp('WF_CREATE', { params })
-  if (op?.status === 'DONE') {
+  // Undefined means the pending guard blocked a duplicate submit (a real
+  // failure already surfaced its own toast) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
     const result = op.result as { instanceId?: string; id?: string }
     lastCreated.value = result?.instanceId ?? result?.id ?? null
     useToasts().ok(t('workflowDetail.instanceCreated', { detail: lastCreated.value ? `: ${lastCreated.value}` : '' }))
@@ -139,7 +145,7 @@ async function submitCreate() {
     await refreshInstances()
     instanceParams.value = '{}'
   } else {
-    useToasts().err(t('workflowDetail.createFailed', { status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
+    useToasts().err(t('workflowDetail.createFailed', { status: op.status ?? failedWord(), error: op.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
   }
 }
 
@@ -148,29 +154,41 @@ const inspectId = ref('')
 const inspecting = ref<{ id: string; body: string } | null>(null)
 async function submitInspect() {
   const id = inspectId.value.trim()
-  if (!id) return
+  if (!id || action.pending.value) return
   const op = await runOp('WF_GET', { instanceId: id })
   if (id !== inspectId.value.trim()) return
-  if (op?.status === 'DONE') {
+  // Undefined means the pending guard blocked a duplicate submit (a real
+  // failure already surfaced its own toast) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
     inspecting.value = { id, body: JSON.stringify(op.result, null, 2) }
     await refreshInstances()
   } else {
-    useToasts().err(t('workflowDetail.getFailed', { status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
+    useToasts().err(t('workflowDetail.getFailed', { status: op.status ?? failedWord(), error: op.error ?? t('workflowDetail.opDidNotComplete') }))
   }
 }
 
 watch(inspectId, () => { inspecting.value = null })
 
 /* instance action (pause/resume/terminate/restart — engine-defined verbs) */
+const terminateOpen = ref(false)
 async function sendAction(verb: string) {
-  if (!inspectId.value.trim()) return
-  const op = await runOp('WF_ACTION', { instanceId: inspectId.value.trim(), action: verb })
-  if (op?.status === 'DONE') {
-    useToasts().ok(t('workflowDetail.actionSent', { verb: verbLabel(verb), id: inspectId.value.trim() }))
+  const id = inspectId.value.trim()
+  if (!id || action.pending.value) return
+  const op = await runOp('WF_ACTION', { instanceId: id, action: verb })
+  // runOp returns undefined when the pending guard blocks a duplicate submit
+  // (useAction already reported any real failure) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
+    useToasts().ok(t('workflowDetail.actionSent', { verb: verbLabel(verb), id }))
     await submitInspect()
   } else {
-    useToasts().err(t('workflowDetail.actionFailed', { verb: verbLabel(verb), status: op?.status ?? failedWord(), error: op?.error ?? t('workflowDetail.opDidNotComplete') }))
+    useToasts().err(t('workflowDetail.actionFailed', { verb: verbLabel(verb), status: op.status ?? failedWord(), error: op.error ?? t('workflowDetail.opDidNotComplete') }))
   }
+}
+async function confirmTerminate() {
+  terminateOpen.value = false
+  await sendAction('terminate')
 }
 </script>
 
@@ -209,7 +227,7 @@ async function sendAction(verb: string) {
       <table v-if="recent?.instances?.length" class="tbl">
         <thead><tr><th>{{ t('workflowDetail.instance') }}</th><th style="width: 140px">{{ t('common.status') }}</th><th style="width: 200px">{{ t('workflowDetail.lastSeen') }}</th></tr></thead>
         <tbody><tr v-for="instance in recent.instances" :key="instance.id">
-          <td><button type="button" class="row-link wf-inst" :title="t('workflowDetail.inspectTitle', { id: instance.id })" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
+          <td><button type="button" class="row-link wf-inst" :disabled="action.pending.value" :title="t('workflowDetail.inspectTitle', { id: instance.id })" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
           <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString() }}</td>
         </tr></tbody>
       </table>
@@ -218,13 +236,13 @@ async function sendAction(verb: string) {
     <section class="card" style="padding: 0">
       <div class="card-h"><span class="sec-t">{{ t('workflowDetail.inspectSection') }}</span></div>
       <div class="card-b" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
-        <input v-model="inspectId" :placeholder="t('workflowDetail.instanceIdPlaceholder')" :aria-label="t('workflowDetail.instanceIdAria')" class="mono" style="flex: 1 1 260px; max-width: 420px" @keydown.enter="submitInspect" />
-        <UiButton variant="primary" size="sm" @click="submitInspect">{{ t('workflowDetail.inspect') }}</UiButton>
+        <input v-model="inspectId" :placeholder="t('workflowDetail.instanceIdPlaceholder')" :aria-label="t('workflowDetail.instanceIdAria')" class="mono" style="flex: 1 1 260px; max-width: 420px" :disabled="action.pending.value" @keydown.enter="submitInspect" />
+        <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="submitInspect">{{ action.pending.value ? t('workflowDetail.working') : t('workflowDetail.inspect') }}</UiButton>
         <div v-if="inspecting" class="card-h-acts">
-          <UiButton variant="secondary" size="sm" @click="sendAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
-          <UiButton variant="secondary" size="sm" @click="sendAction('resume')">{{ t('workflowDetail.resume') }}</UiButton>
-          <UiButton variant="secondary" size="sm" @click="sendAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
-          <UiButton variant="secondary" size="sm" class="danger" @click="sendAction('terminate')">{{ t('workflowDetail.terminate') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('resume')">{{ t('workflowDetail.resume') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
+          <UiButton variant="secondary" size="sm" class="danger" :disabled="action.pending.value" @click="terminateOpen = true">{{ t('workflowDetail.terminate') }}</UiButton>
         </div>
       </div>
       <div v-if="inspecting" class="card-b" style="display: grid; gap: 12px; padding-top: 0">
@@ -237,7 +255,20 @@ async function sendAction(verb: string) {
       </div>
     </section>
 
-    <UiDialog :open="createOpen" width="460px" @close="createOpen = false">
+    <UiDialog :open="terminateOpen" :label="t('workflowDetail.terminateDialogLabel')" width="440px" alert @close="terminateOpen = false">
+      <template #title>{{ t('workflowDetail.terminateTitle', { id: inspecting?.id ?? inspectId }) }}</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('workflowDetail.terminateBody') }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="terminateOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <UiDialog :open="createOpen" width="460px" @close="closeCreate">
       <template #title>{{ t('workflowDetail.createTitle', { name: wf.name }) }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
@@ -245,7 +276,7 @@ async function sendAction(verb: string) {
               <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('workflowDetail.startInstance') }}</UiButton>
             </div>
           </form>

@@ -27,10 +27,41 @@ const showPassword = ref(false)
 /** Raw sslrootcert to send — the current one, one from a pasted URL, or none. */
 const sslrootcertRaw = ref<string | null>(current?.sslrootcertRaw ?? null)
 const error = ref<string | null>(null)
-
-const sslmodeOptions = SSLMODE_OPTIONS
 const pasteUrl = ref('')
 const pasteProblem = ref<string | null>(null)
+
+/** Snapshot of every field at open time; credentials start empty because the
+ *  plane never returns them, so entering any counts as unsaved work. */
+const initial = {
+  scheme: current?.scheme ?? 'postgres',
+  host: current?.host ?? '',
+  port: current?.port ?? '',
+  database: current?.database ?? '',
+  sslmode: current?.sslmode ?? '',
+  sslrootcertRaw: current?.sslrootcertRaw ?? null,
+}
+const confirmDiscard = ref(false)
+const dirty = computed(
+  () =>
+    scheme.value !== initial.scheme ||
+    host.value !== initial.host ||
+    port.value !== initial.port ||
+    database.value !== initial.database ||
+    sslmode.value !== initial.sslmode ||
+    sslrootcertRaw.value !== initial.sslrootcertRaw ||
+    user.value !== '' ||
+    password.value !== '' ||
+    pasteUrl.value !== ''
+)
+function requestClose() {
+  if (action.pending.value) return
+  if (dirty.value) {
+    confirmDiscard.value = true
+    return
+  }
+  emit('close')
+}
+const sslmodeOptions = SSLMODE_OPTIONS
 function paramIssueText(issue: HyperdriveParamIssue) {
   if (issue.kind === 'unsupportedParam')
     return t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
@@ -131,7 +162,7 @@ async function submit() {
 
 <template>
   <Teleport to="body">
-    <UiDialog :open="true" width="480px" @close="emit('close')">
+    <UiDialog :open="true" width="480px" @close="requestClose">
       <template #title>{{ t('hyperdrive.connection.title', { name: hyperdrive.name }) }}</template>
       <form class="dlg-body" @submit.prevent="submit">
         <label
@@ -237,10 +268,39 @@ async function submit() {
         </p>
         <p class="dlg-hint">{{ t('hyperdrive.connection.hint') }}</p>
         <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
+        <div
+          v-if="confirmDiscard"
+          role="alertdialog"
+          :aria-label="t('hyperdrive.connection.discardAria')"
+          style="font-size: 12.5px"
+        >
+          {{ t('hyperdrive.connection.discardPrompt') }}
+          <UiButton
+            size="sm"
+            variant="secondary"
+            class="danger"
+            type="button"
+            :disabled="action.pending.value"
+            @click="emit('close')"
+            >{{ t('hyperdrive.connection.discard') }}</UiButton
+          >
+          <UiButton
+            size="sm"
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="confirmDiscard = false"
+            >{{ t('hyperdrive.connection.keepEditing') }}</UiButton
+          >
+        </div>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="emit('close')">{{
-            t('common.cancel')
-          }}</UiButton>
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="requestClose"
+            >{{ t('common.cancel') }}</UiButton
+          >
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
             t('hyperdrive.connection.save')
           }}</UiButton>

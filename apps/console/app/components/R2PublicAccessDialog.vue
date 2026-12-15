@@ -14,12 +14,16 @@ const { t } = useI18n()
 const action = useAction()
 const toasts = useToasts()
 const busy = ref(false)
+const confirmPublic = ref(false)
+const confirmDomain = ref<string | null>(null)
 const newDomain = ref('')
 const current = ref<R2BucketInfo>({ ...props.bucket })
 watch(
   () => props.bucket,
   (bucket) => {
     current.value = { ...bucket }
+    confirmPublic.value = false
+    confirmDomain.value = null
   }
 )
 
@@ -54,7 +58,25 @@ async function mutate(call: () => Promise<unknown>, success: string): Promise<bo
     busy.value = false
   }
 }
+function onPublicChange(enabled: boolean) {
+  // Enabling exposes every object in the bucket; disabling is the safe direction.
+  if (enabled && !current.value.public_access) {
+    confirmPublic.value = true
+    return
+  }
+  // Unchecking while the enable-confirmation is armed just disarms it — the
+  // bucket was never enabled, so there is nothing to PUT.
+  if (!enabled && confirmPublic.value && !current.value.public_access) {
+    confirmPublic.value = false
+    return
+  }
+  void togglePublic(enabled)
+}
+function closeDialog() {
+  if (!busy.value && !action.pending.value) emit('close')
+}
 async function togglePublic(enabled: boolean) {
+  confirmPublic.value = false
   await mutate(
     () => bucketApi('/public-access', { method: 'PUT', body: { enabled } }),
     enabled ? t('r2PublicAccess.enabled') : t('r2PublicAccess.disabled')
@@ -69,6 +91,7 @@ async function addDomain() {
   if (done) newDomain.value = ''
 }
 async function removeDomain(hostname: string) {
+  confirmDomain.value = null
   await mutate(
     () => bucketApi(`/domains/${encodeURIComponent(hostname)}`, { method: 'DELETE' }),
     t('r2PublicAccess.domainRemoved')
@@ -81,19 +104,42 @@ async function removeDomain(hostname: string) {
     :open="true"
     :label="t('r2PublicAccess.title')"
     width="min(480px, 100%)"
-    @close="emit('close')"
+    @close="closeDialog"
   >
     <template #title>{{ t('r2PublicAccess.title') }} · {{ current.bucket_name }}</template>
     <div class="dlg-body">
       <label>
         <input
           type="checkbox"
-          :checked="current.public_access"
+          :checked="current.public_access || confirmPublic"
           :disabled="busy || action.pending.value"
-          @change="togglePublic(($event.target as HTMLInputElement).checked)"
+          @change="onPublicChange(($event.target as HTMLInputElement).checked)"
         />
         {{ t('r2PublicAccess.title') }}
       </label>
+      <div
+        v-if="confirmPublic"
+        class="muted"
+        role="alertdialog"
+        :aria-label="t('r2PublicAccess.confirmEnableAria')"
+        style="font-size: 12.5px"
+      >
+        {{ t('r2PublicAccess.confirmEnablePrompt', { bucket: current.bucket_name }) }}
+        <UiButton
+          size="sm"
+          class="danger"
+          :disabled="busy || action.pending.value"
+          @click="togglePublic(true)"
+          >{{ t('r2PublicAccess.enablePublicAccess') }}</UiButton
+        >
+        <UiButton
+          size="sm"
+          variant="secondary"
+          :disabled="busy || action.pending.value"
+          @click="confirmPublic = false"
+          >{{ t('common.cancel') }}</UiButton
+        >
+      </div>
       <div class="domain-panel">
         <div class="domain-title">{{ t('r2PublicAccess.domains') }}</div>
         <div v-if="!current.public_access && current.domains?.length" class="muted domain-hint">
@@ -104,12 +150,33 @@ async function removeDomain(hostname: string) {
         </div>
         <div v-for="d in current.domains ?? []" :key="d" class="domain-row">
           <span class="mono domain-name">{{ d }}</span>
+          <template v-if="confirmDomain === d">
+            <span class="muted" style="font-size: 12.5px">{{
+              t('r2PublicAccess.removeDomainPrompt', { domain: d })
+            }}</span>
+            <UiButton
+              size="sm"
+              class="danger"
+              :disabled="busy || action.pending.value"
+              :aria-label="t('r2PublicAccess.confirmRemoveDomainAria', { domain: d })"
+              @click="removeDomain(d)"
+              >{{ t('common.confirmRemove') }}</UiButton
+            >
+            <UiButton
+              size="sm"
+              variant="secondary"
+              :disabled="busy || action.pending.value"
+              @click="confirmDomain = null"
+              >{{ t('common.cancel') }}</UiButton
+            >
+          </template>
           <UiIconButton
+            v-else
             icon="trash"
             :size="14"
             :label="t('r2PublicAccess.removeDomain', { domain: d })"
             :disabled="busy || action.pending.value"
-            @click="removeDomain(d)"
+            @click="confirmDomain = d"
           />
         </div>
         <form class="domain-add" @submit.prevent="addDomain">
@@ -126,7 +193,12 @@ async function removeDomain(hostname: string) {
         </form>
       </div>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="emit('close')">{{ t('common.close') }}</UiButton>
+        <UiButton
+          variant="secondary"
+          :disabled="busy || action.pending.value"
+          @click="closeDialog"
+          >{{ t('common.close') }}</UiButton
+        >
       </div>
     </div>
   </UiDialog>

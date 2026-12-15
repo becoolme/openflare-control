@@ -198,16 +198,23 @@ async function toggleDestination(dest: Destination) {
   await refreshDests()
 }
 
+const removeTarget = ref<Destination | null>(null)
+function closeRemoveDestination() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeDestination(dest: Destination) {
-  await action.run(
+  const done = await action.run(
     () =>
       consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
         method: 'DELETE',
       }),
     { success: t('backups.destinationRemoved', { name: dest.name }) }
   )
-  if (editingDest.value?.id === dest.id) closeDestForm()
-  await refreshDests()
+  if (done !== undefined) {
+    removeTarget.value = null
+    if (editingDest.value?.id === dest.id) closeDestForm()
+    await refreshDests()
+  }
 }
 
 // The newest finished artifact tells whether encryption is configured right
@@ -427,9 +434,13 @@ async function download(job: BackupJob) {
                   @click="openEditDestination(dest)"
                   >{{ t('jsonEditor.edit') }}</UiButton
                 >
-                <UiButton size="sm" class="danger" @click="removeDestination(dest)">{{
-                  t('jsonEditor.remove')
-                }}</UiButton>
+                <UiButton
+                  size="sm"
+                  class="danger"
+                  :disabled="action.pending.value"
+                  @click="removeTarget = dest"
+                  >{{ t('jsonEditor.remove') }}</UiButton
+                >
               </td>
             </tr>
           </tbody>
@@ -441,6 +452,39 @@ async function download(job: BackupJob) {
           {{ t('backups.noDestinations') }}
         </p>
       </section>
+      <UiDialog
+        :open="removeTarget"
+        :label="t('backups.removeDestination')"
+        width="440px"
+        alert
+        @close="closeRemoveDestination"
+      >
+        <template #title>{{
+          t('backups.removeDestinationTitle', { name: removeTarget?.name ?? '' })
+        }}</template>
+        <div class="dlg-body">
+          <p class="muted" style="font-size: 13px; margin: 0">
+            {{ t('backups.removeDestinationBody') }}
+          </p>
+          <div class="dlg-acts">
+            <UiButton
+              variant="secondary"
+              :disabled="action.pending.value"
+              @click="closeRemoveDestination"
+              >{{ t('common.cancel') }}</UiButton
+            >
+            <UiButton
+              variant="primary"
+              style="background: var(--err)"
+              :disabled="action.pending.value"
+              @click="removeDestination(removeTarget!)"
+              >{{
+                action.pending.value ? t('backups.removing') : t('backups.removeDestination')
+              }}</UiButton
+            >
+          </div>
+        </div>
+      </UiDialog>
     </template>
     <template v-else>
       <BackupSystemSettings />

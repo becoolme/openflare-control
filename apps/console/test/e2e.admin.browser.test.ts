@@ -426,8 +426,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const scopedRow = page.locator('tbody tr', { hasText: `scoped-${suffix}` })
     await expect.poll(() => scopedRow.textContent()).toContain('kv:read')
 
-    // ---- revoke the scoped key
+    // ---- revoke the scoped key (confirmation dialog first)
     await scopedRow.getByRole('button', { name: 'revoke' }).click()
+    const revokeDialog = page.getByRole('alertdialog')
+    await expect.poll(() => revokeDialog.textContent()).toContain(`scoped-${suffix}`)
+    await revokeDialog.getByRole('button', { name: 'Revoke key' }).click()
     await expect.poll(() => scopedRow.textContent()).toMatch(/revoked/)
     await expect.poll(() => scopedRow.getByRole('button', { name: 'revoke' }).count()).toBe(0)
     keys = await listKeys()
@@ -547,6 +550,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await dialog.locator('textarea').inputValue()).toBe('10.8.0.12:8080\n10.8.0.13:8080')
     await dialog.locator('textarea').fill('')
     await dialog.getByRole('button', { name: 'Save' }).click()
+    // clearing a wired cell asks for an explicit confirmation first
+    await expect.poll(() => dialog.textContent()).toContain('Clear all endpoints')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
+    await dialog.getByRole('button', { name: 'Confirm clear endpoints' }).click()
     await expect.poll(() => dialog.count()).toBe(0)
     await expect.poll(() => row.textContent()).toContain('not registered')
     expect(await endpointsRow()).toBeNull()
@@ -701,6 +708,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect((await destDb()).enabled).toBe(true)
 
     await destRow.getByRole('button', { name: 'remove' }).click()
+    const removeDialog = page2.getByRole('alertdialog')
+    await expect.poll(() => removeDialog.textContent()).toContain(`offsite-${suffix}`)
+    expect((await destDb()).enabled).toBe(true)
+    await removeDialog.getByRole('button', { name: 'Remove destination' }).click()
     await expect.poll(() => destRow.count()).toBe(0)
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
     expect(await destDb()).toBeUndefined()

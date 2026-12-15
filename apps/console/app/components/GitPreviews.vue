@@ -35,11 +35,23 @@ const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
 const saved = ref(false)
+const tornDownCount = ref(0)
+const confirmSave = ref(false)
 const { copy } = useCopy()
 
 const visible = computed(() =>
   showClosed.value ? previews.value : previews.value.filter((p) => LIVE.includes(p.status))
 )
+const liveCount = computed(() => previews.value.filter((p) => LIVE.includes(p.status)).length)
+/** Saving while turning previews off, or shortening the lifetime below the
+ *  saved one, tears existing previews down on the server. */
+const saveRisk = computed(() => {
+  if (!settings.value?.enabled) return ''
+  if (!form.enabled) return t('gitPreviews.risk.turnsOff')
+  const nextSeconds = Math.min(90, Math.max(1, Math.round(form.ttlDays))) * 86400
+  if (nextSeconds < settings.value.ttlSeconds) return t('gitPreviews.risk.shortensLifetime')
+  return ''
+})
 
 function fill(next: GitPreviewSettingsInfo) {
   settings.value = next
@@ -77,11 +89,27 @@ async function toggle(event: Event) {
   if ((event.target as HTMLDetailsElement).open) await run(load)
   else {
     confirm.value = ''
+    confirmSave.value = false
     saved.value = false
+    tornDownCount.value = 0
   }
 }
 
+function invalidateSave() {
+  confirmSave.value = false
+  saved.value = false
+  tornDownCount.value = 0
+}
+async function reloadPreviews() {
+  invalidateSave()
+  await run(load)
+}
 async function save() {
+  if (saveRisk.value && !confirmSave.value) {
+    confirmSave.value = true
+    return
+  }
+  confirmSave.value = false
   await run(async () => {
     const result = await consoleApi<{ settings: GitPreviewSettingsInfo; tornDown: number }>(
       base + '/preview-settings',
@@ -99,6 +127,7 @@ async function save() {
     )
     fill(result.settings)
     saved.value = true
+    tornDownCount.value = result.tornDown
     if (result.tornDown) await load()
   })
 }
@@ -165,13 +194,19 @@ const label = (status: string) => {
         @change="saved = false"
       >
         <label class="pv-check"
-          ><input v-model="form.enabled" type="checkbox" name="enabled" />
+          ><input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
           {{ t('gitPreviews.enable') }}</label
         >
         <div class="control-row">
           <label class="control-field"
             >{{ t('gitPreviews.lifetimeDays') }}
-            <input v-model.number="form.ttlDays" type="number" min="1" max="90" name="ttl"
+            <input
+              v-model.number="form.ttlDays"
+              type="number"
+              min="1"
+              max="90"
+              name="ttl"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >{{ t('gitPreviews.forkApprovalLabel') }}
@@ -180,6 +215,7 @@ const label = (status: string) => {
               maxlength="100"
               name="approvalLabel"
               :placeholder="t('gitPreviews.approvalPlaceholder')"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >{{ t('gitPreviews.access') }}
@@ -187,17 +223,26 @@ const label = (status: string) => {
               v-model="form.accessMode"
               name="accessMode"
               :aria-label="t('gitPreviews.access')"
+              @update:model-value="invalidateSave"
               ><option value="TOKEN">{{ t('gitPreviews.accessProtected') }}</option
               ><option value="PUBLIC">{{ t('gitPreviews.accessPublic') }}</option></UiSelect
             ></label
           >
         </div>
         <label class="pv-check"
-          ><input v-model="form.allowResourceBindings" type="checkbox" name="resources" />
+          ><input
+            v-model="form.allowResourceBindings"
+            type="checkbox"
+            name="resources"
+            @change="invalidateSave"
+          />
           {{ t('gitPreviews.allowResourceBindings') }}</label
         >
+        <p v-if="saveRisk" class="pnl-note" role="alert">
+          {{ t('gitPreviews.saveRiskWarning', { risk: saveRisk }) }}
+        </p>
         <p class="pnl-note">{{ t('gitPreviews.environmentHint') }}</p>
-        <GitBuildVariables v-model="environment" @update:model-value="saved = false" />
+        <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
       </fieldset>
       <div class="pv-foot">
         <span v-if="settings?.previewDomain" class="pnl-note mono"
@@ -205,15 +250,46 @@ const label = (status: string) => {
         ><span v-else-if="settings" class="pnl-note" role="alert">{{
           t('gitPreviews.noPreviewDomain')
         }}</span>
-        <span v-if="saved" class="pnl-note" role="status">{{ t('gitPreviews.saved') }}</span>
+        <span v-if="saved" class="pnl-note" role="status"
+          >{{ t('gitPreviews.saved')
+          }}<template v-if="tornDownCount">
+            —
+            {{
+              t(tornDownCount === 1 ? 'gitPreviews.tornDownOne' : 'gitPreviews.tornDownMany', {
+                count: tornDownCount,
+              })
+            }}</template
+          ></span
+        >
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="run(load)">{{
+          <UiButton size="sm" :disabled="pending" @click="reloadPreviews">{{
             t('runtimeSettings.reload')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="pending || !settings">{{
             t('gitPreviews.saveSettings')
           }}</UiButton>
         </div>
+      </div>
+      <div
+        v-if="confirmSave && saveRisk"
+        class="pv-confirm"
+        role="alertdialog"
+        :aria-label="t('gitPreviews.confirmSaveAria')"
+      >
+        <span>
+          {{
+            t('gitPreviews.confirmSaveText', {
+              risk: saveRisk,
+              live: liveCount ? t('gitPreviews.liveCount', { count: liveCount }) : '',
+            })
+          }}
+        </span>
+        <UiButton size="sm" class="danger" type="submit" :disabled="pending">{{
+          t('gitPreviews.confirmSave')
+        }}</UiButton>
+        <UiButton size="sm" type="button" :disabled="pending" @click="confirmSave = false">{{
+          t('common.cancel')
+        }}</UiButton>
       </div></form
     >
     <p v-if="error" role="alert">{{ error }}</p>
@@ -322,6 +398,14 @@ const label = (status: string) => {
 }
 .pv-foot .pnl-acts {
   margin-left: auto;
+}
+.pv-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 10px;
+  font-size: 13px;
 }
 .pv-right {
   text-align: right;

@@ -69,6 +69,11 @@ function domainConnectHref(h: WorkerHostname) {
 function domainConnectNote(h: WorkerHostname) {
   return domainConnectFallback(domainConnectState(h), t)
 }
+const confirmRemove = ref<string | null>(null)
+function confirmRemoval(hostname: string) {
+  confirmRemove.value = null
+  emit('remove', hostname)
+}
 function domainConnectProvider(h: WorkerHostname) {
   const state = domainConnectState(h)
   return state && state !== 'loading' ? (state.providerName ?? null) : null
@@ -176,9 +181,32 @@ function domainConnectProvider(h: WorkerHostname) {
               variant="secondary"
               size="sm"
               :disabled="pending"
-              @click="emit('remove', h.hostname)"
+              @click="confirmRemove = h.hostname"
               >{{ t('worker.hostnames.remove') }}</UiButton
             >
+          </td>
+        </tr>
+        <tr v-if="confirmRemove === h.hostname" class="tbl-sub">
+          <td colspan="4">
+            <div class="dns-box" role="alertdialog" :aria-label="`Confirm remove ${h.hostname}`">
+              <span>
+                Remove {{ h.hostname }}? The worker stops being reachable at this hostname, and DNS
+                verification must be repeated to re-add it.
+              </span>
+              <div class="dns-actions" style="margin-top: 8px">
+                <UiButton
+                  size="sm"
+                  class="danger"
+                  :disabled="pending"
+                  :aria-label="`Confirm remove ${h.hostname}`"
+                  @click="confirmRemoval(h.hostname)"
+                  >Confirm remove</UiButton
+                >
+                <UiButton size="sm" :disabled="pending" @click="confirmRemove = null"
+                  >Cancel</UiButton
+                >
+              </div>
+            </div>
           </td>
         </tr>
         <tr v-if="errors?.[h.hostname]" class="tbl-sub">

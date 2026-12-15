@@ -36,12 +36,21 @@ const editing = ref(false)
 const action = useAction()
 const { cellId } = useCellSelection()
 const router = useRouter()
+const confirmUnlink = ref(false)
+function cancelEditing() {
+  editing.value = false
+  confirmUnlink.value = false
+}
 function edit() {
+  // Re-clicking Edit while the form is open must not discard typed edits.
+  if (editing.value) return
+  confirmUnlink.value = false
   project.value = data.value?.project ?? ''
   environment.value = data.value?.environment ?? ''
   editing.value = true
 }
 async function save(remove = false) {
+  if (remove) confirmUnlink.value = false
   const result = await action.run(() =>
     consoleApi(
       url.value,
@@ -95,7 +104,7 @@ const diff = computed(() => {
     <header class="pnl-h"
       ><h3 class="pnl-t">{{ t('workerEnvironments.title') }}</h3
       ><div class="pnl-acts"
-        ><UiButton size="sm" :disabled="!data" @click="edit">{{
+        ><UiButton size="sm" :disabled="editing || !data" @click="edit">{{
           data?.project ? t('jsonEditor.edit') : t('workerEnvironments.assign')
         }}</UiButton></div
       ></header
@@ -122,15 +131,38 @@ const diff = computed(() => {
       /></label>
       <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
         t('runtimeSettings.save')
-      }}</UiButton><UiButton size="sm" @click="editing = false">{{ t('common.cancel') }}</UiButton>
-      <UiButton
-        v-if="data?.project"
-        size="sm"
-        class="danger env-unlink"
-        :disabled="action.pending.value"
-        @click="save(true)"
-        >{{ t('workerEnvironments.unlink') }}</UiButton
-      >
+      }}</UiButton><UiButton size="sm" :disabled="action.pending.value" @click="cancelEditing">{{
+        t('common.cancel')
+      }}</UiButton>
+      <template v-if="data?.project && !confirmUnlink">
+        <UiButton
+          size="sm"
+          class="danger env-unlink"
+          :disabled="action.pending.value"
+          @click="confirmUnlink = true"
+          >{{ t('workerEnvironments.unlink') }}</UiButton
+        >
+      </template>
+      <template v-else-if="data?.project">
+        <span
+          class="pnl-note"
+          role="alertdialog"
+          :aria-label="t('workerEnvironments.confirmUnlinkAria')"
+        >
+          {{
+            t('workerEnvironments.confirmUnlinkPrompt', {
+              project: data.project,
+              environment: data.environment ?? '',
+            })
+          }}
+          <UiButton size="sm" class="danger" :disabled="action.pending.value" @click="save(true)">{{
+            t('workerEnvironments.confirmUnlink')
+          }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="confirmUnlink = false">{{
+            t('common.cancel')
+          }}</UiButton>
+        </span>
+      </template>
     </form>
     <UiSkeleton v-if="!data && !error" :lines="3" :label="t('workerEnvironments.loading')" />
     <template v-else-if="data?.project">

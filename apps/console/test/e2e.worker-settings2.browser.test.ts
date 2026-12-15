@@ -192,6 +192,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // Discard changes restores a removed key
       await panel.getByRole('button', { name: 'Remove BETA' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove BETA' }).click()
       await rowText('BETA').waitFor({ state: 'detached' })
       await discard.click()
       await rowText('BETA').waitFor()
@@ -384,6 +385,9 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await card.getByRole('button', { name: 'Edit', exact: true }).click()
       expect(await card.getByLabel('Project').inputValue()).toBe('shop')
       await card.getByRole('button', { name: 'Unlink Worker' }).click()
+      await card.getByText('Unlink this worker from shop/staging?').waitFor()
+      expect((await ok('GET', wpath(here) + '/environment')).project).toBe('shop')
+      await card.getByRole('button', { name: 'Confirm unlink' }).click()
       await card.getByRole('button', { name: 'Assign environment' }).waitFor()
       expect(await card.getByText('shop / staging').count()).toBe(0)
       expect((await ok('GET', wpath(here) + '/environment')).project).toBeNull()

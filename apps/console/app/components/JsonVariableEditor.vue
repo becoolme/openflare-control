@@ -5,10 +5,12 @@ const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean 
 const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
 const { t } = useI18n()
 const editing = ref(false)
+const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
 const name = ref('')
 const source = ref('')
 function edit(key: string | null) {
+  confirmRemove.value = null
   original.value = key
   name.value = key ?? ''
   source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
@@ -50,6 +52,7 @@ function apply() {
   close()
 }
 function remove(key: string) {
+  confirmRemove.value = null
   emit('change', Object.fromEntries(Object.entries(props.values).filter(([name]) => name !== key)))
 }
 </script>
@@ -65,23 +68,39 @@ function remove(key: string) {
         <pre>{{ JSON.stringify(value, null, 2) }}</pre>
       </div>
       <div class="pnl-acts">
-        <UiButton
-          type="button"
-          size="sm"
-          :aria-label="t('jsonEditor.editKey', { key })"
-          :disabled="editing"
-          @click="edit(key)"
-          >{{ t('jsonEditor.edit') }}</UiButton
-        >
-        <UiButton
-          type="button"
-          size="sm"
-          class="danger"
-          :aria-label="t('jsonEditor.removeKey', { key })"
-          :disabled="editing"
-          @click="remove(key)"
-          >{{ t('jsonEditor.remove') }}</UiButton
-        >
+        <template v-if="confirmRemove === key">
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="t('jsonEditor.confirmRemoveKey', { key })"
+            :title="t('jsonEditor.confirmRemoveTitle', { key })"
+            @click="remove(key)"
+            >{{ t('common.confirmRemove') }}</UiButton
+          >
+          <UiButton type="button" size="sm" @click="confirmRemove = null">{{
+            t('common.cancel')
+          }}</UiButton>
+        </template>
+        <template v-else>
+          <UiButton
+            type="button"
+            size="sm"
+            :aria-label="t('jsonEditor.editKey', { key })"
+            :disabled="editing"
+            @click="edit(key)"
+            >{{ t('jsonEditor.edit') }}</UiButton
+          >
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="t('jsonEditor.removeKey', { key })"
+            :disabled="editing"
+            @click="confirmRemove = key"
+            >{{ t('jsonEditor.remove') }}</UiButton
+          >
+        </template>
       </div>
     </div>
     <div v-if="editing" class="json-fields pnl-form">

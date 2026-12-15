@@ -30,14 +30,33 @@ const main = ref('')
 const file = ref('')
 const active = computed(() => modules.value.find((m) => m.name === file.value))
 const baseline = ref<string | null>(null)
+const snapshot = ref('')
+const dirty = computed(
+  () =>
+    modules.value.length > 0 &&
+    JSON.stringify({ modules: modules.value, main: main.value }) !== snapshot.value
+)
+const confirmReload = ref(false)
+const confirmPublish = ref(false)
 const busy = ref(false)
 const uploading = ref(false)
 const failure = ref('')
 const failureDetail = ref('')
 const result = ref('')
+function openOrReload() {
+  if (!modules.value.length || !dirty.value) {
+    confirmReload.value = false
+    void edit()
+    return
+  }
+  confirmReload.value = true
+}
 async function edit() {
+  confirmReload.value = false
+  confirmPublish.value = false
   busy.value = true
   modules.value = []
+  snapshot.value = ''
   failure.value = ''
   failureDetail.value = ''
   result.value = ''
@@ -60,6 +79,7 @@ async function edit() {
     baseline.value = state.activeVersionId
     modules.value = src.modules
     main.value = file.value = src.mainModule
+    snapshot.value = JSON.stringify({ modules: modules.value, main: main.value })
   } catch (e) {
     failure.value = t('memberWorker.sourceLoadFailed')
     failureDetail.value = e instanceof Error ? e.message : String(e)
@@ -68,6 +88,7 @@ async function edit() {
   }
 }
 async function deploy() {
+  confirmPublish.value = false
   busy.value = true
   failure.value = ''
   failureDetail.value = ''
@@ -81,6 +102,7 @@ async function deploy() {
     })
     result.value = t('memberWorker.publishedRevision', { revision: String(response.revision) })
     modules.value = []
+    snapshot.value = ''
   } catch (e) {
     failure.value = t('memberWorker.publishFailed')
     failureDetail.value = e instanceof Error ? e.message : String(e)
@@ -134,9 +156,24 @@ async function deploy() {
     <div class="pnl-h">
       <h2 class="pnl-t">{{ t('memberWorker.source') }}</h2>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()">{{
-          t('memberWorker.openEditor')
+        ><UiButton size="sm" :disabled="busy || uploading" @click="openOrReload()">{{
+          modules.length ? t('memberWorker.reloadSource') : t('memberWorker.openEditor')
         }}</UiButton></div
+      >
+    </div>
+    <div
+      v-if="confirmReload"
+      class="pnl-note"
+      role="alertdialog"
+      :aria-label="t('memberWorker.confirmReloadAria')"
+    >
+      {{ t('memberWorker.reloadDiscards') }}
+      <UiButton size="sm" class="danger" :disabled="busy || uploading" @click="edit()">{{
+        t('memberWorker.confirmReload')
+      }}</UiButton>
+      <UiButton size="sm" :disabled="busy || uploading" @click="confirmReload = false">{{
+        t('common.cancel')
+      }}</UiButton>
       >
     </div>
     <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
@@ -156,9 +193,30 @@ async function deploy() {
         v-model:selected="file"
         v-model:loading="uploading"
       />
+      <div
+        v-if="confirmPublish"
+        class="pnl-note"
+        role="alertdialog"
+        :aria-label="t('memberWorker.confirmPublishAria')"
+      >
+        {{
+          t(
+            modules.length === 1
+              ? 'memberWorker.confirmPublishOne'
+              : 'memberWorker.confirmPublishMany',
+            { main, count: modules.length }
+          )
+        }}
+        <UiButton variant="primary" :disabled="busy || uploading" @click="deploy()">{{
+          busy ? t('memberWorker.publishing') : t('memberWorker.confirmPublish')
+        }}</UiButton>
+        <UiButton :disabled="busy || uploading" @click="confirmPublish = false">{{
+          t('common.cancel')
+        }}</UiButton>
+      </div>
       <div class="pnl-form-acts"
-        ><UiButton variant="primary" @click="deploy()">{{
-          t('memberWorker.publish')
+        ><UiButton variant="primary" :disabled="busy || uploading" @click="confirmPublish = true">{{
+          busy ? t('memberWorker.publishing') : t('memberWorker.publish')
         }}</UiButton></div
       ></fieldset
     >
