@@ -414,7 +414,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const toggle = dlg.getByLabel('Public access')
     expect(await toggle.isChecked()).toBe(false)
 
-    await toggle.check()
+    await toggle.click()
+    // enabling public access confirms first; nothing is exposed yet
+    await expect
+      .poll(() => dlg.getByRole('button', { name: 'Enable public access' }).isVisible())
+      .toBe(true)
+    expect((await bucketRow(pubName))?.public_access).toBe(false)
+    await dlg.getByRole('button', { name: 'Enable public access' }).click()
     await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${pubName}.workers.example.com`
     await expect.poll(() => dlg.textContent()).toContain(managed)
@@ -439,6 +445,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .locator('div', { has: page.locator('span.mono', { hasText: custom }) })
       .last()
     await customRow.getByRole('button', { name: 'Remove' }).click()
+    await customRow.getByRole('button', { name: 'Confirm remove' }).click()
     await expect.poll(() => toast(page, 'Domain removed').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).not.toContain(custom)
     expect((await bucketRow(pubName))?.domains).toEqual([managed])
@@ -645,7 +652,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     await publicButton.click()
     const publicDlg = page.getByRole('dialog', { name: 'Public access' })
-    await publicDlg.getByLabel('Public access').check()
+    await publicDlg.getByLabel('Public access').click()
+    await publicDlg.getByRole('button', { name: 'Enable public access' }).click()
     await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${objBucket}.workers.example.com`
     await expect.poll(() => publicDlg.textContent()).toContain(managed)

@@ -73,6 +73,41 @@ describe('Worker settings panels', () => {
     expect(panel.find('form').exists()).toBe(false)
   })
 
+  it('unlinks a worker only after confirmation', async () => {
+    api.mockResolvedValue({})
+    vi.stubGlobal('useAsyncData', () => ({
+      data: ref({
+        project: 'shop',
+        environment: 'staging',
+        members: [],
+      }),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    vi.stubGlobal('useCellSelection', () => ({ cellId: ref('local') }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    const panel = mount(
+      defineComponent({
+        setup: () => () => h(Suspense, null, { default: () => h(WorkerEnvironments, props) }),
+      }),
+      { global }
+    )
+    await flushPromises()
+    await panel.get('header button').trigger('click')
+    const button = (name: string) => panel.findAll('button').find((b) => b.text() === name)!
+    await button('Unlink Worker').trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([_, call]) => (call as { method?: string } | undefined)?.method === 'DELETE'
+      )
+    ).toBe(false)
+    expect(panel.text()).toContain('Unlink this worker from shop/staging?')
+    await button('Confirm unlink').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/workers/shop/environment', { method: 'DELETE' })
+  })
+
   it('sends a cache purge only after confirmation and scopes it to the Worker', async () => {
     api.mockImplementation((_: string, req?: { method: string }) =>
       Promise.resolve(req?.method === 'POST' ? { opId: 'operation' } : { purges: [] })

@@ -211,6 +211,11 @@ describe('ContainerBuildSettings', () => {
       .findAll('button')
       .find((b) => b.text() === 'Remove')!
       .trigger('click')
+    // The row holds a typed value, so removal needs the second click.
+    await remove
+      .findAll('button')
+      .find((b) => b.text() === 'Confirm remove')!
+      .trigger('click')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(plane.putCalls()[0]![1].body).toEqual({

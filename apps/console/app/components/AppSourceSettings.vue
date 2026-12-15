@@ -35,6 +35,7 @@ const error = ref<string | null>(null)
 const bindingKnown = ref(false)
 const formError = ref<string | null>(null)
 const editing = ref(false)
+const confirmDisconnect = ref(false)
 const browsing = ref(false)
 const draft = reactive<AppGitBindingDraft>(appGitDraftFrom(null))
 
@@ -94,6 +95,7 @@ async function load() {
     return
   }
   loading.value = true
+  confirmDisconnect.value = false
   error.value = null
   unavailable.value = false
   bindingKnown.value = false
@@ -140,6 +142,7 @@ function edit() {
 }
 
 function cancelEdit() {
+  confirmDisconnect.value = false
   editing.value = false
   formError.value = null
   browsing.value = false
@@ -209,6 +212,7 @@ async function disconnect() {
     { success: 'Repository disconnected' }
   )
   if (!result) return
+  confirmDisconnect.value = false
   binding.value = result.binding
   editing.value = false
   await load()
@@ -268,16 +272,41 @@ watch(
       <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="edit">
         Edit
       </UiButton>
-      <UiButton
-        v-if="binding?.status === 'ACTIVE'"
-        variant="secondary"
-        size="sm"
-        :disabled="action.pending.value"
-        data-source-disconnect
-        @click="disconnect"
-      >
-        Disconnect
-      </UiButton>
+      <template v-if="binding?.status === 'ACTIVE'">
+        <span v-if="confirmDisconnect" class="muted" style="font-size: 12.5px">
+          Disconnect {{ binding.repository }} ({{ binding.branch }})? Pushes will stop deploying.
+        </span>
+        <UiButton
+          v-if="!confirmDisconnect"
+          variant="secondary"
+          size="sm"
+          :disabled="action.pending.value"
+          data-source-disconnect
+          @click="confirmDisconnect = true"
+        >
+          Disconnect
+        </UiButton>
+        <template v-else>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            class="danger"
+            :disabled="action.pending.value"
+            data-source-disconnect-confirm
+            @click="disconnect"
+          >
+            Confirm disconnect
+          </UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="action.pending.value"
+            @click="confirmDisconnect = false"
+          >
+            Cancel
+          </UiButton>
+        </template>
+      </template>
     </div>
 
     <div v-if="loading" style="padding: 14px 16px"

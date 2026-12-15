@@ -250,6 +250,11 @@ describe('app source settings', () => {
     expect(view.text()).toContain('main')
     await w.get('[data-source-disconnect]').trigger('click')
     await flushPromises()
+    // The first click only arms the confirmation; nothing is deleted yet.
+    expect(gitApi.deleteBinding).not.toHaveBeenCalled()
+    expect(w.text()).toContain('Disconnect acme/api (main)? Pushes will stop deploying.')
+    await w.get('[data-source-disconnect-confirm]').trigger('click')
+    await flushPromises()
 
     expect(gitApi.deleteBinding).toHaveBeenCalledWith(CELL, TEAM, 'api')
     expect(w.get('[data-app-source-settings]').text()).toContain('DISABLED')

@@ -27,13 +27,32 @@ const main = ref('')
 const file = ref('')
 const active = computed(() => modules.value.find((m) => m.name === file.value))
 const baseline = ref<string | null>(null)
+const snapshot = ref('')
+const dirty = computed(
+  () =>
+    modules.value.length > 0 &&
+    JSON.stringify({ modules: modules.value, main: main.value }) !== snapshot.value
+)
+const confirmReload = ref(false)
+const confirmPublish = ref(false)
 const busy = ref(false)
 const uploading = ref(false)
 const failure = ref('')
 const result = ref('')
+function openOrReload() {
+  if (!modules.value.length || !dirty.value) {
+    confirmReload.value = false
+    void edit()
+    return
+  }
+  confirmReload.value = true
+}
 async function edit() {
+  confirmReload.value = false
+  confirmPublish.value = false
   busy.value = true
   modules.value = []
+  snapshot.value = ''
   failure.value = ''
   result.value = ''
   try {
@@ -55,6 +74,7 @@ async function edit() {
     baseline.value = state.activeVersionId
     modules.value = src.modules
     main.value = file.value = src.mainModule
+    snapshot.value = JSON.stringify({ modules: modules.value, main: main.value })
   } catch (e) {
     failure.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -62,6 +82,7 @@ async function edit() {
   }
 }
 async function deploy() {
+  confirmPublish.value = false
   busy.value = true
   failure.value = ''
   try {
@@ -74,6 +95,7 @@ async function deploy() {
     })
     result.value = 'Published revision ' + response.revision
     modules.value = []
+    snapshot.value = ''
   } catch (e) {
     failure.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -117,9 +139,23 @@ async function deploy() {
     <div class="pnl-h">
       <h2 class="pnl-t">Source</h2>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
-          >Open source editor</UiButton
-        ></div
+        ><UiButton size="sm" :disabled="busy || uploading" @click="openOrReload()">{{
+          modules.length ? 'Reload source' : 'Open source editor'
+        }}</UiButton></div
+      >
+    </div>
+    <div
+      v-if="confirmReload"
+      class="pnl-note"
+      role="alertdialog"
+      aria-label="Confirm reload source"
+    >
+      Reloading discards your unsaved source edits.
+      <UiButton size="sm" class="danger" :disabled="busy || uploading" @click="edit()"
+        >Confirm reload</UiButton
+      >
+      <UiButton size="sm" :disabled="busy || uploading" @click="confirmReload = false"
+        >Cancel</UiButton
       >
     </div>
     <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
@@ -138,8 +174,23 @@ async function deploy() {
         v-model:selected="file"
         v-model:loading="uploading"
       />
+      <div
+        v-if="confirmPublish"
+        class="pnl-note"
+        role="alertdialog"
+        aria-label="Confirm publish source"
+      >
+        Publish {{ main }} ({{ modules.length }} module{{ modules.length === 1 ? '' : 's' }})? This
+        deploys and activates it on the live Worker.
+        <UiButton variant="primary" :disabled="busy || uploading" @click="deploy()">{{
+          busy ? 'Publishing…' : 'Confirm publish'
+        }}</UiButton>
+        <UiButton :disabled="busy || uploading" @click="confirmPublish = false">Cancel</UiButton>
+      </div>
       <div class="pnl-form-acts"
-        ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
+        ><UiButton variant="primary" :disabled="busy || uploading" @click="confirmPublish = true">{{
+          busy ? 'Publishing…' : 'Publish source'
+        }}</UiButton></div
       ></fieldset
     >
     <p v-else class="pnl-empty">Open the source editor to load the active modules.</p>

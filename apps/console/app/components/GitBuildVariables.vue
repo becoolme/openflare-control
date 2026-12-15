@@ -1,9 +1,20 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
 const entries = defineModel<GitBuildVariable[]>({ required: true })
+const confirmRemove = ref<number | null>(null)
 function set(index: number, patch: Partial<GitBuildVariable>) {
   entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+}
+function requestRemove(index: number, entry: GitBuildVariable) {
+  // A row holding a typed value needs a second click; an untouched row goes at once.
+  if (entry.value && confirmRemove.value !== index) {
+    confirmRemove.value = index
+    return
+  }
+  confirmRemove.value = null
+  entries.value = entries.value.filter((_, i) => i !== index)
 }
 </script>
 <template>
@@ -40,11 +51,18 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         />
         Secret</label
       >
-      <UiButton
-        size="sm"
-        class="danger"
-        :disabled="readonly"
-        @click="entries = entries.filter((_, index) => index !== i)"
+      <template v-if="confirmRemove === i">
+        <UiButton
+          size="sm"
+          class="danger"
+          :disabled="readonly"
+          :aria-label="`Confirm remove build variable ${v.name || i + 1}`"
+          @click="requestRemove(i, v)"
+          >Confirm remove</UiButton
+        >
+        <UiButton size="sm" :disabled="readonly" @click="confirmRemove = null">Cancel</UiButton>
+      </template>
+      <UiButton v-else size="sm" class="danger" :disabled="readonly" @click="requestRemove(i, v)"
         >Remove</UiButton
       >
     </div>

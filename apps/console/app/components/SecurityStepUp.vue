@@ -153,10 +153,28 @@ async function put(body: Record<string, unknown>, done: string) {
   note.value = done
 }
 
+const pendingPreset = ref<Preset | null>(null)
+const pendingPresetLabel = computed(
+  () => PRESETS.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
+)
 function applyPreset(preset: Preset) {
   if (policy.value?.preset === preset) return
-  const label = PRESETS.find((p) => p.id === preset)?.label ?? preset
-  return run(() => put({ preset }, `${label} preset applied.`))
+  // A preset saves immediately and resets every action mode, so unsaved draft
+  // edits need an explicit confirmation first.
+  if (changes.value) {
+    pendingPreset.value = preset
+    return
+  }
+  return run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+}
+function presetLabel(preset: Preset) {
+  return PRESETS.find((p) => p.id === preset)?.label ?? preset
+}
+function confirmPreset() {
+  const preset = pendingPreset.value
+  pendingPreset.value = null
+  if (!preset) return
+  return run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
 }
 function save() {
   const body = changes.value
@@ -164,6 +182,7 @@ function save() {
   return run(() => put(body, 'Step-up policy saved.'))
 }
 function discard() {
+  pendingPreset.value = null
   if (policy.value) resetDraft(policy.value)
   error.value = ''
   note.value = ''
@@ -213,6 +232,25 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         or a recovery code when a protected action needs it. The admin token, API keys, worker
         tokens and MCP clients are not asked: issuing each of them is itself protected.</p
       >
+      <div
+        v-if="pendingPreset"
+        class="pnl-note"
+        role="alertdialog"
+        aria-label="Confirm preset"
+        data-test="step-up-preset-confirm-bar"
+      >
+        Apply the {{ pendingPresetLabel }} preset? This saves immediately, replaces every action
+        mode below, and discards your unsaved edits.
+        <UiButton
+          size="sm"
+          class="danger"
+          data-test="step-up-preset-confirm"
+          :disabled="busy"
+          @click="confirmPreset"
+          >Apply {{ pendingPresetLabel }} preset</UiButton
+        >
+        <UiButton size="sm" :disabled="busy" @click="pendingPreset = null">Cancel</UiButton>
+      </div>
 
       <form class="pnl-form su-settings" @submit.prevent="save">
         <label class="control-field"

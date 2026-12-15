@@ -260,6 +260,35 @@ describe('SecurityStepUp', () => {
     expect(panel.get('[data-test="step-up-preset-strict"]').attributes('aria-pressed')).toBe('true')
   })
 
+  it('confirms a preset that would discard unsaved edits instead of saving at once', async () => {
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    await panel.get('select[data-test="step-up-mode-workers.delete"]').setValue('always')
+    await panel.get('[data-test="step-up-preset-strict"]').trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === '/api/v1/auth/step-up/policy' &&
+          (options as { method?: string; body?: PolicyBody } | undefined)?.method === 'PUT'
+      )
+    ).toBe(false)
+    expect(panel.text()).toContain('discards your unsaved edits')
+    // Cancel via the bar button restores normal flow; the draft edit survives.
+    const cancel = panel.findAll('button').find((b) => b.text() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+    // Clicking again re-arms, and confirming applies the preset.
+    await panel.get('[data-test="step-up-preset-strict"]').trigger('click')
+    await panel.get('[data-test="step-up-preset-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/auth/step-up/policy', {
+      method: 'PUT',
+      body: { preset: 'strict' },
+    })
+  })
+
   it('shows a cancelled confirmation as an error', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()

@@ -76,13 +76,17 @@ async function createKey() {
   } else createError.value = action.error.value
 }
 
+const revokeTarget = ref<ApiKey | null>(null)
 async function revokeKey(key: ApiKey) {
-  await action.run(
+  const done = await action.run(
     () =>
       consoleApi(`/api/v1/api-keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' }),
     { success: `key '${key.label}' revoked` }
   )
-  await refresh()
+  if (done !== undefined) {
+    revokeTarget.value = null
+    await refresh()
+  }
 }
 
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
@@ -194,12 +198,31 @@ async function copyToken() {
               <span v-else>{{ fmtDate(key.expiresAt) }}</span>
             </td>
             <td style="text-align: right">
-              <UiButton v-if="!key.revokedAt" size="sm" class="danger" @click="revokeKey(key)">Revoke</UiButton>
+              <UiButton v-if="!key.revokedAt" size="sm" class="danger" :disabled="action.pending.value" @click="revokeTarget = key">Revoke</UiButton>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
           </tr>
         </tbody>
       </table>
     </section>
+
+    <UiDialog :open="revokeTarget" label="Revoke API key" width="440px" alert @close="revokeTarget = null">
+      <template #title>Revoke '{{ revokeTarget?.label }}'?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          Integrations using this key will stop working immediately. This cannot be undone.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="revokeTarget = null">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="revokeKey(revokeTarget!)"
+            >{{ action.pending.value ? 'Revoking…' : 'Revoke key' }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>

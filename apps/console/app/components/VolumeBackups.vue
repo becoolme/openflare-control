@@ -78,10 +78,16 @@ const policyErrors = ref<string[]>([])
 const selectedVolumes = computed(() =>
   volumes.value.filter((v) => selected.value.includes(v.volumeId))
 )
+const confirmRemovePolicy = ref(false)
 function openPolicy() {
+  confirmRemovePolicy.value = false
   Object.assign(form, policyFormFrom(selectedVolumes.value))
   policyErrors.value = []
   policyOpen.value = true
+}
+function closePolicy() {
+  confirmRemovePolicy.value = false
+  policyOpen.value = false
 }
 async function savePolicy() {
   const res = policyPayload(form, [...selected.value])
@@ -103,6 +109,7 @@ async function savePolicy() {
   await refresh()
 }
 async function removePolicy() {
+  confirmRemovePolicy.value = false
   const ids = [...selected.value]
   const done = await action.run(
     () =>
@@ -342,7 +349,7 @@ async function toggleProtected(b: VolumeBackup) {
     :open="policyOpen"
     label="Set backup policy"
     width="min(560px, 100%)"
-    @close="policyOpen = false"
+    @close="closePolicy"
   >
     <template #title
       >Backup policy · {{ selected.length }} volume{{ selected.length === 1 ? '' : 's' }}</template
@@ -451,17 +458,43 @@ async function toggleProtected(b: VolumeBackup) {
       <ul v-if="policyErrors.length" role="alert" class="vb-errors">
         <li v-for="e in policyErrors" :key="e">{{ e }}</li>
       </ul>
+      <div
+        v-if="confirmRemovePolicy"
+        class="pnl-note"
+        role="alertdialog"
+        aria-label="Confirm remove backup policy"
+      >
+        Remove the backup policy from {{ selected.length }} volume{{
+          selected.length === 1 ? '' : 's'
+        }}? Scheduled backups stop for them; existing backups are kept.
+        <UiButton
+          size="sm"
+          type="button"
+          class="danger"
+          :disabled="action.pending.value"
+          @click="removePolicy"
+          >Confirm remove policy</UiButton
+        >
+        <UiButton
+          size="sm"
+          variant="secondary"
+          type="button"
+          :disabled="action.pending.value"
+          @click="confirmRemovePolicy = false"
+          >Cancel</UiButton
+        >
+      </div>
       <div class="dlg-acts">
         <UiButton
-          v-if="selectedVolumes.some((v) => v.policy)"
+          v-if="selectedVolumes.some((v) => v.policy) && !confirmRemovePolicy"
           type="button"
           class="danger"
           style="margin-right: auto"
           :disabled="action.pending.value"
-          @click="removePolicy"
+          @click="confirmRemovePolicy = true"
           >Remove policy</UiButton
         >
-        <UiButton variant="secondary" type="button" @click="policyOpen = false">Cancel</UiButton>
+        <UiButton variant="secondary" type="button" @click="closePolicy">Cancel</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
       </div>
     </form>

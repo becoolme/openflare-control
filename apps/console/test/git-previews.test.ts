@@ -151,6 +151,18 @@ describe('Pull request previews panel', () => {
     await panel.get('input[name="approvalLabel"]').setValue('  ')
     await panel.get('form').trigger('submit')
     await flushPromises()
+    // Shortening the lifetime (7d -> 3d) warns and confirms before saving.
+    expect(panel.text()).toContain('shortens the preview lifetime')
+    expect(
+      api.mock.calls.some(
+        ([path, options]) =>
+          path === base + '/preview-settings' &&
+          (options as { method?: string } | undefined)?.method === 'PUT'
+      )
+    ).toBe(false)
+    expect(panel.findAll('button').some((b) => b.text() === 'Confirm save')).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
     expect(api).toHaveBeenCalledWith(base + '/preview-settings', {
       method: 'PUT',
       body: {
@@ -163,5 +175,26 @@ describe('Pull request previews panel', () => {
       },
     })
     expect(panel.text()).toContain('Saved')
+  })
+
+  it('reports how many previews a disabling save tore down', async () => {
+    respond([preview(7, 'ACTIVE')])
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path === base + '/preview-settings')
+        return options.method === 'PUT'
+          ? { settings: { ...settings, enabled: false }, tornDown: 2 }
+          : { settings }
+      if (path.startsWith(base + '/previews?')) return { previews: [] }
+      throw new Error('unexpected ' + path)
+    })
+    const panel = await open()
+    await panel.get('input[name="enabled"]').setValue(false)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.text()).toContain('turns previews off')
+    expect(panel.findAll('button').some((b) => b.text() === 'Confirm save')).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.text().replace(/\s+/g, ' ')).toContain('Saved — 2 previews torn down')
   })
 })

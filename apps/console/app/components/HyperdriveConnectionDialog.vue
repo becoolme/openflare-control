@@ -24,6 +24,36 @@ const showPassword = ref(false)
 const sslrootcertRaw = ref<string | null>(current?.sslrootcertRaw ?? null)
 const error = ref<string | null>(null)
 
+/** Snapshot of every field at open time; credentials start empty because the
+ *  plane never returns them, so entering any counts as unsaved work. */
+const initial = {
+  scheme: current?.scheme ?? 'postgres',
+  host: current?.host ?? '',
+  port: current?.port ?? '',
+  database: current?.database ?? '',
+  sslmode: current?.sslmode ?? '',
+  sslrootcertRaw: current?.sslrootcertRaw ?? null,
+}
+const confirmDiscard = ref(false)
+const dirty = computed(
+  () =>
+    scheme.value !== initial.scheme ||
+    host.value !== initial.host ||
+    port.value !== initial.port ||
+    database.value !== initial.database ||
+    sslmode.value !== initial.sslmode ||
+    sslrootcertRaw.value !== initial.sslrootcertRaw ||
+    user.value !== '' ||
+    password.value !== ''
+)
+function requestClose() {
+  if (action.pending.value) return
+  if (dirty.value) {
+    confirmDiscard.value = true
+    return
+  }
+  emit('close')
+}
 const sslmodeOptions = SSLMODE_OPTIONS
 const pasteUrl = ref('')
 const pasteProblem = ref<string | null>(null)
@@ -114,7 +144,7 @@ async function submit() {
 
 <template>
   <Teleport to="body">
-    <UiDialog :open="true" width="480px" @close="emit('close')">
+    <UiDialog :open="true" width="480px" @close="requestClose">
       <template #title>Edit connection · {{ hyperdrive.name }}</template>
       <form class="dlg-body" @submit.prevent="submit">
         <label
@@ -219,8 +249,39 @@ async function submit() {
           never shown again; bound Workers switch over on the next render.</p
         >
         <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
+        <div
+          v-if="confirmDiscard"
+          role="alertdialog"
+          aria-label="Confirm discard connection details"
+          style="font-size: 12.5px"
+        >
+          Discard entered connection details? The username and password must be entered again.
+          <UiButton
+            size="sm"
+            variant="secondary"
+            class="danger"
+            type="button"
+            :disabled="action.pending.value"
+            @click="emit('close')"
+            >Discard</UiButton
+          >
+          <UiButton
+            size="sm"
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="confirmDiscard = false"
+            >Keep editing</UiButton
+          >
+        </div>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="emit('close')">Cancel</UiButton>
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="requestClose"
+            >Cancel</UiButton
+          >
           <UiButton variant="primary" type="submit" :disabled="action.pending.value"
             >Save connection</UiButton
           >

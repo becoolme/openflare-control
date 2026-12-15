@@ -562,6 +562,9 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await page.getByRole('button', { name: 'Bulk delete' }).click()
     await dlg.getByLabel('Keys to delete (JSON)').fill(JSON.stringify(['user:1', 'cfg:theme']))
     await dlg.getByRole('button', { name: 'Delete keys' }).click()
+    // bulk delete confirms the parsed count before anything is submitted
+    await shown(dlg.getByText('Delete 2 keys? This cannot be undone.'))
+    await dlg.getByRole('button', { name: 'Confirm delete' }).click()
     await shown(toast(page, '2 keys deleted'))
     await gone(page.getByRole('link', { name: 'cfg:theme' }))
     await gone(page.getByRole('link', { name: 'user:1' }))

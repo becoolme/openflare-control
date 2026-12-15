@@ -131,6 +131,11 @@ describe('app pull request previews panel', () => {
     await panel.get('input[name="ttl"]').setValue(36)
     await panel.get('form').trigger('submit')
     await flushPromises()
+    // Shortening the lifetime (48h -> 36h) warns and confirms before saving.
+    expect(panel.text()).toContain('shortens the preview lifetime')
+    expect(panel.findAll('button').some((b) => b.text() === 'Confirm save')).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
 
     const saveCall = api.mock.calls.find(
       ([path, options]) =>

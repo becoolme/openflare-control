@@ -57,7 +57,15 @@ async function save() {
   await refresh()
   if (container.value) draft.value = specDraftFrom(container.value)
 }
+const isDirty = computed(
+  () =>
+    !!draft.value &&
+    !!container.value &&
+    JSON.stringify(draft.value) !== JSON.stringify(specDraftFrom(container.value))
+)
+const resetOpen = ref(false)
 function reset() {
+  resetOpen.value = false
   if (container.value) draft.value = specDraftFrom(container.value)
   submitted.value = false
 }
@@ -109,7 +117,13 @@ async function submitDelete() {
       </ul>
       <p v-if="saveError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ saveError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" @click="reset">Reset</UiButton>
+        <UiButton
+          variant="secondary"
+          type="button"
+          :disabled="!isDirty || action.pending.value"
+          @click="resetOpen = true"
+          >Reset</UiButton
+        >
         <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
       </div>
     </form>
@@ -152,6 +166,20 @@ async function submitDelete() {
       <div><div class="sec-t" style="font-size: 14px">Delete app</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
       <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
     </section>
+
+    <UiDialog :open="resetOpen" label="Reset settings" width="440px" alert @close="resetOpen = false">
+      <template #title>Discard unsaved changes?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          Resetting replaces every unsaved edit (image, ports, replicas and health check) with the
+          stored spec. This cannot be undone.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="resetOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" @click="reset">Reset settings</UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert @close="deleteOpen = false">
       <template #title>Delete {{ container.name }}?</template>

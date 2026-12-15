@@ -59,7 +59,10 @@ function device(ua: string | null) {
   return [browser, os].filter(Boolean).join(' on ') || ua.slice(0, 60)
 }
 
+const confirmRevoke = ref('')
+const confirmOthers = ref(false)
 function revoke(id: string) {
+  confirmRevoke.value = ''
   return run(async () => {
     await consoleApi(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
     note.value = 'Session revoked.'
@@ -67,6 +70,7 @@ function revoke(id: string) {
   })
 }
 function revokeOthers() {
+  confirmOthers.value = false
   return run(async () => {
     const result = await consoleApi<{ revoked: number }>('/api/v1/auth/sessions/revoke-others', {
       method: 'POST',
@@ -90,11 +94,29 @@ function revokeOthers() {
           size="sm"
           data-test="revoke-others"
           :disabled="busy || others === 0"
-          @click="revokeOthers"
+          @click="confirmOthers = true"
           >Sign out other sessions</UiButton
         ></div
       ></header
     >
+    <div
+      v-if="confirmOthers"
+      class="pnl-note"
+      role="alertdialog"
+      aria-label="Confirm sign out other sessions"
+    >
+      Sign out all {{ others }} other session{{ others === 1 ? '' : 's' }}? This browser stays
+      signed in.
+      <UiButton
+        size="sm"
+        class="danger"
+        data-test="confirm-revoke-others"
+        :disabled="busy"
+        @click="revokeOthers"
+        >Confirm sign out</UiButton
+      >
+      <UiButton size="sm" :disabled="busy" @click="confirmOthers = false">Cancel</UiButton>
+    </div>
     <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
@@ -114,16 +136,29 @@ function revokeOthers() {
             <td class="mono">{{ s.ip ?? '—' }}</td>
             <td>{{ when(s.createdAt) }}</td>
             <td>{{ when(s.lastSeenAt) }}</td>
-            <td style="text-align: right"
-              ><UiButton
-                v-if="!s.current"
+            <td style="text-align: right; white-space: nowrap">
+              <template v-if="!s.current && confirmRevoke === s.id">
+                <UiButton
+                  size="sm"
+                  class="danger"
+                  data-test="confirm-revoke-session"
+                  :disabled="busy"
+                  :aria-label="`Confirm revoke ${device(s.userAgent)} session`"
+                  :title="`Revoke the ${device(s.userAgent)} session signed in at ${when(s.createdAt)}?`"
+                  @click="revoke(s.id)"
+                  >Confirm revoke</UiButton
+                >
+                <UiButton size="sm" :disabled="busy" @click="confirmRevoke = ''">Cancel</UiButton>
+              </template>
+              <UiButton
+                v-else-if="!s.current"
                 size="sm"
                 data-test="revoke-session"
                 :disabled="busy"
-                @click="revoke(s.id)"
+                @click="confirmRevoke = s.id"
                 >Revoke</UiButton
-              ></td
-            >
+              >
+            </td>
           </tr>
         </tbody>
       </table>

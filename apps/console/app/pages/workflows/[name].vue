@@ -129,15 +129,24 @@ async function submitInspect() {
 watch(inspectId, () => { inspecting.value = null })
 
 /* instance action (pause/resume/terminate/restart — engine-defined verbs) */
+const terminateOpen = ref(false)
 async function sendAction(verb: string) {
-  if (!inspectId.value.trim()) return
-  const op = await runOp('WF_ACTION', { instanceId: inspectId.value.trim(), action: verb })
-  if (op?.status === 'DONE') {
-    useToasts().ok(`${verb} sent to ${inspectId.value.trim()}`)
+  const id = inspectId.value.trim()
+  if (!id || action.pending.value) return
+  const op = await runOp('WF_ACTION', { instanceId: id, action: verb })
+  // runOp returns undefined when the pending guard blocks a duplicate submit
+  // (useAction already reported any real failure) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
+    useToasts().ok(`${verb} sent to ${id}`)
     await submitInspect()
   } else {
-    useToasts().err(`${verb} ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete'}`)
+    useToasts().err(`${verb} ${op.status ?? 'failed'}: ${op.error ?? 'op did not complete'}`)
   }
+}
+async function confirmTerminate() {
+  terminateOpen.value = false
+  await sendAction('terminate')
 }
 </script>
 
@@ -170,7 +179,7 @@ async function sendAction(verb: string) {
       <table v-if="recent?.instances?.length" class="tbl">
         <thead><tr><th>Instance</th><th style="width: 140px">Status</th><th style="width: 200px">Last seen</th></tr></thead>
         <tbody><tr v-for="instance in recent.instances" :key="instance.id">
-          <td><button type="button" class="row-link wf-inst" :title="`Inspect ${instance.id}`" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
+          <td><button type="button" class="row-link wf-inst" :disabled="action.pending.value" :title="`Inspect ${instance.id}`" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
           <td class="sm">{{ instance.status ?? 'Unknown' }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString() }}</td>
         </tr></tbody>
       </table>
@@ -180,12 +189,12 @@ async function sendAction(verb: string) {
       <div class="card-h"><span class="sec-t">Inspect an instance</span></div>
       <div class="card-b" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
         <input v-model="inspectId" placeholder="instance id" aria-label="Instance id" class="mono" style="flex: 1 1 260px; max-width: 420px" @keydown.enter="submitInspect" />
-        <UiButton variant="primary" size="sm" @click="submitInspect">Inspect</UiButton>
+        <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="submitInspect">{{ action.pending.value ? 'Working…' : 'Inspect' }}</UiButton>
         <div v-if="inspecting" class="card-h-acts">
-          <UiButton variant="secondary" size="sm" @click="sendAction('pause')">Pause</UiButton>
-          <UiButton variant="secondary" size="sm" @click="sendAction('resume')">Resume</UiButton>
-          <UiButton variant="secondary" size="sm" @click="sendAction('restart')">Restart</UiButton>
-          <UiButton variant="secondary" size="sm" class="danger" @click="sendAction('terminate')">Terminate</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('pause')">Pause</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('resume')">Resume</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('restart')">Restart</UiButton>
+          <UiButton variant="secondary" size="sm" class="danger" :disabled="action.pending.value" @click="terminateOpen = true">Terminate</UiButton>
         </div>
       </div>
       <div v-if="inspecting" class="card-b" style="display: grid; gap: 12px; padding-top: 0">
@@ -197,6 +206,19 @@ async function sendAction(verb: string) {
         </form>
       </div>
     </section>
+
+    <UiDialog :open="terminateOpen" label="Terminate instance" width="440px" alert @close="terminateOpen = false">
+      <template #title>Terminate instance {{ inspecting?.id ?? inspectId }}?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          The instance is destroyed immediately. This cannot be undone.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="terminateOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? 'Terminating…' : 'Terminate instance' }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <UiDialog :open="createOpen" width="460px" @close="createOpen = false">
       <template #title>New instance of {{ wf.name }}</template>
