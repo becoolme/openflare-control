@@ -18,6 +18,32 @@ export function sha256(value) {
   return createHash('sha256').update(stableStringify(value)).digest('hex')
 }
 
+export function stableStringifyPretty(value, space = 2) {
+  const indent = (level) => ' '.repeat(level * space)
+  const render = (item, level) => {
+    if (item === null || typeof item !== 'object') return JSON.stringify(item)
+    if (Array.isArray(item)) {
+      if (item.length === 0) return '[]'
+      return `[\n${item
+        .map((entry) => `${indent(level + 1)}${stableStringify(entry)}`)
+        .join(',\n')}\n${indent(level)}]`
+    }
+    const keys = Object.keys(item).sort()
+    if (keys.length === 0) return '{}'
+    return `{\n${keys
+      .map((key) => `${indent(level + 1)}${JSON.stringify(key)}: ${render(item[key], level + 1)}`)
+      .join(',\n')}\n${indent(level)}}`
+  }
+  return render(value, 0)
+}
+
+export function stripMatrixDigests(matrix) {
+  const plan = { ...matrix }
+  delete plan.definitionsDigest
+  delete plan.planDigest
+  return plan
+}
+
 export function loadDefinitions(root = process.cwd()) {
   const dir = path.join(root, 'contract/definitions')
   let files
@@ -432,7 +458,6 @@ export function generateMatrix(root = process.cwd()) {
     pairwise,
     derivedParser: {
       zodApprovedSnapshot: 'contract/derived/control-zod-surface-approved.v1.json',
-      generatedCases: derivedZod.cases.length,
       deferred: derivedZod.deferred,
     },
     cases,
@@ -445,5 +470,5 @@ export function generateMatrix(root = process.cwd()) {
 }
 
 export function renderPlan(matrix) {
-  return `${stableStringify(matrix)}\n`
+  return `${stableStringifyPretty(stripMatrixDigests(matrix))}\n`
 }
