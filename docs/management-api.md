@@ -1553,8 +1553,9 @@ Ops are returned `PENDING` + unexpired, each page sorted by `seq`. Both pull
 endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
 above 100 to the hard cap, and rejects non-integer or non-positive values
 with 400. On the generic cell-ops pull the plane also tracks delivery per
-op: never-delivered ops (first claims) reserve three quarters of each page
-and are picked round-robin by op kind and resource, while re-checks of
+op: never-delivered ops (first claims) reserve the majority of each page
+(three quarters at the cell's page size of 64) and are picked round-robin
+by op kind and resource, while re-checks of
 already-delivered ops rotate least-recently delivered first into the
 remaining slots, so a page of still-waiting ops (a running volume archive,
 a deferred executor, an unacked outcome) cannot hide new work for unrelated

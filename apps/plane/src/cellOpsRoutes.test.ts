@@ -202,6 +202,14 @@ describe('selectCellOpsPullPage', () => {
     expect(selectCellOpsPullPage([waiting, fresh], 1).map((op) => op.id)).toEqual([fresh.id])
   })
 
+  it('still reserves a re-check slot on a two-op page', () => {
+    const waiting = candidate(1, 'CONTAINER_VOLUME_BACKUP', 'vol-0', true, 100)
+    const freshA = candidate(2, 'KV_PUT', 'ns-a', false)
+    const freshB = candidate(3, 'KV_PUT', 'ns-b', false)
+    const page = selectCellOpsPullPage([waiting, freshA, freshB], 2)
+    expect(page.map((op) => op.id)).toEqual([waiting.id, freshA.id])
+  })
+
   it('dedupes overlapping scans and tolerates empty input', () => {
     const op = candidate(1, 'KV_PUT', 'ns-1', false)
     expect(selectCellOpsPullPage([op, op, op], 64).map((o) => o.id)).toEqual([op.id])
