@@ -33,6 +33,23 @@ describe('deployment state publication projection', () => {
     expect(workerDeploymentInEnvelope({}, 'team-a:one')).toBeNull()
   })
 
+  it('finds a worker past the first thousand tenants of a large cell', () => {
+    const tenants = Array.from({ length: 1500 }, (_, i) => ({
+      tenantId: `team-${i}`,
+      workers: [
+        {
+          workerId: `team-${i}:w`,
+          activeVersion: { versionId: `v-${i}` },
+          routes: [{ hostname: `w-${i}.example.com` }],
+        },
+      ],
+    }))
+    expect(workerDeploymentInEnvelope({ payload: { tenants } }, 'team-1499:w')).toEqual({
+      versionId: 'v-1499',
+      routeCount: 1,
+    })
+  })
+
   it('treats tenant-wide and explicitly named ack failures as targeting the worker', () => {
     expect(
       ackFailureTargetsWorker([{ tenant: 'team-a', code: 'config-load' }], 'team-a', 'team-a:one')

@@ -7,11 +7,11 @@ export function workerDeploymentInEnvelope(
   if (!payload || typeof payload !== 'object') return null
   const tenants = (payload as { tenants?: unknown }).tenants
   if (!Array.isArray(tenants)) return null
-  for (const tenant of tenants.slice(0, 1024)) {
+  for (const tenant of tenants) {
     if (!tenant || typeof tenant !== 'object') continue
     const workers = (tenant as { workers?: unknown }).workers
     if (!Array.isArray(workers)) continue
-    for (const worker of workers.slice(0, 1024)) {
+    for (const worker of workers) {
       if (!worker || typeof worker !== 'object') continue
       const entry = worker as {
         workerId?: unknown
