@@ -382,6 +382,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.metric.cpuWakes': 'CPU / 唤醒',
   'workers.hint.24h': '24 小时',
   'workers.foot.source': '来自 {source} 数据源',
+  'workers.foot.asOf': '{time} 时的采样',
+  'workers.foot.asOfEvery': '{time} 时的采样 · 每 {interval} 刷新',
   'workers.foot.errors': '{count} 个错误',
   'workers.foot.wallTime': 'Worker 实际耗时',
   'workers.foot.launches': '{launches} 次启动 · {wakes} 次唤醒',

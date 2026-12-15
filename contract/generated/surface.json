@@ -12119,6 +12119,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": false,
@@ -12144,6 +12151,20 @@
           "type": "number",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sampledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -13045,6 +13066,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": true,
@@ -13103,6 +13131,13 @@
         {
           "path": "sampledAt",
           "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
           "optional": true,
           "nullable": true,
           "defaulted": false
@@ -23970,6 +24005,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": false,
@@ -23995,6 +24037,20 @@
           "type": "number",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sampledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -24169,6 +24225,27 @@
                 "defaulted": false
               },
               {
+                "path": "sampledAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "sampleIntervalMs",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "nextExpectedSampleAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
                 "path": "points[].startMs",
                 "type": "number",
                 "optional": false,
@@ -24231,6 +24308,27 @@
                 "type": "string",
                 "optional": false,
                 "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "sampledAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "sampleIntervalMs",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "nextExpectedSampleAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
                 "defaulted": false
               }
             ]
@@ -66225,6 +66323,7 @@
       "workers"
     ],
     "GET /api/v1/cells/{cellId}/queues/{queueId}/stats": [
+      "<spread:sampleFreshness(Number.isFinite(sampledMs) ? sampledMs : null, sampleIntervalMs)>",
       "backlog",
       "backlogBytes",
       "consumerWorkers",
@@ -66239,7 +66338,6 @@
       "producerWorkers",
       "producers",
       "queueId",
-      "sampledAt",
       "visible"
     ],
     "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats": [
@@ -66264,6 +66362,7 @@
       "series"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": [
+      "<spread:sampleFreshness(newestBucketMs, METER_BUCKET_INTERVAL_MS)>",
       "points",
       "source",
       "stepMs",

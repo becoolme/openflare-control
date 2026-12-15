@@ -54,6 +54,19 @@ const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
+/** Freshness label for the runtime-source header values: they trail real
+ *  time by one report interval, so a zero reads as "as of <sample>" rather
+ *  than current traffic. */
+const formatSampleInterval = (ms: number) =>
+  ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`
+const metricsFreshness = computed(() => {
+  const m = metrics.value
+  if (!m?.sampledAt) return null
+  const time = new Date(m.sampledAt).toLocaleTimeString()
+  return m.sampleIntervalMs
+    ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
+    : t('workers.foot.asOf', { time })
+})
 async function refreshWorkersPage() {
   await Promise.all([refresh(), refreshMetrics()])
 }
@@ -494,9 +507,9 @@ onMounted(() => {
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metrics ? t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metrics ? metricsFreshness ? `${t('workers.foot.source', { source: metrics.source })} · ${metricsFreshness}` : t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.errors', { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.cpuWakes')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.launches', { launches: formatCount(metrics?.launches?.ready), wakes: formatCount(metrics?.coldStarts) }) }}</UiMetricFoot></UiMetricCard>
     </div>
 

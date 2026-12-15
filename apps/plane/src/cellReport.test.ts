@@ -106,6 +106,9 @@ describe('aggregateMetrics', () => {
     expect(agg.inflight).toBe(2)
     expect(agg.latency).toEqual({ p50: 5, p99: 50 })
     expect(agg.lastEventAt).toBe(new Date(2_000).toISOString())
+    expect(agg.sampledAt).toBe(new Date(2_000).toISOString())
+    expect(agg.sampleIntervalMs).toBe(30_000)
+    expect(agg.nextExpectedSampleAt).toBe(new Date(32_000).toISOString())
     expect(agg.workers).toEqual([
       {
         workerId: 'team:w',
@@ -158,6 +161,22 @@ describe('aggregateMetrics', () => {
       ],
     })
     expect(aggregateMetrics([twoPods, newer, older], 60_000).hibernatedTenants).toBe(3)
+  })
+
+  it('states plainly that per-worker CPU and cold starts are not attributed', () => {
+    const agg = aggregateMetrics([report()], 60_000, 'team:w')
+    expect(agg.note).toContain('Per-worker CPU and cold starts are not currently attributed')
+    expect(agg.note).toContain('so both are null here')
+    // A first report has no cadence to state yet.
+    const first = aggregateMetrics([report({ windowMs: 0 })], 60_000)
+    expect(first.sampledAt).toBe(new Date(1_000).toISOString())
+    expect(first.sampleIntervalMs).toBeNull()
+    expect(first.nextExpectedSampleAt).toBeNull()
+    expect(aggregateMetrics([], 60_000)).toMatchObject({
+      sampledAt: null,
+      sampleIntervalMs: null,
+      nextExpectedSampleAt: null,
+    })
   })
 
   it('filters worker metrics and refuses to attribute tenant/pod numbers', () => {

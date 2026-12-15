@@ -121,6 +121,24 @@ async function refresh() {
   }
 }
 
+/** Snapshot freshness: when the gauges were sampled and how often the
+ *  cell report that carries them arrives. */
+const sampledLabel = computed(() => {
+  const s = stats.value
+  if (!s?.sampledAt) return 'live from the cell'
+  const parts = ['sampled ' + new Date(s.sampledAt).toLocaleTimeString()]
+  if (s.sampleIntervalMs)
+    parts.push(
+      'every ' +
+        (s.sampleIntervalMs >= 60_000 && s.sampleIntervalMs % 60_000 === 0
+          ? `${s.sampleIntervalMs / 60_000}m`
+          : `${Math.round(s.sampleIntervalMs / 1000)}s`)
+    )
+  if (s.nextExpectedSampleAt)
+    parts.push('next ' + new Date(s.nextExpectedSampleAt).toLocaleTimeString())
+  return parts.join(' · ')
+})
+
 const producerWorkers = computed(() => stats.value?.producerWorkers ?? [])
 const consumerWorkers = computed(() => stats.value?.consumerWorkers ?? [])
 const hasWorkerConsumer = computed(() => (stats.value?.consumers ?? 0) > 0)
@@ -670,11 +688,7 @@ watch(
           ><template #value
             ><span v-if="stats?.delivered == null" class="q-nr">not reported yet</span
             ><UiNum v-else :value="stats.delivered" /></template
-          ><UiMetricFoot>{{
-            stats?.sampledAt
-              ? 'sampled ' + new Date(stats.sampledAt).toLocaleTimeString()
-              : 'live from the cell'
-          }}</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{ sampledLabel }}</UiMetricFoot></UiMetricCard
         >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{

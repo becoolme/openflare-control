@@ -3,6 +3,7 @@
  * metrics store instead of replaying raw cell reports.
  */
 import type { LatencySummary, MetricsAggregate, WorkerMetrics } from '../cellReport.js'
+import { latestReportIntervalMs, sampleFreshness } from './freshness.js'
 import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
@@ -201,9 +202,15 @@ export function metricsAggregateFromStore(
     workers,
     ...cellView,
     lastEventAt: lastEventMs !== null ? new Date(lastEventMs).toISOString() : null,
+    // Freshness anchors on the newest report in the window, and only that
+    // report's own window counts as the cadence (mirrors the accumulator).
+    ...sampleFreshness(
+      reportTs,
+      reportTs !== null ? latestReportIntervalMs(store, cell, from, to, reportTs) : null
+    ),
     source: 'runtime',
     note: workerId
-      ? 'CPU and cold starts are reported by tenant or pod.'
+      ? 'Per-worker CPU and cold starts are not currently attributed (CPU is reported per tenant and cold starts per pod), so both are null here.'
       : 'CPU sums tenant CPU. Cold starts count successful scale-to-zero wakes.',
   }
 }

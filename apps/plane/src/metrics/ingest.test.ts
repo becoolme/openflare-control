@@ -228,6 +228,17 @@ describe('reportToPoints', () => {
     expect(find(cell, 'wake_seconds_bucket')).toEqual([])
   })
 
+  it('records the report window as the observed cadence gauge, except on a first report', () => {
+    const cell = bucket(reportToPoints(report({ windowMs: 45_000, pods: [] })), 'cell')
+    expect(find(cell, 'report_window_ms', { cell: 'c1' })).toEqual([
+      { metric: 'report_window_ms', kind: 'gauge', labels: { cell: 'c1' }, ts: TS, value: 45_000 },
+    ])
+    const first = bucket(reportToPoints(report({ windowMs: 0, pods: [] })), 'cell')
+    expect(find(first, 'report_window_ms')).toEqual([])
+    // The zero-window report still proves liveness via the cell counters.
+    expect(find(first, 'wakes_ok')).toHaveLength(1)
+  })
+
   it('maps host and container sections', () => {
     const out = reportToPoints(report({ host, containers: [container] }))
     const hostPoints = bucket(out, 'host')
