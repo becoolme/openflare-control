@@ -237,6 +237,8 @@ export type BackupableVolume = {
   containerName: string
   name: string
   sizeGb: number
+  usedBytes: number | null
+  usedBytesAt: string | null
   mountPath: string | null
   templateId: string | null
   deleted: boolean
@@ -247,6 +249,14 @@ export type BackupableVolume = {
   lastBackup: VolumeBackup | null
   lastSuccessAt: string | null
   active: boolean
+}
+
+export type BoundWorker = {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames: Array<string>
 }
 
 export type CatalogTemplateDetail = {
@@ -311,6 +321,43 @@ export type CatalogTemplateDetail = {
       defaultValue: string | null
     }>
   }
+  stack?: {
+    services: Array<{
+      key: string
+      primary: boolean
+      dependsOn: Array<string>
+      recipe: {
+        image: string
+        ports: Array<{
+          name: string
+          containerPort: number
+          protocol?: 'http' | 'tcp'
+        }>
+        volumes: Array<{
+          name: string
+          mountPath: string
+          readOnly: boolean
+          sizeGb: number
+        }>
+        autoDomain: boolean
+        domainRequests: Array<{
+          requestedHost: string
+          portName: string
+          path?: string
+        }>
+        settings: Array<{
+          key: string
+          kind: 'env' | 'secret'
+          sensitive: boolean
+          required: boolean
+          inputPlaceholder: boolean
+          generated: boolean
+          editable: boolean
+          defaultValue: string | null
+        }>
+      }
+    }>
+  }
 }
 
 export type CatalogTemplateReason = {
@@ -347,6 +394,21 @@ export type CatalogTemplateSummary = {
     | 'standalone_containers_unsupported'
     | 'container_tcp_ports_unsupported'
   reasons: Array<CatalogTemplateReason>
+}
+
+export type Cell = {
+  cellId: string
+  clusterId: string
+  revision: number
+  capabilities: Record<string, unknown> | null
+  status?: string
+  endpoints?: Array<string> | null
+  endpointsUpdatedAt?: string | null
+  workerCount?: number
+  publicationCount?: number
+  d1Ops?: number
+  cellOps?: number
+  latestRevision?: number | null
 }
 
 export type ConsoleSession = {
@@ -924,7 +986,7 @@ export type ContainerMigration = {
   envSnapshotId: string | null
   sourceCommit: string | null
   callerKey: string
-  publicTcpPlan: Record<string, unknown>
+  publicTcpPlan: ContainerMigrationPublicTcpPlan
   endpointDiffDigest: string
   confirmationDigest: string | null
   cutoverMode: 'manual' | 'automatic'
@@ -952,6 +1014,17 @@ export type ContainerMigration = {
   createdAt: string | null
   updatedAt: string | null
   terminalAt: string | null
+}
+
+export type ContainerMigrationPublicTcpPlan = {
+  ports?: Array<{
+    portName: string
+    sourceHostPort: number
+    targetHostPort?: number
+    allowCidrs: Array<string>
+  }>
+  sourceAddress?: string | null
+  targetAddress?: string | null
 }
 
 export type ContainerMigrationStep = {
@@ -1003,6 +1076,11 @@ export type ContainerPatch = {
   restartPolicy?: 'always' | 'onFailure'
   stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
+}
+
+export type ContainerPostgresTlsCa = {
+  fileName: string
+  pem: string
 }
 
 export type ContainerPublicPort = {
@@ -1233,6 +1311,24 @@ export type Error = {
   errorId: string
 }
 
+export type GitCommitStatus = {
+  statusId: string
+  externalId: string
+  provider: string
+  context: string
+  state: string
+  description: string
+  targetUrl: string | null
+  status: string
+  attempts: number
+  maxAttempts: number
+  lastError: string | null
+  lastStatusCode: number | null
+  deliveredAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
 export type GitConnection = {
   connectionId: string
   provider: string
@@ -1245,6 +1341,17 @@ export type GitConnection = {
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
+}
+
+export type GitDeploymentEvent = {
+  eventId: number
+  deploymentId: string
+  state: string
+  step: string
+  message: string | null
+  logRef: string | null
+  metadata: Record<string, unknown>
+  createdAt: string | null
 }
 
 export type GitDetectionPreview = {
@@ -1307,6 +1414,36 @@ export type GitDetectionPreview = {
   commitSha: string
 }
 
+export type GitHubApp = {
+  appId: string
+  slug: string | null
+  ownerLogin: string | null
+  ownerType: string | null
+  credentialSource: string
+  status: string
+  hasPrivateKey: boolean
+  hasWebhookSecret: boolean
+  hasClientSecret: boolean
+  clientId: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export type GitHubInstallation = {
+  installationId: string
+  appId: string
+  appSlug?: string | null
+  appOwnerLogin?: string | null
+  accountLogin: string
+  accountType: string
+  status: string
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  bindings?: number
+}
+
 export type GitSourceBranch = {
   name: string
   sha: string
@@ -1348,6 +1485,14 @@ export type Identity = {
   }
 }
 
+export type K2Stream = {
+  stream_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  created_at: string
+}
+
 export type KvNamespace = {
   namespace_id: string
   physical_id: string
@@ -1370,6 +1515,27 @@ export type ListedCertificate = {
   renewalDue: boolean
 }
 
+export type LogEntry = {
+  id: string
+  workerId: string
+  bootId: string
+  seq: number
+  tsMs: number
+  level: string
+  kind: string
+  message: string
+  outcome: string | null
+  status: number | null
+  code: string | null
+  truncated: boolean
+}
+
+export type LogPage = {
+  logs: Array<LogEntry>
+  hasMore: boolean
+  nextCursor: string | null
+}
+
 export type MemberApiKey = {
   id: string
   login: string
@@ -1389,6 +1555,58 @@ export type MemberApiKeyPolicy = {
   maxKeysPerMember: number
   updatedAt: string | null
   updatedBy: string | null
+}
+
+export type MetricSeries = {
+  metric: string
+  labels: {
+    [key: string]: string
+  }
+  points: Array<{
+    t: number
+    v: number | null
+  }>
+}
+
+export type MetricsAggregate = {
+  windowMs: number
+  requests: number
+  errors: number
+  serverErrors: number
+  exceptions: number
+  requestBytes: number
+  responseBytes: number
+  inflight: number
+  cpuMs: number | null
+  coldStarts: number | null
+  hibernatedTenants: number | null
+  launches: {
+    ready: number | null
+    failed: number | null
+  } | null
+  latency: {
+    p50: number | null
+    p99: number | null
+  }
+  durationCount: number
+  durationSumSeconds: number
+  lastEventAt: string | null
+  source: string
+  note: string
+  workers: Array<{
+    workerId: string
+    requests: number
+    errors: number
+    serverErrors: number
+    exceptions: number
+    requestBytes: number
+    responseBytes: number
+    latency: {
+      p50: number | null
+      p99: number | null
+    }
+    inflight: number
+  }>
 }
 
 export type NotificationChannel = {
@@ -1441,6 +1659,20 @@ export type Op = {
   error: string | null
 }
 
+export type OperationRecord = {
+  id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
+  kind: string
+  status: string
+  result: unknown
+  error: string | null
+  expiresAt: string | null
+  createdAt: string
+}
+
 export type Passkey = {
   id: string
   nickname: string
@@ -1449,6 +1681,18 @@ export type Passkey = {
   transports: Array<string>
   backupEligible: boolean
   backedUp: boolean
+}
+
+export type PgTenant = {
+  pg_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  endpoint: string
+  tenant_slug: string
+  read_only: boolean
+  created_at: string
+  credentialConfigured: boolean
 }
 
 export type Preview = {
@@ -1504,6 +1748,48 @@ export type Project = {
   resourceCount?: number
 }
 
+export type Publication = {
+  revision: number
+  ackStatus: string
+  issuedAt: string
+  expiresAt: string
+  cause: string
+  publishedById: string | null
+  publishedBySource: string | null
+  workerId: string | null
+  versionId: string | null
+  payloadDigest: string
+  ackReason: string | null
+  ackTenantFailures: Array<{
+    tenant: string
+    code: string
+    detail?: string | null
+  }>
+}
+
+export type PublicationDetail = {
+  id: string
+  cellId: string
+  revision: number
+  payloadDigest: string
+  envelopeDigest: string
+  clusterId: string
+  envelope: unknown
+  publishedById: string | null
+  publishedBySource: string
+  issuedAt: string
+  expiresAt: string
+  workerId: string | null
+  versionId: string | null
+  cause: string
+  ackStatus: string
+  ackedAt: string | null
+  ackRevision: number | null
+  ackEnvelopeDigest: string | null
+  ackReason: string | null
+  ackTenantFailures: Array<Record<string, unknown>> | null
+}
+
 export type Queue = {
   queue_id: string
   team_id: string
@@ -1524,6 +1810,42 @@ export type R2Bucket = {
   created_at: string
 }
 
+export type RetentionReport = {
+  gitStageLogsDeleted: number
+  logsDeleted: number
+  d1OpsDeleted: number
+  cellOpsDeleted: number
+  expiredD1OpsDeleted: number
+  expiredCellOpsDeleted: number
+  browserRunTokensScrubbed: number
+  resourceHistoryDeleted: number
+  metricsDeleted: number
+  assetManifestsDeleted: number
+  assetObjectsDeleted: number
+  browserArtifactsDeleted: number
+  d1TransferArtifactsDeleted: number
+  containerUploadsDeleted: number
+  containerUploadObjectsDeleted: number
+  publicationsDeleted: number
+  publicationsTruncated: boolean
+  versionsDeleted: number
+  bundleObjectsDeleted: number
+  gitDeploymentsDeleted: number
+  gitWebhookDeliveriesDeleted: number
+  d1QueryBucketsDeleted: number
+  d1QueryShapesDeleted: number
+  truncated: boolean
+  truncatedTables: Array<string>
+  auditEventsDeleted: number
+  trafficMinuteDeleted: number
+  trafficDayDeleted: number
+  buildImagesDeleted: number
+  buildImagesAlreadyGone: number
+  buildImageDeleteFailures: number
+  imageBuildsDeleted: number
+  buildStageLogsDeleted: number
+}
+
 export type StepUpAction = {
   id: string
   label: string
@@ -1537,6 +1859,7 @@ export type StepUpAction = {
 export type StepUpPolicy = {
   preset: 'recommended' | 'strict' | 'off' | 'custom'
   requireEnrollment: 'off' | 'admin' | 'everyone'
+  requireEnrollmentMin: 'off' | 'admin'
   signInRequired: boolean
   graceMinutes: number
   memberBearerAllowed: boolean
@@ -1650,6 +1973,16 @@ export type TrafficAnalyticsSettings = {
   updatedAt: string | null
 }
 
+export type VectorizeIndex = {
+  index_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  dimensions: number
+  metric: 'cosine' | 'euclidean' | 'dot-product'
+  created_at: string
+}
+
 export type VolumeBackup = {
   id: string
   volumeId: string
@@ -1755,6 +2088,15 @@ export type Worker = {
     name: string
     attemptId: string
   }
+}
+
+export type WorkerApiToken = {
+  id: string
+  label: string
+  scopes: Array<'logs:read' | 'metrics:read' | 'code:deploy'>
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
 }
 
 export type WorkerBinding =
@@ -1925,6 +2267,81 @@ export type WorkerBinding =
       permissionWrite?: boolean
     }
 
+export type WorkerGitDeployment = {
+  deploymentId: string
+  bindingId: string | null
+  provider: 'github' | 'gitlab' | 'gitea'
+  deliveryId: string
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'worker' | 'app'
+  target: {
+    type: 'worker' | 'app'
+    id: string
+    name: string
+  }
+  workerId: string | null
+  workerName: string | null
+  containerId: string | null
+  containerName: string | null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
+  rootDirectory: string
+  installCommand: string | null
+  buildCommand: string | null
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
+  status:
+    | 'QUEUED'
+    | 'CLONING'
+    | 'BUILDING'
+    | 'PACKING'
+    | 'UPLOADING'
+    | 'DEPLOYING'
+    | 'VERIFYING'
+    | 'HANDED_OFF'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'SUPERSEDED'
+    | 'CANCELED'
+    | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  artifactDigest: string | null
+  versionId: string | null
+  planeRevision: number | null
+  logRef: string | null
+  metadata: Record<string, unknown>
+  runnerId: string | null
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
+  leaseExpiresAt: string | null
+  heartbeatAt: string | null
+  cancelRequestedAt: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export type WorkerVersion = {
   id: string
   workerId: string
@@ -1938,4 +2355,22 @@ export type WorkerVersion = {
   statusReason: string | null
   createdAt: string
   bindings: Array<Record<string, unknown>>
+}
+
+export type Workflow = {
+  workflow_id: string
+  worker_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  class_name: string
+  binding: string | null
+  unique_key: string | null
+  limits_steps: number | null
+  service_worker_id: string | null
+  success_retention_ms: string | number | null
+  error_retention_ms: string | number | null
+  concurrency_limit: number | null
+  created_at: string
+  config_etag: string
 }

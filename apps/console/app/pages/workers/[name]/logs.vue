@@ -11,7 +11,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'workers', to: '/workers' },
     {
-      label: paramText(r.params.name),
+      label: paramText(r.params.name), dynamic: true,
       to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'logs' },
@@ -53,12 +53,13 @@ const observabilityLink = computed(() => {
 
 <template>
   <div class="worker-logs">
-    <div v-if="workerId" class="worker-logs-actions">
-      <UiButton variant="secondary" size="sm" :to="observabilityLink">{{
-        t('logs.openInObservability')
-      }}</UiButton>
-    </div>
-    <ObservabilityLogsExplorer v-if="workerId" :locked-worker-id="workerId" />
+    <ObservabilityLogsExplorer v-if="workerId" :locked-worker-id="workerId">
+      <template #actions>
+        <UiButton variant="secondary" size="sm" :to="observabilityLink">{{
+          t('logs.openInObservability')
+        }}</UiButton>
+      </template>
+    </ObservabilityLogsExplorer>
     <UiSkeleton v-else :lines="4" height="14px" />
   </div>
 </template>
@@ -68,9 +69,5 @@ const observabilityLink = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-.worker-logs-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 </style>

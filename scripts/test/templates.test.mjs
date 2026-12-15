@@ -41,8 +41,11 @@ test('loads and orders the five migrated templates', () => {
     byId(templates, 'postgres').versions.map((version) => version.major),
     ['18', '19']
   )
-  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
-  assert.match(postgresPublicUrl, /[?&]sslmode=require(?:&|$)/)
+  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.public
+  assert.match(postgresPublicUrl, /[?&]sslmode=verify-full(?:&|$)/)
+  assert.match(postgresPublicUrl, /[?&]sslrootcert=openflare-postgres-ca\.pem(?:&|$)/)
+  const postgresLegacyUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
+  assert.match(postgresLegacyUrl, /[?&]sslmode=require(?:&|$)/)
   assert.doesNotMatch(postgresPublicUrl, /sslmode=(disable|allow|prefer)(?:&|$)/)
 })
 
@@ -173,8 +176,18 @@ test('requires a non-downgrading sslmode in public PostgreSQL connection forms',
 test('requires server TLS when a PostgreSQL template offers a public form', () => {
   const postgres = byId(loadTemplates(), 'postgres')
   assert.match(postgres.command.persistent.join(' '), /-c ssl=on/)
-  assert.match(postgres.command.persistent.join(' '), /openssl req -x509/)
-  assert.match(postgres.command.persistent.join(' '), /chmod 600 "\$tls_dir\/server\.key"/)
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /cp \/run\/secrets\/OPENFLARE_POSTGRES_SERVER_CERT "\$tls_dir\/server\.crt\.new"/
+  )
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /cp \/run\/secrets\/OPENFLARE_POSTGRES_SERVER_KEY "\$tls_dir\/server\.key\.new"/
+  )
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /chmod 600 "\$tls_dir\/server\.crt\.new" "\$tls_dir\/server\.key\.new"/
+  )
   const cases = [
     [
       'a start command without ssl',
@@ -406,6 +419,16 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.match(plan.command?.[2] ?? '', /ALTER ROLE postgres PASSWORD NULL/)
   assert.match(plan.command?.[2] ?? '', /PG_VERSION.*openflare-application-role/s)
   assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
+  // Existing data volumes migrate in place instead of refusing to start:
+  // a one-off server on a private socket creates (or resets) the role,
+  // transfers the application database's objects, then drops the
+  // postgres password before the marker is written.
+  assert.doesNotMatch(plan.command?.[2] ?? '', /refusing to start/)
+  assert.match(plan.command?.[2] ?? '', /ALTER ROLE app LOGIN NOSUPERUSER/)
+  assert.match(plan.command?.[2] ?? '', /unix_socket_directories=/)
+  assert.match(plan.command?.[2] ?? '', /ALTER %s %I\.%I OWNER TO app/)
+  assert.match(plan.command?.[2] ?? '', /ALTER SCHEMA %I OWNER TO app/)
+  assert.match(plan.command?.[2] ?? '', /migration server/)
   assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
   assert.match(plan.check, /sslmode=require.*pg_stat_ssl.*= t$/s)
 
@@ -420,7 +443,14 @@ test('smoke plan renders template env and Docker health/check commands', () => {
     mysqlPlan.health,
     'mysqladmin ping -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --silent'
   )
-  assert.equal(mysqlPlan.check, 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1"')
+  assert.equal(
+    mysqlPlan.check,
+    'test "$(mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -N -e "SELECT CURRENT_USER()")" = \'app@%\' && mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" app -e "CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke" >/dev/null && ! mysql -h 127.0.0.1 -uroot -p"$MYSQL_PASSWORD" -e "SELECT 1" >/dev/null 2>&1'
+  )
+  assert.deepEqual(mysqlPlan.command?.slice(0, 2), ['sh', '-c'])
+  assert.match(mysqlPlan.command?.[2] ?? '', /DROP USER IF EXISTS 'root'@'/)
+  assert.match(mysqlPlan.command?.[2] ?? '', /ALTER USER 'root'@'localhost' IDENTIFIED BY/)
+  assert.match(mysqlPlan.command?.[2] ?? '', /exec docker-entrypoint\.sh mysqld$/m)
 
   const mariadb = byId(templates, 'mariadb')
   const mariadbPlan = smokePlan(mariadb, mariadb.versions[0], {
@@ -436,7 +466,14 @@ test('smoke plan renders template env and Docker health/check commands', () => {
     mariadbPlan.health,
     'mariadb-admin ping -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" --silent'
   )
-  assert.equal(mariadbPlan.check, 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "SELECT 1"')
+  assert.equal(
+    mariadbPlan.check,
+    'test "$(mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -N -e "SELECT CURRENT_USER()")" = \'app@%\' && mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" app -e "CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke" >/dev/null && ! mariadb -h 127.0.0.1 -uroot -p"$MARIADB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1'
+  )
+  assert.deepEqual(mariadbPlan.command?.slice(0, 2), ['sh', '-c'])
+  assert.match(mariadbPlan.command?.[2] ?? '', /DROP USER IF EXISTS 'root'@'/)
+  assert.match(mariadbPlan.command?.[2] ?? '', /ALTER USER 'root'@'localhost' IDENTIFIED BY/)
+  assert.match(mariadbPlan.command?.[2] ?? '', /exec docker-entrypoint\.sh mariadbd$/m)
 
   const redis = byId(templates, 'redis')
   const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })

@@ -213,9 +213,11 @@ const types: BindingType[] = [
 ]
 const type = ref<BindingType>('KV')
 const options = ref<BindingOption[]>([])
+const resourcesLoading = ref(false)
 const resource = ref('')
 const bindingName = ref('')
 const resourceError = ref('')
+const resourceLoadError = ref('')
 const showResources = ref(false)
 async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
   const base = '/api/v1/cells/' + encodeURIComponent(props.cell)
@@ -280,24 +282,29 @@ async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
     binding: row.binding,
   }))
 }
+let resourceSeq = 0
+async function loadResources() {
+  const mine = ++resourceSeq
+  const kind = type.value
+  const shown = showResources.value
+  options.value = []
+  resource.value = ''
+  resourceError.value = ''
+  resourceLoadError.value = ''
+  resourcesLoading.value = shown && isCatalog(kind)
+  if (!shown || !isCatalog(kind)) return
+  try {
+    const data = await getOptions(kind)
+    if (mine === resourceSeq) options.value = data
+  } catch (e) {
+    if (mine === resourceSeq) resourceLoadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (mine === resourceSeq) resourcesLoading.value = false
+  }
+}
 watch(
   [type, showResources, () => props.cell, () => props.team, () => props.workerId],
-  async (_, __, cleanup) => {
-    let stale = false
-    cleanup(() => {
-      stale = true
-    })
-    options.value = []
-    resource.value = ''
-    resourceError.value = ''
-    if (!showResources.value || !isCatalog(type.value)) return
-    try {
-      const data = await getOptions(type.value)
-      if (!stale) options.value = data
-    } catch (e) {
-      if (!stale) resourceError.value = e instanceof Error ? e.message : String(e)
-    }
-  }
+  () => void loadResources()
 )
 const bindings = computed(() => {
   const value = currentValue('bindings')
@@ -332,7 +339,9 @@ function addBinding() {
     return
   }
   if (isCatalog(type.value) && !selected) {
-    resourceError.value = 'Choose a resource'
+    // A failed catalog load already explains itself (with its Retry); do
+    // not also claim the user simply picked nothing.
+    if (!resourceLoadError.value) resourceError.value = 'Choose a resource'
     return
   }
   const binding = selected?.binding
@@ -458,8 +467,16 @@ function addBinding() {
             <UiSelect v-model="type" aria-label="Binding type"
               ><option v-for="kind in types" :key="kind">{{ kind }}</option></UiSelect
             >
-            <UiSelect v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
-              ><option disabled value="">Resource</option
+            <UiSelect
+              v-if="isCatalog(type)"
+              v-model="resource"
+              :disabled="resourcesLoading"
+              aria-label="Resource"
+              ><option v-if="resourcesLoading" disabled value="">Loading resources…</option
+              ><option v-else-if="resourceLoadError" disabled value=""
+                >Could not load resources</option
+              ><option v-else-if="!options.length" disabled value="">No resources available</option
+              ><option v-else disabled value="">Resource</option
               ><option
                 v-for="r in options"
                 :key="r.binding.resourceId"
@@ -471,6 +488,17 @@ function addBinding() {
             <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
             <UiButton size="sm" variant="primary" :disabled="invalid" @click="addBinding"
               >Add binding</UiButton
+            >
+            <span v-if="resourceLoadError" role="alert" class="vs-wide"
+              >Could not load resources: {{ resourceLoadError }}
+              <UiButton
+                size="sm"
+                type="button"
+                style="margin-left: 10px"
+                :disabled="resourcesLoading"
+                @click="loadResources"
+                >Retry</UiButton
+              ></span
             >
             <span v-if="resourceError" role="alert" class="vs-wide">{{ resourceError }}</span>
           </div>

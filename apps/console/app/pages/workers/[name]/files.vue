@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
@@ -11,7 +13,7 @@ import {
  * Saving redeploys the full module set as a new activated version. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
 })
 const { t } = useI18n()
 const route = useRoute()
@@ -99,7 +101,7 @@ async function loadBundle(force = false) {
           type,
           dataBase64: m.dataBase64,
           byteSize: bytes,
-          text: `Binary ${type} module (${formatBytes(bytes)}). Editing binary modules is not supported here; the original bytes are preserved when other files are deployed.`,
+          text: t('worker.files.binaryModule', { type, size: formatBytes(bytes) }),
           readOnly: true,
         }
       }
@@ -117,7 +119,7 @@ async function loadBundle(force = false) {
     }
   } catch (e) {
     if (generation === sourceGeneration)
-      bundleError.value = e instanceof Error ? e.message : 'could not load the version source'
+      bundleError.value = e instanceof Error ? e.message : t('worker.files.loadFailed')
   } finally {
     if (generation === sourceGeneration) bundleLoading.value = false
   }
@@ -175,19 +177,62 @@ type DeployPhase = 'idle' | 'deploying' | 'converging' | 'live' | 'stale'
 const deployPhase = ref<DeployPhase>('idle')
 const deployRevision = ref<number | null>(null)
 
+let filesDisposed = false
+let convergenceTimer: ReturnType<typeof setTimeout> | undefined
+let convergenceWake: (() => void) | null = null
+function wakeConvergence() {
+  if (convergenceTimer !== undefined) {
+    clearTimeout(convergenceTimer)
+    convergenceTimer = undefined
+  }
+  const wake = convergenceWake
+  convergenceWake = null
+  wake?.()
+}
+function convergenceSleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    convergenceWake = resolve
+    convergenceTimer = setTimeout(() => {
+      convergenceTimer = undefined
+      convergenceWake = null
+      resolve()
+    }, ms)
+  })
+}
+onBeforeUnmount(() => {
+  filesDisposed = true
+  wakeConvergence()
+})
+
 async function awaitConvergence(revision: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  let deadline = Date.now() + timeoutMs
+  let hiddenSince: number | null = null
+  const isHidden = () => typeof document !== 'undefined' && document.hidden
+  while (!filesDisposed) {
+    if (isHidden()) {
+      // Pause while hidden: no requests are issued, and the wait does not
+      // eat into the convergence timeout.
+      hiddenSince ??= Date.now()
+      await convergenceSleep(1500)
+      continue
+    }
+    if (hiddenSince !== null) {
+      deadline += Date.now() - hiddenSince
+      hiddenSince = null
+    }
+    if (Date.now() >= deadline) return false
     try {
       const cell = await consoleApi<{
         latestPublication?: { revision: number; ack_status: string } | null
       }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}`)
+      if (filesDisposed) return false
       const pub = cell?.latestPublication
       if (pub && pub.revision >= revision && pub.ack_status === 'APPLIED') return true
     } catch {
       /* transient read failure — keep waiting */
     }
-    await new Promise((r) => setTimeout(r, 1500))
+    if (filesDisposed) return false
+    await convergenceSleep(1500)
   }
   return false
 }
@@ -200,7 +245,7 @@ async function save() {
   if (!w) return
   const baseVersionId = activeVersion.value?.versionId
   if (!baseVersionId) {
-    saveError.value = 'No active version to deploy from'
+    saveError.value = t('worker.files.noActiveVersion')
     deployPhase.value = 'idle'
     return
   }
@@ -208,13 +253,13 @@ async function save() {
   try {
     modules = moduleFiles.value.map((f) => {
       if (f.type === 'data' || f.type === 'wasm') {
-        if (!f.dataBase64) throw new Error(`binary module ${f.name} cannot be reconstructed`)
+        if (!f.dataBase64) throw new Error(t('worker.files.binaryCannotReconstruct', { name: f.name }))
         return { name: f.name, type: f.type, dataBase64: f.dataBase64 }
       }
       return { name: f.name, type: f.type ?? 'esModule', text: f.text }
     })
   } catch (error) {
-    saveError.value = error instanceof Error ? error.message : 'cannot reconstruct the module set'
+    saveError.value = error instanceof Error ? error.message : t('worker.files.cannotReconstruct')
     deployPhase.value = 'idle'
     return
   }
@@ -227,37 +272,45 @@ async function save() {
     { silent: true }
   )
   if (done === undefined) {
+    if (filesDisposed) return
     saveError.value = action.error.value
     deployPhase.value = 'idle'
     return
   }
   loadedVersionId.value = null
   await refresh()
+  if (filesDisposed) return
   const rev = (done as { revision?: number | null }).revision ?? null
   deployRevision.value = rev
   if (rev === null) {
     deployPhase.value = 'idle'
-    useToasts().ok('deployed')
+    useToasts().ok(t('worker.files.deployed'))
     return
   }
-  useToasts().ok('deployed — waiting for the edge')
+  useToasts().ok(t('worker.files.deployedWaiting'))
   deployPhase.value = 'converging'
   const applied = await awaitConvergence(rev, 60_000)
+  if (filesDisposed) return
   deployPhase.value = applied ? 'live' : 'stale'
-  if (applied) useToasts().ok('live on the edge')
+  if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
+onBeforeRouteLeave(() => {
+  if ((dirty.value || anyDirty.value) && !window.confirm(t('worker.files.discardConfirm')))
+    return false
+})
+
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
-    return 'Deploying…'
-  if (deployPhase.value === 'converging') return 'Converging…'
-  return 'Save & deploy'
+    return t('worker.files.deploying')
+  if (deployPhase.value === 'converging') return t('worker.files.converging')
+  return t('worker.files.saveDeploy')
 })
 const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).size)
 </script>
 
 <template>
   <UiSkeletonPage v-if="pending && !detail"/>
-  <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">No deployed version yet.</div>
+  <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">{{ t('worker.files.noDeployedVersion') }}</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
     <div v-if="bundleError" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('worker.filesLoadFailed') }} {{ bundleError }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="bundleLoading" @click="loadBundle(true)">{{ t('common.retry') }}</UiButton></div>
     <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
@@ -268,29 +321,29 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
           type="button"
           class="wf-item"
           :class="{ on: f.key === selectedName, gen: f.generated }"
-          :title="f.generated ? `${f.name} · generated from the active version` : f.name"
+          :title="f.generated ? t('worker.files.generatedTitle', { name: f.name }) : f.name"
           @click="select(f.key)"
         >
           <span class="wf-name mono">{{ f.name }}</span>
           <span v-if="!f.readOnly && f.text !== originalText(f.name)" class="wf-dirty">●</span>
           <span class="wf-size">{{ fmtSize(f) }}</span>
         </button>
-        <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
+        <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">{{ t('worker.files.noFiles') }}</div>
         <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
       </section>
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
-            <span class="mono" style="font-size: 12.5px">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
-            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">generated from the active version · read-only · edit via Deploy → Version settings</span>
-            <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">read-only</span>
+            <span class="mono" style="font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="selected?.name">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
+            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ t('worker.files.generatedNote') }}</span>
+            <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">{{ t('worker.files.readOnly') }}</span>
           </span>
           <span style="display: flex; align-items: center; gap: 10px; flex-shrink: 0">
-            <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
-            <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
-            <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
-            <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
-            <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
+            <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">{{ t('worker.files.deployingStatus') }}</span>
+            <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">{{ t('worker.files.rollingOut') }}</span>
+            <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">{{ t('worker.files.liveRev', { revision: deployRevision ?? '' }) }}</span>
+            <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">{{ t('worker.files.staleRev', { revision: deployRevision ?? '' }) }}</span>
+            <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">{{ t('worker.files.unsaved') }}</span>
             <!-- A read-only file is never editable, so its pane offers no save
                  unless another module already carries unsaved edits. -->
             <UiButton

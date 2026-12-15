@@ -26,6 +26,8 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   metricsDeleted: 0,
   assetManifestsDeleted: 0,
   assetObjectsDeleted: 0,
+  orphanedAssetManifestFilesDeleted: 0,
+  orphanedAssetObjectFilesDeleted: 0,
   browserArtifactsDeleted: 0,
   d1TransferArtifactsDeleted: 0,
   containerUploadsDeleted: 0,
@@ -48,6 +50,7 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   buildImageDeleteFailures: 0,
   imageBuildsDeleted: 0,
   buildStageLogsDeleted: 0,
+  oauthClientsDeleted: 0,
   ...overrides,
 })
 

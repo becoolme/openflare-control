@@ -67,6 +67,8 @@ export const API_KEY_RESOURCES = [
   'browser-run',
   'notifications',
   'observability',
+  'vectorize',
+  'flagship',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -113,9 +115,8 @@ interface OpAuthorizationInput {
  *   discriminator is control-plane attestation rather than a client claim.
  * - K2 has its own first-class API-key resource, so a DROP with payload
  *   kind `k2` needs `k2:write`, matching the stream management routes.
- *   Vectorize does not yet have one: its purge operation remains under the
- *   deliberately broad `cells:write` scope, the same effective scope its
- *   management path had when this matrix was introduced. CACHE_PURGE is a
+ *   Vectorize has its own `vectorize` resource, so its purge is
+ *   `vectorize:write` like its management routes. CACHE_PURGE is a
  *   team-level lifecycle mutation because its endpoint is team-scoped;
  *   AE_QUERY remains the cell-level read surface it had before resource
  *   scopes existed.
@@ -187,7 +188,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
         input.payload && typeof input.payload === 'object'
           ? (input.payload as Record<string, unknown>).storage
           : undefined
-      if (storage === 'vectorize') return 'cells:write'
+      if (storage === 'vectorize') return 'vectorize:write'
       return null
     }
     default:
@@ -219,6 +220,8 @@ const CELL_OP_LEDGER_SCOPES = [
   'cells:write',
   'backups:read',
   'backups:write',
+  'vectorize:read',
+  'vectorize:write',
 ] as const
 
 // Kinds a client may mint through POST /cell-ops are limited to workflow and
@@ -738,6 +741,11 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/api-keys', async (c) => {
     const body = parse(createApiKeyInput, await readJson(c))
+    // A key created already expired is dead on arrival; member keys reject
+    // this too. (PATCH keeps accepting a past date, which revokes by expiry.)
+    if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
+      throw new OfControlError(400, 'API key expiry must be in the future')
+    }
     const id = randomBytes(8).toString('hex')
     // ofk_ prefix makes keys recognizable in logs and leak scans, same
     // convention as ofw_ worker tokens.

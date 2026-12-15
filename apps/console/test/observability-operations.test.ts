@@ -2,6 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import OperationsExplorer from '~/components/observability/OperationsExplorer.vue'
+import { useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('computed', computed)
@@ -63,6 +64,7 @@ function mountExplorer() {
 
 describe('observability operations explorer', () => {
   beforeEach(() => {
+    useI18n().setLocale('en')
     route.query = {}
     api.mockReset()
     push.mockReset().mockResolvedValue(undefined)
@@ -115,6 +117,26 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).toContain('Payload values and SQL text are never shown')
   })
 
+  it('keeps singular target count nouns grammatically correct in English', async () => {
+    api.mockResolvedValue({
+      operations: [
+        row({ id: 'op-message', target: { messageCount: 1 } }),
+        row({ id: 'op-migration', target: { migrationCount: 1 } }),
+        row({ id: 'op-table', target: { tableCount: 1 } }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('1 message')
+    expect(wrapper.text()).toContain('1 migration')
+    expect(wrapper.text()).toContain('1 table')
+    expect(wrapper.text()).not.toContain('1 messages')
+    expect(wrapper.text()).not.toContain('1 migrations')
+    expect(wrapper.text()).not.toContain('1 tables')
+  })
+
   it('ignores stale responses when filters change before the first request finishes', async () => {
     let resolveFirst: ((value: unknown) => void) | undefined
     let resolveSecond: ((value: unknown) => void) | undefined
@@ -154,6 +176,71 @@ describe('observability operations explorer', () => {
     await flush()
     expect(wrapper.text()).toContain('newest-key')
     expect(wrapper.text()).not.toContain('stale-key')
+  })
+
+  it('explains an inverted time range and blocks applying it', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    const since = wrapper.get('input[aria-label="Since"]')
+    const until = wrapper.get('input[aria-label="Until"]')
+    await since.setValue('2026-01-02T10:00')
+    await until.setValue('2026-01-02T09:00')
+
+    expect(wrapper.get('#operations-range-error').text()).toContain(
+      'Since must be before or equal to Until'
+    )
+    expect(since.attributes('aria-invalid')).toBe('true')
+    expect(until.attributes('aria-describedby')).toBe('operations-range-error')
+    const apply = wrapper.findAll('button').find((button) => button.text() === 'Apply')!
+    expect((apply.element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('clears all operation filters from the empty result in one action', async () => {
+    route.query = {
+      resource: 'kv',
+      kind: 'KV_PUT',
+      status: 'FAILED',
+      apiKey: 'deploy',
+      cell: 'cell-a',
+    }
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(wrapper.text()).toContain('No management operations match these filters.')
+    const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flush()
+
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    for (const key of ['resource', 'kind', 'status', 'apiKey', 'cell']) {
+      expect(target.query[key]).toBeUndefined()
+    }
+  })
+
+  it('shows a loading row and busy Refresh and Apply controls while a load is in flight', async () => {
+    let resolveLoad: ((value: unknown) => void) | undefined
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve
+        })
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('Loading operations…')
+    expect(wrapper.text()).not.toContain('No management operations match')
+    const refresh = wrapper.findAll('button').find((b) => b.text() === 'Refresh')!
+    const apply = wrapper.findAll('button').find((b) => b.text() === 'Apply')!
+    expect(refresh.attributes('disabled')).toBeDefined()
+    expect(apply.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[aria-busy="true"]').exists()).toBe(true)
+    resolveLoad?.({ operations: [], nextCursor: null, hasMore: false })
+    await flush()
+    expect(wrapper.text()).not.toContain('Loading operations…')
+    expect(wrapper.text()).toContain('No management operations match these filters.')
   })
 
   it('uses cursor pagination when loading older operations', async () => {

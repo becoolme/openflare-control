@@ -8,6 +8,7 @@
  * session request.
  */
 import { isIP } from 'node:net'
+import { isCloudflareIp } from './cloudflareRanges.mjs'
 import { safeNext } from './safeNext.mjs'
 
 export { safeNext }
@@ -150,7 +151,17 @@ export function clearSessionCookies(mode) {
 const unmapped = (ip) => (ip?.startsWith('::ffff:') && isIP(ip.slice(7)) === 4 ? ip.slice(7) : ip)
 
 /** The browser's address. Behind a trusted proxy, the last
- *  `X-Forwarded-For` hop is the one that proxy appended itself. */
+ *  `X-Forwarded-For` hop is the one that proxy appended itself.
+ *
+ *  Cloudflare in front of that proxy: the last hop is then a Cloudflare
+ *  edge address, and Cloudflare itself sets `CF-Connecting-IP` to the
+ *  visitor address (overwriting any client-supplied copy). That header
+ *  is only believable when the last hop really is inside Cloudflare's
+ *  published ranges - a direct caller can put anything in the header.
+ *  When the range check passes we take the visitor address from the
+ *  header; otherwise we keep the last-hop behavior above. If the range
+ *  list goes stale, the check simply stops matching and we fall back to
+ *  recording the edge hop - degraded precision, never spoofability. */
 export function clientIp(req, trustProxy) {
   if (trustProxy) {
     const forwarded = String(firstHeader(req.headers['x-forwarded-for']) ?? '')
@@ -160,7 +171,16 @@ export function clientIp(req, trustProxy) {
       .at(-1)
     if (forwarded) {
       const bare = forwarded.replace(/^\[|\]$/g, '')
-      if (isIP(bare)) return unmapped(bare)
+      if (isIP(bare)) {
+        const lastHop = unmapped(bare)
+        const cfHeader = unmapped(
+          String(firstHeader(req.headers['cf-connecting-ip']) ?? '')
+            .trim()
+            .replace(/^\[|\]$/g, '')
+        )
+        if (cfHeader && isIP(cfHeader) && isCloudflareIp(lastHop)) return cfHeader
+        return lastHop
+      }
     }
   }
   const remote = unmapped(req.socket?.remoteAddress)
@@ -183,9 +203,25 @@ export function canonicalPath(pathname) {
   return (collapsed.length > 1 ? collapsed.replace(/\/$/, '') : collapsed).toLowerCase()
 }
 
-/** Where a signed-out browser navigation goes. */
+/** Any path in the account-link namespace (`/invite…`, `/reset-password…`),
+ *  however it is spelled: percent-encoding and repeated slashes are decoded
+ *  for the test (`/%69nvite/<token>` is still an invite link once a browser
+ *  or router decodes it). Unlike accountLinkPage this also matches malformed
+ *  extra segments, which can still embed a one-time token. */
+export function accountLinkBearerPath(path) {
+  const raw = String(path)
+  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(canonicalPath(raw) ?? raw)
+}
+
+/** Where a signed-out browser navigation goes. An account-link path never
+ *  becomes a `next` target: copying its one-time token into a second URL
+ *  would spread the very secret the page's no-referrer policy protects. Both
+ *  the raw spelling and the target safeNext normalizes it to are tested, as
+ *  dot segments (`/x/../invite/<token>`) collapse into the namespace. */
 export function signInLocation(url) {
   const next = safeNext(url)
+  if (accountLinkBearerPath(String(url).split('?')[0]) || accountLinkBearerPath(next.split('?')[0]))
+    return '/sign-in'
   return next === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(next)}`
 }
 
@@ -194,12 +230,63 @@ export function memberPage(path) {
   return path === '/workspace' || path === '/workspace/'
 }
 
-/** Requests that need no session: the sign-in page itself and the static
- *  build (the SPA bundle carries no data; every API call is authorized). */
+/** Account routes the plane serves without a session: first-run setup,
+ *  invitations and password reset links, whose request body carries the
+ *  one-time token (apps/plane/src/admin/accountLinks.ts PUBLIC_ROUTES). The
+ *  console relays exactly these `METHOD path` pairs, on their canonical path,
+ *  without the browser's cookie. */
+export const PUBLIC_ACCOUNT_ROUTES = new Set([
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset',
+  'POST /api/v1/auth/password-reset/complete',
+])
+
+/** The canonical path of a public account route for this request, or null. */
+export function publicAccountRoute(method, pathname) {
+  const canonical = canonicalPath(pathname)
+  if (canonical === null) return null
+  return PUBLIC_ACCOUNT_ROUTES.has(`${String(method ?? 'GET').toUpperCase()} ${canonical}`)
+    ? canonical
+    : null
+}
+
+/** POST account routes whose body carries a password or a one-time token
+ *  (the setup token, an invitation or a reset link). Like sign-in, the
+ *  console refuses them over cleartext HTTP to a non-loopback host. */
+export const SECRET_ACCOUNT_ROUTES = new Set([
+  'POST /api/v1/setup/verify',
+  'POST /api/v1/setup/complete',
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset/complete',
+])
+
+/** The single-segment pages emailed links point at (`/invite/<token>`,
+ *  `/reset-password/<token>`). They hold no data until the token is used.
+ *  Any token spelling passes, so a malformed or truncated link renders the
+ *  page's own invalid-link message instead of bouncing through sign-in;
+ *  extra segments do not (they are not a page). */
+export function accountLinkPage(path) {
+  const raw = String(path)
+  return /^\/(?:invite|reset-password)\/[^/?#]+\/?$/.test(canonicalPath(raw) ?? raw)
+}
+
+/** Requests that need no session: the sign-in and account pages and the
+ *  static build (the SPA bundle carries no data; every API call is
+ *  authorized). */
 export function publicStatic(path) {
   return (
     path === '/sign-in' ||
     path === '/sign-in/' ||
+    path === '/setup' ||
+    path === '/setup/' ||
+    path === '/forgot-password' ||
+    path === '/forgot-password/' ||
+    accountLinkPage(path) ||
     path.startsWith('/_nuxt/') ||
     path === '/favicon.ico' ||
     path === '/favicon.svg' ||

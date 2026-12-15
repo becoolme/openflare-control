@@ -174,9 +174,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await h?.close()
   })
 
-  async function openPage(path: string): Promise<Page> {
+  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort)
     const page = await ctx.newPage()
+    if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -469,8 +470,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await dialog.getByLabel('Failed run retention').count()).toBe(1)
     await exportedBy.selectOption(ledgerId)
     // retention is not configurable for a cross-worker target
-    expect(await dialog.getByLabel('Failed run retention').count()).toBe(0)
-    expect(await dialog.getByLabel('Successful run retention').count()).toBe(0)
+    expect(await dialog.getByLabel('Failed run retention').isDisabled()).toBe(true)
+    expect(await dialog.getByLabel('Successful run retention').isDisabled()).toBe(true)
+    await dialog.getByRole('note').filter({ hasText: 'Retention applies only' }).waitFor()
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => dialog.count(), T).toBe(0)
     expect(
@@ -502,6 +504,41 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   // ---------------------------------------------------------------- Workflow detail
+  it('workflow detail shows an instances fetch failure with retry instead of an empty state', async () => {
+    let failInstances = true
+    const page = await openPage(
+      `/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`,
+      async (newPage) => {
+        await newPage.route(`**${shopPath}/workflows/order-flow/instances**`, async (route) => {
+          if (!failInstances) return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'workflow instances unavailable' } }),
+          })
+        })
+      }
+    )
+    try {
+      await expect.poll(() => page.locator('h1').textContent(), T).toBe('order-flow')
+      const observed = page
+        .locator('section.card')
+        .filter({ hasText: 'Recently observed instances' })
+      const failure = observed.getByRole('alert')
+      await failure.waitFor()
+      expect(await failure.textContent()).toContain('Could not load instances')
+      expect(await failure.textContent()).toContain('workflow instances unavailable')
+      expect(await observed.getByText('No instances observed', { exact: false }).count()).toBe(0)
+
+      failInstances = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => failure.count(), T).toBe(0)
+      await observed.getByText('No instances observed', { exact: false }).first().waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
   it('workflow detail: New instance, filter/Refresh, Inspect, Pause/Resume/Restart/Terminate, Send event', async () => {
     const page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('order-flow')
@@ -570,6 +607,13 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       ['Terminate', 'terminated'],
     ] as const) {
       await page.getByRole('button', { name: verb, exact: true }).click()
+      if (verb === 'Terminate') {
+        // terminate confirms in a dialog naming the instance first
+        const term = page.getByRole('alertdialog')
+        await expect.poll(() => term.textContent(), T).toContain('Terminate instance inst-1?')
+        expect(instances.get('inst-1')).toBe('queued')
+        await term.getByRole('button', { name: 'Terminate instance' }).click()
+      }
       await expect.poll(() => pre.textContent(), T).toContain(`"status": "${status}"`)
       expect(instances.get('inst-1')).toBe(status)
     }
@@ -707,6 +751,17 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     )
     expect(await rows.first().textContent()).toContain(stream!.stream_id)
 
+    // rename in place: same stream_id under the new name
+    await rows.first().getByRole('button', { name: 'Edit' }).click()
+    await form.getByLabel('Name').fill('clicks_renamed')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => rows.first().textContent(), T).toContain('clicks_renamed')
+    expect(await rows.first().textContent()).toContain(stream!.stream_id)
+    const [renamedStream] = await q<{ stream_id: string }>(
+      "select stream_id from plane_k2_streams where name='clicks_renamed'"
+    )
+    expect(renamedStream!.stream_id).toBe(stream!.stream_id)
+
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
@@ -715,7 +770,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       (op) => op.kind === 'DROP' && op.resourceKey === stream!.stream_id
     )
     expect(drop.payload).toEqual({ kind: 'k2', tenantId: team })
-    expect(await q("select 1 from plane_k2_streams where name='click_stream'")).toHaveLength(0)
+    expect(await q("select 1 from plane_k2_streams where name='clicks_renamed'")).toHaveLength(0)
     await page.context().close()
   }, 60_000)
 
@@ -798,10 +853,17 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await form.getByLabel('Name').inputValue()).toBe('API_KEY')
     await expect
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No version references')
+      .toContain('No saved or selected worker versions')
     const save = form.getByRole('button', { name: 'Save' })
+    const value = form.getByLabel('Value')
+    // Saving without a secret value is refused on submit: the field is
+    // flagged and the form stays open instead of Save being disabled.
+    expect(await value.getAttribute('aria-invalid')).not.toBe('true')
+    await save.click()
+    await expect.poll(() => value.getAttribute('aria-invalid'), T).toBe('true')
+    expect(await form.count()).toBe(1)
+    await value.fill('rotated-secret-value')
     await expect.poll(() => save.isEnabled(), T).toBe(true)
-    await form.getByLabel('Value').fill('rotated-secret-value')
     await save.click()
     await expect.poll(() => form.count(), T).toBe(0)
     await expect
@@ -813,7 +875,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await confirm.textContent()).toContain('Delete API_KEY?')
     await expect
       .poll(() => confirm.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No version references')
+      .toContain('No saved or selected worker versions')
     const del = confirm.getByRole('button', { name: 'Delete' })
     await expect.poll(() => del.isEnabled(), T).toBe(true)
     await del.click()

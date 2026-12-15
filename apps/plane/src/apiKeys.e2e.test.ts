@@ -124,6 +124,110 @@ maybe('api keys e2e', () => {
     ).toBe(401)
   })
 
+  it('requires vectorize scopes for vectorize indexes and their purge op, not cells scopes', async () => {
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const cell = `vxk-${suffix}`
+    const team = `vxt-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
+    await pool.query(
+      `update plane_cells
+          set capabilities = coalesce(capabilities, '{}'::jsonb) ||
+            '{"storagePurge":true,"vectorizePurge":true}'::jsonb
+        where cluster_id=$1`,
+      [cell]
+    )
+    const base = `/api/v1/cells/${cell}/vectorize/indexes`
+    const created = await call('POST', base, {
+      teamId: team,
+      name: 'docs-index',
+      dimensions: 8,
+      metric: 'cosine',
+    })
+    expect(created.status).toBe(201)
+    const indexId = created.body.data.index.index_id as string
+
+    const cellsRead = await mintKey('vx cells reader', ['cells:read'])
+    const cellsWrite = await mintKey('vx cells writer', ['cells:write'])
+    const vectorizeRead = await mintKey('vx reader', ['vectorize:read'])
+    const vectorizeWrite = await mintKey('vx writer', ['vectorize:write'])
+
+    // A cells-scoped key inherits nothing: reads, binding reads, creates and
+    // purges for a caller-chosen team are all refused before the handler.
+    const deniedList = await call('GET', base, undefined, cellsRead)
+    expect(deniedList.status).toBe(403)
+    expect(deniedList.body.error.code).toBe('OF_API_KEY_SCOPE')
+    expect(JSON.stringify(deniedList.body)).not.toContain(indexId)
+    expect((await call('GET', `${base}/${indexId}/binding`, undefined, cellsRead)).status).toBe(403)
+    expect(
+      (
+        await call(
+          'POST',
+          base,
+          { teamId: team, name: 'stolen-index', dimensions: 8, metric: 'cosine' },
+          cellsWrite
+        )
+      ).status
+    ).toBe(403)
+    expect((await call('DELETE', `${base}/${indexId}`, undefined, cellsWrite)).status).toBe(403)
+    const stolen = await pool.query(
+      'select 1 from plane_vectorize_indexes where cluster_id=$1 and name=$2',
+      [cell, 'stolen-index']
+    )
+    expect(stolen.rowCount).toBe(0)
+
+    // vectorize:read reads but cannot create or purge.
+    const listed = await call('GET', base, undefined, vectorizeRead)
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.indexes.map((index: any) => index.index_id)).toContain(indexId)
+    expect((await call('GET', `${base}/${indexId}/binding`, undefined, vectorizeRead)).status).toBe(
+      200
+    )
+    expect(
+      (
+        await call(
+          'POST',
+          base,
+          { teamId: team, name: 'read-only-index', dimensions: 8, metric: 'cosine' },
+          vectorizeRead
+        )
+      ).status
+    ).toBe(403)
+    expect((await call('DELETE', `${base}/${indexId}`, undefined, vectorizeRead)).status).toBe(403)
+
+    // vectorize:write creates and purges; the purge op is then pollable only
+    // with vectorize:write, not with the cells scope that used to own it.
+    const purgeIndex = await call(
+      'POST',
+      base,
+      { teamId: team, name: 'purge-me', dimensions: 8, metric: 'cosine' },
+      vectorizeWrite
+    )
+    expect(purgeIndex.status).toBe(201)
+    const purgeId = purgeIndex.body.data.index.index_id as string
+    expect((await call('DELETE', `${base}/${purgeId}`, undefined, cellsWrite)).status).toBe(403)
+    const forged = await pool.query(
+      "select 1 from plane_cell_ops where cell_id=$1 and kind='STORAGE_PURGE' and resource_key=$2",
+      [cell, purgeId]
+    )
+    expect(forged.rowCount).toBe(0)
+
+    const started = await call('DELETE', `${base}/${purgeId}`, undefined, vectorizeWrite)
+    expect(started.status).toBe(202)
+    const opId = started.body.data.opId as string
+    const pollPath = `/api/v1/cells/${cell}/ops/${opId}`
+    expect((await call('GET', pollPath, undefined, vectorizeWrite)).status).toBe(200)
+    expect((await call('GET', pollPath, undefined, vectorizeRead)).status).toBe(403)
+    expect((await call('GET', pollPath, undefined, cellsWrite)).status).toBe(403)
+
+    const ledger = await call('GET', `/api/v1/cells/${cell}/cell-ops`, undefined, vectorizeWrite)
+    expect(ledger.status).toBe(200)
+    expect(ledger.body.data.ops.map((op: any) => op.id)).toContain(opId)
+    const cellsLedger = await call('GET', `/api/v1/cells/${cell}/cell-ops`, undefined, cellsRead)
+    expect(cellsLedger.status).toBe(200)
+    expect(cellsLedger.body.data.ops.map((op: any) => op.id)).not.toContain(opId)
+  })
+
   it('requires observability read rather than cell read for legacy cell logs', async () => {
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     const cell = `akl-${suffix}`
@@ -414,6 +518,97 @@ maybe('api keys e2e', () => {
       expect(finished.body.data.op.status).toBe('DONE')
     })
 
+    it('re-authorizes a waited R2 stats scan against key revocation and narrowing', async () => {
+      await pool.query(
+        `update plane_cells set capabilities = coalesce(capabilities, '{}'::jsonb) || '{"r2":true}'::jsonb
+          where cell_id=$1`,
+        [fixture.cell]
+      )
+      const statsPath = `${fixture.base}/r2/buckets/${fixture.bucket}/stats?refresh=1&waitMs=8000`
+
+      async function mintR2(label: string) {
+        const created = await call('POST', '/api/v1/api-keys', { label, scopes: ['r2:read'] })
+        expect(created.status).toBe(201)
+        return {
+          id: created.body.data.key.id as string,
+          auth: {
+            authorization: `Bearer ${created.body.data.key.token}`,
+            'content-type': 'application/json',
+          },
+        }
+      }
+
+      // Start a refreshing stats read and return once its R2_STATS op
+      // exists and the handler is inside the wait loop.
+      async function startWaitedStats(auth: Record<string, string>) {
+        const waiting = call('GET', statsPath, undefined, auth)
+        let opId: string | null = null
+        for (let i = 0; i < 100 && !opId; i++) {
+          const found = await pool.query(
+            `select id from plane_cell_ops
+              where cell_id=$1 and kind='R2_STATS' and status='PENDING'
+              order by seq desc limit 1`,
+            [fixture.cell]
+          )
+          opId = (found.rows[0]?.id as string | undefined) ?? null
+          if (!opId) await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        expect(opId).toBeTruthy()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return { waiting, opId: opId! }
+      }
+
+      async function completeStatsOp(opId: string) {
+        await pool.query(
+          `update plane_cell_ops
+              set status='DONE',
+                  result=$2::jsonb
+            where id=$1`,
+          [
+            opId,
+            JSON.stringify({
+              objects: 7,
+              sizeBytes: 70,
+              truncated: false,
+              sampledAtMs: Date.now(),
+            }),
+          ]
+        )
+      }
+
+      // Revocation mid-wait: the completed scan must not reach the dead key.
+      const revoked = await mintR2('r2 stats revoked mid wait')
+      const revokedPoll = await startWaitedStats(revoked.auth)
+      expect((await call('DELETE', `/api/v1/api-keys/${revoked.id}`)).status).toBe(200)
+      await completeStatsOp(revokedPoll.opId)
+      const revokedResult = await revokedPoll.waiting
+      expect(revokedResult.status).toBe(401)
+      expect(JSON.stringify(revokedResult.body)).not.toContain('"objects":7')
+
+      // Narrowing mid-wait: dropping r2:read is the same failure.
+      const narrowed = await mintR2('r2 stats narrowed mid wait')
+      const narrowedPoll = await startWaitedStats(narrowed.auth)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${narrowed.id}`, {
+            scopes: ['kv:read'],
+          })
+        ).status
+      ).toBe(200)
+      await completeStatsOp(narrowedPoll.opId)
+      const narrowedResult = await narrowedPoll.waiting
+      expect(narrowedResult.status).toBe(403)
+      expect(JSON.stringify(narrowedResult.body)).not.toContain('"objects":7')
+
+      // Control: a key that stays live and scoped receives the scan.
+      const live = await mintR2('r2 stats live control')
+      const livePoll = await startWaitedStats(live.auth)
+      await completeStatsOp(livePoll.opId)
+      const finished = await livePoll.waiting
+      expect(finished.status).toBe(200)
+      expect(finished.body.data).toMatchObject({ objects: 7, sizeBytes: 70, pending: false })
+    })
+
     it('fails closed for ambiguous d1 sql and mutating queue operations', async () => {
       const d1Read = await mintKey('d1 read', ['d1:read'])
       const d1Write = await mintKey('d1 write', ['d1:write'])
@@ -435,6 +630,18 @@ maybe('api keys e2e', () => {
       expect(
         (await call('GET', `${fixture.base}/ops/${query.body.data.opId}`, undefined, d1Read)).status
       ).toBe(403)
+
+      // Rename is a d1:write mutation: the read key is refused and the row
+      // keeps its name; the write key renames in place (same database_id).
+      const renamePath = `${fixture.base}/d1/databases/${fixture.databaseId}`
+      const newName = `renamed-${fixture.databaseId.slice(0, 10)}`
+      expect((await call('PATCH', renamePath, { name: newName }, d1Read)).status).toBe(403)
+      const renamed = await call('PATCH', renamePath, { name: newName }, d1Write)
+      expect(renamed.status).toBe(200)
+      expect(renamed.body.data.database).toMatchObject({
+        database_id: fixture.databaseId,
+        name: newName,
+      })
 
       const messagePath = `${fixture.base}/queues/${fixture.queueId}/messages`
       const messageBody = { messages: [{ body: 'hello' }] }
@@ -579,18 +786,34 @@ maybe('api keys e2e', () => {
     expect((await call('DELETE', `/api/v1/api-keys/${id}`)).status).toBe(200)
     expect((await call('GET', '/api/v1/backups', undefined, auth)).status).toBe(401)
 
+    // A key cannot be created already expired; an existing key is expired
+    // by moving its expiry into the past, after which it stops authenticating.
+    const pastExpiry = new Date(Date.now() - 1000).toISOString()
+    expect(
+      (
+        await call('POST', '/api/v1/api-keys', {
+          label: 'expired',
+          scopes: ['*'],
+          expiresAt: pastExpiry,
+        })
+      ).status
+    ).toBe(400)
     const expiring = await call('POST', '/api/v1/api-keys', {
       label: 'expired',
       scopes: ['*'],
-      expiresAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     })
+    expect(expiring.status).toBe(201)
+    const expiringAuth = { authorization: `Bearer ${expiring.body.data.key.token}` }
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(200)
     expect(
       (
-        await call('GET', '/api/v1/backups', undefined, {
-          authorization: `Bearer ${expiring.body.data.key.token}`,
+        await call('PATCH', `/api/v1/api-keys/${expiring.body.data.key.id}`, {
+          expiresAt: pastExpiry,
         })
       ).status
-    ).toBe(401)
+    ).toBe(200)
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(401)
   })
 
   describe('identity introspection', () => {
@@ -735,8 +958,16 @@ maybe('api keys e2e', () => {
       const expired = await call('POST', '/api/v1/api-keys', {
         label: 'expired introspectee',
         scopes: ['*'],
-        expiresAt: new Date(Date.now() - 1000).toISOString(),
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       })
+      expect(expired.status).toBe(201)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${expired.body.data.key.id}`, {
+            expiresAt: new Date(Date.now() - 1000).toISOString(),
+          })
+        ).status
+      ).toBe(200)
       expect(
         (
           await call('GET', '/api/v1/identity', undefined, {

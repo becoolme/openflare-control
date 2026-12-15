@@ -188,6 +188,27 @@ describe('redaction', () => {
     expect(JSON.stringify(out).length).toBeLessThan(17 * 1024)
   })
 
+  it('sanitizes access-key-named details by key name', () => {
+    const out = redactJson({
+      accessKey: 'camel-access-value',
+      nested: {
+        ACCESS_KEY: 'bare-access-value',
+        OF_R2_ACCESS_KEY: 'env-style-access-value',
+        accessKeyId: 'identifier-value',
+        label: 'visible',
+      },
+    }) as {
+      accessKey: string
+      nested: { ACCESS_KEY: string; OF_R2_ACCESS_KEY: string; accessKeyId: string; label: string }
+    }
+    expect(out.accessKey).toBe(REDACTED)
+    expect(out.nested.ACCESS_KEY).toBe(REDACTED)
+    expect(out.nested.OF_R2_ACCESS_KEY).toBe(REDACTED)
+    // Identifier-shaped names refer to a credential; they stay visible.
+    expect(out.nested.accessKeyId).toBe('identifier-value')
+    expect(out.nested.label).toBe('visible')
+  })
+
   it('redacts payload title, summary and data with event secrets', () => {
     const payload = buildPayload({
       type: 'backup.failed',

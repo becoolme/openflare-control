@@ -128,9 +128,15 @@ const globalComponents = {
   ContainerSpecForm,
 }
 
-function mountPanel(props: Record<string, unknown>) {
+function mountPanel(
+  props: Record<string, unknown>,
+  attrs: Record<string, unknown> = {},
+  attach = false
+) {
   return mount(AppUploadPanel, {
+    ...(attach ? { attachTo: document.body } : {}),
     props: props as never,
+    attrs,
     global: { components: globalComponents, stubs: { teleport: true } },
   })
 }
@@ -300,6 +306,140 @@ describe('app upload panel', () => {
     await vi.advanceTimersByTimeAsync(2500)
     expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
     w.unmount()
+  })
+
+  it('does not create the app when the panel is unmounted mid-upload', async () => {
+    let finishUpload!: (value: unknown) => void
+    mocks.upload.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve
+        })
+    )
+    const busyChanges: boolean[] = []
+    const packedChanges: boolean[] = []
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {
+        onBusyChange: (busy: boolean) => busyChanges.push(busy),
+        onPackedContextChange: (packed: boolean) => packedChanges.push(packed),
+      }
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-name]').setValue('api')
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    expect(mocks.upload).toHaveBeenCalled()
+    expect(w.emitted('busy-change')?.some(([busy]) => busy === true)).toBe(true)
+
+    w.unmount()
+    finishUpload({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'a'.repeat(64),
+      bytes: 128,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    await flushPromises()
+    expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+    expect(busyChanges.at(-1)).toBe(false)
+    expect(packedChanges.at(-1)).toBe(false)
+  })
+
+  it('marks invalid create fields inline and focuses the first invalid control', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {},
+      true
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    const name = w.get('#app-upload-name')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(name.attributes('aria-describedby')).toBe('app-upload-name-error')
+    expect(w.get('#app-upload-name-error').text()).toContain('lowercase DNS label')
+    expect(mocks.upload).not.toHaveBeenCalled()
+    expect(focusSpy).toHaveBeenCalled()
+
+    await name.setValue('api')
+    await w.get('[data-upload-port]').setValue(0)
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    const port = w.get('#app-upload-port')
+    expect(port.attributes('aria-invalid')).toBe('true')
+    expect(port.attributes('aria-describedby')).toBe('app-upload-port-error')
+    expect(w.get('#app-upload-port-error').text()).toContain('between 1 and 65535')
+    expect(mocks.upload).not.toHaveBeenCalled()
+    focusSpy.mockRestore()
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('puts a server validation failure on the named upload field', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'a'.repeat(64),
+      bytes: 128,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    api.mockImplementation(async (_path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        throw Object.assign(new Error('Invalid request: ports.0.containerPort'), {
+          status: 400,
+          code: 'OF_BAD_REQUEST',
+        })
+      }
+      throw new Error('unexpected read')
+    })
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {},
+      true
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-name]').setValue('api')
+    await w.get('[data-upload-port]').setValue(8080)
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const port = w.get('#app-upload-port')
+    expect(port.attributes('aria-invalid')).toBe('true')
+    expect(port.attributes('aria-describedby')).toBe('app-upload-port-error')
+    expect(w.get('#app-upload-port-error').text()).toBe('Invalid request: ports.0.containerPort')
+    expect(w.find('[data-upload-submit-error]').exists()).toBe(false)
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    w.unmount()
+    document.body.innerHTML = ''
   })
 
   it('detects a framework and deploys a generated build', async () => {
@@ -517,6 +657,80 @@ describe('app upload panel', () => {
     w.unmount()
   })
 
+  it('surfaces a stale-status warning when build polling fails and stops silent retries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'd'.repeat(64),
+      bytes: 64,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    let deploymentsDown = true
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        return {
+          container: { name: 'api', teamId: 'team-1' },
+          deployment: {
+            deploymentId: 'dep_9',
+            status: 'BUILDING',
+            createdAt: '2026-12-10T00:00:00Z',
+          },
+        }
+      }
+      if (path.endsWith('/deployments')) {
+        if (deploymentsDown) throw new Error('deployments endpoint down')
+        return {
+          deployments: [
+            { deploymentId: 'dep_9', status: 'ACTIVE', createdAt: '2026-12-10T00:00:00Z' },
+          ],
+        }
+      }
+      throw new Error(`unexpected ${path}`)
+    })
+    const deploymentReads = () =>
+      api.mock.calls.filter(
+        ([path, o]) => String(path).endsWith('/deployments') && o?.method !== 'POST'
+      ).length
+
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'deploy',
+      appName: 'api',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(2500)
+    await flushPromises()
+    expect(deploymentReads()).toBe(1)
+    const warning = w.get('[data-upload-poll-error]')
+    expect(warning.text()).toContain('Could not refresh the build status')
+    expect(warning.text()).toContain('deployments endpoint down')
+    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.text()).toContain('This status may be out of date.')
+
+    // Automatic polling has stopped: no silent background retries.
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(deploymentReads()).toBe(1)
+
+    deploymentsDown = false
+    await w.get('[data-upload-refresh-status]').trigger('click')
+    await flushPromises()
+    expect(deploymentReads()).toBe(2)
+    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('excludes detected secret files by default and can include them', async () => {
     const w = mountPanel({
       cell: 'cell-1',
@@ -552,6 +766,17 @@ describe('new app upload card', () => {
     expect(w.find('[data-upload-page]').exists()).toBe(true)
     expect(w.get('[data-upload-summary]').text()).toContain('files')
     expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    const confirmDialog = vi.fn().mockReturnValue(false)
+    Object.defineProperty(window, 'confirm', {
+      configurable: true,
+      writable: true,
+      value: confirmDialog,
+    })
+    await w.get('[data-upload-back]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    confirmDialog.mockReturnValue(true)
     await w.get('[data-upload-back]').trigger('click')
     await flushPromises()
     expect(w.find('[data-source-chooser]').exists()).toBe(true)

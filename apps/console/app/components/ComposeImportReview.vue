@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
 import {
   composeDiffValue,
   composeImportApiPath,
@@ -14,7 +15,14 @@ import {
  * applied silently.
  */
 const props = defineProps<{ cell: string; team: string }>()
+const emit = defineEmits<{
+  'busy-change': [busy: boolean]
+}>()
 const action = useAction()
+watch(action.pending, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => {
+  if (action.pending.value) emit('busy-change', false)
+})
 
 const text = ref('')
 const project = ref('')
@@ -39,11 +47,17 @@ function resetReview() {
   confirmed.value = false
   revisionChanged.value = false
 }
+// Editing any reviewed input invalidates the preview: the old revision and
+// confirmation must not stay deployable for text that was never reviewed.
+watch([text, project, environment], () => {
+  if (preview.value || deployed.value || confirmed.value) resetReview()
+})
 
 async function review() {
   if (!canReview.value) return
   error.value = null
   resetReview()
+  const reviewed = { text: text.value, project: project.value, environment: environment.value }
   let result: ComposePreview | undefined
   try {
     result = await action.run(
@@ -64,6 +78,16 @@ async function review() {
   }
   if (result === undefined) {
     error.value = action.error.value ?? 'Review failed'
+    return
+  }
+  // The operator may have edited the input while the review was in flight;
+  // never attach the returned revision to text it did not review.
+  if (
+    text.value !== reviewed.text ||
+    project.value !== reviewed.project ||
+    environment.value !== reviewed.environment
+  ) {
+    error.value = 'Input changed during review — review it again before deploying.'
     return
   }
   preview.value = result
@@ -109,6 +133,8 @@ async function deploy() {
 
 function changeSummary(service: ComposePreviewService): string {
   if (service.action === 'conflict') return 'already deployed — rename or remove it before import'
+  if (service.action === 'resume')
+    return 'belongs to this exact revision — deploy adopts it instead of conflicting'
   return 'new service'
 }
 </script>
@@ -256,7 +282,7 @@ function changeSummary(service: ComposePreviewService): string {
     >
       <div class="ch-h">
         <span class="t mono">{{ service.name }}</span>
-        <UiBadge :tone="service.action === 'create' ? 'ok' : 'warn'" dot>{{
+        <UiBadge :tone="service.action === 'conflict' ? 'warn' : 'ok'" dot>{{
           service.action
         }}</UiBadge>
       </div>
@@ -288,6 +314,10 @@ function changeSummary(service: ComposePreviewService): string {
       </table>
       <p v-else-if="service.action === 'conflict'" class="csf-hint"
         >The deployed spec matches this service, but import never updates an existing container.</p
+      >
+      <p v-else-if="service.action === 'resume'" class="csf-hint"
+        >This container belongs to the same compose revision; deploying adopts it instead of
+        conflicting, then creates only the services still missing.</p
       >
       <div class="nc-kv" style="margin-top: 10px">
         <div

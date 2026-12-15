@@ -564,24 +564,30 @@ contract, but external deployments are not part of the `builds` profile.
   under `<teamId>/`. It is delivered in the claim response, never stored in the
   job row and never returned by a management API. A build step never sees it.
 - **Rotation:** rotating a credential bumps `revision`, which changes the render
-  fingerprint and republishes the cell inputs. Existing deployments keep their
-  digest and continue to pull until the old credential is revoked; the plane
-  revokes it after the registry reports no active pulls, or after the configured
-  grace period.
+  fingerprint and republishes the cell inputs. The bump is also the revocation:
+  the registry shim rejects older revisions immediately, and republished cells
+  pull with the current revision.
 - **Scope check:** the existing `assertCredentialScope` check applies to the
   first-party registry as well. A team cannot use its credential to pull another
   team's repository.
-- **Registry-side credential contract:** the shim verifies credentials
-  statelessly from a shared secret, so no per-team user database is
-  provisioned in the upstream registry. The username encodes the principal —
+- **Registry-side credential contract:** the shim verifies password
+  derivation statelessly from a shared secret and reads only the revision
+  state through the plane's narrow authenticated internal endpoint, so no
+  control-plane database credential is mounted in the shim and no per-team
+  user database is provisioned in the upstream registry. The username encodes
+  the principal —
   `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or `push` — and the
   password is
   `base64url(HMAC-SHA256(secret, "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>"))`.
-  Rotating a credential is a revision bump. The old pair stops verifying when
-  the shared secret changes; under the same secret the shim still accepts
-  older revisions, so existing deployments keep pulling until they are
-  republished with the new revision. Build completion owns the rotation and
-  republishes every cell whose active container spec names the credential.
+  Rotating a credential is a revision bump. Derivation alone can recompute
+  older revisions under the same shared secret, so the shim asks the plane for
+  the hidden credential row's current revision on every verification and
+  rejects usernames naming any other revision. A team without a row yet is
+  at revision 1, which allows its first claim before completion
+  creates the row. The same rule applies to pull and push passwords, the
+  token endpoint's password grant, and bearer tokens minted before the bump.
+  Build completion owns the rotation and republishes every cell whose active
+  container spec names the credential.
   A `pull` credential may only pull; a `push` credential may
   pull, push and delete, each only under its own `<teamId>/` prefix. The
   catalog endpoint is never granted. The plane mints through
@@ -1055,9 +1061,11 @@ Add nullable columns to `plane_team_quotas`; `null` means the platform default,
 Quota checks are plane-side. A runner cannot bypass them by claiming a job.
 The checks are:
 
-- Upload: current upload bytes + this body <= the team upload quota. The check
-  is serialized with a per-team advisory lock so concurrent uploads cannot
-  overshoot.
+- Upload: before the first byte is stored, the request reserves its declared
+  length (or, for a chunked body, the bytes the team quota still allows) in a
+  per-team in-flight ledger. The committed bytes are then rechecked under the
+  per-team advisory lock. Concurrent uploads therefore cannot overshoot the
+  team quota, and a declared body that cannot fit is refused before it is read.
 - Enqueue: the team has fewer than `build_concurrency` non-terminal builds and
   has not exceeded the monthly build count or estimated minutes. A refusal is
   `429 OF_BUILD_QUOTA_EXCEEDED` with the limiting dimension.

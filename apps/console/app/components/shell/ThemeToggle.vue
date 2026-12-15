@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 const { theme, toggleTheme } = useTheme()
+const { t } = useI18n()
 </script>
 
 <template>
   <button
     type="button"
     class="ibtn theme-toggle"
-    :aria-label="theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-    :title="theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+    :aria-label="theme === 'light' ? t('theme.switchToDark') : t('theme.switchToLight')"
+    :title="theme === 'light' ? t('theme.switchToDark') : t('theme.switchToLight')"
     @click="toggleTheme"
   >
     <svg

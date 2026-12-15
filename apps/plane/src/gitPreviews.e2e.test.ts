@@ -378,6 +378,56 @@ maybe('pull request previews', () => {
     expect(fresh.previewId).not.toBe(preview.previewId)
   })
 
+  it('does not resurrect a closed preview from a delayed synchronize, but a reopen does', async () => {
+    const fixture = await createFixture()
+    await enablePreviews(fixture, { accessMode: 'PUBLIC' })
+    const sha1 = commitSha()
+    const sha2 = commitSha()
+    const opened = await webhook(prPayload(fixture, { action: 'opened', number: 13, sha: sha1 }))
+    expect(opened.body.data.outcome).toBe('PREVIEW_ENQUEUED')
+    const pushed = await webhook(
+      prPayload(fixture, { action: 'synchronize', number: 13, sha: sha2 })
+    )
+    expect(pushed.body.data.outcome).toBe('PREVIEW_ENQUEUED')
+    const [preview] = await previewsOf(fixture, 'live')
+    expect(preview).toMatchObject({ status: 'ACTIVE', headSha: sha2, accessMode: 'PUBLIC' })
+    const previewWorkerId = `${fixture.team}:pr-13--${fixture.worker}`
+
+    const closed = await webhook(
+      prPayload(fixture, { action: 'closed', number: 13, sha: sha2, merged: true })
+    )
+    expect(closed.body.data.outcome).toBe('PREVIEW_CLOSED')
+    expect(await previewsOf(fixture, 'live')).toEqual([])
+    const [history] = await previewsOf(fixture, 'all')
+    expect(history).toMatchObject({ previewId: preview.previewId, status: 'CLOSED' })
+
+    // A pre-close synchronize delivered for the first time after teardown
+    // (fresh delivery id) must not recreate the preview or its worker.
+    for (const staleSha of [sha1, sha2]) {
+      const delayed = await webhook(
+        prPayload(fixture, { action: 'synchronize', number: 13, sha: staleSha })
+      )
+      expect(delayed.status).toBe(202)
+      expect(delayed.body.data.outcome).toBe('PREVIEW_IGNORED')
+      expect(await previewsOf(fixture, 'live')).toEqual([])
+      const rows = await pool.query('select status from plane_git_previews where binding_id=$1', [
+        fixture.bindingId,
+      ])
+      expect(rows.rows).toEqual([{ status: 'CLOSED' }])
+      const worker = await pool.query('select 1 from plane_workers where id=$1', [previewWorkerId])
+      expect(worker.rows).toHaveLength(0)
+    }
+
+    // An explicit reopen still starts a fresh preview lifetime.
+    const reopened = await webhook(
+      prPayload(fixture, { action: 'reopened', number: 13, sha: sha2 })
+    )
+    expect(reopened.body.data.outcome).toBe('PREVIEW_ENQUEUED')
+    const [fresh] = await previewsOf(fixture, 'live')
+    expect(fresh.previewId).not.toBe(preview.previewId)
+    expect(fresh).toMatchObject({ status: 'ACTIVE', headSha: sha2 })
+  })
+
   it('ignores pull requests against other base branches', async () => {
     const fixture = await createFixture()
     await enablePreviews(fixture)
@@ -659,8 +709,10 @@ maybe('pull request previews', () => {
       teamId: fixture.team,
       name: 'pr-99--squat',
     })
+    // `--` is outside the canonical worker-name shape, so the preview label
+    // can never be claimed: the name is refused before the reservation check.
     expect(create.status).toBe(400)
-    expect(JSON.stringify(create.body)).toContain('reserved for previews')
+    expect(JSON.stringify(create.body)).toMatch(/Invalid request: name|reserved for previews/)
   })
 
   it('disabling previews and the orphan sweep tear down live previews', async () => {

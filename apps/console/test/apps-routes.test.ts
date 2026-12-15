@@ -67,6 +67,7 @@ describe('old /containers URLs', () => {
       '/variables',
       '/domains',
       '/volumes',
+      '/migration',
       '/settings',
     ]) {
       expect(legacyContainersRedirect(seg(`s/api${tab}`), { team: 'team 1' })).toEqual({

@@ -594,7 +594,7 @@ maybe('step-up enforcement e2e', () => {
     }
   })
 
-  it('stale console sessions cannot create a team notification channel or rotate its secret', async () => {
+  it('stale console sessions cannot create, reveal or rotate a team notification secret', async () => {
     const since = await dbNow()
     const { secret } = await adminWithTotp()
     const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
@@ -604,6 +604,7 @@ maybe('step-up enforcement e2e', () => {
     const cipher = createSecretsCipher(SECRETS_KEY)
     const channelsBase = `/api/v1/teams/${team}/notifications/channels`
     const rotatePath = `${channelsBase}/${channelId}/rotate-secret`
+    const revealPath = `${channelsBase}/${channelId}/reveal-secret`
     const sealedOf = async () =>
       (
         await pool.query(
@@ -647,6 +648,16 @@ maybe('step-up enforcement e2e', () => {
       })
       expect(JSON.stringify(rotate.body)).not.toContain(originalSecret)
 
+      const reveal = await call('POST', revealPath, session(token))
+      expect(reveal.status, reveal.text).toBe(403)
+      expect(reveal.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'teams.notification_channel.reveal_secret',
+        mode: 'grace',
+        resource: revealPath,
+      })
+      expect(JSON.stringify(reveal.body)).not.toContain(originalSecret)
+
       const create = await call('POST', channelsBase, session(token), {
         kind: 'webhook',
         name: 'stale create',
@@ -667,6 +678,9 @@ maybe('step-up enforcement e2e', () => {
       // A fresh proof opens the grace window: rotation returns the new
       // secret once and seals it in place of the old one.
       expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+      const revealed = await call('POST', revealPath, session(token))
+      expect(revealed.status, revealed.text).toBe(200)
+      expect(revealed.body.data.secret).toBe(originalSecret)
       const rotated = await call('POST', rotatePath, session(token))
       expect(rotated.status, rotated.text).toBe(200)
       expect(rotated.body.data.secret).toMatch(/^whsec_/)
@@ -699,6 +713,7 @@ maybe('step-up enforcement e2e', () => {
       expect(denied.map((e) => e.details.stepUpAction)).toEqual(
         expect.arrayContaining([
           'teams.notification_channel.create',
+          'teams.notification_channel.reveal_secret',
           'teams.notification_channel.rotate_secret',
         ])
       )

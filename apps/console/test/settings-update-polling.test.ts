@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   job: vi.fn(),
   check: vi.fn(),
   startUpdate: vi.fn(),
+  gitConnections: vi.fn(),
+  createGitConnection: vi.fn(),
+  gitConnection: vi.fn(),
+  patchGitConnection: vi.fn(),
   gitInstallations: vi.fn(),
   gitHubApps: vi.fn(),
   putGitInstallation: vi.fn(),
@@ -29,6 +33,10 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiUpdateJob: mocks.job,
   apiUpdateCheck: mocks.check,
   apiStartUpdate: mocks.startUpdate,
+  apiGitConnections: mocks.gitConnections,
+  apiCreateGitConnection: mocks.createGitConnection,
+  apiGitConnection: mocks.gitConnection,
+  apiPatchGitConnection: mocks.patchGitConnection,
   apiGitInstallations: mocks.gitInstallations,
   apiGitHubApps: mocks.gitHubApps,
   apiPutGitInstallation: mocks.putGitInstallation,
@@ -36,6 +44,10 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiSwitchScaleZero: mocks.switchScaleZero,
   apiSwitchUpdateChannel: mocks.switchChannel,
 }))
+
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
 
 const queuedJob = {
   id: 'job-1',
@@ -72,7 +84,10 @@ function statusWithActiveJob() {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  mockHidden(false)
   for (const fn of Object.values(mocks)) fn.mockReset()
+  mocks.job.mockResolvedValue({ job: queuedJob })
+  mocks.gitConnections.mockResolvedValue({ connections: [] })
   mocks.gitInstallations.mockResolvedValue({ installations: [] })
   mocks.gitHubApps.mockResolvedValue({ apps: [] })
   mocks.status.mockResolvedValue(statusWithActiveJob())
@@ -101,6 +116,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
   vi.unstubAllGlobals()
 })
 
@@ -125,5 +141,69 @@ describe('settings update polling', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(10000)
     expect(mocks.job).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses update-job polling while hidden and resumes on visibility return', async () => {
+    mockHidden(true)
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.job).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(3)
+    page.unmount()
+  })
+
+  it('defers terminal handling that completes while hidden until the tab returns', async () => {
+    const succeededJob = {
+      ...queuedJob,
+      status: 'SUCCEEDED',
+      finishedAt: '2026-12-07T00:01:00Z',
+    }
+    let finishJob!: (value: { job: typeof succeededJob }) => void
+    mocks.job.mockImplementationOnce(
+      () =>
+        new Promise<{ job: typeof succeededJob }>((resolve) => {
+          finishJob = resolve
+        })
+    )
+    mocks.job.mockResolvedValue({ job: succeededJob })
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    finishJob({ job: succeededJob })
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+    expect(mocks.job).toHaveBeenCalledTimes(1)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocks.job).toHaveBeenCalledTimes(2)
+    expect(mocks.status).toHaveBeenCalledTimes(2)
+    page.unmount()
   })
 })

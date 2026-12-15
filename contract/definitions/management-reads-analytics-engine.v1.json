@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-analytics-engine",
+  "version": 1,
+  "owner": "analytics-engine",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/analytics/ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/ops",
+      "fields": [
+        "ops[].createdAt",
+        "ops[].databaseId",
+        "ops[].error",
+        "ops[].expiresAt",
+        "ops[].id",
+        "ops[].kind",
+        "ops[].resourceKey",
+        "ops[].result",
+        "ops[].seq",
+        "ops[].status",
+        "ops[].workerId"
+      ],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/analytics.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/analyticsQuery.e2e.test.ts submits queries and polls the operation reads; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/analytics/ops/{opId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/ops/{opId}",
+      "fields": [
+        "op.createdAt",
+        "op.databaseId",
+        "op.error",
+        "op.expiresAt",
+        "op.id",
+        "op.kind",
+        "op.resourceKey",
+        "op.result",
+        "op.seq",
+        "op.status",
+        "op.workerId"
+      ],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/analytics.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/analyticsQuery.e2e.test.ts submits queries and polls the operation reads; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/analytics/ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/ops",
+      "io": "query",
+      "fields": ["teamId"],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/services/analytics.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

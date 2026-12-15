@@ -24,11 +24,17 @@ import type {
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
 
+export interface CellPublicTcpCapability {
+  address: string
+  portRange: [number, number]
+}
+
 export interface CellInfo {
   cellId: string
   clusterId: string
   revision: number
-  capabilities?: Record<string, boolean> | null
+  /** Mostly boolean feature bits; public TCP is the one structured capability. */
+  capabilities?: Record<string, boolean | CellPublicTcpCapability> | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
@@ -125,6 +131,23 @@ export interface GitConnectionInfo {
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
+}
+
+export interface GitConnectionCreateInput {
+  provider: Exclude<GitProviderId, 'github'>
+  displayName: string
+  baseUrl: string
+  accessToken: string
+  tokenUsername?: string | null
+  webhookSecret?: string
+}
+
+export interface GitConnectionPatchInput {
+  displayName?: string
+  status?: GitInstallationStatus
+  accessToken?: string
+  tokenUsername?: string | null
+  rotateWebhookSecret?: true
 }
 
 export interface GitRepositoryBindingInfo {
@@ -720,20 +743,24 @@ export function useCellSelection() {
   const cells = useState<CellInfo[]>('openflare-cells', () => [])
   const pending = useState('openflare-cells-pending', () => false)
   const error = useState<string | null>('openflare-cells-error', () => null)
+  const activeRequests = useState('openflare-cells-active-requests', () => 0)
 
   async function refresh() {
+    activeRequests.value += 1
     pending.value = true
     error.value = null
     try {
       const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
       cells.value = data.cells
+      error.value = null
       if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
         cellId.value = data.cells[0]?.cellId ?? null
       }
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
-      pending.value = false
+      activeRequests.value -= 1
+      pending.value = activeRequests.value > 0
     }
   }
 
@@ -745,23 +772,71 @@ export function useCellSelection() {
  *  explicit `true`. Opt-in features (containers) are shown only then: a
  *  cell that has not reported capabilities does not count as enabled. */
 export function useCellCapabilities() {
-  const { activeCell, cells } = useCellSelection()
+  const { activeCell, cells, pending, error, refresh } = useCellSelection()
   const caps = computed(
     () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
   )
-  return { caps, has: (key: string) => caps.value?.[key] === true }
+  return { caps, pending, error, refresh, has: (key: string) => caps.value?.[key] === true }
 }
 
-/** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops). */
-export async function waitForOp(cellId: string, opId: string, timeoutMs = 15_000): Promise<OpInfo> {
-  const started = Date.now()
+/** The op was accepted but polling it failed until the wait deadline, so
+ *  its outcome is unknown. Carries the op id so callers can surface a
+ *  "submitted — do not resend" state instead of discarding the only
+ *  confirmation handle and inviting a duplicate non-idempotent retry. */
+export class OpOutcomeUnknownError extends Error {
+  constructor(
+    readonly cellId: string,
+    readonly opId: string,
+    readonly pollError?: unknown
+  ) {
+    super(`operation submitted but its outcome is unknown (op ${opId}) — do not resend`)
+    this.name = 'OpOutcomeUnknownError'
+  }
+}
+
+/** Transient poll failures are worth retrying until the deadline: the poll
+ *  is a read-only GET, and one plane 500 or network blip after the submit
+ *  was accepted must not destroy the op id. A 404 is not retried but is
+ *  still outcome-unknown (the op may have been reaped); auth and other
+ *  client errors propagate unchanged. */
+function isTransientOpPollError(error: unknown): boolean {
+  if (error instanceof ConsoleApiError)
+    return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500
+  return true
+}
+
+interface WaitForOpDeps {
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+/** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops).
+ *  Returns the op while still PENDING once `timeoutMs` elapses; throws
+ *  {@link OpOutcomeUnknownError} when polls keep failing past the deadline
+ *  (or the op is gone), so the submitter keeps the op id. */
+export async function waitForOp(
+  cellId: string,
+  opId: string,
+  timeoutMs = 15_000,
+  deps: WaitForOpDeps = {}
+): Promise<OpInfo> {
+  const now = deps.now ?? Date.now
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const started = now()
   for (;;) {
-    const found = await consoleApi<{ channel: string; op: OpInfo }>(
-      `/api/v1/cells/${encodeURIComponent(cellId)}/ops/${encodeURIComponent(opId)}?waitMs=500`
-    )
-    if (found.op.status !== 'PENDING') return found.op
-    if (Date.now() - started > timeoutMs) return found.op
-    await new Promise((r) => setTimeout(r, 250))
+    try {
+      const found = await consoleApi<{ channel: string; op: OpInfo }>(
+        `/api/v1/cells/${encodeURIComponent(cellId)}/ops/${encodeURIComponent(opId)}?waitMs=500`
+      )
+      if (found.op.status !== 'PENDING') return found.op
+      if (now() - started > timeoutMs) return found.op
+    } catch (error) {
+      if (error instanceof ConsoleApiError && error.status === 404)
+        throw new OpOutcomeUnknownError(cellId, opId, error)
+      if (!isTransientOpPollError(error)) throw error
+      if (now() - started > timeoutMs) throw new OpOutcomeUnknownError(cellId, opId, error)
+    }
+    await sleep(250)
   }
 }
 
@@ -973,6 +1048,26 @@ export interface GitBindingInput {
 
 export function apiGitConnections() {
   return consoleApi<{ connections: GitConnectionInfo[] }>('/api/v1/git-deploy/connections')
+}
+
+export function apiCreateGitConnection(input: GitConnectionCreateInput) {
+  return consoleApi<{ connection: GitConnectionInfo; webhookSecret?: string }>(
+    '/api/v1/git-deploy/connections',
+    { method: 'POST', body: input }
+  )
+}
+
+export function apiGitConnection(connectionId: string) {
+  return consoleApi<{ connection: GitConnectionInfo }>(
+    `/api/v1/git-deploy/connections/${enc(connectionId)}`
+  )
+}
+
+export function apiPatchGitConnection(connectionId: string, input: GitConnectionPatchInput) {
+  return consoleApi<{ connection: GitConnectionInfo; webhookSecret?: string }>(
+    `/api/v1/git-deploy/connections/${enc(connectionId)}`,
+    { method: 'PATCH', body: input }
+  )
 }
 
 export function apiGitInstallations() {
@@ -1388,16 +1483,35 @@ export function apiCreateD1(cell: string, teamId: string, name: string) {
   })
 }
 
+export function apiRenameD1(cell: string, databaseId: string, name: string) {
+  return consoleApi<{ database: D1DatabaseInfo }>(
+    `/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}`,
+    {
+      method: 'PATCH',
+      body: { name },
+    }
+  )
+}
+
 export function apiDeleteD1(cell: string, databaseId: string) {
   return consoleApi(`/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}`, {
     method: 'DELETE',
   })
 }
 
-export function apiD1Query(cell: string, databaseId: string, sql: string, params: unknown[] = []) {
+export function apiD1Query(
+  cell: string,
+  databaseId: string,
+  sql: string,
+  params: unknown[] = [],
+  idempotencyKey?: string
+) {
   return consoleApi<{ op: OpInfo }>(
     `/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}/query`,
-    { method: 'POST', body: { sql, params } }
+    {
+      method: 'POST',
+      body: { sql, params, ...(idempotencyKey ? { idempotencyKey } : {}) },
+    }
   )
 }
 
@@ -1509,22 +1623,30 @@ export function useTeamSelection() {
   })
   const teams = useState<TeamInfo[]>('openflare-teams', () => [])
   const pending = useState('openflare-teams-pending', () => false)
+  const error = useState<string | null>('openflare-teams-error', () => null)
+  const activeRequests = useState('openflare-teams-active-requests', () => 0)
 
   async function refresh() {
+    activeRequests.value += 1
     pending.value = true
+    error.value = null
     try {
       const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
       teams.value = data.teams
+      error.value = null
       if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
         teamId.value = data.teams[0]?.teamId ?? null
       }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
     } finally {
-      pending.value = false
+      activeRequests.value -= 1
+      pending.value = activeRequests.value > 0
     }
   }
 
   const activeTeam = computed(() => teamId.value ?? teams.value[0]?.teamId ?? '')
-  return { teamId, activeTeam, teams, pending, refresh }
+  return { teamId, activeTeam, teams, pending, error, refresh }
 }
 
 /** Worker detail aggregate — one call returns everything the tabs need. */

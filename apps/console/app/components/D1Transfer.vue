@@ -30,6 +30,7 @@ const exportBusy = ref(false)
 const exportError = ref('')
 const exportDone = ref<{ bytes: number; sha256: string; tables: number; opId: string } | null>(null)
 const exportPending = ref(false)
+const downloading = ref(false)
 const downloadNote = ref('')
 
 function parseTables(raw: string): string[] | null {
@@ -84,13 +85,15 @@ async function runExport() {
     exportError.value = e instanceof Error ? e.message : String(e)
   } finally {
     exportBusy.value = false
+    exportPending.value = false
   }
 }
 
 async function downloadExport() {
-  if (!exportDone.value) return
+  if (!exportDone.value || downloading.value) return
   exportError.value = ''
   downloadNote.value = ''
+  downloading.value = true
   try {
     const minted = await consoleApi<{ path: string }>(
       `${base.value}/exports/${encodeURIComponent(exportDone.value.opId)}/download-url`,
@@ -130,6 +133,8 @@ async function downloadExport() {
     URL.revokeObjectURL(url)
   } catch (e) {
     exportError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    downloading.value = false
   }
 }
 
@@ -209,6 +214,7 @@ async function runImport() {
     importError.value = e instanceof Error ? e.message : String(e)
   } finally {
     importBusy.value = false
+    importPending.value = false
   }
 }
 
@@ -247,13 +253,22 @@ const csvNullValue = computed(() => {
   return null
 })
 
+const csvMarkerValid = computed(
+  () =>
+    csvNullMode.value !== 'marker' ||
+    (csvNullMarker.value.length > 0 && csvNullMarker.value.length <= 128)
+)
+const csvBlockedReason = computed(() => {
+  if (csvFile.value === null) return ''
+  if (!csvTableValid.value) return 'Enter the target table.'
+  if (!csvMarkerValid.value) return 'Enter a NULL marker of 1–128 characters.'
+  if (csvConfirm.value !== props.db.name) return `Type ${props.db.name} to confirm the import.`
+  return ''
+})
+
 const csvReady = computed(() => {
   if (csvFile.value === null || csvConfirm.value !== props.db.name || csvBusy.value) return false
-  if (!csvTableValid.value) return false
-  if (csvNullMode.value === 'marker') {
-    return csvNullMarker.value.length > 0 && csvNullMarker.value.length <= 128
-  }
-  return true
+  return csvTableValid.value && csvMarkerValid.value
 })
 
 async function responseFailure(res: Response, prefix: string): Promise<Error> {
@@ -343,6 +358,7 @@ async function runCsvImport() {
     csvError.value = e instanceof Error ? e.message : String(e)
   } finally {
     csvBusy.value = false
+    csvPending.value = false
   }
 }
 
@@ -393,7 +409,9 @@ const fmtBytes = (n: number) => {
           Export finished: {{ fmtBytes(exportDone.bytes) }}, {{ exportDone.tables }} table(s),
           sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
         </p>
-        <button class="btn btn-p" @click="downloadExport">Download .sql</button>
+        <button class="btn btn-p" :disabled="downloading" @click="downloadExport">{{
+          downloading ? 'Downloading…' : 'Download .sql'
+        }}</button>
         <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
       <p v-if="exportError" class="error">{{ exportError }}</p>
@@ -422,7 +440,9 @@ const fmtBytes = (n: number) => {
             type="text"
             maxlength="256"
             placeholder="users"
+            required
             :disabled="csvBusy"
+            :aria-invalid="!csvTableValid"
           />
         </label>
         <label>
@@ -435,7 +455,14 @@ const fmtBytes = (n: number) => {
         </label>
         <label v-if="csvNullMode === 'marker'">
           NULL marker
-          <input v-model="csvNullMarker" type="text" maxlength="128" :disabled="csvBusy" />
+          <input
+            v-model="csvNullMarker"
+            type="text"
+            maxlength="128"
+            required
+            :disabled="csvBusy"
+            :aria-invalid="!csvMarkerValid"
+          />
         </label>
       </div>
       <p v-if="csvNullMode !== 'none'" class="hint">
@@ -448,10 +475,18 @@ const fmtBytes = (n: number) => {
           {{ fmtBytes(csvFile.size) }} into <strong>{{ csvTable || '…' }}</strong>
           <input v-model="csvConfirm" type="text" :disabled="csvBusy" />
         </label>
-        <button class="btn btn-s danger" :disabled="!csvReady" @click="runCsvImport">
+        <button
+          class="btn btn-s danger"
+          :disabled="!csvReady"
+          :aria-describedby="csvBlockedReason ? 'csv-blocked-reason' : undefined"
+          @click="runCsvImport"
+        >
           {{ csvPending ? 'importing…' : csvBusy ? 'converting…' : 'Import CSV' }}
         </button>
       </div>
+      <p v-if="csvFile && csvBlockedReason" id="csv-blocked-reason" class="hint" role="status">
+        {{ csvBlockedReason }}
+      </p>
       <p v-if="csvPending" class="pending">
         The CSV import op is still pending — no rows are complete unless the op acks DONE. This page
         keeps waiting; the op continues even if you leave.

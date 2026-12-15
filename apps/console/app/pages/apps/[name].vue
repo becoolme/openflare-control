@@ -28,6 +28,7 @@ const tabs = computed(() =>
     { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
     { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
     { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
+    { label: 'Migration', name: 'apps-name-migration', path: '/migration' },
     { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
   ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
 )
@@ -67,7 +68,7 @@ const { copy } = useCopy()
             </div>
             <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
               <template v-if="host">
-                <a :href="`https://${host}`" target="_blank" rel="noopener" style="color: var(--t2)">{{ host }}</a>
+                <a :href="`https://${host}`" target="_blank" rel="noopener" style="color: var(--t2); min-width: 0; overflow: hidden; text-overflow: ellipsis" :title="host">{{ host }}</a>
                 <UiIconButton icon="copy" label="Copy URL" @click="copy(`https://${host}`)" />
                 <span class="dim">·</span>
               </template>

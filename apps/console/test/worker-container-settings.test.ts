@@ -62,6 +62,9 @@ describe('WorkerContainerSettings', () => {
     await inputs[1]!.setValue('5')
     expect(wrapper.emitted('validity')?.at(-1)).toEqual([false])
     expect(wrapper.text()).toContain('outside the platform bounds')
+    expect(wrapper.get('#ct-0-vcpu-error').text()).toContain('0.0625 to 4')
+    expect(inputs[1]!.attributes('aria-invalid')).toBe('true')
+    expect(inputs[1]!.attributes('aria-describedby')).toBe('ct-0-vcpu-error')
 
     await wrapper.get('select').setValue('basic')
     expect(wrapper.emitted('validity')?.at(-1)).toEqual([true])
@@ -81,5 +84,8 @@ describe('WorkerContainerSettings', () => {
     expect((wrapper.emitted('change') ?? []).length).toBe(before)
     expect(wrapper.emitted('validity')?.at(-1)).toEqual([false])
     expect(wrapper.text()).toContain('max instances must be an integer')
+    expect(wrapper.get('#ct-0-max-error').text()).toContain('whole number from 0 to 1024')
+    expect(max.attributes('aria-invalid')).toBe('true')
+    expect(max.attributes('aria-describedby')).toBe('ct-0-max-error')
   })
 })

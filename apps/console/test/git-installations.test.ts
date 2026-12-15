@@ -10,9 +10,11 @@ import {
   type GitInstallationInfo,
   type GitInstallationInput,
 } from '~/composables/useConsoleApi'
+import { translate } from '~/composables/useI18n'
 import {
   type GitInstallationDraft,
   gitInstallationInputFrom,
+  gitInstallationValidationKey,
   isValidGitInstallationId,
   isValidGitSecretReference,
   normalizeGitInstallationDraft,
@@ -58,10 +60,12 @@ function mountManager(props: Record<string, unknown> = {}) {
       loading: false,
       unavailable: false,
       error: null,
+      loadError: null,
       pending: false,
       dialogOpen: false,
       editing: false,
       formError: null,
+      fieldErrors: {},
       installationId: '',
       appId: '',
       accountLogin: '',
@@ -132,18 +136,34 @@ describe('git installation validation', () => {
 
   it('returns concise field errors before any server request is needed', () => {
     expect(validateGitInstallationDraft({ ...validDraft, installationId: 'abc' })).toBe(
-      'Invalid installation ID.'
+      'invalidInstallationId'
     )
-    expect(validateGitInstallationDraft({ ...validDraft, appId: 'x777' })).toBe('Invalid app ID.')
+    expect(validateGitInstallationDraft({ ...validDraft, appId: 'x777' })).toBe('invalidAppId')
     expect(validateGitInstallationDraft({ ...validDraft, accountLogin: '   ' })).toBe(
-      'Invalid account login.'
+      'invalidAccountLogin'
     )
     expect(
       validateGitInstallationDraft({ ...validDraft, privateKeySecretRef: 'env:GITHUB_KEY' })
-    ).toBe('Invalid private key secret reference.')
+    ).toBe('invalidPrivateKeySecretRef')
     expect(
       validateGitInstallationDraft({ ...validDraft, webhookSecretRef: 'file:relative-secret' })
-    ).toBe('Invalid webhook secret reference.')
+    ).toBe('invalidWebhookSecretRef')
+  })
+
+  it('maps structural validation errors into both locale catalogs', () => {
+    for (const error of [
+      'invalidInstallationId',
+      'invalidAppId',
+      'invalidAccountLogin',
+      'invalidAccountType',
+      'invalidStatus',
+      'invalidPrivateKeySecretRef',
+      'invalidWebhookSecretRef',
+    ] as const) {
+      const key = gitInstallationValidationKey(error)
+      expect(translate('en', key)).not.toBe(key)
+      expect(translate('zh-CN', key)).not.toBe(translate('en', key))
+    }
   })
 
   it('builds row-transition upserts that only replace status', () => {
@@ -262,6 +282,31 @@ describe('GitInstallations', () => {
     expect(coded.get('[role="alert"] span.mono').text()).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
   })
 
+  it('distinguishes a load outage from unconfigured and emits retry', async () => {
+    const failed = mountManager({
+      installations: [],
+      unavailable: true,
+      loadError: 'control plane unavailable',
+    })
+    const failure = failed.get('[data-test="git-installations-load-error"]')
+    expect(failure.text()).toContain('GitHub installations could not be loaded')
+    expect(failure.text()).toContain('control plane unavailable')
+    expect(failed.text()).not.toContain('Not configured')
+    expect(failed.text()).not.toContain('No installations')
+    const add = failed.findAll('button').find((button) => button.text() === 'Add installation')!
+    expect(add.attributes('disabled')).toBeDefined()
+
+    await failure
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    expect(failed.emitted('refresh')).toHaveLength(1)
+
+    const stale = mountManager({ loadError: 'control plane unavailable' })
+    expect(stale.text()).toContain('openflare-test')
+    expect(stale.get('[data-test="git-installations-load-error"]').exists()).toBe(true)
+  })
+
   it('renders the registration form with external references only and emits input/save/cancel', async () => {
     const wrapper = mountManager({ dialogOpen: true })
     expect(wrapper.text()).toContain('Add installation')
@@ -308,6 +353,23 @@ describe('GitInstallations', () => {
     const allOptions = wrapper.findAll('option').map((option) => option.text())
     expect(options).toEqual(['Organization', 'User'])
     expect(allOptions).toEqual(['Organization', 'User', 'ACTIVE', 'SUSPENDED', 'REMOVED'])
+  })
+
+  it('associates a field error with its control and reports edits to the parent', async () => {
+    const wrapper = mountManager({
+      dialogOpen: true,
+      fieldErrors: { privateKeySecretRef: 'Invalid request: privateKeySecretRef' },
+    })
+    const input = wrapper.get('#git-installation-private-key-secret-ref')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(
+      'git-installation-private-key-secret-ref-error'
+    )
+    expect(wrapper.get('#git-installation-private-key-secret-ref-error').text()).toBe(
+      'Invalid request: privateKeySecretRef'
+    )
+    await input.setValue('file:/run/secrets/github_app_private_key')
+    expect(wrapper.emitted('clearField')).toEqual([['privateKeySecretRef']])
   })
 
   it('shows form validation and server errors inside the dialog', () => {

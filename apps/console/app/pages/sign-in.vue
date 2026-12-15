@@ -12,12 +12,15 @@ import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import ShellLogo from '~/components/shell/Logo.vue'
 import { useI18n } from '~/composables/useI18n'
 import { safeNext, type ConsolePrincipal } from '~/composables/useConsoleAuth'
+import { setupRequired } from '~/utils/accountLinks'
 import {
   PasskeyRequestError,
   orderedMethods,
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
+  type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
 
@@ -38,7 +41,10 @@ const signedInAs = ref<ConsolePrincipal | null>(null)
 /** What the principal holds, as the plane reports it. */
 const reported = ref<string[] | undefined>(undefined)
 /** Why a passkey cannot be used here, when the principal has one. */
-const passkeyBlocked = ref<string | null>(null)
+const passkeyBlocked = ref<PasskeySupport | null>(null)
+const passkeyBlockedText = computed(() =>
+  passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
+)
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
 
 interface SignInData {
@@ -52,7 +58,7 @@ function enterSecondStep(data: SignInData | undefined) {
   signedInAs.value = data?.principal ?? null
   reported.value = Array.isArray(data?.secondFactorMethods) ? data.secondFactorMethods : undefined
   const support = passkeySupport()
-  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support.message : null
+  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support : null
   method.value = methods.value[0] ?? 'recovery'
   code.value = ''
   step.value = 'second'
@@ -61,7 +67,9 @@ function enterSecondStep(data: SignInData | undefined) {
 const nextPath = () => (typeof route.query.next === 'string' ? safeNext(route.query.next) : '/')
 const landing = (principal: ConsolePrincipal | null | undefined) => {
   const next = nextPath()
-  if (principal?.kind === 'member') return next.startsWith('/workspace') ? next : '/workspace'
+  // Members reach the workspace and invitation links (accepting as themselves).
+  if (principal?.kind === 'member')
+    return next.startsWith('/workspace') || next.startsWith('/invite/') ? next : '/workspace'
   return next
 }
 
@@ -72,6 +80,8 @@ onMounted(async () => {
       data?: { legacyBasicAuth?: boolean }
     } | null
     if (stateBody?.data?.legacyBasicAuth) return window.location.replace('/')
+    // A fresh installation has no password to sign in with yet.
+    if (await setupRequired()) return window.location.replace('/setup')
     const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as { data?: SignInData } | null
@@ -99,6 +109,7 @@ function describe(status: number, code: string | undefined, retryAfter: string |
   }
   if (status === 401) return t('signIn.error.invalidCredentials')
   if (code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('signIn.error.insecureOrigin')
+  if (code === 'OF_SIGN_IN_FAILED') return t('signIn.error.generic')
   if (status === 502 || status === 503) return t('signIn.error.unreachablePlane')
   return t('signIn.error.generic')
 }
@@ -143,17 +154,16 @@ async function verify() {
     let proof: unknown
     if (method.value === 'passkey') {
       try {
-        proof = await passkeyProof('sign_in')
+        proof = await passkeyProof('sign_in', undefined, t)
       } catch (e) {
         if (e instanceof PasskeyRequestError) {
           if (e.code === 'OF_PASSKEYS_UNAVAILABLE') {
             // The plane has no relying party (any more): fall back to codes.
-            passkeyBlocked.value = e.message
+            passkeyBlocked.value = { ok: false, code: 'unavailable', message: e.message }
             method.value = methods.value[0] ?? 'recovery'
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
-            startOver()
-            error.value = t('signIn.error.expired')
+            if (await signOutAndReset()) error.value = t('signIn.error.expired')
             return
           }
           // Unavailable: the notice under the hint already says why.
@@ -161,7 +171,7 @@ async function verify() {
             e.code === 'OF_PASSKEYS_UNAVAILABLE'
               ? null
               : describe(e.status, e.code, e.retryAfter ?? null)
-        } else error.value = passkeyErrorMessage(e)
+        } else error.value = passkeyErrorMessage(e, t)
         return
       }
     } else proof = { method: method.value, code: code.value.replace(/\s+/g, '') }
@@ -182,8 +192,7 @@ async function verify() {
     }
     const ended = ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(body?.error?.code ?? '')
     if (ended) {
-      startOver()
-      error.value = t('signIn.error.expired')
+      if (await signOutAndReset()) error.value = t('signIn.error.expired')
       return
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
@@ -195,6 +204,7 @@ async function verify() {
 }
 
 function useMethod(next: SecondFactorMethod) {
+  if (pending.value) return
   method.value = next
   code.value = ''
   error.value = null
@@ -205,26 +215,55 @@ const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
   recovery: t('signIn.method.recovery'),
 }))
 
-/** Back to the password step; the half-finished session is dropped. */
-function startOver() {
+/** The Start-over button: inert while a sign-in or verification is already
+ *  pending, so a double-click cannot issue a second sign-out POST or clear
+ *  the code/error mid-flight. */
+async function startOver(): Promise<boolean> {
+  if (pending.value) return false
+  return signOutAndReset()
+}
+
+/** Back to the password step, once the half-finished session is confirmed
+ *  ended. On failure the second-factor step stays up with an error: the
+ *  cookie still presents that session, so claiming a fresh start would be
+ *  wrong. Returns whether the password step was restored. This is the
+ *  unguarded worker: verify() calls it while its own pending flag is set,
+ *  on the session-ended paths. */
+async function signOutAndReset(): Promise<boolean> {
+  pending.value = true
+  try {
+    const res = await fetch('/api/v1/auth/sign-out', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'x-openflare-console-request': '1' },
+    })
+    const body = (await res.json().catch(() => null)) as {
+      data?: { signedOut?: boolean }
+    } | null
+    if (!res.ok || body?.data?.signedOut !== true) throw new Error('sign-out not confirmed')
+  } catch {
+    error.value = t('signIn.error.unreachablePlane')
+    return false
+  } finally {
+    pending.value = false
+  }
   step.value = 'password'
   method.value = 'totp'
   reported.value = undefined
   passkeyBlocked.value = null
   code.value = ''
   error.value = null
-  void fetch('/api/v1/auth/sign-out', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'x-openflare-console-request': '1' },
-  }).catch(() => {})
+  return true
 }
 </script>
 
 <template>
   <main class="signin-page">
     <div class="signin-card card" :aria-busy="checking">
-      <div class="signin-head" style="display: flex; justify-content: space-between; align-items: center">
+      <div
+        class="signin-head"
+        style="display: flex; justify-content: space-between; align-items: center"
+      >
         <ShellLogo />
         <LanguageSwitcher />
       </div>
@@ -234,6 +273,9 @@ function startOver() {
           step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>
       </div>
+      <p v-if="checking" class="muted signin-hint" role="status" data-test="signin-checking">
+        {{ t('common.checking') }}
+      </p>
       <form
         v-if="step === 'second'"
         class="signin-form"
@@ -259,7 +301,7 @@ function startOver() {
           v-if="passkeyBlocked && method !== 'passkey'"
           class="muted signin-hint"
           data-test="passkey-unavailable"
-          >{{ passkeyBlocked }}</p
+          >{{ passkeyBlockedText }}</p
         >
         <label v-if="method !== 'passkey'" class="control-field"
           >{{ method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')
@@ -288,19 +330,21 @@ function startOver() {
               :key="m"
               type="button"
               class="signin-link"
+              :disabled="pending"
               :data-test="`switch-method-${m}`"
               @click="useMethod(m)"
               >{{ methodLabel[m] }}</button
             >
           </span>
-          <button type="button" class="signin-link" @click="startOver">{{
+          <button type="button" class="signin-link" :disabled="pending" @click="startOver">{{
             t('signIn.startOver')
           }}</button>
         </div>
       </form>
       <form v-else class="signin-form" @submit.prevent="submit">
         <label class="control-field"
-          >{{ t('signIn.login') }}<input
+          >{{ t('signIn.login')
+          }}<input
             v-model="login"
             name="login"
             class="inp"
@@ -311,7 +355,8 @@ function startOver() {
             maxlength="128"
         /></label>
         <label class="control-field"
-          >{{ t('signIn.password') }}<input
+          >{{ t('signIn.password')
+          }}<input
             v-model="password"
             name="password"
             type="password"
@@ -328,6 +373,9 @@ function startOver() {
       <p v-if="step === 'password'" class="muted signin-hint">
         {{ t('signIn.adminHint') }}
       </p>
+      <a v-if="step === 'password'" class="signin-link" href="/forgot-password">{{
+        t('signIn.forgotPassword')
+      }}</a>
     </div>
   </main>
 </template>
@@ -379,6 +427,10 @@ function startOver() {
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
+}
+.signin-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .signin-hint {
   margin: 0;

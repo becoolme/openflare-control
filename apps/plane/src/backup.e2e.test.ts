@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { createApp } from './routes.js'
+import { expireStaleBackupJobs } from './backupLeases.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -111,7 +112,15 @@ maybe('backup module e2e', () => {
         outcome: 'done',
         artifact: { file, bytes: 16, sha256: 'a'.repeat(64) },
         uploads: [
-          { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+          // A runner-sent late flag on an in-lease report is stripped: the
+          // plane alone attests late acceptance.
+          {
+            destinationId: 'dest-1',
+            name: 'offsite',
+            status: 'done',
+            key: `pref/${file}`,
+            late: true,
+          },
         ],
       },
       runner
@@ -128,6 +137,8 @@ maybe('backup module e2e', () => {
     expect(row.artifactFile).toBe(file)
     expect(row.artifactBytes).toBe(16)
     expect(row.encrypted).toBe(false)
+    expect(row.late).toBe(false)
+    expect(row.attemptCount).toBe(1)
 
     // download streams the artifact bytes with an attachment disposition
     const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
@@ -155,6 +166,120 @@ maybe('backup module e2e', () => {
     const missing = await call('GET', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
     expect(missing.status).toBe(404)
     expect(missing.body.error.code).toBe('OF_BACKUP_JOB_NOT_FOUND')
+  })
+
+  it('records a done report that arrives after a partition-longer-than-the-lease requeue, flagged late and restorable', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-02-03T00-00-00Z-late-${jobId}.tar.gz`
+    await writeFile(join(backupDir, file), 'late-partition-artifact')
+    // The plane became unreachable mid-job: heartbeats failed (log-only),
+    // the runner finished and uploaded offsite, and only then did its done
+    // report get through — after the lease lapsed. Expiring here requeues
+    // the row (first attempt), and the same complete request must then
+    // record the finished artifact instead of fencing it out.
+    await pool.query(
+      `update plane_backup_jobs set lease_expires_at=now() - interval '1 minute' where id=$1`,
+      [jobId]
+    )
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 24, sha256: 'e'.repeat(64) },
+        uploads: [
+          { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+        ],
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+    expect(done.body.data).toMatchObject({ completed: true, late: true })
+
+    const single = await call('GET', `/api/v1/backups/${jobId}`)
+    expect(single.body.data.backup).toMatchObject({
+      status: 'done',
+      artifactFile: file,
+      late: true,
+    })
+    expect(single.body.data.backup.uploads).toEqual([
+      { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}`, late: true },
+    ])
+    // Restorable from the console surface: the recorded artifact downloads.
+    const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('late-partition-artifact')
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+  })
+
+  it('records a late done report after a terminal lease reap, within the grace window only', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-02-04T00-00-00Z-late2-${jobId}.tar.gz`
+    await writeFile(join(backupDir, file), 'late-after-reap')
+    // Final attempt: the reap fails the row inside this very complete call,
+    // and the genuine finished artifact resurrects it as done+late.
+    await pool.query(
+      `update plane_backup_jobs
+          set lease_expires_at=now() - interval '1 minute', attempt_count=2
+        where id=$1`,
+      [jobId]
+    )
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 15, sha256: 'f'.repeat(64) },
+        uploads: [{ destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${file}` }],
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+    expect(done.body.data.late).toBe(true)
+    expect((await call('GET', `/api/v1/backups/${jobId}`)).body.data.backup).toMatchObject({
+      status: 'done',
+      artifactFile: file,
+      late: true,
+    })
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+
+    // Beyond the grace window the same report is fenced out: a stale runner
+    // cannot resurrect an old failure with an old artifact.
+    const stale = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const staleId = stale.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    await pool.query(
+      `update plane_backup_jobs
+          set lease_expires_at=now() - interval '1 minute', attempt_count=2
+        where id=$1`,
+      [staleId]
+    )
+    await expireStaleBackupJobs(pool)
+    await pool.query(
+      `update plane_backup_jobs set finished_at=now() - interval '25 hours' where id=$1`,
+      [staleId]
+    )
+    const tooLate = await call(
+      'POST',
+      `/api/internal/backup/jobs/${staleId}/complete`,
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 15, sha256: 'f'.repeat(64) },
+      },
+      runner
+    )
+    expect(tooLate.status).toBe(404)
+    expect(tooLate.body.error.code).toBe('OF_BACKUP_JOB_NOT_RUNNING')
+    const row = await pool.query(
+      'select status, artifact_file from plane_backup_jobs where id=$1',
+      [staleId]
+    )
+    expect(row.rows[0]).toMatchObject({ status: 'failed', artifact_file: null })
+    await call('DELETE', `/api/internal/backup/jobs/${staleId}`, undefined, runner)
   })
 
   it('accepts age-sealed artifacts, flags them encrypted and serves them opaque', async () => {
@@ -523,7 +648,15 @@ maybe('backup module e2e', () => {
           sha256: 'a'.repeat(64),
         },
         uploads: [
-          { destinationId: 'd1', name: 'r2', status: 'done', key: 'p/file.tar.gz' },
+          {
+            destinationId: 'd1',
+            name: 'r2',
+            status: 'done',
+            key: 'p/file.tar.gz',
+            endpoint: 'https://s3.example',
+            bucket: 'backups',
+            region: 'auto',
+          },
           { destinationId: 'd2', name: 'minio', status: 'failed', error: 'connection refused' },
         ],
       },
@@ -533,6 +666,14 @@ maybe('backup module e2e', () => {
     const listed = await call('GET', '/api/v1/backups')
     const job = listed.body.data.backups.find((b: any) => b.id === jobId)
     expect(job.uploads).toHaveLength(2)
+    // The upload-time target is stored with the key so retention can tell a
+    // destination that was later re-pointed from one that still matches.
+    expect(job.uploads[0]).toMatchObject({
+      key: 'p/file.tar.gz',
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    })
     expect(job.uploads[1].status).toBe('failed')
     await call('DELETE', `/api/internal/backup/jobs/${enqueued.body.data.id}`, undefined, runner)
   })

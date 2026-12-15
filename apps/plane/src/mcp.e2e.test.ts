@@ -57,6 +57,9 @@ maybe('MCP OAuth and meta-tools', () => {
       bundleStore: new MemoryBundles(),
       adminToken: ADMIN_TOKEN,
       secrets: createSecretsCipher('mcp-e2e-secrets-key-0123456789'),
+      // Container fixtures stay networkless: tests pass digest-pinned images,
+      // so resolution can return them unchanged.
+      resolveImageDigest: async (image) => image,
       mcp: {
         enabled: true,
         publicUrl: 'http://localhost/mcp',
@@ -192,6 +195,93 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(token.access_token).toMatch(/^mcp_at_/)
     expect(token.refresh_token).toMatch(/^mcp_rt_/)
     return { ...grant, token }
+  }
+
+  const management = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    credential: string = ADMIN_TOKEN
+  ) => {
+    const response = await app.request(path, {
+      method,
+      headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null, text }
+  }
+
+  const executeOnce = async (
+    accessToken: string,
+    request: { method: string; path: string; body?: unknown }
+  ) => {
+    const response = await mcp(accessToken, 'tools/call', {
+      name: 'execute',
+      arguments: { code: `async () => await openflare.request(${JSON.stringify(request)})` },
+    })
+    expect(response.status).toBe(200)
+    expect(response.body.result.isError).toBeUndefined()
+    return JSON.parse(response.body.result.content[0].text)
+  }
+
+  const updateStepUpPolicy = async (body: unknown) => {
+    const response = await management('PUT', '/api/v1/auth/step-up/policy', body)
+    expect(response.status, response.text).toBe(200)
+  }
+
+  const createStepUpContainerFixture = async () => {
+    const id = randomBytes(5).toString('hex')
+    const cell = `mcp-su-c-${id}`
+    const team = `mcp-su-t-${id}`
+    const login = `su${id}`
+    const name = `svc${id}`
+    expect((await management('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb
+        where cell_id=$1`,
+      [cell]
+    )
+    expect((await management('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(
+      201
+    )
+    expect(
+      (await management('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true }))
+        .status
+    ).toBe(200)
+    const member = await management('POST', '/api/v1/members', {
+      login,
+      teamId: team,
+      role: 'deployer',
+    })
+    expect(member.status, member.text).toBe(201)
+    const credential = member.body.data.credential as string
+    expect(credential).toMatch(/^ofm_[0-9a-f]{64}$/)
+
+    const containerPath = `/api/v1/cells/${cell}/teams/${team}/containers`
+    const created = await management('POST', containerPath, {
+      name,
+      image: `registry.example.test/acme/app@sha256:${'a'.repeat(64)}`,
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(created.status, created.text).toBe(201)
+    return {
+      cell,
+      team,
+      login,
+      credential,
+      containerId: created.body.data.container.containerId as string,
+      secretPath: `${containerPath}/${name}/secrets`,
+    }
+  }
+
+  const storedSecretKeys = async (containerId: string) => {
+    const { rows } = await pool.query(
+      'select key from plane_container_secrets where container_id=$1 order by key',
+      [containerId]
+    )
+    return rows.map((row) => row.key)
   }
 
   it('publishes RFC 9728/OAuth discovery metadata and challenges unauthenticated MCP calls', async () => {
@@ -427,6 +517,8 @@ maybe('MCP OAuth and meta-tools', () => {
       ['PUT', '/api/v1/auth/step-up/policy'],
       ['POST', '/api/v1/cli-auth/exchange'],
       ['POST', '/api/v1/notifications/channels'],
+      ['POST', '/api/v1/notifications/channels/0123456789abcdef/reveal-secret'],
+      ['POST', '/api/v1/teams/team/notifications/channels/0123456789abcdef/reveal-secret'],
       ['POST', '/api/v1/git-deploy/connections'],
       ['POST', '/api/v1/cells/cell/teams/team/containers'],
       [
@@ -621,6 +713,131 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(content.text).not.toContain('{{op:')
     expect(content._meta.unavailableOperations).toContain('post_cells_by_cellId_workers')
     expect(content._meta.operations).not.toContain('post_cells_by_cellId_workers')
+  })
+
+  it('enforces step-up for a member bearer inside execute on a secret write', async () => {
+    await pool.query('delete from plane_step_up_policy')
+    try {
+      // Recommended protects consent, so this custom policy reproduces the
+      // operator configuration that lets a bare member credential mint a grant
+      // while secret writes remain step-up protected.
+      await updateStepUpPolicy({ actions: { 'mcp.consent.approve': 'off' } })
+      const fixture = await createStepUpContainerFixture()
+      const grant = await completeOAuthFlow(fixture.credential)
+      const path = `${fixture.secretPath}/MCP_TOKEN`
+      const body = { value: 'member-mcp-step-up-regression-value' }
+
+      const direct = await management('PUT', path, body, fixture.credential)
+      expect(direct.status, direct.text).toBe(403)
+      expect(direct.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.secret.set',
+        methods: [],
+      })
+
+      const throughMcp = await executeOnce(grant.token.access_token, {
+        method: 'PUT',
+        path,
+        body,
+      })
+      expect(throughMcp.status).toBe(403)
+      expect(throughMcp.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.secret.set',
+        methods: [],
+      })
+      expect(await storedSecretKeys(fixture.containerId)).toEqual([])
+    } finally {
+      await pool.query('delete from plane_step_up_policy')
+    }
+  })
+
+  it('applies member-bearer step-up tightening to an existing MCP grant', async () => {
+    await pool.query('delete from plane_step_up_policy')
+    try {
+      await updateStepUpPolicy({
+        memberBearerAllowed: true,
+        actions: { 'mcp.consent.approve': 'off' },
+      })
+      const fixture = await createStepUpContainerFixture()
+      const grant = await completeOAuthFlow(fixture.credential)
+
+      const beforePath = `${fixture.secretPath}/BEFORE_TOKEN`
+      const before = await executeOnce(grant.token.access_token, {
+        method: 'PUT',
+        path: beforePath,
+        body: { value: 'written-before-policy-tightening' },
+      })
+      expect(before.status, JSON.stringify(before)).toBe(200)
+      expect(await storedSecretKeys(fixture.containerId)).toEqual(['BEFORE_TOKEN'])
+
+      await updateStepUpPolicy({ memberBearerAllowed: false })
+      const afterPath = `${fixture.secretPath}/AFTER_TOKEN`
+      const afterBody = { value: 'must-not-be-written-after-tightening' }
+      const direct = await management('PUT', afterPath, afterBody, fixture.credential)
+      expect(direct.status, direct.text).toBe(403)
+      expect(direct.body.error.code).toBe('OF_STEP_UP_REQUIRED')
+
+      const after = await executeOnce(grant.token.access_token, {
+        method: 'PUT',
+        path: afterPath,
+        body: afterBody,
+      })
+      expect(after.status).toBe(403)
+      expect(after.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.secret.set',
+        methods: [],
+      })
+
+      // Rotation preserves the grant, but the rotated access token still
+      // delegates the same member bearer and is evaluated against the tightened
+      // policy when it executes.
+      const refreshed = await postForm('/oauth/token', {
+        grant_type: 'refresh_token',
+        client_id: grant.client.client_id,
+        refresh_token: grant.token.refresh_token,
+      })
+      expect(refreshed.status).toBe(200)
+      const rotated = (await refreshed.json()) as any
+      const afterRefresh = await executeOnce(rotated.access_token, {
+        method: 'PUT',
+        path: afterPath,
+        body: afterBody,
+      })
+      expect(afterRefresh.status).toBe(403)
+      expect(afterRefresh.body.error.code).toBe('OF_STEP_UP_REQUIRED')
+
+      // Credentials whose direct paths are outside step-up keep that behavior
+      // through MCP even after the member-bearer policy is tightened.
+      const adminGrant = await completeOAuthFlow(ADMIN_TOKEN)
+      const adminWrite = await executeOnce(adminGrant.token.access_token, {
+        method: 'PUT',
+        path: `${fixture.secretPath}/ADMIN_TOKEN`,
+        body: { value: 'master-token-write' },
+      })
+      expect(adminWrite.status, JSON.stringify(adminWrite)).toBe(200)
+
+      const keyResponse = await management('POST', '/api/v1/api-keys', {
+        label: `mcp-step-up-${randomBytes(4).toString('hex')}`,
+        scopes: ['containers:write'],
+      })
+      expect(keyResponse.status, keyResponse.text).toBe(201)
+      const operatorGrant = await completeOAuthFlow(keyResponse.body.data.key.token)
+      const operatorWrite = await executeOnce(operatorGrant.token.access_token, {
+        method: 'PUT',
+        path: `${fixture.secretPath}/OPERATOR_KEY`,
+        body: { value: 'operator-key-write' },
+      })
+      expect(operatorWrite.status, JSON.stringify(operatorWrite)).toBe(200)
+      expect(await storedSecretKeys(fixture.containerId)).toEqual([
+        'ADMIN_TOKEN',
+        'BEFORE_TOKEN',
+        'OPERATOR_KEY',
+      ])
+    } finally {
+      await pool.query('delete from plane_step_up_policy')
+    }
   })
 
   it('rejects out-of-surface paths and credential/header smuggling', async () => {
@@ -1467,6 +1684,152 @@ maybe('MCP OAuth and meta-tools', () => {
     expect((await trustedRegister('203.0.113.10')).status).toBe(201)
     expect((await trustedRegister('203.0.113.11')).status).toBe(201)
     expect((await trustedRegister('203.0.113.10')).status).toBe(429)
+  })
+
+  it('caps dynamic registration globally across source IPs, not just per IP', async () => {
+    await pool.query('delete from plane_oauth_clients')
+    const globalApp = createTestApp({
+      trustProxy: true,
+      registrationGlobalPerWindow: 2,
+      maxRegisteredClients: 100_000,
+      rateLimit: {
+        windowMs: 60_000,
+        registerPerWindow: 100_000,
+        authorizePerWindow: 100_000,
+        tokenPerWindow: 100_000,
+        revokePerWindow: 100_000,
+        mcpPerWindow: 100_000,
+      },
+    })
+    const register = (forwardedFor: string) =>
+      globalApp.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor },
+        body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:39131/cb'] }),
+      })
+
+    // Each source IP is far below its own per-IP budget, yet the third
+    // registration is refused: the budget is shared across IPs.
+    expect((await register('203.0.113.20')).status).toBe(201)
+    expect((await register('203.0.113.21')).status).toBe(201)
+    const limited = await register('203.0.113.22')
+    expect(limited.status).toBe(429)
+    expect(((await limited.json()) as any).error).toBe('temporarily_unavailable')
+    expect(limited.headers.get('retry-after')).toBeTruthy()
+  })
+
+  it('caps stored clients, stamps an expiry, and reclaims expired unused registrations', async () => {
+    await pool.query('delete from plane_oauth_clients')
+    const cappedApp = createTestApp({
+      maxRegisteredClients: 2,
+      registrationGlobalPerWindow: 100_000,
+      clientRegistrationTtlS: 30 * 24 * 3600,
+      rateLimit: {
+        windowMs: 60_000,
+        registerPerWindow: 100_000,
+        authorizePerWindow: 100_000,
+        tokenPerWindow: 100_000,
+        revokePerWindow: 100_000,
+        mcpPerWindow: 100_000,
+      },
+    })
+    const register = () =>
+      cappedApp.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:39129/cb'] }),
+      })
+
+    const first = await register()
+    expect(first.status).toBe(201)
+    const firstBody = (await first.json()) as any
+    expect(firstBody.client_id_expires_at - firstBody.client_id_issued_at).toBe(30 * 24 * 3600)
+    const {
+      rows: [firstRow],
+    } = await pool.query('select expires_at from plane_oauth_clients where client_id=$1', [
+      firstBody.client_id,
+    ])
+    expect(firstRow.expires_at).not.toBeNull()
+
+    const second = await register()
+    expect(second.status).toBe(201)
+    const secondBody = (await second.json()) as any
+
+    // The cap is full of never-authorized registrations. A legitimate client
+    // must still be able to register: the oldest unauthorized row is evicted
+    // instead of the request being refused.
+    await pool.query(
+      `update plane_oauth_clients set created_at = now() - interval '1 minute' where client_id=$1`,
+      [secondBody.client_id]
+    )
+    const third = await register()
+    expect(third.status).toBe(201)
+    const thirdBody = (await third.json()) as any
+    const { rows: afterEvict } = await pool.query(
+      'select client_id from plane_oauth_clients order by client_id'
+    )
+    expect(afterEvict.map((row) => row.client_id).sort()).toEqual(
+      [firstBody.client_id, thirdBody.client_id].sort()
+    )
+
+    // Once every stored client has been authorized (expiry cleared), nothing
+    // is evictable and the cap refuses.
+    await pool.query('update plane_oauth_clients set expires_at = null')
+    const refused = await register()
+    expect(refused.status).toBe(429)
+    expect(((await refused.json()) as any).error).toBe('temporarily_unavailable')
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() + interval '1 day' where client_id=$1`,
+      [thirdBody.client_id]
+    )
+
+    // Expire the first (never-authorized) registration: it can no longer
+    // authorize, and the next registration reclaims its slot under the cap.
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() - interval '1 second' where client_id=$1`,
+      [firstBody.client_id]
+    )
+    const consent = await cappedApp.request(
+      `/oauth/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: firstBody.client_id,
+        redirect_uri: 'http://127.0.0.1:39129/cb',
+        resource: 'http://localhost/mcp',
+        code_challenge: 'A'.repeat(43),
+        code_challenge_method: 'S256',
+      })}`
+    )
+    expect(consent.status).toBe(400)
+    expect(await consent.text()).toContain('unknown client')
+
+    expect((await register()).status).toBe(201)
+    const {
+      rows: [reclaimed],
+    } = await pool.query('select client_id from plane_oauth_clients where client_id=$1', [
+      firstBody.client_id,
+    ])
+    expect(reclaimed).toBeUndefined()
+  })
+
+  it('clears the unused-registration expiry once an authorization code is issued', async () => {
+    const grant = await authorizeOAuthFlow(ADMIN_TOKEN)
+    const {
+      rows: [row],
+    } = await pool.query('select expires_at from plane_oauth_clients where client_id=$1', [
+      grant.client.client_id,
+    ])
+    expect(row.expires_at).toBeNull()
+
+    // A used client stays resolvable even if a stale expiry is written back
+    // (for example by a legacy backfill racing the approval).
+    await pool.query(
+      `update plane_oauth_clients set expires_at = now() - interval '1 day' where client_id=$1`,
+      [grant.client.client_id]
+    )
+    const consent = await app.request(
+      `/oauth/authorize?${new URLSearchParams(grant.authorizationParams)}`
+    )
+    expect(consent.status).toBe(200)
   })
 
   it('serializes sandbox executions at the configured concurrency limit', async () => {

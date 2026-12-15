@@ -6,10 +6,12 @@ import {
   expireImageBuildLeases,
   type ImageBuildMetricsSink,
 } from './imageBuilds.js'
+import { expireContainerExecs } from './containerExec.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 import { runWithJobContext } from './observability.js'
+import type { ComposeDeployRecoveryResult } from './admin/standaloneContainers.js'
 
 /**
  * B5 job sweeper: every plane-tracked job reaches a visible terminal state
@@ -76,6 +78,60 @@ export async function expireUnacknowledgedPublications(
   return { expired, superseded }
 }
 
+export interface OpExpiryResult {
+  cellOps: number
+  d1Ops: number
+}
+
+/** Kinds whose expiry mirrors onto side tables in a dedicated path
+ *  (container execs, volume backups/restores): those paths own the
+ *  transition — including delivered ops — so the generic step skips them. */
+const DEDICATED_OP_EXPIRY_KINDS = [
+  'CONTAINER_EXEC',
+  'CONTAINER_VOLUME_BACKUP',
+  'CONTAINER_VOLUME_RESTORE',
+]
+
+/**
+ * Expire PENDING cell/D1 ops that can never be acked: past `expires_at`
+ * (the pulls filter them out) and never delivered (`delivered_at` null —
+ * the cell was never offered them). Delivered ops keep the late-ack grace
+ * path: their PENDING row still accepts an ack if the cell is merely slow.
+ * The read path derives the same EXPIRED state (see opWireStatus) so the
+ * transition is visible even between sweeps.
+ */
+/** Per-sweep cap per channel: a long offline backlog drains over successive
+ *  sweeps instead of one unbounded update holding row locks. */
+const OP_EXPIRY_BATCH = 1_000
+
+export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> {
+  const cell = await pool.query(
+    `update plane_cell_ops
+        set status='EXPIRED', finished_at=clock_timestamp(),
+            error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
+      where id in (
+        select id from plane_cell_ops
+         where status='PENDING' and expires_at is not null and expires_at <= now()
+           and delivered_at is null and kind <> all($1::text[])
+         order by expires_at limit $2
+      )`,
+    [DEDICATED_OP_EXPIRY_KINDS, OP_EXPIRY_BATCH]
+  )
+  const d1 = await pool.query(
+    `update plane_d1_ops
+        set status='EXPIRED', finished_at=clock_timestamp(),
+            error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
+      where id in (
+        select id from plane_d1_ops
+         where status='PENDING' and expires_at is not null and expires_at <= now()
+           and delivered_at is null
+         order by expires_at limit $1
+      )`,
+    [OP_EXPIRY_BATCH]
+  )
+  return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
+}
+
 export interface SweepResult {
   git: Awaited<ReturnType<typeof expireGitDeploymentLeases>>
   imageBuilds: Awaited<ReturnType<typeof expireImageBuildLeases>>
@@ -83,11 +139,17 @@ export interface SweepResult {
   publications: PublicationExpiryResult
   notifications: OutboxSweepResult
   commitStatuses: CommitStatusSweepResult
+  ops: OpExpiryResult
+  composeDeploys?: ComposeDeployRecoveryResult
 }
 
 export async function sweepStuckJobs(
   pool: Pool,
-  options: { metrics?: ImageBuildMetricsSink; imageBuildsEnabled?: boolean } = {}
+  options: {
+    metrics?: ImageBuildMetricsSink
+    imageBuildsEnabled?: boolean
+    composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
+  } = {}
 ): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
   const disabledCancellation =
@@ -103,7 +165,23 @@ export async function sweepStuckJobs(
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
   const commitStatuses = await sweepGitCommitStatusOutbox(pool)
-  return { git, imageBuilds, backups, publications, notifications, commitStatuses }
+  // Container execs expire on cell polls and team reads; the sweep makes
+  // the same transition happen even when neither occurs.
+  await expireContainerExecs(pool)
+  const ops = await expireUndeliveredOps(pool)
+  const composeDeploys = options.composeDeployRecovery
+    ? await options.composeDeployRecovery()
+    : undefined
+  return {
+    git,
+    imageBuilds,
+    backups,
+    publications,
+    notifications,
+    commitStatuses,
+    ops,
+    composeDeploys,
+  }
 }
 
 export const DEFAULT_JOB_SWEEP_MS = 60_000
@@ -123,6 +201,9 @@ export function startJobSweeper(opts: {
   intervalMs: number
   metrics?: ImageBuildMetricsSink
   imageBuildsEnabled?: boolean
+  /** Compose deploy crash recovery; supplied by main.ts because deleting a
+   * partial stack needs signing and metrics beyond this module's plain pool. */
+  composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
   /**
    * Optional single-flight/leadership wrapper (the plane job runner in
    * main.ts, issue #679). When supplied, each tick's work runs through it
@@ -149,32 +230,44 @@ export function startJobSweeper(opts: {
       const r = await sweepStuckJobs(opts.pool, {
         metrics: opts.metrics,
         imageBuildsEnabled: opts.imageBuildsEnabled,
+        composeDeployRecovery: opts.composeDeployRecovery,
       })
       const touched =
         r.git.requeuedDeploymentIds.length +
         r.git.failedDeploymentIds.length +
         r.git.canceledDeploymentIds.length +
+        r.git.succeededDeploymentIds.length +
         r.imageBuilds.requeuedBuildIds.length +
         r.imageBuilds.failedBuildIds.length +
         r.imageBuilds.canceledBuildIds.length +
         r.imageBuilds.supersededBuildIds.length +
         r.backups.failedJobIds.length +
+        r.backups.requeuedJobIds.length +
         r.publications.expired +
         r.publications.superseded +
         r.notifications.reclaimed +
         r.notifications.expired +
         r.commitStatuses.reclaimed +
-        r.commitStatuses.expired
+        r.commitStatuses.expired +
+        r.ops.cellOps +
+        r.ops.d1Ops +
+        (r.composeDeploys?.interrupted ?? 0) +
+        (r.composeDeploys?.rolledBack ?? 0) +
+        (r.composeDeploys?.failed ?? 0)
       if (touched > 0) {
         opts.log(
           `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
-            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length} ` +
+            `succeeded=${r.git.succeededDeploymentIds.length}; ` +
             `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length} ` +
             `canceled=${r.imageBuilds.canceledBuildIds.length} superseded=${r.imageBuilds.supersededBuildIds.length}; ` +
-            `backups failed=${r.backups.failedJobIds.length}; ` +
+            `backups failed=${r.backups.failedJobIds.length} requeued=${r.backups.requeuedJobIds.length}; ` +
             `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
-            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`
+            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}; ` +
+            `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops}); ` +
+            `compose deploys interrupted=${r.composeDeploys?.interrupted ?? 0} ` +
+            `rolledBack=${r.composeDeploys?.rolledBack ?? 0} failed=${r.composeDeploys?.failed ?? 0}`
         )
       }
     } catch (err) {

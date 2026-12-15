@@ -3,6 +3,10 @@
 // The bootstrap ships as the `install` release asset on the stable channel, so
 // every operator-facing instruction must print the same stable URL, and the
 // angle-bracket stable-url placeholder must never survive in docs or scripts.
+// Because the one-liner pipes a mutable `latest` asset straight to `sh`, it
+// is trust-on-first-use for the bootstrap script itself; every surface that
+// prints it must say so and show the verified download-then-run flow
+// (pinned tag, sha256 + sigstore verification of `install`, then run).
 //
 //   node --test scripts/test/stable-install-url.test.mjs
 
@@ -54,6 +58,37 @@ test('every documented surface prints the stable one-line bootstrap', () => {
     assert.ok(
       !source.includes(PLACEHOLDER),
       `${surface} must not keep the ${PLACEHOLDER} placeholder`
+    )
+  }
+})
+
+test('every documented surface labels the one-liner trust-on-first-use with a verified flow', () => {
+  for (const surface of DOCUMENTED_SURFACES) {
+    const source = readFileSync(join(root, surface), 'utf8')
+    assert.match(
+      source,
+      /trust-on-first-use/i,
+      `${surface} must label the one-liner as trust-on-first-use`
+    )
+    assert.ok(
+      source.includes('install.sha256'),
+      `${surface} must show verifying install.sha256 before execution`
+    )
+    assert.ok(
+      source.includes('install.sigstore.json'),
+      `${surface} must show verifying install.sigstore.json before execution`
+    )
+    assert.ok(
+      source.includes('sha256sum -c install.sha256'),
+      `${surface} must run sha256sum -c install.sha256`
+    )
+    assert.ok(
+      source.includes('cosign verify-blob --bundle install.sigstore.json'),
+      `${surface} must run cosign verify-blob over install.sigstore.json`
+    )
+    assert.ok(
+      source.includes('OPENFLARE_VERSION=$tag sh install'),
+      `${surface} must run the verified bootstrap pinned to the verified tag`
     )
   }
 })

@@ -14,7 +14,7 @@
  * Saving is itself the always-protected `auth.policy.update`, so the shared
  * "Confirm it's you" dialog asks for a factor first.
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 
@@ -39,6 +39,8 @@ interface CatalogCategory {
 interface Policy {
   preset: Preset | 'custom'
   requireEnrollment: RequireEnrollment
+  /** `admin` once first-run setup has completed: owners and admins always enroll. */
+  requireEnrollmentMin?: 'off' | 'admin'
   signInRequired: boolean
   graceMinutes: number
   memberBearerAllowed: boolean
@@ -153,25 +155,112 @@ async function put(body: Record<string, unknown>, done: string) {
   note.value = done
 }
 
-function applyPreset(preset: Preset) {
-  if (policy.value?.preset === preset) return
-  const label = PRESETS.find((p) => p.id === preset)?.label ?? preset
-  return run(() => put({ preset }, `${label} preset applied.`))
+const pendingPreset = ref<Preset | null>(null)
+const pendingPresetLabel = computed(
+  () => PRESETS.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
+)
+const presetConfirmText = computed(() => {
+  const losses: string[] = []
+  if (policy.value?.preset === 'custom') losses.push('your custom per-action modes')
+  if (changes.value) losses.push('your unsaved edits')
+  const loss = losses.length ? `, and discards ${losses.join(' and ')}` : ''
+  return `Apply the ${pendingPresetLabel.value} preset? This saves immediately, replaces every action mode below${loss}.`
+})
+// Once the draft is clean again there is nothing for an armed preset
+// confirmation to discard, so it must not lie in wait for the next edit â€”
+// unless the saved policy itself is custom, whose per-action modes the
+// preset would still discard.
+watch(changes, (next) => {
+  if (!next && pendingPreset.value && policy.value?.preset !== 'custom') {
+    // Only take focus back when it is inside the disappearing bar; when the
+    // draft became clean through an edit elsewhere, focus stays there.
+    const bar = document.querySelector('[data-test="step-up-preset-confirm-bar"]')
+    const focusInBar = bar?.contains(document.activeElement) ?? false
+    pendingPreset.value = null
+    if (focusInBar) void restorePresetFocus()
+    else presetTrigger = null
+  }
+})
+// The preset segment that armed the bar stays mounted, so its element can be
+// kept and refocused when the bar goes away.
+let presetTrigger: HTMLElement | null = null
+watch(pendingPreset, async (armed) => {
+  if (!armed) return
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="step-up-preset-confirm"]')?.focus()
+})
+async function restorePresetFocus() {
+  await nextTick()
+  const trigger = presetTrigger
+  presetTrigger = null
+  if (trigger?.isConnected && trigger !== document.body) trigger.focus()
+}
+function cancelPreset() {
+  if (busy.value) return
+  pendingPreset.value = null
+  void restorePresetFocus()
+}
+function applyPreset(preset: Preset, event?: MouseEvent) {
+  if (policy.value?.preset === preset) {
+    pendingPreset.value = null
+    presetTrigger = null
+    return
+  }
+  // A preset saves immediately and resets every action mode, so unsaved
+  // draft edits â€” and a saved custom policy, whose draft equals the saved
+  // policy and therefore shows no unsaved edits â€” need an explicit
+  // confirmation first.
+  if (changes.value || policy.value?.preset === 'custom') {
+    presetTrigger =
+      (event?.currentTarget as HTMLElement | null) ??
+      (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null)
+    pendingPreset.value = preset
+    return
+  }
+  return run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+}
+function presetLabel(preset: Preset) {
+  return PRESETS.find((p) => p.id === preset)?.label ?? preset
+}
+async function confirmPreset() {
+  const preset = pendingPreset.value
+  pendingPreset.value = null
+  if (!preset) return
+  await run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+  await restorePresetFocus()
 }
 function save() {
   const body = changes.value
   if (!body || !graceValid.value) return
+  pendingPreset.value = null
+  presetTrigger = null
   return run(() => put(body, 'Step-up policy saved.'))
 }
 function discard() {
+  pendingPreset.value = null
+  presetTrigger = null
   if (policy.value) resetDraft(policy.value)
   error.value = ''
   note.value = ''
 }
 
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await load()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (isAdmin.value) await run(load)
+  if (isAdmin.value) await loadInitial()
 })
 const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â€”')
 </script>
@@ -183,7 +272,17 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         >Which management actions ask for a second factor again</span
       ></summary
     >
-    <p v-if="error" role="alert" data-test="step-up-policy-error">{{ error }}</p>
+    <p v-if="error" role="alert" data-test="step-up-policy-error"
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
+    >
     <p v-else-if="note" class="pnl-note" role="status" data-test="step-up-policy-note">{{
       note
     }}</p>
@@ -200,7 +299,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             :disabled="busy"
             :data-test="`step-up-preset-${p.id}`"
             :title="p.hint"
-            @click="applyPreset(p.id)"
+            @click="applyPreset(p.id, $event)"
             >{{ p.label }}</UiSegment
           >
         </UiSegmented>
@@ -213,6 +312,25 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         or a recovery code when a protected action needs it. The admin token, API keys, worker
         tokens and MCP clients are not asked: issuing each of them is itself protected.</p
       >
+      <div
+        v-if="pendingPreset"
+        class="pnl-note"
+        role="group"
+        aria-label="Confirm preset"
+        data-test="step-up-preset-confirm-bar"
+        @keydown.esc.prevent="cancelPreset"
+      >
+        {{ presetConfirmText }}
+        <UiButton
+          size="sm"
+          class="danger"
+          data-test="step-up-preset-confirm"
+          :disabled="busy"
+          @click="confirmPreset"
+          >Apply {{ pendingPresetLabel }} preset</UiButton
+        >
+        <UiButton size="sm" :disabled="busy" @click="cancelPreset">Cancel</UiButton>
+      </div>
 
       <form class="pnl-form su-settings" @submit.prevent="save">
         <label class="control-field"
@@ -226,13 +344,24 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             step="1"
             required
             data-test="step-up-grace"
-        /></label>
+            :aria-invalid="!graceValid"
+            :aria-describedby="
+              graceValid ? 'step-up-grace-hint' : 'step-up-grace-hint step-up-grace-error'
+            "
+          />
+          <span id="step-up-grace-hint" class="csf-hint">1 to 60 minutes.</span>
+          <span v-if="!graceValid" id="step-up-grace-error" class="su-error" role="alert"
+            >Grace minutes must be a whole number from 1 to 60.</span
+          ></label
+        >
         <label class="control-field"
           >Require a second factor<UiSelect
             v-model="draft.requireEnrollment"
             aria-label="Require a second factor"
             data-test="step-up-require-enrollment"
-            ><option value="off">Not required</option><option value="admin">For the admin</option
+            ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off"
+              >Not required</option
+            ><option value="admin">For the admin</option
             ><option value="everyone">For everyone</option></UiSelect
           ></label
         >
@@ -326,6 +455,10 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.su-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 .su-settings {
   display: flex;

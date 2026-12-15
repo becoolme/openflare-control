@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # openflare-cell-router — edge data-plane reverse proxy. Holds exactly one
 # credential (the scoped edge token) and no tenant state; the worst case of
 # a restart is seconds of route-index staleness.

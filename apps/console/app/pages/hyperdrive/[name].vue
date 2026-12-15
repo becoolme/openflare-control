@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
+import { isValidWorkerName } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 /** Hyperdrive config detail: connection target, credential state and
  *  connection editing, the binding to paste into a Worker, and which Workers bind it. */
@@ -20,9 +22,10 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'hyperdrive', to: '/hyperdrive' },
-    { label: paramText(r.params.name) },
+    { label: paramText(r.params.name), dynamic: true },
   ],
 })
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
@@ -69,7 +72,7 @@ async function load(opts: { background?: boolean } = {}) {
       if (seq !== loadSeq) return
       if (matches.length > 1) {
         hd.value = null
-        loadError.value = 'Several teams have a config with this name — open it from the list.'
+        loadError.value = t('hyperdrive.detail.error.severalTeams')
         return
       }
       found = matches[0] ?? null
@@ -91,6 +94,11 @@ async function loadWorkers(seq: number, id: string) {
     if (seq === loadSeq) workersError.value = e instanceof Error ? e.message : String(e)
   }
 }
+async function reloadWorkers() {
+  if (!hd.value) return
+  workersError.value = ''
+  await loadWorkers(loadSeq, hd.value.hyperdrive_id)
+}
 
 /** Parts of the (masked) origin for display; null when it does not parse. */
 const target = computed(() => summarizeHyperdriveOrigin(hd.value?.origin ?? ''))
@@ -108,7 +116,7 @@ async function copy(key: string, text: string) {
     copied.value = key
     setTimeout(() => { if (copied.value === key) copied.value = '' }, 1500)
   } catch (e) {
-    toastErr(`Could not copy to the clipboard${e instanceof Error && e.message ? `: ${e.message}` : ''} — select the text and copy it manually.`)
+    toastErr(t('hyperdrive.detail.error.copyFailed', { detail: e instanceof Error && e.message ? `: ${e.message}` : '' }))
   }
 }
 
@@ -138,7 +146,7 @@ async function submitRotate() {
   if (!it) return
   const user = rotateUser.value.trim()
   if (!user || !rotatePassword.value) {
-    rotateError.value = 'Enter the username and the new password.'
+    rotateError.value = t('hyperdrive.detail.error.enterCredentials')
     return
   }
   let saved = false
@@ -148,14 +156,14 @@ async function submitRotate() {
       body: { user, password: rotatePassword.value },
     })
     saved = true
-  }, { success: 'Credentials updated' })
+  }, { success: t('hyperdrive.detail.credentialsUpdated') })
   if (saved) {
     rotateOpen.value = false
     rotatePassword.value = ''
     await load({ background: true })
   } else {
     rotatePassword.value = ''
-    rotateError.value = action.error.value ?? 'Update failed'
+    rotateError.value = action.error.value ?? t('hyperdrive.detail.updateFailed')
   }
 }
 
@@ -165,7 +173,7 @@ const deployName = ref('')
 const deployError = ref<string | null>(null)
 const deployBlockedReason = computed(() =>
   hd.value && !hd.value.credentialConfigured
-    ? 'Set the database credentials first — a Worker cannot bind a config without them.'
+    ? t('hyperdrive.detail.setCredentialsFirst')
     : ''
 )
 watch(deployOpen, (open) => {
@@ -181,12 +189,12 @@ async function submitDeployWorker() {
     deployError.value = deployBlockedReason.value
     return
   }
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
-    deployError.value = 'Lowercase letters, digits and dashes; must start with a letter or digit.'
+  if (!isValidWorkerName(name)) {
+    deployError.value = t('hyperdrive.detail.error.nameInvalid')
     return
   }
   if (name.startsWith('sys-')) {
-    deployError.value = 'The sys- prefix is reserved.'
+    deployError.value = t('hyperdrive.detail.error.sysPrefix')
     return
   }
   const binding = bindingName.value
@@ -216,14 +224,14 @@ async function submitDeployWorker() {
       throw e
     }
     deployed = true
-  }, { success: `deployed ${name}` })
+  }, { success: t('worker.deployed', { name }) })
   if (deployed) {
     deployOpen.value = false
     await navigateTo(workerPath({ teamId: it.team_id, name }))
   } else {
-    const msg = action.error.value ?? 'Deploy failed'
+    const msg = action.error.value ?? t('worker.deployFailed')
     deployError.value = leftover
-      ? `${msg} — the empty Worker ${leftover} could not be removed; delete it from Workers.`
+      ? t('hyperdrive.detail.error.leftover', { message: msg, name: leftover })
       : msg
   }
 }
@@ -240,7 +248,7 @@ async function submitDelete() {
   await action.run(async () => {
     await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
     deleted = true
-  }, { success: `config ${it.name} deleted` })
+  }, { success: t('hyperdrive.detail.deleted', { name: it.name }) })
   if (deleted) {
     confirmDelete.value = false
     void router.push('/hyperdrive')
@@ -261,104 +269,104 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 
 <template><div class="wrap pg-hyperdrive" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="!activeCell" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">No cell selected</h1>
-      <p class="muted" style="font-size: 13.5px">Hyperdrive configs live on a cell — select or add a cell to view <span class="mono">{{ hname }}</span>.</p>
-      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.noCellSelected') }}</h1>
+      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.noCellBodyBefore') }} <span class="mono">{{ hname }}</span>.</p>
+      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <template v-else>
-    <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/hyperdrive">Hyperdrive</NuxtLink></p>
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="load()">{{ t('common.retry') }}</UiButton> <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Config not found</h1>
-      <p class="muted" style="font-size: 13.5px">No Hyperdrive config named <span class="mono">{{ hname }}</span> on this cell.</p>
-      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.notFoundTitle') }}</h1>
+      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.notFoundBodyBefore') }} <span class="mono">{{ hname }}</span> {{ t('hyperdrive.detail.notFoundBodyAfter') }}</p>
+      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
     <template v-else-if="hd">
       <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
         <div style="min-width: 0">
-          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="hd" />Hyperdrive config</div>
+          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="hd" />{{ t('hyperdrive.detail.eyebrow') }}</div>
           <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ hd.name }}</h1>
-          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"><span class="mono">{{ hd.hyperdrive_id }}</span> · team <span class="mono" style="color: var(--t2)">{{ hd.team_id }}</span></p>
+          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"><span class="mono">{{ hd.hyperdrive_id }}</span> · {{ t('hyperdrive.detail.teamWord') }} <span class="mono" style="color: var(--t2)">{{ hd.team_id }}</span></p>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
-          <UiButton variant="secondary" @click="connectionOpen = true"><UiIcon name="key" :size="13" />Edit connection</UiButton>
-          <UiButton variant="secondary" @click="rotateOpen = true"><UiIcon name="key" :size="13" />Rotate password</UiButton>
-          <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />Delete</UiButton>
+          <UiButton variant="secondary" @click="connectionOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.editConnection') }}</UiButton>
+          <UiButton variant="secondary" @click="rotateOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.detail.rotatePassword') }}</UiButton>
+          <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
         </div>
       </div>
 
       <UiBanner v-if="!hd.credentialConfigured" tone="warn" icon="warn">
-        No database credentials are stored — Workers bound to this config cannot connect until you set them.
-        <UiButton size="sm" variant="secondary" style="margin-left: 8px" @click="connectionOpen = true">Set connection</UiButton>
+        {{ t('hyperdrive.detail.noCredentialsBanner') }}
+        <UiButton size="sm" variant="secondary" style="margin-left: 8px" @click="connectionOpen = true">{{ t('hyperdrive.detail.setConnection') }}</UiButton>
       </UiBanner>
 
       <div class="hd-metrics">
-        <UiMetricCard label="Credentials">
-          <template #value><UiBadge :tone="hd.credentialConfigured ? 'ok' : 'warn'">{{ hd.credentialConfigured ? 'configured' : 'missing' }}</UiBadge></template>
-          <UiMetricFoot>write-only, delivered to the cell</UiMetricFoot>
+        <UiMetricCard :label="t('hyperdrive.table.credentials')">
+          <template #value><UiBadge :tone="hd.credentialConfigured ? 'ok' : 'warn'">{{ hd.credentialConfigured ? t('hyperdrive.credential.configured') : t('hyperdrive.credential.missing') }}</UiBadge></template>
+          <UiMetricFoot>{{ t('hyperdrive.detail.credentialFoot') }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Caching">
-          <template #value><UiBadge tone="neu">{{ hd.caching ? 'on (recorded)' : 'off' }}</UiBadge></template>
-          <UiMetricFoot>recorded, not yet enforced</UiMetricFoot>
+        <UiMetricCard :label="t('hyperdrive.detail.caching')">
+          <template #value><UiBadge tone="neu">{{ hd.caching ? t('hyperdrive.cacheOn') : t('hyperdrive.cacheOff') }}</UiBadge></template>
+          <UiMetricFoot>{{ t('hyperdrive.detail.cacheFoot') }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Bound workers">
+        <UiMetricCard :label="t('hyperdrive.detail.boundWorkers')">
           <template #value>{{ workers ? workers.length : '—' }}</template>
-          <UiMetricFoot>{{ workers ? `${activeCount} on active version` : workersError ? 'unavailable' : 'loading' }}</UiMetricFoot>
+          <UiMetricFoot>{{ workers ? t('hyperdrive.detail.activeOnVersion', { count: activeCount }) : workersError ? t('common.unavailable') : t('hyperdrive.detail.loading') }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Created">
+        <UiMetricCard :label="t('common.created')">
           <template #value><span style="font-size: 15px">{{ fmtDate(hd.created_at) }}</span></template>
-          <UiMetricFoot>cell {{ hd.cluster_id }}</UiMetricFoot>
+          <UiMetricFoot>{{ t('hyperdrive.detail.cellFoot', { cell: hd.cluster_id }) }}</UiMetricFoot>
         </UiMetricCard>
       </div>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">Origin database</span></div>
-        <UiKeyValueRow label="Connection" value-class="mono" value-style="overflow-wrap: anywhere"><span :title="originDisplay" class="hd-origin">{{ originDisplay }}</span></UiKeyValueRow>
+        <div class="ch-h"><span class="t">{{ t('hyperdrive.detail.originTitle') }}</span></div>
+        <UiKeyValueRow :label="t('hyperdrive.detail.connection')" value-class="mono" value-style="overflow-wrap: anywhere"><span :title="originDisplay" class="hd-origin">{{ originDisplay }}</span></UiKeyValueRow>
         <template v-if="target">
-          <UiKeyValueRow label="Scheme" value-class="mono">{{ target.scheme }}</UiKeyValueRow>
-          <UiKeyValueRow label="Host" value-class="mono">{{ target.host }}</UiKeyValueRow>
-          <UiKeyValueRow label="Port" value-class="mono">{{ target.effectivePort }}<span v-if="target.portIsDefault" class="muted" style="font-family: inherit"> (default)</span></UiKeyValueRow>
-          <UiKeyValueRow label="Database" value-class="mono">{{ target.database || '—' }}</UiKeyValueRow>
-          <UiKeyValueRow label="SSL mode" value-class="mono">{{ target.sslmode ?? 'not set' }}</UiKeyValueRow>
-          <UiKeyValueRow label="CA certificate"><span class="muted">{{ target.caConfigured ? 'configured' : 'none' }}</span></UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.scheme')" value-class="mono">{{ target.scheme }}</UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.host')" value-class="mono">{{ target.host }}</UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.port')" value-class="mono">{{ target.effectivePort }}<span v-if="target.portIsDefault" class="muted" style="font-family: inherit"> {{ t('hyperdrive.detail.defaultSuffix') }}</span></UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.database')" value-class="mono">{{ target.database || '—' }}</UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.sslMode')" value-class="mono">{{ target.sslmode ?? t('hyperdrive.detail.sslNotSet') }}</UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.caCertificate')"><span class="muted">{{ target.caConfigured ? t('hyperdrive.credential.configured') : t('hyperdrive.detail.caNone') }}</span></UiKeyValueRow>
         </template>
-        <UiKeyValueRow label="Credentials">
-          <span class="muted">{{ hd.credentialConfigured ? 'Stored encrypted — never shown again.' : 'Not set.' }}</span>
-          <UiButton size="sm" variant="secondary" style="margin-left: 10px" @click="connectionOpen = true">Edit connection</UiButton>
-          <UiButton size="sm" variant="secondary" style="margin-left: 6px" @click="rotateOpen = true">Rotate password</UiButton>
+        <UiKeyValueRow :label="t('hyperdrive.table.credentials')">
+          <span class="muted">{{ hd.credentialConfigured ? t('hyperdrive.detail.credentialsStored') : t('hyperdrive.detail.credentialsNotSet') }}</span>
+          <UiButton size="sm" variant="secondary" style="margin-left: 10px" @click="connectionOpen = true">{{ t('hyperdrive.editConnection') }}</UiButton>
+          <UiButton size="sm" variant="secondary" style="margin-left: 6px" @click="rotateOpen = true">{{ t('hyperdrive.detail.rotatePassword') }}</UiButton>
         </UiKeyValueRow>
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">Connect a Worker</span></div>
-        <p class="muted" style="font-size: 13px; margin: 0 0 10px">Add the binding to your Wrangler config and deploy with the <span class="mono">of</span> CLI — <span class="mono">database_tenant</span> names this config. Then read <span class="mono">env.{{ bindingName }}.connectionString</span> with any Postgres driver.</p>
+        <div class="ch-h"><span class="t">{{ t('hyperdrive.detail.connectTitle') }}</span></div>
+        <p class="muted" style="font-size: 13px; margin: 0 0 10px">{{ t('hyperdrive.detail.connectBefore') }} <span class="mono">of</span> {{ t('hyperdrive.detail.connectMiddle') }} <span class="mono">database_tenant</span> {{ t('hyperdrive.detail.connectAfter') }} <span class="mono">env.{{ bindingName }}.connectionString</span> {{ t('hyperdrive.detail.connectEnd') }}</p>
         <div class="hd-snip">
-          <div class="hd-snip-h"><span>wrangler.toml</span><UiButton size="sm" variant="secondary" @click="copy('toml', tomlSnippet)">{{ copied === 'toml' ? 'Copied' : 'Copy' }}</UiButton></div>
+          <div class="hd-snip-h"><span>wrangler.toml</span><UiButton size="sm" variant="secondary" @click="copy('toml', tomlSnippet)">{{ copied === 'toml' ? t('common.copied') : t('common.copy') }}</UiButton></div>
           <pre class="mono">{{ tomlSnippet }}</pre>
         </div>
         <div class="hd-snip" style="margin-top: 10px">
-          <div class="hd-snip-h"><span>src/index.js</span><UiButton size="sm" variant="secondary" @click="copy('code', codeSnippet)">{{ copied === 'code' ? 'Copied' : 'Copy' }}</UiButton></div>
+          <div class="hd-snip-h"><span>src/index.js</span><UiButton size="sm" variant="secondary" @click="copy('code', codeSnippet)">{{ copied === 'code' ? t('common.copied') : t('common.copy') }}</UiButton></div>
           <pre class="mono">{{ codeSnippet }}</pre>
         </div>
         <div class="hd-connect-foot">
-          <span class="muted">{{ deployBlockedReason || 'Or deploy a starter Worker with this binding already attached.' }}</span>
-          <UiButton variant="primary" size="sm" :disabled="!!deployBlockedReason" :title="deployBlockedReason || undefined" @click="deployOpen = true"><UiIcon name="plus" :size="13" />Deploy to Worker</UiButton>
+          <span class="muted">{{ deployBlockedReason || t('hyperdrive.detail.deployStarterHint') }}</span>
+          <UiButton variant="primary" size="sm" :disabled="!!deployBlockedReason" :title="deployBlockedReason || undefined" @click="deployOpen = true"><UiIcon name="plus" :size="13" />{{ t('hyperdrive.detail.deployToWorker') }}</UiButton>
         </div>
       </section>
 
       <section class="card" style="padding: 0">
-        <div class="ch-h" style="padding: 14px 16px 0"><span class="t">Bound workers</span></div>
+        <div class="ch-h" style="padding: 14px 16px 0"><span class="t">{{ t('hyperdrive.detail.boundWorkers') }}</span></div>
         <table class="tbl">
-          <thead><tr><th>Worker</th><th>Team</th><th>Binding</th><th>Version</th></tr></thead>
+          <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.detail.binding') }}</th><th>{{ t('common.version') }}</th></tr></thead>
           <tbody>
-            <tr v-if="workersError"><td colspan="4" style="padding: 18px; color: var(--err)">{{ workersError }}</td></tr>
+            <tr v-if="workersError"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ workersError }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="reloadWorkers()">{{ t('common.retry') }}</UiButton></td></tr>
             <UiSkeletonRows v-else-if="!workers" :cols="4" />
-            <tr v-else-if="workers.length === 0"><td colspan="4" class="muted" style="padding: 18px">No Worker version binds this config yet.</td></tr>
+            <tr v-else-if="workers.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('hyperdrive.detail.noBoundWorkers') }}</td></tr>
             <tr v-for="w in workers ?? []" :key="w.workerId">
               <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
               <td class="mono sm">{{ w.teamId }}</td>
               <td class="mono sm">{{ w.bindingNames.join(', ') || '—' }}</td>
-              <td><UiBadge :tone="w.active ? 'ok' : 'neu'">{{ w.active ? 'active' : 'older version' }}</UiBadge></td>
+              <td><UiBadge :tone="w.active ? 'ok' : 'neu'">{{ w.active ? t('hyperdrive.active') : t('hyperdrive.olderVersion') }}</UiBadge></td>
             </tr>
           </tbody>
         </table>
@@ -366,50 +374,50 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 
       <Teleport to="body">
         <UiDialog :open="deployOpen" width="420px" @close="deployOpen = false">
-          <template #title>Deploy to Worker · {{ hd.name }}</template>
+          <template #title>{{ t('hyperdrive.detail.deployTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitDeployWorker">
-            <label>Worker name <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
-            <p class="dlg-hint">Creates a new Worker in team <span class="mono">{{ hd.team_id }}</span> bound as <span class="mono">env.{{ bindingName }}</span>, with a starter that runs <span class="mono">select now()</span>. If the deploy fails, the new Worker is removed again.</p>
+            <label>{{ t('workers.workerName') }} <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
+            <p class="dlg-hint">{{ t('hyperdrive.detail.deployHintBefore') }} <span class="mono">{{ hd.team_id }}</span> {{ t('hyperdrive.detail.deployHintMiddle') }} <span class="mono">env.{{ bindingName }}</span>{{ t('hyperdrive.detail.deployHintAfter') }} <span class="mono">select now()</span>{{ t('hyperdrive.detail.deployHintEnd') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value || !!deployBlockedReason">Deploy</UiButton>
+              <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || !!deployBlockedReason">{{ t('worker.deploy') }}</UiButton>
             </div>
           </form>
         </UiDialog>
         <UiDialog :open="rotateOpen" width="420px" @close="rotateOpen = false">
-          <template #title>Rotate password · {{ hd.name }}</template>
+          <template #title>{{ t('hyperdrive.detail.rotateTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitRotate">
-            <label>Username <input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" maxlength="128" required autofocus /></label>
-            <label>New password
+            <label>{{ t('hyperdrive.username') }} <input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" maxlength="128" required autofocus /></label>
+            <label>{{ t('hyperdrive.detail.newPassword') }}
               <span style="display: flex; gap: 6px; align-items: center">
-                <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" aria-label="New password" autocomplete="new-password" required maxlength="1024" style="flex: 1; min-width: 0" />
-                <UiButton size="sm" variant="secondary" type="button" :aria-label="rotateShow ? 'Hide password' : 'Show password'" @click="rotateShow = !rotateShow">{{ rotateShow ? 'Hide' : 'Show' }}</UiButton>
+                <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" :aria-label="t('hyperdrive.detail.newPassword')" autocomplete="new-password" required maxlength="1024" style="flex: 1; min-width: 0" />
+                <UiButton size="sm" variant="secondary" type="button" :aria-label="rotateShow ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="rotateShow = !rotateShow">{{ rotateShow ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
               </span>
             </label>
-            <p class="dlg-hint">Replaces only the stored credentials — host, port, database and TLS settings stay as they are. Bound Workers reconnect with the new password on the next render.</p>
+            <p class="dlg-hint">{{ t('hyperdrive.detail.rotateHint') }}</p>
             <p v-if="rotateError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ rotateError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="rotateOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save credentials</UiButton>
+              <UiButton variant="secondary" type="button" @click="rotateOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('hyperdrive.detail.saveCredentials') }}</UiButton>
             </div>
           </form>
         </UiDialog>
         <UiDialog :open="confirmDelete" width="420px" alert @close="confirmDelete = false">
-          <template #title>Delete {{ hd.name }}?</template>
+          <template #title>{{ t('hyperdrive.deleteTitle', { name: hd.name }) }}</template>
           <div class="dlg-body">
             <template v-if="boundCount > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">This config can't be deleted while Worker versions bind it. Remove the binding from {{ boundCount === 1 ? 'this Worker' : `these ${boundCount} Workers` }} (including older versions) first:</p>
+              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: boundCount === 1 ? t('hyperdrive.thisWorker') : t('hyperdrive.theseWorkers', { count: boundCount }) }) }}</p>
               <ul class="hd-bound-list">
-                <li v-for="w in workers ?? []" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? 'active version' : 'older version' }}</span></li>
+                <li v-for="w in workers ?? []" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
               </ul>
             </template>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ workers ? 'No Worker binds this config.' : workersError ? `Bound Workers unknown (${workersError}) — the delete is refused if any Worker version still binds this config.` : 'Checking bound Workers…' }} This cannot be undone.
+              {{ workers ? t('hyperdrive.noWorkerBinds') : workersError ? t('hyperdrive.boundWorkersUnknown', { error: workersError }) : t('hyperdrive.checkingBoundWorkers') }} {{ t('hyperdrive.cannotUndo') }}
             </p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || boundCount > 0 || boundLoading" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || boundCount > 0 || boundLoading" @click="submitDelete">{{ t('common.delete') }}</UiButton>
             </div>
           </div>
         </UiDialog>
@@ -455,6 +463,8 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   font-size: 13px;
 }
 .hd-origin {
+  /* .kvr .v is nowrap; without this the clamp never gets a second line. */
+  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

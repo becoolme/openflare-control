@@ -160,12 +160,16 @@ describe('createProxy', () => {
         'x-real-ip': '9.9.9.9',
         'x-forwarded-host': 'spoofed.example',
         'x-forwarded-proto': 'https',
+        'cf-connecting-ip': '9.9.9.9',
+        'true-client-ip': '9.9.9.9',
       },
     })
     expect(res.status).toBe(200)
     // The forged address is gone from every forwarding channel upstream …
     expect(up.seen.headers.forwarded).toBeUndefined()
     expect(up.seen.headers['x-real-ip']).toBeUndefined()
+    expect(up.seen.headers['cf-connecting-ip']).toBeUndefined()
+    expect(up.seen.headers['true-client-ip']).toBeUndefined()
     expect(up.seen.headers['x-forwarded-host']).toBeUndefined()
     expect(up.seen.headers['x-forwarded-proto']).toBeUndefined()
     // … and x-forwarded-for carries only the address the console itself

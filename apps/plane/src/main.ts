@@ -25,6 +25,7 @@ import { parseBuildLimits } from './buildLimits.js'
 import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
 import { PLANE_TEAM_BUNDLE_QUOTA } from './teamBundleQuotas.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
+import { reconcileInterruptedComposeDeploys } from './admin/standaloneContainers.js'
 import {
   createBuildRegistryPushCredentialProvider,
   normalizeBuildRegistrySettings,
@@ -44,6 +45,11 @@ import {
   MAX_PUBLICATION_RENEWAL_CONCURRENCY,
   renewAllCellPublicationsIfDue,
 } from './publicationRenewal.js'
+import {
+  DEFAULT_CLIENT_REGISTRATION_TTL_S,
+  DEFAULT_MAX_REGISTERED_CLIENTS,
+  DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+} from './mcp/oauth.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
@@ -60,7 +66,11 @@ import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import { observeR2StatsOnce } from './r2Observation.js'
-import { jobRunPoints, startTableGrowthSampler } from './metrics/growth.js'
+import {
+  jobRunPoints,
+  MIN_TABLE_GROWTH_INTERVAL_MS,
+  startTableGrowthSampler,
+} from './metrics/growth.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -78,8 +88,17 @@ import {
 } from './tlsProbe.js'
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+import { SETUP_TOKEN_MIN_LENGTH } from './admin/setup.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
+import {
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+  MAX_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+} from './containerUploadDetectionLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
   alertNotifier,
@@ -172,6 +191,24 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
       revokePerWindow: positiveInteger('PLANE_MCP_REVOKE_RATE_LIMIT', 60, 1, 10_000),
       mcpPerWindow: positiveInteger('PLANE_MCP_RATE_LIMIT', 240, 1, 100_000),
     },
+    registrationGlobalPerWindow: positiveInteger(
+      'PLANE_MCP_REGISTER_GLOBAL_RATE_LIMIT',
+      DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+      1,
+      100_000
+    ),
+    maxRegisteredClients: positiveInteger(
+      'PLANE_MCP_MAX_REGISTERED_CLIENTS',
+      DEFAULT_MAX_REGISTERED_CLIENTS,
+      1,
+      1_000_000
+    ),
+    clientRegistrationTtlS: positiveInteger(
+      'PLANE_MCP_CLIENT_REGISTRATION_TTL_S',
+      DEFAULT_CLIENT_REGISTRATION_TTL_S,
+      3600,
+      365 * 24 * 3600
+    ),
     sandboxMaxConcurrent,
     sandboxMaxConcurrentPerPrincipal,
   }
@@ -391,6 +428,21 @@ if (consolePassword && consolePassword.length < 16) {
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
 }
+// First-run setup (admin/setup.ts): a new installation gets a one-time setup
+// token instead of a console password. Whoever holds it sets the owner's
+// password; setup then closes for good.
+const setupToken = envSecret('OF_SETUP_TOKEN') || undefined
+if (setupToken && setupToken.length < SETUP_TOKEN_MIN_LENGTH) {
+  throw new Error(`OF_SETUP_TOKEN must be at least ${SETUP_TOKEN_MIN_LENGTH} characters`)
+}
+if (setupToken && setupToken === adminToken) {
+  throw new Error('OF_SETUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+}
+if (setupToken && consolePassword) {
+  console.warn(
+    '[plane] OF_SETUP_TOKEN is ignored: CONSOLE_AUTH_PASSWORD is set, so the owner signs in with it'
+  )
+}
 // Passkeys (WebAuthn) are bound to the console's public origin; its host is
 // the RP ID. Unset: passkeys are unavailable. Set but unusable: refuse to
 // start rather than run with a silently disabled factor.
@@ -450,6 +502,38 @@ const d1TransferArtifactStore = new DirD1TransferArtifactStore(
 const containerUploadStore = new DirContainerUploadStore(
   env('PLANE_CONTAINER_UPLOAD_DIR', './data/container-uploads')
 )
+// Detection-preview bounds are hard safety limits on plane CPU (one preview
+// can inflate up to the detector's decompressed cap), so they stay in
+// deployment configuration and apply on restart like the upload caps below.
+const containerUploadDetectionMaxConcurrent = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT',
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT,
+  1,
+  128
+)
+const containerUploadDetectionMaxPerPrincipal = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_PRINCIPAL',
+  // Clamp the fallback so lowering only the global cap does not make the
+  // unset per-principal default suddenly out of range at startup.
+  Math.min(
+    DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_PRINCIPAL,
+    containerUploadDetectionMaxConcurrent
+  ),
+  1,
+  containerUploadDetectionMaxConcurrent
+)
+const containerUploadDetectionMaxPerTeam = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_MAX_CONCURRENT_PER_TEAM',
+  Math.min(DEFAULT_CONTAINER_UPLOAD_DETECTION_MAX_PER_TEAM, containerUploadDetectionMaxConcurrent),
+  1,
+  containerUploadDetectionMaxConcurrent
+)
+const containerUploadDetectionTimeoutMs = intEnv(
+  'PLANE_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS',
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+  1_000,
+  MAX_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS
+)
 const imageBuilds = {
   enabled: process.env.PLANE_IMAGE_BUILDS === '1',
   uploadMaxBytes: intEnv(
@@ -480,6 +564,10 @@ const imageBuilds = {
   ),
   leaseMs: buildRunnerLeaseMs,
   contextFetchTimeoutMs: buildContextFetchTimeoutMs,
+  detectionPreviewMaxConcurrent: containerUploadDetectionMaxConcurrent,
+  detectionPreviewMaxPerPrincipal: containerUploadDetectionMaxPerPrincipal,
+  detectionPreviewMaxPerTeam: containerUploadDetectionMaxPerTeam,
+  detectionPreviewTimeoutMs: containerUploadDetectionTimeoutMs,
   // Validated unconditionally: a bad limit must fail startup even while the
   // image-build flag is off, before an operator can flip it on.
   limits: parseBuildLimits(process.env),
@@ -740,6 +828,7 @@ const app = createApp({
   bundleStore,
   adminToken,
   consolePassword,
+  setupToken,
   consoleSessions,
   consolePublicOrigin,
   gitRunnerToken,
@@ -903,6 +992,11 @@ const hostSampler =
 // relation bytes are exact. A bounded table allowlist keeps label cardinality
 // tied to this code rather than to the catalog.
 const tableGrowthMs = intEnv('PLANE_TABLE_GROWTH_MS', 300_000, 0, 86_400_000)
+if (tableGrowthMs > 0 && tableGrowthMs < MIN_TABLE_GROWTH_INTERVAL_MS) {
+  throw new Error(
+    `PLANE_TABLE_GROWTH_MS must be 0 (disabled) or at least ${MIN_TABLE_GROWTH_INTERVAL_MS}`
+  )
+}
 const tableGrowthSampler =
   tableGrowthMs > 0
     ? startTableGrowthSampler(pool, metrics, {
@@ -1029,7 +1123,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing })
+        const report = await sweepPreviews({ pool, signing, metrics })
         if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {
@@ -1193,6 +1287,42 @@ if (containerMigrationReconcileMs > 0) {
   timer.unref()
 }
 
+// PostgreSQL template server certificates rotate in bounded batches. The
+// minute scan itself is cheap; issuance only happens for certificates inside
+// their renewal window or whose SAN inventory no longer matches the cell.
+// PLANE_POSTGRES_TLS_ROTATION_SCAN_MS=0 disables the scan (certificates then
+// expire without replacement, so disabling is a deliberate operator choice).
+const postgresTlsRotationScanMs = intEnv(
+  'PLANE_POSTGRES_TLS_ROTATION_SCAN_MS',
+  60_000,
+  0,
+  86_400_000
+)
+let postgresTlsRotationWarmup: ReturnType<typeof setTimeout> | undefined
+let postgresTlsRotationTimer: ReturnType<typeof setInterval> | undefined
+if (postgresTlsRotationScanMs > 0) {
+  const scanPostgresTlsRotations = (): Promise<void> =>
+    runPlaneJob(
+      'postgres-tls-rotation',
+      async () => {
+        const report = await rotatePostgresTemplateCertificatesOnce({ pool, signing, secrets })
+        if (report.rotated > 0 || report.errors.length > 0) {
+          logPlaneEvent(report.errors.length ? 'warn' : 'info', 'postgres tls rotation', {
+            details: { ...report },
+          })
+        }
+      },
+      { intervalMs: postgresTlsRotationScanMs }
+    ).then(() => undefined)
+  postgresTlsRotationWarmup = setTimeout(() => void scanPostgresTlsRotations(), 30_000)
+  postgresTlsRotationWarmup.unref()
+  postgresTlsRotationTimer = setInterval(
+    () => void scanPostgresTlsRotations(),
+    postgresTlsRotationScanMs
+  )
+  postgresTlsRotationTimer.unref()
+}
+
 // B5 job sweeper: resolve jobs whose owner disappeared — expired git runner
 // leases, backup jobs whose runner stopped heartbeating, publications a cell
 // never acknowledged. The first pass runs immediately so jobs orphaned by a
@@ -1203,6 +1333,7 @@ const jobSweeper = startJobSweeper({
   pool,
   imageBuildsEnabled: imageBuilds.enabled,
   metrics,
+  composeDeployRecovery: () => reconcileInterruptedComposeDeploys({ pool, signing, metrics }),
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   runGuard: (name, work, opts) => runPlaneJob(name, work, opts),
   log: (msg) => logPlaneEvent('info', msg),
@@ -1276,6 +1407,8 @@ const shutdown = async (signal: string): Promise<void> => {
   imageBuildQueueSampler.stop()
   clearInterval(settingsTimer)
   clearInterval(r2PublicDomainSweepTimer)
+  clearTimeout(postgresTlsRotationWarmup)
+  clearInterval(postgresTlsRotationTimer)
   retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()

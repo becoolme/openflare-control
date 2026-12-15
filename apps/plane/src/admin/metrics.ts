@@ -20,14 +20,28 @@ import {
 const DAY_MS = 86_400_000
 const MAX_SPAN_MS = 365 * DAY_MS
 
-const hostQuery = z.object({
+export const hostQuery = z.object({
   node: z.string().min(1).max(128).optional(),
-  from: z.coerce.number().int().nonnegative().safe().optional(),
-  to: z.coerce.number().int().nonnegative().safe().optional(),
-  step: z.coerce.number().int().min(1000).safe().optional(),
+  from: z.number().int().nonnegative().safe().optional(),
+  to: z.number().int().nonnegative().safe().optional(),
+  step: z.number().int().min(1000).safe().optional(),
 })
 
-const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
+/** Samples only a real machine reports (cell host report or plane sampler). */
+const HOST_MACHINE_METRICS = ['cpu_usage_ratio', 'mem_total_bytes', 'disk_total_bytes'] as const
+
+/** HTTP query values arrive as strings; convert the numeric members before
+ * the zod schema so bounds (and `null` rejection) stay authoritative. The
+ * conversion is wire-equivalent to coercion for every string input. */
+export function numericHostQuery(raw: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  for (const key of ['from', 'to', 'step'] as const) {
+    if (raw[key] !== undefined) out[key] = Number(raw[key])
+  }
+  return out
+}
+
+export const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
 
 const byKey = (s: Series) =>
   `${s.labels.cell ?? ''}\u0000${s.labels.node ?? ''}\u0000${s.labels.mount ?? ''}`
@@ -62,7 +76,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/metrics/host', (c) => {
-    const q = parse(hostQuery, c.req.query())
+    const q = parse(hostQuery, numericHostQuery(c.req.query()))
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
     if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')
@@ -117,7 +131,18 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       ...pick('plane_job_duration_seconds_bucket'),
       ...pick('plane_job_skipped_total'),
     ]
-    const nodes = [...new Set(stored.map((s) => s.labels.node).filter((n): n is string => !!n))]
+    // The node picker lists machines that report host samples in the window,
+    // whatever `node` narrowed the series to, so a pick can be switched back.
+    // Plane growth/job series carry node=plane without being a machine; they
+    // must not add a node with empty CPU/memory/disk charts.
+    const machines = deps.metrics.query('host', {
+      metric: [...HOST_MACHINE_METRICS],
+      from,
+      to,
+      ...(q.step ? { step: q.step } : {}),
+      groupBy: ['node'],
+    })
+    const nodes = [...new Set(machines.map((s) => s.labels.node).filter((n): n is string => !!n))]
     return c.json({ data: { nodes: nodes.sort(), series } })
   })
 
@@ -149,7 +174,20 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       if (keyTeams) alerts = alerts.filter((a) => a.teamId !== null && keyTeams.includes(a.teamId))
     }
     alerts.sort((a, b) => b.startedAt - a.startedAt)
-    return c.json({ data: { alerts } })
+    // `notified` is internal delivery state (pending-notification retry), not
+    // part of the public alert shape; keep the response fields unchanged.
+    return c.json({
+      data: {
+        alerts: alerts.map(({ rule, subject, teamId, state, startedAt, detail }) => ({
+          rule,
+          subject,
+          teamId,
+          state,
+          startedAt,
+          detail,
+        })),
+      },
+    })
   })
 
   /* ------------------------------------------------------ user-defined rules

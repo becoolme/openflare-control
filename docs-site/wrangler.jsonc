@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "openflare-docs",
+  "compatibility_date": "2026-12-01",
+  // Static-only Worker: serves the Astro build output, no script.
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "docs.openflare.app", "custom_domain": true }]
+}

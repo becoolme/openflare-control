@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { paramText } from '~/utils/routeParam'
+import { useI18n } from '~/composables/useI18n'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
  *  this tab shows what is scheduled, when it fires next, how the last run went,
  *  and links into Logs pre-filtered to that schedule. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
@@ -120,7 +122,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
   if (!w || !cell || runBusy(target)) return
-  setRun(target, { phase: 'queued', tone: 'info', message: 'trigger queued — waiting for the cell…' })
+  setRun(target, { phase: 'queued', tone: 'info', message: t('worker.cron.run.queued') })
   try {
     const { opId } = await consoleApi<{ opId: string }>(
       `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/cron/run`,
@@ -133,34 +135,33 @@ async function runNow(target: string, body: Record<string, unknown>) {
       setRun(target, {
         phase: 'done',
         tone: text === 'ok' ? 'ok' : 'err',
-        message: `executed — outcome: ${text}`,
+        message: t('worker.cron.run.executed', { outcome: text }),
       })
       // the run-closing cron log lands asynchronously; refresh the column.
       setTimeout(() => void loadLast(), 2_000)
     } else if (op.status === 'FAILED') {
       // 'unknown op kind' is what a cell whose runtime predates manual-trigger
       // support acks — say so plainly instead of echoing the wire error.
-      const detail = op.error ?? 'unknown error'
+      const detail = op.error ?? t('worker.cron.run.unknownError')
       setRun(target, {
         phase: 'failed',
         tone: 'err',
         message:
           detail === 'unknown op kind'
-            ? 'execution failed — this cell’s runtime does not support manual cron triggers yet'
-            : `execution failed — ${detail}`,
+            ? t('worker.cron.run.failedUnsupported')
+            : t('worker.cron.run.failed', { detail }),
       })
     } else if (op.status === 'EXPIRED') {
       setRun(target, {
         phase: 'expired',
         tone: 'warn',
-        message: 'expired before the cell could execute it',
+        message: t('worker.cron.run.expired'),
       })
     } else {
       setRun(target, {
         phase: 'pending',
         tone: 'warn',
-        message:
-          'still queued — the cell did not pick it up. Manual triggers need a cell runtime with CRON_RUN support; unexecuted runs expire 10 minutes after enqueue.',
+        message: t('worker.cron.run.stillQueued'),
       })
     }
   } catch (e) {
@@ -187,57 +188,57 @@ async function runAdhoc() {
 <template>
   <section class="card" style="padding: 0">
     <div class="card-h">
-      <span class="sec-t">Cron triggers</span>
-      <span class="mono dim" style="font-size: 12px">{{ triggers.length }} schedule{{ triggers.length === 1 ? '' : 's' }}</span>
-      <UiButton class="card-h-acts" variant="secondary" size="sm" :to="logsLink()">View cron events in Logs →</UiButton>
+      <span class="sec-t">{{ t('worker.cron.title') }}</span>
+      <span class="mono dim" style="font-size: 12px">{{ t(triggers.length === 1 ? 'worker.cron.scheduleOne' : 'worker.cron.scheduleMany', { count: triggers.length }) }}</span>
+      <UiButton class="card-h-acts" variant="secondary" size="sm" :to="logsLink()">{{ t('worker.cron.viewInLogs') }}</UiButton>
     </div>
-    <div v-if="!activeVersion" class="muted" style="padding: 16px">No active version — deploy the worker to schedule cron triggers.</div>
+    <div v-if="!activeVersion" class="muted" style="padding: 16px">{{ t('worker.cron.noActiveVersion') }}</div>
     <div v-else-if="!triggers.length" class="muted" style="padding: 16px">
-      The active version has no cron triggers. Add one with Deploy → Version settings → Cron triggers.
+      {{ t('worker.cron.noTriggers') }}
     </div>
     <table v-else class="tbl">
       <thead>
         <tr>
-          <th style="width: 180px">Schedule</th>
-          <th style="width: 160px">Expression</th>
-          <th>Next run (UTC schedule)</th>
-          <th>Last run</th>
-          <th style="width: 1%"><span class="sr-only">Actions</span></th>
+          <th style="width: 180px">{{ t('worker.cron.schedule') }}</th>
+          <th style="width: 160px">{{ t('worker.cron.expression') }}</th>
+          <th>{{ t('worker.cron.nextRun') }}</th>
+          <th>{{ t('worker.cron.lastRun') }}</th>
+          <th style="width: 1%"><span class="sr-only">{{ t('common.actions') }}</span></th>
         </tr>
       </thead>
-      <tbody v-for="t in triggers" :key="t.scheduleId" class="tbl-grp">
+      <tbody v-for="trig in triggers" :key="trig.scheduleId" class="tbl-grp">
           <tr>
-            <td class="mono sm">{{ t.scheduleId }}</td>
-            <td class="mono sm">{{ t.expression }}</td>
+            <td class="mono sm">{{ trig.scheduleId }}</td>
+            <td class="mono sm">{{ trig.expression }}</td>
             <td class="mono sm">
-              <template v-if="nextRunError[t.expression]"><span :title="nextRunError[t.expression]">unknown</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">Retry</UiButton></template>
-              <template v-else>{{ fmt(nextRun[t.expression]) }}</template>
+              <template v-if="nextRunError[trig.expression]"><span :title="nextRunError[trig.expression]">{{ t('worker.cron.nextRunUnknown') }}</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">{{ t('common.retry') }}</UiButton></template>
+              <template v-else>{{ fmt(nextRun[trig.expression]) }}</template>
             </td>
             <td class="sm">
-              <span v-if="lastRun[t.expression]" class="inline-row">
-                <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
-                <span class="mono dim">{{ fmt(lastRun[t.expression]!.at) }}</span>
+              <span v-if="lastRun[trig.expression]" class="inline-row">
+                <UiBadge :tone="lastRun[trig.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[trig.expression]!.outcome }}</UiBadge>
+                <span class="mono dim">{{ fmt(lastRun[trig.expression]!.at) }}</span>
               </span>
-              <span v-else class="dim">never</span>
+              <span v-else class="dim">{{ t('worker.cron.never') }}</span>
             </td>
             <td><div class="tbl-acts">
               <UiButton
                 variant="secondary"
                 size="sm"
-                :disabled="runBusy(t.scheduleId)"
-                :loading="runs[t.scheduleId]?.phase === 'queued'"
-                :aria-label="`Run ${t.scheduleId} now`"
-                @click="runNow(t.scheduleId, { scheduleId: t.scheduleId })"
-              >Run now</UiButton>
-              <UiButton variant="secondary" size="sm" :to="logsLink(t.expression)">View runs →</UiButton>
+                :disabled="runBusy(trig.scheduleId)"
+                :loading="runs[trig.scheduleId]?.phase === 'queued'"
+                :aria-label="t('worker.cron.runNowAria', { id: trig.scheduleId })"
+                @click="runNow(trig.scheduleId, { scheduleId: trig.scheduleId })"
+              >{{ t('worker.cron.runNow') }}</UiButton>
+              <UiButton variant="secondary" size="sm" :to="logsLink(trig.expression)">{{ t('worker.cron.viewRuns') }}</UiButton>
             </div></td>
           </tr>
-          <tr v-if="runs[t.scheduleId]" class="tbl-sub">
+          <tr v-if="runs[trig.scheduleId]" class="tbl-sub">
             <td colspan="5" class="sm">
               <span class="inline-row">
-                <UiBadge :tone="runs[t.scheduleId]!.tone" dot>{{ runs[t.scheduleId]!.phase }}</UiBadge>
-                <span class="muted">{{ runs[t.scheduleId]!.message }}</span>
-                <NuxtLink v-if="runs[t.scheduleId]!.phase === 'done'" :to="logsLink(t.expression)" class="lnk">view in logs →</NuxtLink>
+                <UiBadge :tone="runs[trig.scheduleId]!.tone" dot>{{ t(`worker.cron.phase.${runs[trig.scheduleId]!.phase}`) }}</UiBadge>
+                <span class="muted">{{ runs[trig.scheduleId]!.message }}</span>
+                <NuxtLink v-if="runs[trig.scheduleId]!.phase === 'done'" :to="logsLink(trig.expression)" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
               </span>
             </td>
           </tr>
@@ -245,25 +246,25 @@ async function runAdhoc() {
     </table>
     <div v-if="activeVersion" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
       <div class="sm dim" style="margin-bottom: 8px">
-        Test <span class="mono">scheduled()</span> once with any expression — a manual run never consumes or blocks the automatic schedule.
+        {{ t('worker.cron.adhocBefore') }} <span class="mono">scheduled()</span> {{ t('worker.cron.adhocAfter') }}
       </div>
       <form style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
         <input
           v-model="adhocExpression"
-          aria-label="Test cron expression"
-          placeholder="cron expression, e.g. */5 * * * *"
+          :aria-label="t('worker.cron.adhocAria')"
+          :placeholder="t('worker.cron.expressionPlaceholder')"
           class="mono"
           style="flex: 0 1 320px"
         />
-        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">Run expression</UiButton>
+        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row" style="margin-top: 8px">
-        <UiBadge :tone="runs['adhoc']!.tone" dot>{{ runs['adhoc']!.phase }}</UiBadge>
+        <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>
         <span class="muted">{{ runs['adhoc']!.message }}</span>
-        <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">view in logs →</NuxtLink>
+        <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
       </div>
     </div>
-    <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">Last-run lookup failed: {{ loadError }}</div>
+    <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
   </section>
 </template>
 

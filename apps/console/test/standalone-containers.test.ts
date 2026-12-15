@@ -24,6 +24,7 @@ import {
   isInternal,
   mountPathError,
   presetFor,
+  volumeSizeError,
   specDraftFrom,
   specErrors,
   specPayload,
@@ -133,6 +134,30 @@ describe('standalone container validation', () => {
     expect(mountPathError('/run')).toBe('Mount path cannot be under /run.')
     expect(mountPathError('/run/secrets')).toBe('Mount path cannot be under /run.')
     expect(mountPathError('/run/data')).toBe('Mount path cannot be under /run.')
+    // The server charset is ASCII letters/digits and `._-/` only: spaces and
+    // non-ASCII must fail here instead of at submission.
+    expect(mountPathError('/data/my data')).not.toBeNull()
+    expect(mountPathError('/data/café')).not.toBeNull()
+    expect(mountPathError('/data/back\\slash')).not.toBeNull()
+    // 256 characters is the server bound; 257 fails, 256 passes.
+    expect(mountPathError('/' + 'a'.repeat(255))).toBeNull()
+    expect(mountPathError('/' + 'a'.repeat(256))).toBe('Mount path must be at most 256 characters.')
+  })
+
+  it('validates volume sizes against the server maximum of 100 GB', () => {
+    expect(volumeSizeError(1)).toBeNull()
+    expect(volumeSizeError(100)).toBeNull()
+    expect(volumeSizeError(101)).not.toBeNull()
+    expect(volumeSizeError(0)).not.toBeNull()
+    expect(volumeSizeError(1.5)).not.toBeNull()
+
+    const d = emptyCreateDraft()
+    d.name = 'api'
+    d.image = 'x'
+    d.volumes = [{ name: 'data', mountPath: '/data', sizeGb: 101, readOnly: false }]
+    expect(createErrors(d).some((e) => e.includes('100 GB'))).toBe(true)
+    d.volumes[0]!.sizeGb = 100
+    expect(createErrors(d)).toEqual([])
   })
 })
 

@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import DoAlarmsView from '~/components/DoAlarmsView.vue'
-import { reportedAlarms } from '~/utils/durableObjects'
+import { relativeTime, relativeTimeParts, reportedAlarms } from '~/utils/durableObjects'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
@@ -81,6 +81,22 @@ describe('do alarms page', () => {
       global,
     })
     expect(failed.get('[role="alert"]').text()).toContain('alarm index unavailable')
+  })
+
+  it('keeps the English relative-time helper backed by structural parts', () => {
+    const now = 1_000_000
+    expect(relativeTimeParts(now + 5 * 60_000, now)).toEqual({
+      direction: 'future',
+      count: 5,
+      unit: 'm',
+    })
+    expect(relativeTimeParts(now - 2 * 3_600_000, now)).toEqual({
+      direction: 'past',
+      count: 2,
+      unit: 'h',
+    })
+    expect(relativeTime(now + 5 * 60_000, now)).toBe('in 5m')
+    expect(relativeTime(now - 2 * 3_600_000, now)).toBe('2h ago')
   })
 
   it('treats the empty snapshot of a known cell (updatedAt null) as no snapshot', () => {

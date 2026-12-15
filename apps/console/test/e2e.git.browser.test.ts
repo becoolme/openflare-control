@@ -292,6 +292,12 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       await expect.poll(() => names.count()).toBe(2)
       expect(await names.nth(0).inputValue()).toBe('ALPHA')
       await settings.locator('.build-var').nth(0).getByRole('button', { name: 'Remove' }).click()
+      // the row holds a typed value, so removal needs the confirming click
+      await settings
+        .locator('.build-var')
+        .nth(0)
+        .getByRole('button', { name: 'Confirm remove' })
+        .click()
       await expect.poll(() => names.count()).toBe(1)
       expect(await names.nth(0).inputValue()).toBe('BETA')
       await settings.getByRole('button', { name: 'Save build settings' }).click()
@@ -300,10 +306,20 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
         { name: 'BETA', secret: false, value: 'two' },
       ])
 
-      // server-side change + an unsaved local row: Reload shows server truth
+      // server-side change + an unsaved local row: cancelling Reload keeps the
+      // draft; confirming it discards the draft and shows server truth
       await putBuildEnv(worker, [{ name: 'BETA', secret: false, value: 'three' }])
       await settings.getByRole('button', { name: 'Add build variable' }).click()
       await expect.poll(() => names.count()).toBe(2)
+      let confirmSeen = false
+      page.once('dialog', (dialog) => {
+        confirmSeen = true
+        void dialog.dismiss()
+      })
+      await settings.getByRole('button', { name: 'Reload', exact: true }).click()
+      await expect.poll(() => confirmSeen).toBe(true)
+      expect(await names.count()).toBe(2)
+      page.once('dialog', (dialog) => void dialog.accept())
       await settings.getByRole('button', { name: 'Reload', exact: true }).click()
       await expect.poll(() => names.count()).toBe(1)
       await expect

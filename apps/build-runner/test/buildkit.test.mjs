@@ -511,6 +511,22 @@ test('the sandbox invariant check fails closed on root users, mounts and credent
     () =>
       assertBuildKitDaemonSpecIsolated({
         ...base,
+        env: { OF_R2_ACCESS_KEY: 'x' },
+      }),
+    /credential-shaped key/
+  )
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...base,
+        env: { APP_KEY: 'x' },
+      }),
+    /credential-shaped key/
+  )
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...base,
         env: { NOTE: 'uses gh' + 'p_' + 'a'.repeat(30) },
       }),
     /credential-shaped material/

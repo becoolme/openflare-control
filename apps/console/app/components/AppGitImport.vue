@@ -5,17 +5,25 @@
  * The picker uses the team-scoped installation discovery endpoints: an
  * installation another team has claimed is never offered. Once a branch is
  * selected, the plane's no-clone detection preview (under the same discovery
- * scope and authorization, so a first import of an unclaimed installation and
- * a member deployer can both preview) inspects the selected root and the
- * exact commit it reports is the commit passed to create. The create
- * therefore builds the same tree the operator reviewed.
+ * scope and authorization) inspects the selected root when the team already
+ * binds the installation; an unclaimed installation is deliberately not
+ * readable before it is claimed. In that case the form falls back to the
+ * catalog's branch-tip commit and manual port entry, and the create itself
+ * claims the installation. The exact commit a successful preview reports is
+ * the commit passed to create, so the create builds the same tree the
+ * operator reviewed.
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
 import GitSourcePicker from '~/components/GitSourcePicker.vue'
-import type { GitSource } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type GitSource } from '~/composables/useConsoleApi'
 import type { GitDetectionPreview, GitSourceInstallation } from '~/types/generated/plane-openapi.v1'
 import type { AppBuildOverrides } from '~/utils/appBuildDetection'
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
 import { isValidGitRootDirectory } from '~/utils/gitDeploy'
 import {
   APPS_PAGE,
@@ -29,6 +37,9 @@ const props = defineProps<{
   cell: string
   teamId: string
   disabled?: boolean
+}>()
+const emit = defineEmits<{
+  'busy-change': [busy: boolean]
 }>()
 
 const router = useRouter()
@@ -121,20 +132,32 @@ function defaultAppName(repository: string): string {
 
 function onSourceSelect(source: GitSource | null) {
   selectedSource.value = source
+  fieldErrors.source = ''
   if (source && !nameEdited.value) appName.value = defaultAppName(source.repository)
 }
 
 function onNameInput() {
   nameEdited.value = true
+  fieldErrors.name = ''
 }
 
 /* ---------- detection preview ---------- */
 const rootDirectory = ref('.')
 const normalizedRoot = computed(() => rootDirectory.value.trim() || '.')
 const rootInvalid = computed(() => !isValidGitRootDirectory(normalizedRoot.value))
+const rootServerError = ref('')
+const rootClientError = computed(() =>
+  rootInvalid.value
+    ? 'Root directory must be a relative POSIX directory without empty, . or .. segments.'
+    : ''
+)
+const shownRootError = computed(() => rootClientError.value || rootServerError.value)
+const fieldErrors = reactive({ installation: '', source: '', name: '', port: '' })
+const formEl = ref<HTMLFormElement | null>(null)
 const detection = ref<GitDetectionPreview | null>(null)
 const detectionPending = ref(false)
 const detectionError = ref<string | null>(null)
+const detectionErrorCode = ref<string | null>(null)
 const overrides = ref<AppBuildOverrides>({})
 let detectionSeq = 0
 let detectionTimer: ReturnType<typeof setTimeout> | null = null
@@ -143,6 +166,9 @@ const outcome = computed(() => detection.value?.plan ?? null)
 const plan = computed(() => (outcome.value?.ok ? (outcome.value.plan ?? null) : null))
 const detectionFailure = computed(() =>
   outcome.value && !outcome.value.ok ? (outcome.value.error ?? null) : null
+)
+const detectionClaimRequired = computed(
+  () => detectionErrorCode.value === 'OF_GIT_INSTALLATION_NOT_OWNED'
 )
 const reviewCommit = computed(
   () => detection.value?.commitSha ?? selectedSource.value?.commitSha ?? ''
@@ -175,6 +201,14 @@ async function runDetection(source: GitSource, root: string, installation: strin
   } catch (error) {
     if (mine === detectionSeq) {
       detectionError.value = error instanceof Error ? error.message : String(error)
+      detectionErrorCode.value = error instanceof ConsoleApiError ? (error.code ?? null) : null
+      if (
+        error instanceof ConsoleApiError &&
+        error.status === 400 &&
+        /rootdirectory|root directory/i.test(detectionError.value)
+      ) {
+        rootServerError.value = detectionError.value
+      }
     }
   } finally {
     if (mine === detectionSeq) detectionPending.value = false
@@ -186,7 +220,9 @@ function scheduleDetection() {
   clearDetectionTimer()
   detection.value = null
   detectionError.value = null
+  detectionErrorCode.value = null
   detectionPending.value = false
+  rootServerError.value = ''
   overrides.value = {}
   portEdited.value = false
   port.value = 8080
@@ -207,6 +243,7 @@ watch([selectedSource, normalizedRoot, installationId], scheduleDetection)
 onBeforeUnmount(() => {
   ++detectionSeq
   clearDetectionTimer()
+  if (submitting.value) emit('busy-change', false)
 })
 
 /* Detection chooses the listening port until the operator edits either the
@@ -228,6 +265,7 @@ watch(
 )
 
 function onPortInput() {
+  fieldErrors.port = ''
   portEdited.value = true
   if (plan.value?.strategy !== 'generated') return
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535) return
@@ -236,21 +274,30 @@ function onPortInput() {
 
 /* ---------- create ---------- */
 const submitting = ref(false)
+watch(submitting, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
 const submitError = ref<string | null>(null)
 
-function formError(): string | null {
+function validateForm(): boolean {
+  fieldErrors.installation = installationId.value ? '' : 'Choose a GitHub installation.'
+  fieldErrors.source = selectedSource.value ? '' : 'Choose a repository and branch.'
   const name = appName.value.trim()
-  if (!installationId.value) return 'Choose a GitHub installation.'
-  if (!selectedSource.value) return 'Choose a repository and branch.'
-  if (rootInvalid.value) return 'Root directory must be a relative POSIX directory.'
+  fieldErrors.name = ''
   if (!DNS_LABEL.test(name)) {
-    return 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+    fieldErrors.name = 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+  } else if (isReservedAppName(name)) {
+    fieldErrors.name = `"${name}" is reserved by the console; pick another name.`
   }
-  if (isReservedAppName(name)) return `"${name}" is reserved by the console; pick another name.`
-  if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535) {
-    return 'Container port must be between 1 and 65535.'
-  }
-  return null
+  fieldErrors.port =
+    !Number.isInteger(port.value) || port.value < 1 || port.value > 65535
+      ? 'Container port must be between 1 and 65535.'
+      : ''
+  return (
+    !fieldErrors.installation &&
+    !fieldErrors.source &&
+    !rootInvalid.value &&
+    !fieldErrors.name &&
+    !fieldErrors.port
+  )
 }
 
 const submitDisabled = computed(
@@ -259,7 +306,7 @@ const submitDisabled = computed(
     submitting.value ||
     detectionPending.value ||
     !selectedSource.value ||
-    !plan.value
+    (!plan.value && !detectionClaimRequired.value)
 )
 
 function appliedOverrides(): Record<string, unknown> {
@@ -274,14 +321,13 @@ function appliedOverrides(): Record<string, unknown> {
 async function submit() {
   if (submitting.value || props.disabled) return
   submitError.value = null
-  const invalid = formError()
-  if (invalid) {
-    submitError.value = invalid
+  if (!validateForm()) {
+    await focusFirstInvalidControl(formEl.value)
     return
   }
   const source = selectedSource.value
   const currentPlan = plan.value
-  if (!source || !currentPlan) {
+  if (!source || (!currentPlan && !detectionClaimRequired.value)) {
     submitError.value =
       detectionFailure.value?.message ??
       detectionError.value ??
@@ -296,7 +342,7 @@ async function submit() {
     rootDirectory: normalizedRoot.value,
     commitSha: detection.value?.commitSha ?? source.commitSha,
   }
-  if (currentPlan.strategy === 'generated') {
+  if (currentPlan?.strategy === 'generated') {
     const applied = appliedOverrides()
     if (Object.keys(applied).length) github.overrides = applied
   }
@@ -315,6 +361,7 @@ async function submit() {
         source: { github },
       },
     })
+    submitting.value = false
     await router.push(
       standalonePath(
         {
@@ -325,7 +372,29 @@ async function submit() {
       )
     )
   } catch (error) {
-    submitError.value = error instanceof Error ? error.message : String(error)
+    const message = error instanceof Error ? error.message : String(error)
+    const status = error instanceof ConsoleApiError ? error.status : undefined
+    const code = error instanceof ConsoleApiError ? error.code : undefined
+    const field = serverErrorField(message, [
+      ['port', ['containerport', 'container port', 'ports.0']],
+      ['source', ['repository', 'branch', 'commitsha', 'commit']],
+      ['installation', ['installationid', 'installation']],
+      ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],
+    ] as const)
+    const lowerMessage = message.toLowerCase()
+    const serverField = lowerMessage.includes('configured default domain')
+      ? null
+      : code === 'OF_CONTAINER_EXISTS' || lowerMessage.includes('non-reserved name')
+        ? 'name'
+        : /rootdirectory|root directory/i.test(message)
+          ? ('root' as const)
+          : field
+    if (serverField && isFieldValidationStatus(status)) {
+      if (serverField === 'root') rootServerError.value = message
+      else fieldErrors[serverField] = message
+      submitError.value = null
+      await focusFirstInvalidControl(formEl.value)
+    } else submitError.value = message
   } finally {
     submitting.value = false
   }
@@ -333,7 +402,7 @@ async function submit() {
 </script>
 
 <template>
-  <form class="agi" data-git-import novalidate @submit.prevent="submit">
+  <form ref="formEl" class="agi" data-git-import novalidate @submit.prevent="submit">
     <div class="agi-block">
       <div class="agi-title">Repository</div>
       <div class="csf-row csf-row-top agi-install-row">
@@ -344,6 +413,11 @@ async function submit() {
             aria-label="GitHub installation"
             data-git-installation
             :disabled="disabled || installationsLoading"
+            :aria-invalid="fieldErrors.installation ? 'true' : undefined"
+            :aria-describedby="
+              fieldErrors.installation ? 'git-import-installation-error' : undefined
+            "
+            @change="fieldErrors.installation = ''"
           >
             <option value="" disabled>Select installation</option>
             <option
@@ -354,7 +428,16 @@ async function submit() {
               {{ installation.accountLogin }} · {{ installation.installationId }}
             </option>
           </UiSelect>
-          <span class="csf-hint">Only active installations this team may use are listed.</span>
+          <span
+            v-if="fieldErrors.installation"
+            id="git-import-installation-error"
+            class="csf-error"
+            role="alert"
+            >{{ fieldErrors.installation }}</span
+          >
+          <span v-else class="csf-hint"
+            >Only active installations this team may use are listed.</span
+          >
         </label>
         <div class="agi-install-actions">
           <UiButton
@@ -412,8 +495,13 @@ async function submit() {
         v-if="installationId"
         :installation-id="installationId"
         :catalog-base="catalogBase(installationId)"
+        :invalid="!!fieldErrors.source"
+        error-id="git-import-source-error"
         @select="onSourceSelect"
       />
+      <p v-if="fieldErrors.source" id="git-import-source-error" class="agi-error" role="alert">
+        {{ fieldErrors.source }}
+      </p>
 
       <label class="csf-f agi-root">
         <span class="csf-l">Root directory</span>
@@ -424,15 +512,23 @@ async function submit() {
           aria-label="Root directory"
           spellcheck="false"
           data-git-root
+          :aria-invalid="shownRootError ? 'true' : undefined"
+          :aria-describedby="shownRootError ? 'git-root-directory-error' : undefined"
+          @input="rootServerError = ''"
         />
-        <span class="csf-hint">
+        <span v-if="!shownRootError" class="csf-hint">
           The app is built from this directory inside the repository; use
           <span class="mono">.</span> for the repository root.
         </span>
       </label>
-      <p v-if="rootInvalid" class="agi-error" role="alert" data-git-root-error>
-        Root directory must be a relative POSIX directory without empty,
-        <span class="mono">.</span> or <span class="mono">..</span> segments.
+      <p
+        v-if="shownRootError"
+        id="git-root-directory-error"
+        class="agi-error"
+        role="alert"
+        data-git-root-error
+      >
+        {{ shownRootError }}
       </p>
     </div>
 
@@ -448,13 +544,29 @@ async function submit() {
         :pending="detectionPending"
         v-model:overrides="overrides"
       />
-      <UiBanner v-if="detectionError" tone="err" icon="warn" role="alert" data-git-detection-error>
+      <UiBanner
+        v-if="detectionError"
+        :tone="detectionClaimRequired ? 'warn' : 'err'"
+        icon="warn"
+        role="alert"
+        data-git-detection-error
+      >
         <div class="agi-detection-error">
           <div>
-            <strong>Build detection failed.</strong>
+            <strong>{{
+              detectionClaimRequired
+                ? 'Build detection is unavailable before the installation is claimed.'
+                : 'Build detection failed.'
+            }}</strong>
             <span data-git-detection-error-message>{{ detectionError }}</span>
           </div>
-          <div class="agi-detection-error-hint">
+          <div v-if="detectionClaimRequired" class="agi-detection-error-hint">
+            This installation is not bound to the team yet, so its repository contents cannot be
+            previewed. If no other team has claimed it, creating the app claims the installation and
+            starts the first build at the selected commit; detection runs inside that build. Confirm
+            the container port before continuing.
+          </div>
+          <div v-else class="agi-detection-error-hint">
             The app can be created once detection succeeds. Retry, or choose another installation,
             branch or root directory.
           </div>
@@ -485,9 +597,14 @@ async function submit() {
             aria-label="GitHub app name"
             spellcheck="false"
             data-git-name
+            :aria-invalid="fieldErrors.name ? 'true' : undefined"
+            :aria-describedby="fieldErrors.name ? 'git-import-name-error' : undefined"
             @input="onNameInput"
           />
-          <span class="csf-hint"
+          <span v-if="fieldErrors.name" id="git-import-name-error" class="csf-error" role="alert">{{
+            fieldErrors.name
+          }}</span>
+          <span v-else class="csf-hint"
             >Lowercase DNS label; also the app's hostname inside its environment.</span
           >
         </label>
@@ -501,9 +618,14 @@ async function submit() {
             max="65535"
             aria-label="GitHub container port"
             data-git-port
+            :aria-invalid="fieldErrors.port ? 'true' : undefined"
+            :aria-describedby="fieldErrors.port ? 'git-import-port-error' : undefined"
             @input="onPortInput"
           />
-          <span class="csf-hint"
+          <span v-if="fieldErrors.port" id="git-import-port-error" class="csf-error" role="alert">{{
+            fieldErrors.port
+          }}</span>
+          <span v-else class="csf-hint"
             >Prefilled from the Dockerfile or framework detection when known.</span
           >
         </label>
@@ -516,7 +638,9 @@ async function submit() {
 
     <p v-if="submitError" role="alert" class="agi-error" data-git-submit-error>{{ submitError }}</p>
     <div class="agi-actions">
-      <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
+      <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="submitting"
+        >Cancel</UiButton
+      >
       <UiButton variant="primary" type="submit" :disabled="submitDisabled" data-git-submit>
         {{ submitting ? 'Creating…' : 'Create app' }}
       </UiButton>

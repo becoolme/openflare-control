@@ -42,6 +42,8 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 在 Backups 页手动删除一条备份同样传播：plane 把 job 行标记为删除墓碑（操作面即刻不可见、不可下载），backup-runner 在下一次保留扫描时消费墓碑——删除本地工件与 `.sha256` 旁文件、删除各异地目的地上的副本，然后才丢弃墓碑行。runner 离线期间墓碑保留，传播在 runner 恢复后补做；plane 永不回答时什么都不删。无工件的失败任务没有可传播的内容，立即硬删除。
 
+异地删除按**上传时记录的对象键与目标（endpoint/bucket）**执行，而不是按目的地当前配置重算：前缀改了，旧副本仍按记录的键删除；同一 endpoint 下只改了 bucket，副本仍从记录的旧 bucket 删除。目的地被删除、被禁用，或其 endpoint 被改指后，旧副本无法再通过该目的地行管理：runner 在保留扫描时会明确告警（记录的 bucket、endpoint 与对象键），卷备份则在审计中记录 `backup.volume.orphaned_copy` 事件——这些副本不会被静默删除，必须由 operator 手动清空对应的旧 bucket。未配置 age 加密时这些归档是明文，包含全部控制面凭据。
+
 ## 本地执行超时与取消（部署配置）
 
 `pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。
@@ -137,7 +139,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 独立容器（standalone containers）的数据卷按卷备份，与系统备份分开管理：console Backups →「Apps」。
 
-**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
+**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值，且 plane 流式读取对象计算 SHA-256 并与申报摘要比对），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
 
 **前提**（通用项缺失时页面会给出横幅并禁用操作；停止状态的附加要求在执行时由 plane 强制）：
 

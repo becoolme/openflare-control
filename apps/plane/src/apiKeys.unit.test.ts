@@ -1,9 +1,13 @@
+import { Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
+import type { AdminDeps } from './admin/context.js'
 import {
   API_KEY_RESOURCES,
   API_KEY_TOUCH_INTERVAL_MS,
   apiKeyScopeShape,
   opScope,
+  registerApiKeys,
   shouldTouchApiKeyLastUsed,
   staticScopeRequirement,
 } from './admin/apiKeys.js'
@@ -57,6 +61,81 @@ describe('API key last-used touch throttle', () => {
     expect(
       shouldTouchApiKeyLastUsed(new Date(now - API_KEY_TOUCH_INTERVAL_MS).toISOString(), now)
     ).toBe(true)
+  })
+})
+
+describe('operator API key creation expiry', () => {
+  const ADMIN = 'api-keys-unit-admin-token'
+
+  function harness() {
+    const inserts: unknown[][] = []
+    const pool = {
+      query: async (sql: string, values: unknown[] = []) => {
+        if (sql.startsWith('insert into plane_api_keys')) {
+          inserts.push(values)
+          return { rows: [], rowCount: 1 }
+        }
+        return {
+          rows: [
+            {
+              id: 'key1',
+              label: 'k',
+              scopes: [],
+              created_at: null,
+              expires_at: null,
+              revoked_at: null,
+              last_used_at: null,
+            },
+          ],
+          rowCount: 1,
+        }
+      },
+    }
+    const app = new Hono()
+    app.onError((error, c) => {
+      if (!(error instanceof OfControlError)) throw error
+      return c.json(
+        { error: { code: error.errorCode, message: error.message } },
+        error.status as 400
+      )
+    })
+    registerApiKeys(app, { pool, adminToken: ADMIN } as unknown as AdminDeps)
+    return { app, inserts }
+  }
+
+  const create = (app: Hono, expiresAt?: string) =>
+    app.request('/api/v1/api-keys', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        label: 'k',
+        scopes: ['kv:read'],
+        ...(expiresAt ? { expiresAt } : {}),
+      }),
+    })
+
+  it('rejects a past expiresAt instead of minting a dead-on-arrival key', async () => {
+    const { app, inserts } = harness()
+    const res = await create(app, new Date(Date.now() - 1000).toISOString())
+    expect(res.status).toBe(400)
+    expect(inserts).toEqual([])
+  })
+
+  it('accepts a future expiry and no expiry', async () => {
+    const { app, inserts } = harness()
+    expect((await create(app, new Date(Date.now() + 86_400_000).toISOString())).status).toBe(201)
+    expect((await create(app)).status).toBe(201)
+    expect(inserts).toHaveLength(2)
+  })
+
+  it('still accepts a PATCH to a past expiresAt (expiry as revoke)', async () => {
+    const { app } = harness()
+    const res = await app.request('/api/v1/api-keys/key1', {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ expiresAt: new Date(Date.now() - 1000).toISOString() }),
+    })
+    expect(res.status).toBe(200)
   })
 })
 
@@ -140,6 +219,80 @@ describe('K2 stream scope', () => {
     const requirement = staticScopeRequirement('GET', ['api', 'v1', 'cells', ':', 'cell-ops'])
     expect(requirement.type).toBe('anyOf')
     if (requirement.type === 'anyOf') expect(requirement.scopes).toContain('k2:write')
+  })
+})
+
+describe('vectorize scope', () => {
+  const VX = ['api', 'v1', 'cells', ':', 'vectorize', 'indexes']
+  const VX_ID = [...VX, ':']
+
+  it('is its own API-key resource, accepted by the scope schema', () => {
+    expect(API_KEY_RESOURCES).toContain('vectorize')
+    const parsed = apiKeyScopeShape.safeParse(['vectorize:read', 'vectorize:write'])
+    expect(parsed.success).toBe(true)
+  })
+
+  it('never inherits the broad cells scope', () => {
+    for (const shape of [VX, [...VX_ID, 'binding']]) {
+      for (const method of ['GET', 'HEAD']) {
+        expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+          type: 'anyOf',
+          scopes: ['vectorize:read'],
+        })
+      }
+    }
+    expect(staticScopeRequirement('POST', VX)).toEqual({
+      type: 'anyOf',
+      scopes: ['vectorize:write'],
+    })
+    expect(staticScopeRequirement('DELETE', VX_ID)).toEqual({
+      type: 'anyOf',
+      scopes: ['vectorize:write'],
+    })
+  })
+
+  it('scopes the vectorize storage-purge op to vectorize:write, not cells:write', () => {
+    expect(
+      opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'vectorize' } })
+    ).toBe('vectorize:write')
+    // Unknown/other storage discriminators stay unclassifiable (fail closed).
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'other' } })).toBe(
+      null
+    )
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE' })).toBe(null)
+  })
+})
+
+describe('flagship scope', () => {
+  // Team flagship apps hang under the cells/teams containment segments, so
+  // without their own resource `pathScope` fell back to `teams`, letting a
+  // teams-scoped key read, overwrite or delete feature-flag configuration
+  // consumed by that team's Workers.
+  const FLAGSHIP = ['api', 'v1', 'cells', ':', 'teams', ':', 'flagship', 'apps']
+  const FLAGSHIP_APP = [...FLAGSHIP, ':']
+
+  it('is its own API-key resource, accepted by the scope schema', () => {
+    expect(API_KEY_RESOURCES).toContain('flagship')
+    expect(apiKeyScopeShape.safeParse(['flagship:read', 'flagship:write']).success).toBe(true)
+  })
+
+  it('never inherits the containing teams scope', () => {
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, FLAGSHIP)).toEqual({
+        type: 'anyOf',
+        scopes: ['flagship:read'],
+      })
+    }
+    for (const method of ['PUT', 'POST', 'DELETE', 'PATCH']) {
+      expect(staticScopeRequirement(method, FLAGSHIP_APP)).toEqual({
+        type: 'anyOf',
+        scopes: ['flagship:write'],
+      })
+      expect(staticScopeRequirement(method, FLAGSHIP), method).toEqual({
+        type: 'anyOf',
+        scopes: ['flagship:write'],
+      })
+    }
   })
 })
 

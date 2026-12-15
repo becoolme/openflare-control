@@ -22,15 +22,20 @@ interface Database {
   name: string
 }
 
-const props = defineProps<{
-  activeCell: string
-  databases: Database[] | undefined
-  detail: WriterDetail | null
-  pending: boolean
-  error: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    activeCell: string
+    databases: Database[] | undefined
+    databasesPending?: boolean
+    databasesError?: string | null
+    detail: WriterDetail | null
+    pending: boolean
+    error: string | null
+  }>(),
+  { databasesPending: false, databasesError: null }
+)
 const selected = defineModel<string>('selected', { required: true })
-const emit = defineEmits<{ refresh: [] }>()
+const emit = defineEmits<{ refresh: []; refreshDatabases: [] }>()
 
 const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
 </script>
@@ -50,6 +55,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
       <div style="display: flex; gap: 8px; align-items: center">
         <UiSelect
           v-model="selected"
+          aria-label="D1 database"
           class="mono"
           style="
             padding: 7px 10px;
@@ -63,15 +69,46 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
             {{ db.name || db.database_id }}
           </option>
         </UiSelect>
-        <UiButton variant="secondary" size="sm" @click="emit('refresh')">Refresh</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="props.pending" @click="emit('refresh')"
+          >Refresh</UiButton
+        >
       </div>
     </div>
 
+    <div
+      v-if="props.databasesError"
+      class="card"
+      role="alert"
+      style="
+        padding: 14px 18px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        color: var(--err);
+      "
+    >
+      <span>D1 databases could not be loaded: {{ props.databasesError }}</span>
+      <UiButton
+        size="sm"
+        variant="secondary"
+        :disabled="props.databasesPending"
+        @click="emit('refreshDatabases')"
+        >Retry</UiButton
+      >
+    </div>
     <UiError v-if="props.error" :message="props.error" />
     <div v-else-if="!props.activeCell" class="card" style="padding: 18px">Select a cell.</div>
-    <div v-else-if="!selected" class="card" style="padding: 18px">
+    <div v-else-if="!selected && props.databasesPending" class="card" style="padding: 18px">
+      Loading D1 databases…
+    </div>
+    <div v-else-if="!selected && !props.databasesError" class="card" style="padding: 18px">
       No D1 databases on this cell.
     </div>
+    <UiSkeletonPage
+      v-else-if="props.pending && !props.detail"
+      label="Loading writer and promotions…"
+    />
     <template v-else-if="props.detail">
       <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
         <UiMetricCard label="Writer epoch">

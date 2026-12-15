@@ -371,18 +371,71 @@ describe('per-event failure isolation', () => {
     }
   })
 
-  it('continues the round when one alert notification fails', async () => {
+  it('continues the round when one alert notification fails, then retries it next round', async () => {
+    let failBad = true
     notify.mockImplementation((event) => {
-      if (event.subject === 'bad') throw new Error('notification channel failed')
+      if (event.subject === 'bad' && failBad) throw new Error('notification channel failed')
     })
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const events = await evaluateExtra(extraSubjects(['bad', 'good']))
-      expect(events.map((e) => e.subject)).toEqual(['bad', 'good'])
-      expect(state.rows.has('user:ar_fault\u0000bad')).toBe(true)
-      expect(state.rows.has('user:ar_fault\u0000good')).toBe(true)
+      // The undelivered transition is not reported changed yet; its state is
+      // persisted as pending so the next round retries it (same startedAt)
+      // instead of losing the notification forever.
+      expect(events.map((e) => e.subject)).toEqual(['good'])
+      expect(state.rows.get('user:ar_fault\u0000bad')).toMatchObject({
+        state: 'firing',
+        notified: false,
+        startedAt: NOW,
+      })
+      expect(state.rows.get('user:ar_fault\u0000good')).toMatchObject({ notified: true })
       expect(notify).toHaveBeenCalledTimes(2)
       expect(error).toHaveBeenCalledTimes(1)
+
+      failBad = false
+      const retried = await evaluateExtra(extraSubjects(['bad', 'good']))
+      expect(retried.map((e) => [e.subject, e.startedAt, e.notified])).toEqual([['bad', NOW, true]])
+      expect(state.rows.get('user:ar_fault\u0000bad')).toMatchObject({ notified: true })
+      expect(await evaluateExtra(extraSubjects(['bad', 'good']))).toEqual([])
+      expect(error).toHaveBeenCalledTimes(1)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('retries a lost resolved notification until it is delivered', async () => {
+    const firing = extraSubjects(['gone'])
+    const notFiring = async () => ({
+      candidates: [
+        {
+          rule: 'user:ar_fault' as const,
+          subject: 'gone',
+          teamId: 'team-a',
+          firing: false,
+          detail: {},
+        },
+      ],
+    })
+    await evaluateExtra(firing)
+    expect(state.rows.get('user:ar_fault\u0000gone')).toMatchObject({ notified: true })
+
+    let failResolved = true
+    notify.mockImplementation((event) => {
+      if (event.state === 'resolved' && failResolved) throw new Error('notification channel failed')
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await evaluateExtra(notFiring)).toEqual([])
+      expect(state.rows.get('user:ar_fault\u0000gone')).toMatchObject({
+        state: 'resolved',
+        notified: false,
+      })
+      failResolved = false
+      const retried = await evaluateExtra(notFiring)
+      expect(retried.map((e) => [e.state, e.startedAt, e.notified])).toEqual([
+        ['resolved', NOW, true],
+      ])
+      expect(await evaluateExtra(notFiring)).toEqual([])
     } finally {
       error.mockRestore()
     }

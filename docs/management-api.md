@@ -57,11 +57,14 @@ stable `/api/v1` operation. The running plane serves the same bytes at
 - **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
   that covers the cell API ([api.md](api.md)) and the git-runner queue
   (`/api/internal/git-deploy/*`), as are the forge webhook receivers under
-  `/api/integrations/*`. Two `/api/v1` routes are also left out, each
+  `/api/integrations/*`. Three `/api/v1` routes are also left out, each
   listed in `OPENAPI_EXCLUSIONS` with its reason:
-  - `/api/v1/cli-auth/*` (the `of login` handshake)
+  - `DELETE /api/v1/cli-auth/pending` (bulk revocation incident response for
+    the `of login` handshake; approve and exchange are documented)
   - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
     decrypted inputs)
+  - `GET /api/v1/cells/{cellId}/certificates` (cell-side certificate material,
+    including private keys)
 
   `apps/plane/src/openapi.unit.test.ts` fails when an `/api/v1` route is in
   neither the document nor the exclusion list.
@@ -110,9 +113,9 @@ The spec can feed other consumers:
 
 ### Resume a template deployment
 
-Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object` and `kv-d1`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
+Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` and `queue`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. The `analytics-engine` template binds `ANALYTICS` to a dataset named after the Worker (hyphens become underscores); datasets are created on first write, so nothing is provisioned. The `r2` template binds `BUCKET` to a bucket named `<worker-name>-bucket`, provisioned when the template deploys. The `workflow` template declares an `OrderWorkflow` workflow (binding `ORDER_WORKFLOW`) whose first version starts instances from `POST /start` and reports them at `GET /status?id=`; the declaration is provisioned when the template deploys. The `queue` template binds `QUEUE` to a queue named `<worker-name>-queue` and registers the same Worker as its consumer on the first version: `POST /enqueue` sends the request body, and the `queue()` handler logs and acknowledges each message. A cell without the capabilities a template needs (`workflows` for `workflow`; `d1` and `queue` for `queue`) refuses the create before any Worker row exists. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
 
-`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1 when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1/R2/queues and workflow declarations when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
 
 ### Worker dependencies
 
@@ -122,7 +125,7 @@ Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cell
 
 Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow scoped team readers.
 
-- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Omitting `metric` retains the traffic response.
+- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Samples from before the team's creation are never returned, so a recycled team id cannot read a previous incarnation's latency; the per-worker `metrics` aggregate clamps its window the same way. Omitting `metric` retains the traffic response.
 - `GET …/limits` returns `activeVersionId`, `workerStatus`, four dimension records and the latest publication targeting that exact Worker/version pair, when available. Each record has its accepted range, platform default, recorded value, source, required capabilities and last reported capability support. A configured zero on the two count dimensions declares no workerd budget. A value matching the platform default emits no explicit runtime limit. No active version or missing historical data yields an unrecorded value. Upload or activate a version to change limits. A cell with reported capabilities must advertise `quotas` for positive overrides and `quotasOutboundConnections` for any non-default outbound value. Cells that have never reported capabilities retain legacy admission. The Worker endpoint does not measure individual limit trips.
 
 ### Monthly team usage
@@ -219,7 +222,11 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
-or rotation. Use it with the login to sign in to the console, or as a Bearer
+or rotation and is not recoverable later. If that response is lost, an operator
+must rotate the member credential again and capture that response: rotation
+revokes the member's sessions and personal API keys, so the second
+operator-mediated rotation is the documented lockout recovery path.
+Use it with the login to sign in to the console, or as a Bearer
 token against the management API. Console-session (and deprecated Basic-auth)
 mutations require `X-OpenFlare-Console-Request: 1`.
 
@@ -358,7 +365,8 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications` and `observability`, or `*`
+`containers`, `browser-run`, `notifications`, `observability`, `vectorize` and `flagship`,
+or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 
@@ -404,29 +412,30 @@ Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
 operation kind is the authorization boundary:
 
-| Operation kind                                               | Required scope              |
-| ------------------------------------------------------------ | --------------------------- |
-| `KV_GET`, `KV_LIST`                                          | `kv:read`                   |
-| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`       | `kv:write`                  |
-| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                   | `r2:read`                   |
-| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`   | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`      | `d1:write`                  |
-| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG` | `queues:write`              |
-| `WF_GET`                                                     | `workflows:read`            |
-| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`            | `workflows:write`           |
-| `CRON_RUN`                                                   | `workers:write`             |
-| `CACHE_PURGE`                                                | `teams:write`               |
-| `AE_QUERY`                                                   | `cells:read`                |
-| `DROP` with server-minted payload kind `d1` / `queue`        | `d1:write` / `queues:write` |
-| `DROP` with server-minted payload kind `k2`                  | `k2:write`                  |
-| vectorize `STORAGE_PURGE`                                    | `cells:write`               |
+| Operation kind                                                 | Required scope              |
+| -------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                            | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`         | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                     | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`     | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`        | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`   | `queues:write`              |
+| `WF_GET`                                                       | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`              | `workflows:write`           |
+| `CRON_RUN`                                                     | `workers:write`             |
+| `CACHE_PURGE`                                                  | `teams:write`               |
+| `AE_QUERY`                                                     | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`          | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`                    | `k2:write`                  |
+| `STORAGE_PURGE` with server-minted payload storage `vectorize` | `vectorize:write`           |
 
 The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
 even for a SELECT because SQL parsing is not an authorization boundary.
 `QUEUE_PULL` leases messages and is therefore a mutation even though it returns
 them. K2 has its own first-class API-key resource, so its purge lifecycle
-needs `k2:write`. Vectorize does not yet have one, so its purge lifecycle
-remains under the existing broad cell-control scope.
+needs `k2:write`. Vectorize has its own `vectorize` resource: reads need
+`vectorize:read` and writes — including index creation and the storage
+purge — need `vectorize:write`, not the containing `cells` scope.
 
 `GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
 API-key caller the plane reads the stored op row first and requires the exact
@@ -492,7 +501,7 @@ The approval is only as live as the principal that granted it. A code approved t
 
 ### Audit log
 
-`GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
+`GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only; master bearer token only — console sessions are refused). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
 ### Release advisories
 
@@ -520,6 +529,12 @@ The approval is only as live as the principal that granted it. A code approved t
 | GET    | `/api/v1/edge/tokens`             | list token hashes + creation times (rotation inventory)                |
 | DELETE | `/api/v1/edge/tokens/{tokenHash}` | revoke by hash (rotation overlap: mint successor, deploy, revoke)      |
 | GET    | `/api/v1/enrollment-info`         | signing key id + public key for node bootstrap (verification material) |
+
+Token creation is consumed by the all-in-one node bootstrap. Rotation inventory
+and revocation are intentionally API-only master-token operator automation: the
+console never handles the master token, so it is not the intended client. The
+rotation sequence is mint the successor, deploy it to the router, list token
+hashes, then revoke the predecessor by hash.
 
 The data-plane read served to routers is `GET /api/internal/edge/route-index`
 (edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
@@ -773,7 +788,10 @@ Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or 
 
 `GET /api/v1/cells/{cell}/teams/{team}/flagship/apps` lists apps;
 `PUT .../apps/{appId}` accepts `{config}` (validated by the portable Flagship
-model and stored canonically); `DELETE .../apps/{appId}` removes it. Apps for
+model and stored canonically); `DELETE .../apps/{appId}` removes it. The
+resource has its own API-key scope: reads need `flagship:read` and mutations
+need `flagship:write`, while `teams:*` does not reach flagship configuration.
+Apps for
 teams with workers on the cell ride `compute.desired` as
 `tenants[].flagshipApps`, and `FLAGSHIP` bindings must name a declared app.
 
@@ -931,7 +949,10 @@ parameters for names that are being configured but have no stored row yet.
 Valid entries that cover a configured hostname are stored; the response
 separates `imported`, `skipped` and `invalid` entries with safe reasons, and
 never echoes key material. `GET /api/v1/certificates` lists metadata only.
-Both routes are master-token-only. Imported private keys are sealed with
+Both routes are master-token-only and intentionally API-only. Their intended
+client is migration automation run by an operator with the master token; the
+installer uses the equivalent in-plane importer so the source file can be
+streamed without exposing the API credential. Imported private keys are sealed with
 `PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
 Traefik's file provider and removes them when they enter the renewal takeover
 window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
@@ -947,20 +968,46 @@ renew before expiry. See [acme-json-import.md](acme-json-import.md).
 ### Service resources
 
 Each service has a resource table plus a data channel. Data operations are
-asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
-polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
+asynchronous cell-ops, so they return `{opId, channel, statusUrl}` (`202`) and
+the caller polls `statusUrl` — a relative URL like
+`/api/v1/cells/{cell}/ops/{opId}` — as `GET <statusUrl>?waitMs=`. The full
+submit -> poll -> result sequence is:
 
-| Service    | Resource endpoints                                                               | Data/ops                                                                                                                                                                                  |
-| ---------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                            |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                            |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                                                                                                              |
-| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                    |
-| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                      |
-| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                            |
-| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                          |
-| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                               |
+```sh
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  "$PLANE/api/v1/cells/$CELL/d1/databases/<database-id>/query" \
+  -d '{"sql":"select 1"}'
+# {"data":{"opId":"<id>","channel":"d1","statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
+curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
+# {"data":{"channel":"d1","op":{"id":"<id>","status":"DONE","result":[...],"error":null,...}}}
+```
+
+An op that passes its
+`expiresAt` before the cell ever received it reads `EXPIRED` (the job sweeper
+writes the same transition); an op the cell did receive stays `PENDING` so a
+late ack can still land. The per-resource `GET .../ops` routes stay collection
+reads (recent ops for that resource); there is no per-resource GET-by-id alias
+— poll the returned `statusUrl` for one operation.
+
+| Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                                                                                                                                               |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                          |
+
+`PATCH /d1/databases/{id}` and `PATCH /k2/streams/{id}` rename the catalog
+record in place (`{name}`, validated exactly like create). The `database_id` /
+`stream_id`, bound Workers and stored data are unchanged, so no delete +
+recreate is needed to rename. The new name must be free in the owning team on
+that cell (409 otherwise), and a rename while a storage purge is pending is
+rejected with 409. Deployments that reference a database or stream by name
+must be updated to the new name; references by id are unaffected.
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 
@@ -1019,7 +1066,7 @@ catalog rows; missing, cross-team/cell, or purge-pending references fail
 closed. DELETE scans every version for producer bindings and queue
 consumer/DLQ references and returns 409 while referenced. Otherwise it
 submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
-returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
+returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING", statusUrl}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
 ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
 the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
@@ -1031,7 +1078,7 @@ D1 migrations are idempotent control-plane operations rather than bare SQL
 batches. `POST .../d1/databases/{id}/migrations` filters names already present
 in the plane migration ledger before enqueueing `MIGRATIONS_APPLY`. If nothing
 remains it returns `200 {status:"NOOP", alreadyApplied}` and no op; otherwise it
-returns `202 {opId, seq, alreadyApplied, reused}`. While an unexpired migration
+returns `202 {opId, seq, channel:"d1", status:"PENDING", reused, alreadyApplied, statusUrl}`. While an unexpired migration
 op is pending for the same database, a retry of the same pending migration set
 reuses that op (`reused:true`) and a different set returns 409 instead of
 interleaving two migration chains. The ledger filter, in-flight check and op
@@ -1120,7 +1167,8 @@ deletes first (version 400). The render-input credential payload is
 `ofpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
-ready binding. `index_id` includes a per-incarnation component, so deleting
+ready binding. For API keys, reads need `vectorize:read` and creation or
+deletion needs `vectorize:write`. `index_id` includes a per-incarnation component, so deleting
 and re-creating an index never reopens the previous physical index. DELETE
 requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 `STORAGE_PURGE {storage:"vectorize", storageId, tenantId}` cell op, and returns
@@ -1375,9 +1423,15 @@ certificate, cell and quota events, either installation-wide or per team:
   `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
   channels;
 - `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
+- channel create, update, delete, secret rotation and secret reveal are audited
+  in the platform log; audit details identify the action but never include the
+  secret value;
 - `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
-  secret, returned once (Slack, Discord and Gotify channels are rotated by patching a
+  secret (Slack, Discord and Gotify channels are rotated by patching a
   replacement webhook URL);
+- `POST .../{channelId}/reveal-secret` is the audited recovery read of the
+  current generic-webhook signing secret when the create/rotate response was
+  lost;
 - `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
   per minute;
 - `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
@@ -1387,7 +1441,11 @@ team's channels and, as `deployer`, manage them. For an interactive console
 session, creating a channel and `rotate-secret` are step-up actions in both
 scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
 `teams.notification_channel.create` / `.rotate_secret` per team), Recommended
-`grace` because the generic-webhook forms return the signing secret. Payload format, signature
+`grace` because the generic-webhook forms return the signing secret.
+`reveal-secret` is a separate critical sensitive-read step-up action
+(`notifications.channel.reveal_secret` /
+`teams.notification_channel.reveal_secret`) and is unavailable through the MCP
+bridge. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 
@@ -1440,7 +1498,12 @@ count, and `POST .../d1/databases/{id}/import` binds that asset id to exactly
 one IMPORT op. The cell downloads the artifact digest-verified and of-sql
 executes it through the same idempotent writer path as other D1 writes. Both
 the input upload and the stored artifact are bounded by the transfer cap
-(default 256 MiB).
+(default 256 MiB). Import and export artifacts also share one per-team budget
+for live artifact rows (default 1 GiB and 64 artifacts, set by the deployment
+hard limits `PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES` and
+`PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS`). An upload or export ingest that would
+exceed that budget is refused before its bytes are stored; retention pruning
+releases the budget held by expired rows.
 
 | Method | Path                                                                 | Purpose                                                                                                                   |
 | ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -1635,6 +1698,22 @@ a render gate (`k8s` job) plus `of-k8s-check`.
 
 ### Queues HTTP pull consumers
 
+Sending messages (the producer side) is
+`POST /api/v1/cells/{cellId}/queues/{queueId}/messages` with a body of the
+form `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}`.
+`messages` is required: a non-empty array of 1-100 entries, each with a
+`body` string (1 byte to 128 KiB; aggregate at most 256 KiB), an optional
+`contentType` (`text` default, `json`, or `bytes`), an optional `encoding`
+(`utf8` default, or `base64` for `bytes` bodies), and an optional `delaySecs`
+(integer 0-86,400). A bare `{"body":"..."}` POST is rejected with an error
+naming this envelope. `idempotencyKey` (1-256 characters, in the body or as
+the `Idempotency-Key` header — sending both with different values is a 400)
+makes a retried POST safe: the same key with the same payload replays the
+original op (same `opId`, no duplicate delivery), and the same key with a
+different payload is a `409`. Without a key every POST is a new send. The
+response is `202 {opId, channel:"cell", messages:<count>, statusUrl}`; poll
+`statusUrl` for the terminal result.
+
 Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
 an HTTP pull consumer. Conflicting configuration returns 409.
 
@@ -1645,8 +1724,9 @@ an HTTP pull consumer. Conflicting configuration returns 409.
 | POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
 
 Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
-202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
-`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+202 with `{data:{opId,channel:"cell",statusUrl}}`. Read the terminal result
+through `GET <statusUrl>?waitMs=12000` (the unified
+`GET /api/v1/cells/{cellId}/ops/{opId}` read). A pull result contains
 `messages` and `message_backlog_count`. Each message includes `id`, an opaque
 `lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
 Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.

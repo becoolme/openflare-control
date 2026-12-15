@@ -11,7 +11,7 @@ it must fail if any boundary below is widened.
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)            | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`             | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                                     |
-| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                              | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                                                                                                         |
+| MCP OAuth client | OAuth access token → delegated master token, operator API key, member credential or worker token                                  | `mcp/`                                              | The same model as the delegated credential; `execute` replays requests through the admin app with it. Member API keys are not accepted as delegated MCP credentials. A delegated member `ofm_` bearer keeps that credential's step-up enforcement.                                                                                                                                                                                                                                     |
 | Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
 | Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
 | Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. Membership, role, revocation, expiry and policy are re-read on every request.                                                                                                                                                              |
@@ -19,6 +19,7 @@ it must fail if any boundary below is widened.
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                              |
+| Registry shim    | Bearer token derived as an HMAC from the shared build-registry credential secret (the raw secret is never transmitted)            | `internal/buildRegistryRevisionRoutes.ts`           | Exactly `GET /api/internal/build-registry/credential-revisions/:teamId`, returning the team's current hidden-credential revision. No management principal is accepted, and the response carries no password or ciphertext.                                                                                                                                                                                                                                                             |
 
 ## Console sessions
 
@@ -236,10 +237,15 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   nothing on their own.
 
 - **Not covered by the second factor.** The admin Bearer token used by
-  automation, operator API keys (`ofk_`), member API keys (`ofp_`), worker tokens (`ofw_`) and MCP
-  calls are **not** asked for a second factor, at sign-in or at step-up;
-  treat them as secrets that bypass it. Issuing each of them is itself a
-  protected step-up action ([Step-up](#step-up)).
+  automation, operator API keys (`ofk_`), member API keys (`ofp_`) and worker
+  tokens (`ofw_`) are **not** asked for a second factor, at sign-in or at
+  step-up; treat them as secrets that bypass it. Issuing each of them is
+  itself a protected step-up action ([Step-up](#step-up)). MCP calls that
+  delegate the master token, an operator API key or a worker token inherit
+  the same exemption. An MCP grant cannot delegate an `ofp_` key, and a
+  grant delegating a member `ofm_` bearer does not bypass step-up: the
+  bearer cannot prove a factor through OAuth consent, so protected actions
+  keep their direct REST behavior.
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
@@ -274,13 +280,16 @@ but for `TOKEN` previews its answer decrypts the persistent preview access
 token into the share URL, like `containers.secret.reveal`.
 
 Secret-returning notification routes are protected in both scopes. Creating
-a channel returns a generated generic-webhook signing secret once and
-rotating replaces it, so `notifications.channel.create`,
+a channel returns a generated generic-webhook signing secret and rotating
+replaces it, so `notifications.channel.create`,
 `notifications.channel.rotate_secret`, `teams.notification_channel.create`
 and `teams.notification_channel.rotate_secret` are Recommended `grace` for
 an interactive console session (the team pair is in the secrets category at
-medium risk). Changing, deleting or testing a team channel returns no
-secret and stays routine (`off` under Recommended).
+medium risk). Re-reading the current secret is a separate critical
+sensitive-read action, `notifications.channel.reveal_secret` or
+`teams.notification_channel.reveal_secret`, also Recommended `grace`.
+Changing, deleting or testing a team channel returns no secret and stays
+routine (`off` under Recommended).
 
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
@@ -315,8 +324,11 @@ secret and stays routine (`off` under Recommended).
     protected action is refused with `methods: []`, unless the policy sets
     `memberBearerAllowed`. The MCP consent form refuses a member credential
     the same way.
-  - The master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
-    and MCP calls are not enforced.
+  - The master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
+    (`ofw_`) are not enforced. MCP calls that delegate the master token, an
+    operator API key or a worker token keep the exemption; MCP calls
+    delegating a member `ofm_` bearer are enforced exactly like the direct
+    bearer request.
 - **Exempt from the middleware.** Removing a factor and regenerating
   recovery codes check a fresh proof carried in the body (above), which is
   stronger than either mode. Adding a factor next to an existing one
@@ -347,8 +359,10 @@ OF_STEP_UP_REQUIRED` to the page, so a stolen admin session cannot start an
 Pinned by `stepUp.unit.test.ts` (catalog coverage, presets, policy
 validation), `stepUp.e2e.test.ts` (policy API), `stepUpEnforce.e2e.test.ts`
 (grace, always tokens and their binding, member credentials, unenforced
-principals, enrollment gate, audit), the negatives in `authz.e2e.test.ts`
-and the console's `e2e.backend.test.ts` and `e2e.stepup.browser.test.ts`.
+principals, enrollment gate, audit), `mcp.e2e.test.ts` (member-bearer
+enforcement and policy tightening inside MCP execute), the negatives in
+`authz.e2e.test.ts` and the console's `e2e.backend.test.ts` and
+`e2e.stepup.browser.test.ts`.
 
 ## Tenancy boundary
 
@@ -430,16 +444,18 @@ log redaction are part of the isolation boundary.
 
 ## Holes closed by this inventory
 
-| #   | Hole                                                                                                                                                                                                                                                                                                                                              | Fix                                                                                                                                                 |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account.                                                                                                                                          | Scope is derived from the matched route template; parameter positions are opaque.                                                                   |
-| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                                                                                                                                                            | `members` is a master-only segment.                                                                                                                 |
-| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                                                                                                                                                                        | `render-inputs` is a master-only segment.                                                                                                           |
-| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                                                                                                                                                          | Entries are checked against the append-only worker placement history (see below).                                                                   |
-| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                                                                                                           | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days.                     |
-| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                                                                                                     | `secrets-store` is a master-only segment, re-checked in each handler.                                                                               |
-| 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it.                                                                                  | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.                                 |
-| 8   | `k2` was absent from the API-key resource list, so K2 stream management inherited the broad `cells` path scope: a `cells:read` key could list every team's streams on a cell, and a `cells:write` key could create a stream for an arbitrary team or delete/purge another team's stream (the async `DROP` op likewise needed only `cells:write`). | `k2` is an API-key resource, so reads need `k2:read` and mutations need `k2:write`; the `DROP` op with payload kind `k2` now also needs `k2:write`. |
+| #   | Hole                                                                                                                                                                                                                                                                                                                                                     | Fix                                                                                                                                                                                                                                        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account.                                                                                                                                                 | Scope is derived from the matched route template; parameter positions are opaque.                                                                                                                                                          |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                                                                                                                                                                   | `members` is a master-only segment.                                                                                                                                                                                                        |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                                                                                                                                                                               | `render-inputs` is a master-only segment.                                                                                                                                                                                                  |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                                                                                                                                                                 | Entries are checked against the append-only worker placement history (see below).                                                                                                                                                          |
+| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                                                                                                                  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days.                                                                                                            |
+| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                                                                                                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                                                                                                                                      |
+| 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it.                                                                                         | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.                                                                                                                        |
+| 8   | `k2` was absent from the API-key resource list, so K2 stream management inherited the broad `cells` path scope: a `cells:read` key could list every team's streams on a cell, and a `cells:write` key could create a stream for an arbitrary team or delete/purge another team's stream (the async `DROP` op likewise needed only `cells:write`).        | `k2` is an API-key resource, so reads need `k2:read` and mutations need `k2:write`; the `DROP` op with payload kind `k2` now also needs `k2:write`.                                                                                        |
+| 9   | `vectorize` was absent from the API-key resource list, so Vectorize index management inherited the broad `cells` path scope: a `cells:read` key could list every team's indexes on a cell, and a `cells:write` key could create an index for an arbitrary team or purge another team's index storage. Its `STORAGE_PURGE` op was likewise `cells:write`. | `vectorize` is an API-key resource, so reads need `vectorize:read` and mutations — including the purge op and its polling — need `vectorize:write`.                                                                                        |
+| 10  | `flagship` was absent from the API-key resource list, so team flagship apps inherited the containing `teams` scope: a `teams:read`/`teams:write` key could list, overwrite or delete another team's feature-flag configuration consumed by that team's Workers.                                                                                          | `flagship` is an API-key resource, so reads need `flagship:read` and mutations need `flagship:write`. Unlike `secrets-store`, flagship configuration is not secret material, so it stays reachable by scoped keys rather than master-only. |
 
 ## Cell meter ownership
 
@@ -535,10 +551,12 @@ rule to one installation and refuses another team's claimed installation
 with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
 inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
-applies the same rule before any GitHub call, so a first app import can
-preview an installation the picker offered before the create claims it; it
-otherwise runs the operator detection preview's no-clone logic (see Git
-detection preview below) and returns the same result shape.
+is deliberately stricter because it reads repository content metadata and
+detector inputs: the team must already bind the installation. An installation
+the team does not bind is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED`
+before any GitHub call, whether it is unclaimed or claimed only by another
+team; the preview otherwise runs the operator detection preview's no-clone
+logic (see Git detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
@@ -552,10 +570,11 @@ Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
 tokens and read/non-container keys get 403; a deployer without the team
 flag gets 403 and with it lists only usable installations; a
 `containers:write` key is admitted and claim-filtered; the detection preview
-admits a deployer on an unclaimed installation and refuses another team's
-claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
-no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
-(the preview's claim rule, with no GitHub call for a foreign installation).
+admits a deployer only on an installation the team binds and refuses
+unclaimed and foreign-claimed installations), `gitCatalog.test.ts` (claim
+filter, pagination, secret stripping, and no runner call for a foreign
+installation) and `gitDetectionPreview.test.ts` (the preview's binding rule,
+with no GitHub call for an unclaimed or foreign installation).
 
 ## Standalone app GitHub source settings
 
@@ -631,6 +650,15 @@ GitHub probe) and `gitConnections.e2e.test.ts` (same-team reuse, foreign
 active/disabled refusals and concurrent first-claim serialization for forge
 connections).
 
+The connections themselves are installation-global credential material, so
+`POST /api/v1/git-deploy/connections` and
+`PATCH /api/v1/git-deploy/connections/:connectionId` run the master-token
+gate (`OF_GIT_CONNECTION_MASTER_ONLY`), mirroring the GitHub App surfaces
+below: a `git-deploy:write` API key, member or worker token cannot create a
+connection, replace its stored forge token, suspend it, or rotate its
+webhook secret. Connection reads and the deploy/binding operations above
+keep their `git-deploy:read`/`git-deploy:write` rules.
+
 ## Standalone app manual redeploy
 
 `POST
@@ -703,7 +731,7 @@ API, and only allowlisted file reads).
 `/api/v1/notifications/channels/...` (installation-wide) and
 `/api/v1/teams/:teamId/notifications/channels/...` (per team) share the
 `notifications` API-key resource: `notifications:read` for GET,
-`notifications:write` for create/update/delete/`rotate-secret`/`test`. Like
+`notifications:write` for create/update/delete/`rotate-secret`/`reveal-secret`/`test`. Like
 every key, it is installation-wide and is not pinned to a team.
 
 Members reach only their own team's channels: any grant reads them, and
@@ -713,8 +741,9 @@ member surface, and they are the only ones that receive operator events
 (`backup.failed`, `cell.*`). `GET /api/v1/notifications/event-types` is open
 to every member and every key with `notifications:read`.
 
-Responses never return the generic-webhook signing secret except from create and
-`rotate-secret`, and they mask the stored URL. Slack, Discord and Gotify webhook URLs are
+Responses never return the generic-webhook signing secret except from create,
+`rotate-secret` and the audited `reveal-secret` recovery read, and they mask
+the stored URL. Slack, Discord and Gotify webhook URLs are
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
@@ -829,6 +858,26 @@ credential is returned only by the trusted-runner `/api/internal/image-builds`
 claim, never by the management API, and is derived from the same revision.
 Pinned by `authz.e2e.test.ts`, `imageBuilds.e2e.test.ts` and
 `standaloneContainers.e2e.test.ts`.
+
+## Build-registry credential revision lookup
+
+`GET /api/internal/build-registry/credential-revisions/:teamId` is an internal
+shim endpoint, not a management operation. It accepts only a bearer token
+derived with the domain-separated HMAC context
+`openflare-build-registry-revision-lookup/v1` from the shared build-registry
+credential secret. The master token, wildcard API keys, member credentials and
+worker tokens are all refused with `401 OF_BUILD_REGISTRY_REVISION_UNAUTHORIZED`;
+the positive and negative boundary is pinned by `authz.e2e.test.ts` and
+`internal/buildRegistryRevisionRoutes.test.ts`.
+
+The endpoint exists so the registry shim can enforce revocation without holding
+a control-plane database credential. It reads only the integer `revision` of
+the team's hidden `build_registry_pull` row and returns revision 1 when that
+row does not exist yet (the first build claim precedes completion-time row
+creation). Passwords, ciphertext, credential refs and other team data are never
+returned. The shim re-checks this current revision for pull and push passwords,
+password-grant token issuance and every bearer-token use; a rotation therefore
+retires older revisions immediately while other teams keep their own revision.
 
 ## Container build cancellation
 
@@ -961,8 +1010,14 @@ The route streams the stored gzip tar through a bounded parser and captures only
 the detector's allowlisted root files plus the root `Dockerfile`; it never
 extracts the archive to disk. Malformed input is `400 OF_BUILD_CONTEXT_INVALID`
 and an archive that exceeds the expanded-byte or entry caps is
-`413 OF_BUILD_CONTEXT_TOO_LARGE`. Pinned by `containerUploads.e2e.test.ts`,
-`containerUploadDetection.test.ts` and `authz.e2e.test.ts`.
+`413 OF_BUILD_CONTEXT_TOO_LARGE`. The inflation work itself is bounded: previews
+run under process-wide, per-principal and per-team concurrency caps (excess
+previews refuse `429 OF_BUILD_CONTEXT_DETECTION_BUSY`), one preview has an
+overall deadline (`504 OF_BUILD_CONTEXT_TIMEOUT`), and a client disconnect
+cancels the inspection (`499 OF_BUILD_CONTEXT_CANCELLED`) — the bounds are
+deployment configuration (`PLANE_CONTAINER_UPLOAD_DETECTION_*`), not caller
+input. Pinned by `containerUploads.e2e.test.ts`, `containerUploadDetection.test.ts`,
+`admin/containerUploads.test.ts` and `authz.e2e.test.ts`.
 
 ## Container exec
 

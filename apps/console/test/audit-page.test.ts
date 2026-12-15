@@ -104,15 +104,40 @@ describe('audit page', () => {
     expect(rows[0]!.text()).toContain('worker.secret.set')
     expect(rows[1]!.find('.badge').classes()).toContain('b-warn')
 
-    await rows[0]!.trigger('click')
-    expect(page.find('.audit-detail').text()).toContain('"status": 200')
-    expect(page.find('.audit-detail').text()).toContain('req-1')
+    const toggle = rows[0]!.get('.audit-row-toggle')
+    expect(toggle.attributes('type')).toBe('button')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-controls')).toBeUndefined()
+    expect(toggle.attributes('aria-label')).toBe('Expand audit event 9')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const detail = page.get('.audit-detail')
+    expect(toggle.attributes('aria-controls')).toBe(detail.attributes('id'))
+    expect(toggle.attributes('aria-label')).toBe('Collapse audit event 9')
+    expect(detail.text()).toContain('"status": 200')
+    expect(detail.text()).toContain('req-1')
 
     await page.find('[data-more]').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenLastCalledWith('/api/v1/audit-events?cursor=8&limit=100')
     expect(page.findAll('.audit-row')).toHaveLength(3)
     expect(page.find('[data-more]').exists()).toBe(false)
+  })
+
+  it('keeps loaded events visible when loading more fails', async () => {
+    api
+      .mockResolvedValueOnce({ events: [event('9'), event('8')], nextCursor: '8' })
+      .mockRejectedValueOnce(new Error('append failed'))
+    const page = mountPage()
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
+
+    await page.find('[data-more]').trigger('click')
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
+    expect(page.text()).toContain('worker.secret.set')
+    expect(page.find('[role="alert"]').text()).toContain('append failed')
+    expect(page.find('[data-more]').exists()).toBe(true)
   })
 
   it('applies filters to the query and the export links', async () => {
@@ -167,6 +192,45 @@ describe('audit page', () => {
     expect(page.find('input[name="resource"]').element.value).toBe(
       'mcp_access_request:0123456789abcdef'
     )
+  })
+
+  it('ignores a stale load that resolves after Clear started a newer one', async () => {
+    const pending: {
+      resolve: (page: { events: AuditEvent[]; nextCursor: string | null }) => void
+    }[] = []
+    api.mockImplementation(
+      () =>
+        new Promise<{ events: AuditEvent[]; nextCursor: string | null }>((resolve) => {
+          pending.push({ resolve })
+        })
+    )
+    const page = mountPage()
+    // Load #1 (initial mount) is in flight. Clear starts load #2, and the
+    // stale load #1 settling must not clear `pending` nor commit its page.
+    const clear = page.findAll('button').find((b) => b.text() === 'Clear')!
+    await clear.trigger('click')
+    expect(pending).toHaveLength(2)
+    pending[0]!.resolve({ events: [event('stale')], nextCursor: 'stale-cursor' })
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(0)
+    // Load #2 still runs, so Apply stays disabled.
+    const apply = page.findAll('button').find((b) => b.text() === 'Apply')!
+    expect((apply.element as HTMLButtonElement).disabled).toBe(true)
+
+    pending[1]!.resolve({ events: [event('fresh')], nextCursor: 'fresh-cursor' })
+    await flushPromises()
+    const rows = page.findAll('.audit-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('worker.secret.set')
+
+    // Load-more extends the visible (cleared) filter's cursor, not the stale one.
+    const more = page.find('[data-more]')
+    expect(more.exists()).toBe(true)
+    await more.trigger('click')
+    expect(api).toHaveBeenLastCalledWith('/api/v1/audit-events?cursor=fresh-cursor&limit=100')
+    pending[2]!.resolve({ events: [event('older')], nextCursor: null })
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
   })
 
   it('shows the plane error (non-master access is refused)', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   missingCapabilities,
+  ofCellCapabilitiesSchema,
   requiredCapabilities,
   OF_CELL_CAPABILITY_KEYS,
   type OfCapabilityNeeds,
@@ -81,6 +82,49 @@ describe('capability requirements', () => {
     ]) {
       expect(OF_CELL_CAPABILITY_KEYS).toContain(key)
     }
+  })
+
+  it('drops unknown ACK bits and public-TCP fields while keeping known types strict', () => {
+    const parsed = ofCellCapabilitiesSchema.safeParse({
+      cron: true,
+      assets: true,
+      containerTcpPorts: true,
+      someFutureBit: true,
+      standaloneContainersPublicTcp: {
+        address: '203.0.113.10',
+        portRange: [20000, 20999],
+        someFutureField: 'ignored',
+      },
+    })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data).not.toHaveProperty('someFutureBit')
+      expect(parsed.data.standaloneContainersPublicTcp).toEqual({
+        address: '203.0.113.10',
+        portRange: [20000, 20999],
+      })
+    }
+
+    expect(
+      ofCellCapabilitiesSchema.safeParse({ cron: 'yes', assets: true, someFutureBit: true }).success
+    ).toBe(false)
+    expect(
+      ofCellCapabilitiesSchema.safeParse({
+        cron: true,
+        assets: true,
+        containerTcpPorts: 'yes',
+      }).success
+    ).toBe(false)
+    expect(
+      ofCellCapabilitiesSchema.safeParse({
+        cron: true,
+        assets: true,
+        standaloneContainersPublicTcp: {
+          address: '203.0.113.10',
+          portRange: [20999, 20000],
+        },
+      }).success
+    ).toBe(false)
   })
 
   it('gates cache-enabled versions on the cache serving bit', () => {

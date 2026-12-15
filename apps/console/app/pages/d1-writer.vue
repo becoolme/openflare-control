@@ -27,7 +27,12 @@ interface WriterDetail {
 const { activeCell } = useCellSelection()
 // ?db= preselects a database (linked from the D1 detail settings tab)
 const selected = ref(String(useRoute().query.db ?? ''))
-const { data: databases } = useLazyAsyncData(
+const {
+  data: databases,
+  pending: databasesPending,
+  error: databasesError,
+  refresh: refreshDatabases,
+} = useLazyAsyncData(
   () => `d1-writer:dbs:${activeCell.value}`,
   () =>
     activeCell.value
@@ -63,9 +68,12 @@ const { data: detail, pending, error, refresh } = useLazyAsyncData(
     v-model:selected="selected"
     :active-cell="activeCell"
     :databases="databases?.databases"
+    :databases-pending="databasesPending"
+    :databases-error="databasesError ? String(databasesError) : null"
     :detail="detail ?? null"
     :pending="pending"
     :error="error ? String(error) : null"
     @refresh="refresh()"
+    @refresh-databases="refreshDatabases()"
   />
 </template>

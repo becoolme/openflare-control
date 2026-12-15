@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { APP_BUILD_STRATEGY_VERSION } from 'openflare-app-build'
 import { IMAGE_BUILD_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
+import { BuildCacheSlotManager } from '../lib/cacheSlots.mjs'
 import { BuildContextExtractor } from '../lib/context.mjs'
 import { FakeBuildExecutor } from '../lib/executor.mjs'
 import { BuildRunnerService } from '../lib/runner.mjs'
@@ -242,6 +244,66 @@ test('a completion the plane rejects is a terminal failure, never a silent succe
   // Unknown exceptions stay opaque; the failure is still reported.
   assert.equal(result.errorCode, 'RUNNER_INTERNAL_ERROR')
   assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
+})
+
+test('an untyped cache-slot failure logs a safe internal module location', async () => {
+  const secret = 'cache-slot-test-secret-0123456789abcdef'
+  const cacheRootParent = await mkdtemp(join(tmpdir(), 'ofbr-cache-error-'))
+  const cacheRoot = join(cacheRootParent, secret)
+  await writeFile(cacheRoot, 'not a directory')
+  const slots = new BuildCacheSlotManager({ cacheRoot })
+  const owner = {
+    teamId: 'team-a',
+    projectId: 'prj_1',
+    environmentId: 'env_1',
+    containerId: 'ctr_1',
+  }
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      await slots.acquire({
+        owner,
+        storageId: 'd'.repeat(64),
+        buildId: input.claim.buildId,
+        deploymentId: input.claim.deploymentId,
+        metadata: {
+          cacheScope: 'a'.repeat(64),
+          dockerfilePath: 'Dockerfile',
+          target: null,
+          platform: 'linux/amd64',
+          buildArgsHash: 'b'.repeat(64),
+          strategy: { kind: 'dockerfile', version: 'dockerfile-v1' },
+          builder: { buildkitVersion: 'moby/buildkit:test', frontend: 'dockerfile.v0' },
+          secretGeneration: 'none',
+        },
+      })
+      throw new Error('cache acquisition unexpectedly succeeded')
+    },
+  }
+
+  try {
+    const { messages, plane, runner } = service({ executor })
+    const result = await runner.runOnce()
+
+    assert.equal(result.outcome, 'failed')
+    assert.equal(result.errorCode, 'RUNNER_INTERNAL_ERROR')
+    const line = messages.find((message) => message.includes(`build ${BUILD_ID} failed:`))
+    assert.ok(line)
+    assert.match(line, /RUNNER_INTERNAL_ERROR: unexpected runner error/)
+    assert.match(line, /type=Error/)
+    assert.match(line, /code=EEXIST/)
+    assert.match(line, /errno=-?\d+/)
+    assert.match(line, /syscall=mkdir/)
+    assert.match(line, /cacheSlots\.mjs:\d+/)
+    assert.equal(line.includes(secret), false)
+    assert.equal(line.includes('runner.test.mjs'), false)
+    assert.equal(plane.failures.length, 1)
+    assert.equal(plane.failures[0].failure.errorMessage, 'unexpected runner error')
+    assert.equal(JSON.stringify(plane.failures).includes(secret), false)
+  } finally {
+    await slots.close().catch(() => {})
+    await rm(cacheRootParent, { recursive: true, force: true })
+  }
 })
 
 test('a stage log over the plane limit is truncated with a marker and accepted', async () => {

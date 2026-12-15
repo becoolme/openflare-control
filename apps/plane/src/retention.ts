@@ -231,6 +231,10 @@ export interface RetentionReport {
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
+  /** Store bytes with no asset metadata row, including upload-crash orphans
+   * and stale temporary write files. */
+  orphanedAssetManifestFilesDeleted: number
+  orphanedAssetObjectFilesDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
   containerUploadsDeleted: number
@@ -264,6 +268,8 @@ export interface RetentionReport {
   imageBuildsDeleted: number
   /** Stage-log rows deleted with those build rows. */
   buildStageLogsDeleted: number
+  /** Expired never-authorized dynamic OAuth client registrations deleted. */
+  oauthClientsDeleted: number
 }
 
 /** An all-zero report. Callers that run a pass under the plane job runner
@@ -283,6 +289,8 @@ export function emptyRetentionReport(): RetentionReport {
     metricsDeleted: 0,
     assetManifestsDeleted: 0,
     assetObjectsDeleted: 0,
+    orphanedAssetManifestFilesDeleted: 0,
+    orphanedAssetObjectFilesDeleted: 0,
     browserArtifactsDeleted: 0,
     d1TransferArtifactsDeleted: 0,
     containerUploadsDeleted: 0,
@@ -305,6 +313,7 @@ export function emptyRetentionReport(): RetentionReport {
     buildImageDeleteFailures: 0,
     imageBuildsDeleted: 0,
     buildStageLogsDeleted: 0,
+    oauthClientsDeleted: 0,
   }
 }
 
@@ -560,6 +569,33 @@ async function pruneRetentionPass(
     `update plane_oauth_tokens set principal_credential=null
      where principal_credential is not null and (revoked_at is not null or refresh_token_expires_at<=now())`
   )
+  // Dynamically registered clients that were never authorized carry an
+  // expiry (stamped at registration, cleared when a code is issued); delete
+  // the expired ones here. A client with any code or token row is used and
+  // is kept even if a stale expiry survived, matching resolveClient.
+  const oauthClientsDeleted = noteTruncated(
+    'plane_oauth_clients',
+    await deleteBatched(
+      pool,
+      (limit) => ({
+        // Predicates repeated as direct quals (see the registration path):
+        // a row locked by a concurrent approval is rechecked after the wait
+        // and skipped once its expiry has been cleared.
+        text: `delete from plane_oauth_clients c
+         where c.client_id in (
+           select c2.client_id from plane_oauth_clients c2
+            where c2.expires_at is not null and c2.expires_at <= now()
+              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+            order by c2.expires_at limit $1)
+            and c.expires_at is not null and c.expires_at <= now()
+            and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+            and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`,
+        values: [limit],
+      }),
+      batched
+    )
+  )
   // Browser Run ops carry the runner bearer token so the loopback cell can
   // call tenant ingress. Terminal rows lose it on ACK; a PENDING row keeps it
   // only until its dispatch deadline. Scrub independently of the configured
@@ -732,7 +768,12 @@ async function pruneRetentionPass(
   if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
-    : { manifestsDeleted: 0, objectsDeleted: 0 }
+    : {
+        manifestsDeleted: 0,
+        objectsDeleted: 0,
+        orphanedManifestFilesDeleted: 0,
+        orphanedObjectFilesDeleted: 0,
+      }
   const browserArtifactsDeleted = browserArtifacts
     ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
     : 0
@@ -789,6 +830,8 @@ async function pruneRetentionPass(
     resourceHistoryDeleted: 0,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
+    orphanedAssetManifestFilesDeleted: assetsResult.orphanedManifestFilesDeleted,
+    orphanedAssetObjectFilesDeleted: assetsResult.orphanedObjectFilesDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
     containerUploadsDeleted: containerUploadsResult.expiredUploads,
@@ -811,6 +854,7 @@ async function pruneRetentionPass(
     buildImageDeleteFailures: buildImages.buildImageDeleteFailures,
     imageBuildsDeleted: buildImages.imageBuildsDeleted,
     buildStageLogsDeleted: buildImages.buildStageLogsDeleted,
+    oauthClientsDeleted,
   }
 }
 

@@ -169,10 +169,10 @@ async function deleteBundleObject(
  * every publication that names a digest keeps the registry row alive under
  * the sweep's live-set rule, so the row exists whenever a publication does.
  * The plane-bundles lock serializes the check+delete with in-flight
- * same-digest deploys — and because registration precedes the byte write in
- * those deploys, a deploy that still intends to use the digest either holds
- * the lock here (its row is committed before cleanup re-checks) or rewrites
- * the bytes with its own unconditional put afterwards.
+ * same-digest deploys. Registration-first deploys either hold the lock here
+ * (their row is committed before cleanup re-checks) or rewrite the bytes with
+ * their own unconditional put afterwards; byte-first uploads re-probe and
+ * repair the bytes under the same lock before committing registration.
  */
 export async function deleteFailedDeployBytes(
   pool: Pool,

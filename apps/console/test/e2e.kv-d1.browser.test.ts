@@ -315,12 +315,13 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     return (res.body.data as unknown as { namespaces: { title: string }[] }).namespaces
   }
 
-  async function openPage(path: string): Promise<Page> {
+  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort)
     contexts.push(ctx)
     const origin = `http://127.0.0.1:${h.consolePort}`
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const page = await ctx.newPage()
+    if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -562,6 +563,9 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await page.getByRole('button', { name: 'Bulk delete' }).click()
     await dlg.getByLabel('Keys to delete (JSON)').fill(JSON.stringify(['user:1', 'cfg:theme']))
     await dlg.getByRole('button', { name: 'Delete keys' }).click()
+    // bulk delete confirms the parsed count before anything is submitted
+    await shown(dlg.getByText('Delete 2 keys? This cannot be undone.'))
+    await dlg.getByRole('button', { name: 'Confirm delete' }).click()
     await shown(toast(page, '2 keys deleted'))
     await gone(page.getByRole('link', { name: 'cfg:theme' }))
     await gone(page.getByRole('link', { name: 'user:1' }))
@@ -706,10 +710,25 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(page.getByRole('heading', { name: `alpha-db-${suffix}` }))
     await page.goBack()
 
+    // rename beta via row menu → same database_id under the new name
+    await rowOf(`beta-db-${suffix}`).getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Rename database' }).click()
+    const rename = page.getByRole('dialog', { name: 'Rename D1 database' })
+    await shown(rename)
+    await rename.locator('input').fill(`beta-renamed-${suffix}`)
+    await rename.getByRole('button', { name: 'Rename database' }).click()
+    await shown(toast(page, `database beta-renamed-${suffix} renamed`))
+    await shown(rowOf(`beta-renamed-${suffix}`))
+    await expect
+      .poll(async () => (await listD1()).find((d) => d.database_id === beta.database_id)?.name, {
+        timeout: 10_000,
+      })
+      .toBe(`beta-renamed-${suffix}`)
+
     // delete gamma via row menu → DROP op on the cell → row retired
     await rowOf(`gamma-db-${suffix}`).getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Delete database' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete gamma-db-${suffix}?` })
     await shown(confirm.getByText(`Delete gamma-db-${suffix}?`))
     await confirm.getByRole('button', { name: 'Delete database' }).click()
     await shown(toast(page, `database gamma-db-${suffix} deleted`))
@@ -723,6 +742,75 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(rowOf(`alpha-db-${suffix}`))
     expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
   }, 60_000)
+
+  it('D1 list and detail mark failed stats unavailable and retry them', async () => {
+    for (let i = 0; i < 101; i++) {
+      await createD1(`part-${suffix}-${String(i).padStart(3, '0')}`)
+    }
+    const listResponse = await api(h.consolePort, 'GET', `${base}/d1/databases`)
+    const databases = (listResponse.body.data as { databases: Record<string, string>[] }).databases
+    const failed = databases[0]!
+    const failedName = failed.name!
+    const databaseCount = databases.length
+    let failStats = true
+    const statsPath = `${base}/d1/databases/${failed.database_id}/stats`
+    const page = await openPage('/d1', async (newPage) => {
+      await newPage.route(
+        (url) => url.pathname === statsPath,
+        (route) => {
+          if (!failStats) return route.continue()
+          return route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'stats temporarily unavailable' } }),
+          })
+        }
+      )
+    })
+    const rowOf = (name: string) =>
+      page.locator('tbody tr').filter({ has: page.getByRole('link', { name, exact: true }) })
+
+    await shown(rowOf(failedName))
+    await expect
+      .poll(() => rowOf(failedName).innerText(), { timeout: 15_000 })
+      .toContain('unavailable')
+    expect(await rowOf(failedName).innerText()).not.toContain('0 pending')
+    await expect
+      .poll(() => page.locator('.card.met', { hasText: 'Storage' }).innerText())
+      .toContain(`partial — stats reported for 99 of ${databaseCount} databases`)
+    await shown(page.locator('[data-d1-stats-error]'))
+    expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
+      '1 database excluded from totals'
+    )
+    await shown(page.getByText('Stats shown for the first 100 databases.'))
+
+    failStats = false
+    await page.locator('[data-d1-stats-error]').getByRole('button', { name: 'Retry' }).click()
+    await expect
+      .poll(() => rowOf(failedName).innerText(), { timeout: 15_000 })
+      .toContain('0 pending')
+    expect(await rowOf(failedName).innerText()).not.toContain('unavailable')
+    await expect
+      .poll(() => page.locator('.card.met', { hasText: 'Storage' }).innerText())
+      .toContain(`partial — stats reported for 100 of ${databaseCount} databases`)
+
+    failStats = true
+    await rowOf(failedName).getByRole('link', { name: failedName, exact: true }).click()
+    await page.waitForURL(`**/d1/${failedName}?id=${failed.database_id}`)
+    await shown(page.locator('[data-d1-stats-error]'))
+    expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
+      'stats temporarily unavailable'
+    )
+    const sizeMetric = page.locator('.card.met', { hasText: 'Database size' })
+    expect(await sizeMetric.innerText()).toContain('stats unavailable')
+    expect(await sizeMetric.innerText()).not.toContain('not reported yet')
+    const operationsMetric = page.locator('.card.met', { hasText: 'Operations' })
+    expect(await operationsMetric.innerText()).toContain('stats unavailable')
+    expect(await operationsMetric.innerText()).not.toContain('last never')
+    failStats = false
+    await page.locator('[data-d1-stats-error]').getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => page.locator('[data-d1-stats-error]').count()).toBe(0)
+  }, 90_000)
 
   it('D1 detail: tabs, console (button + ⌘/Ctrl+Enter, multi-statement, history, export), raw json, create table, table explorer, cell viewer, Copy ID', async () => {
     const db = await createD1(`main-db-${suffix}`)
@@ -944,7 +1032,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
     // delete: typed confirmation, DROP on the cell, back to the list
     await page.getByRole('button', { name: 'Delete database' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete set-db-${suffix}?` })
     const submit = confirm.getByRole('button', { name: 'Delete database' })
     expect(await submit.isDisabled()).toBe(true)
     await confirm.getByRole('textbox').fill(`set-db-${suffix}`)
@@ -985,7 +1073,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     expect(opsOf('MIGRATIONS_APPLY', (op) => op.databaseId === id)).toHaveLength(0)
     holdExecuteFor.delete(id)
-    await shown(section.getByRole('status').filter({ hasText: 'DONE' }))
+    await shown(section.getByRole('status').filter({ hasText: 'migration applied successfully' }))
     await gone(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     const applied = section.locator('tr').filter({ hasText: '0001_notes.sql' })
     await shown(applied)
@@ -1011,7 +1099,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       buffer: Buffer.from('BOGUS STATEMENT;'),
     })
     await apply.click()
-    await shown(section.getByRole('status').filter({ hasText: 'near "BOGUS": syntax error' }))
+    await shown(section.getByRole('alert').filter({ hasText: 'near "BOGUS": syntax error' }))
     const op2 = await cell.waitFor(
       (op) =>
         op.kind === 'MIGRATIONS_APPLY' &&
@@ -1211,7 +1299,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
     /* ---- confirm dialog: consequences + typed db name ---- */
     await page.getByRole('button', { name: 'Restore to this point…' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Restore database' })
+    const confirm = page.getByRole('alertdialog', { name: `Restore tt-db-${suffix}?` })
     await shown(confirm.getByText(`Restore tt-db-${suffix}?`))
     expect(squash(await confirm.textContent())).toContain(
       '56 commits written after that point discarded'

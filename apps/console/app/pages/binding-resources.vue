@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ConsoleApiError } from '~/composables/useConsoleApi'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
 const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
@@ -43,6 +44,7 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
 })
 const editing = ref(false)
 const editingExisting = ref(false)
+const editingId = ref('')
 const name = ref('')
 const store = ref('')
 const secret = ref('')
@@ -53,41 +55,141 @@ const removing = ref<Resource | null>(null)
 const notice = ref('')
 const secretEtag = ref('')
 const secretReferenced = ref(false)
+const secretConflict = ref('')
+const editSnapshot = ref('')
+const secretTouched = ref(false)
+const secretSubmitAttempted = ref(false)
+const secretError = computed(() =>
+  editing.value &&
+  product.value === 'Secrets Store' &&
+  (secretTouched.value || secretSubmitAttempted.value) &&
+  !secret.value
+    ? 'Enter a non-empty secret value.'
+    : ''
+)
+function formSnapshot() {
+  return JSON.stringify({
+    existing: editingExisting.value,
+    name: name.value,
+    store: store.value,
+    secret: secret.value,
+    dimensions: dimensions.value,
+    metric: metric.value,
+    config: config.value,
+  })
+}
+const formDirty = computed(() => editing.value && formSnapshot() !== editSnapshot.value)
 function loadedReferences(etag: string, referenced: boolean) {
   secretEtag.value = etag
   secretReferenced.value = referenced
 }
 function confirmDelete(row: Resource) {
   loadedReferences('', false)
+  secretConflict.value = ''
   removing.value = row
 }
-function close() { editing.value = false; secret.value = ''; config.value = ''; removing.value = null }
-watch(listKey, () => { close(); notice.value = '' })
+function close(force = false) {
+  if (!force && action.pending.value) return
+  if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
+  editing.value = false
+  editingExisting.value = false
+  editingId.value = ''
+  secret.value = ''
+  secretTouched.value = false
+  secretSubmitAttempted.value = false
+  config.value = ''
+  removing.value = null
+  secretConflict.value = ''
+  editSnapshot.value = ''
+}
+/** After a 412 on a Secrets Store save/delete, reload the secret's current
+ *  etag (and referenced flag) from its references endpoint without touching
+ *  the typed value, so a reviewed re-submit uses the fresh token instead of
+ *  dead-looping on the stale one. */
+async function refreshSecretEtag(secretPath: string): Promise<'refreshed' | 'gone' | 'failed'> {
+  try {
+    const refs = await consoleApi<{ etag: string; workers?: unknown[] }>(secretPath + '/references')
+    if (!refs.etag) return 'failed'
+    loadedReferences(refs.etag, Boolean(refs.workers?.length))
+    return 'refreshed'
+  } catch (e) {
+    if (e instanceof ConsoleApiError && e.status === 404) return 'gone'
+    return 'failed'
+  }
+}
+function conflictMessage(): string {
+  return action.errorDetail.value?.message ?? action.error.value ?? 'Secret changed.'
+}
+watch(listKey, () => { close(true); notice.value = '' })
+function chooseProduct(next: typeof products[number]) {
+  if (next === product.value) return
+  if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
+  close(true)
+  product.value = next
+}
+const editBase = ref('')
+const editTeamId = ref('')
 function edit(row?: Resource) {
   loadedReferences('', false)
+  secretConflict.value = ''
+  editBase.value = base.value
+  editTeamId.value = activeTeam.value
   editingExisting.value = Boolean(row)
+  editingId.value = row?.id ?? ''
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
   secret.value = ''
+  secretTouched.value = false
+  secretSubmitAttempted.value = false
   config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
   editing.value = true
+  editSnapshot.value = formSnapshot()
 }
 async function save() {
+  if (product.value === 'Secrets Store' && !secret.value) {
+    secretSubmitAttempted.value = true
+    return
+  }
+  // Snapshot the scope the form was opened in: if the operator kept the
+  // dialog open across a cell/team switch, the save still lands where the
+  // values were typed instead of leaking into the newly selected scope.
+  const targetBase = editBase.value || base.value
   const result = await action.run(async () => {
-    const teamId = activeTeam.value
+    const teamId = editTeamId.value || activeTeam.value
     switch (product.value) {
-      case 'Vectorize': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
-      case 'K2': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId } })
-      case 'Secrets Store': return consoleApi(base.value + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
+      case 'Vectorize': return consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
+      case 'K2': return editingExisting.value
+        ? consoleApi(targetBase + '/' + encodeURIComponent(editingId.value), { method: 'PATCH', body: { name: name.value } })
+        : consoleApi(targetBase, { method: 'POST', body: { name: name.value, teamId } })
+      case 'Secrets Store': return consoleApi(targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
         method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
       })
-      case 'Flagship': return consoleApi(base.value + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
+      case 'Flagship': return consoleApi(targetBase + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
     }
   }, { success: 'Saved' })
-  if (result !== undefined) { close(); await refresh() }
+  if (result !== undefined) { close(true); await refresh(); return }
+  if (product.value === 'Secrets Store' && editing.value && action.errorDetail.value?.status === 412) {
+    const secretPath = targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value)
+    const outcome = await refreshSecretEtag(secretPath)
+    if (!editing.value) return
+    const message = conflictMessage()
+    if (outcome === 'refreshed') {
+      // A create that collided with a secret saved in the meantime becomes
+      // a rotate of that secret; the typed value is kept either way.
+      editingExisting.value = true
+      secretConflict.value = message + ' The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.'
+    } else if (outcome === 'gone') {
+      loadedReferences('', false)
+      editingExisting.value = false
+      secretConflict.value = message + ' The secret no longer exists on the server. The value you typed was kept — saving again will create it.'
+    } else {
+      secretConflict.value = message + ' The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.'
+    }
+  }
 }
 async function remove() {
   if (!removing.value) return
+  const row = removing.value
   const path = base.value + '/' + removing.value.path
   const cell = activeCell.value
   const result = await action.run(async () => {
@@ -98,30 +200,44 @@ async function remove() {
     const op = await waitForOp(cell, response.opId, 12000)
     return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
   })
-  if (result !== undefined) { notice.value = result; close(); await refresh() }
+  if (result !== undefined) { notice.value = result; close(true); await refresh(); return }
+  if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value === row) {
+    const outcome = await refreshSecretEtag(path)
+    if (removing.value !== row) return
+    const message = conflictMessage()
+    if (outcome === 'refreshed') {
+      secretConflict.value = message + ' The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.'
+    } else if (outcome === 'gone') {
+      notice.value = message + ' The secret no longer exists, so it was removed from the list.'
+      close(true)
+      await refresh()
+    } else {
+      secretConflict.value = message + ' The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.'
+    }
+  }
 }
 </script>
 
 <template>
   <div class="wrap resources">
     <h1>Binding resources</h1>
-    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="product = p">{{ p }}</UiButton></nav>
+    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
     <section class="card" style="padding: 14px 16px">
       <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
       <UiSkeleton v-else-if="pending && !data" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
-        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
         <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
-    <UiDialog :open="!!editing" :label="product" width="460px" @close="close">
+    <UiDialog :open="!!editing" :label="product" width="460px" :static="action.pending.value" @close="close()">
       <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
-          <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
+          <label>Name <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
           <template v-if="product === 'Vectorize'">
             <div class="dlg-row">
               <label class="dlg-field">Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
@@ -129,21 +245,42 @@ async function remove() {
             </div>
           </template>
           <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
-          <label v-if="product === 'Secrets Store'">Value <input v-model="secret" type="password" autocomplete="new-password" class="inp"></label>
+          <label v-if="product === 'Secrets Store'">Value
+            <input
+              id="binding-secret-value"
+              v-model="secret"
+              aria-label="Value"
+              type="password"
+              autocomplete="new-password"
+              class="inp"
+              :aria-invalid="!!secretError"
+              @input="secretTouched = true"
+              :aria-describedby="secretError ? 'binding-secret-value-error' : undefined"
+            >
+            <span
+              v-if="secretError"
+              id="binding-secret-value-error"
+              class="resource-error"
+              role="alert"
+              >{{ secretError }}</span
+            >
+          </label>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
+            <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="close">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
               <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="!!removing" alert width="420px" @close="close">
+    <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
             <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
+            <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="close">Cancel</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
             </div>
           </div>
@@ -152,6 +289,12 @@ async function remove() {
 </template>
 
 <style scoped>
+.resource-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--err);
+  font-size: 12px;
+}
 .resources { display:grid;gap:12px }
 .resources header,.resources nav { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .resources section { padding:16px }

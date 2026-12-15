@@ -8,6 +8,8 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 ```text
 browser ──▶ console:8788
               ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /setup, /forgot-password,      account pages (public)
+              │  /invite/*, /reset-password/*
               ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
               ├─ /console-auth/state            which sign-in mode is active
@@ -23,7 +25,8 @@ browser ──▶ console:8788
   sign-in password. The **plane** verifies it, so both the plane and the
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
   Every request except `/console-healthz`, `/console-auth/state`, the sign-in
-  page and the static bundle needs a session.
+  and account pages, the account routes below and the static bundle needs a
+  session.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -100,7 +103,11 @@ Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
   positively rejects the token as dead). A plane failure answers a 502
   `OF_SIGN_OUT_FAILED` and keeps the cookie so the user can retry —
   claiming success there would leave a stolen token usable for the rest
-  of the session lifetime.
+  of the session lifetime. Likewise, a sign-in that replaces a previous
+  session only receives its new cookie once the plane confirms the
+  previous session ended; otherwise it answers 502 `OF_SIGN_IN_FAILED`,
+  issues no new cookie, and keeps the previous cookie so the user can
+  retry.
 - Sign-ins, failures, sign-outs and revocations are recorded in the audit log
   as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
   `auth.session.revoked`.
@@ -111,7 +118,53 @@ reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
 the per-address second-factor limit). Only set it when the proxy overwrites
 those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
-edge.
+edge. Responses in secure-cookie mode (a TLS socket, a trusted proxy's
+`X-Forwarded-Proto: https`, or an `https:` Origin) also carry
+`Strict-Transport-Security: max-age=31536000`; plain-HTTP loopback development
+responses do not. Console-served responses carry a restrictive
+`Content-Security-Policy` (same-origin by default, with hashes for the built
+SPA's inline scripts); replacing the built SPA files requires restarting the
+console so the new hashes are collected.
+
+### Setup, invitations and password resets
+
+Settings → **Users** lists console users and pending invitations. Owners
+and admins create and revoke invitations (optionally with a team grant for a
+member) and issue an
+administrator password-reset link for a user. A new link is shown once, in a
+dialog that keeps it only in the page's memory; it is not listed again.
+
+The signed-out pages are `/setup` (first-run owner setup), `/forgot-password`,
+`/invite/<token>` and `/reset-password/<token>`. Any single-segment token
+renders its page, so a malformed or truncated link shows the page's own
+invalid-link message instead of a sign-in redirect. Their API calls are
+relayed to the plane without a session, only for exactly these routes (on
+the path the plane routes): `GET /api/v1/setup`, `POST /api/v1/setup/verify`,
+`POST /api/v1/setup/complete`, `POST /api/v1/invites/inspect`,
+`POST /api/v1/invites/accept`, `POST /api/v1/auth/password-reset` and
+`POST /api/v1/auth/password-reset/complete`. The console builds fresh headers
+for the relay (the admin token, so the plane trusts the relayed browser
+address for its per-address limits); the browser's cookie and credentials are
+never forwarded. POSTs need the console request header.
+
+Account-link tokens are bearer secrets:
+
+- Pages under `/invite…` and `/reset-password…` (matched after
+  percent-decoding and slash collapsing) are served with
+  `Referrer-Policy: no-referrer`, as is the sign-in redirect for a malformed
+  path in that namespace.
+- Such a path is never copied into a sign-in `next` target, by the server's
+  redirect or the page's own sign-in links, including spellings that only
+  reach the namespace after dot-segment normalization. An existing user who
+  must sign in before accepting an invitation does so in a new tab on plain
+  `/sign-in`; the invitation tab checks the session again when it regains
+  focus. Tokens are never written to browser storage.
+- The routes whose body carries a password or a one-time token
+  (`setup/verify`, `setup/complete`, `invites/inspect`, `invites/accept`,
+  `auth/password-reset/complete`) are refused on plain HTTP to a non-loopback
+  host with the same 400 `OF_CONSOLE_INSECURE_ORIGIN` as sign-in.
+- Password-policy refusals (`OF_PASSWORD_WEAK`) are shown as localized
+  messages; plane wording is never echoed.
 
 ### Two-factor authentication
 
@@ -260,6 +313,14 @@ removed in a later release. Basic auth stops working for any login with a second
 browser prompt cannot carry the code: the console answers `401` until the
 factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
 
+When the plane is upgraded before the console, the plane also refuses
+console-marked mutations (`x-openflare-console-request`) from a console that
+predates the legacy Basic marker (`x-openflare-legacy-basic`), so factor
+enrollment closes that path without waiting for the console update. Those
+older consoles do not mark GET requests, however. If legacy Basic is enabled
+and the admin has a factor, upgrade the console before or together with the
+plane so unmarked reads are covered too.
+
 ## Worker API tokens
 
 In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The browser itself uses a sign-in session (see above).
@@ -392,6 +453,8 @@ In **Settings → GitHub App**, create an App through GitHub's manifest flow or 
 The installer-provided App credentials remain a one-time import fallback. Existing deployments keep working after upgrade without manual steps.
 
 In **Settings → GitHub installations**, **Find installations** lists the stored App's installations as a recovery path, and **Add installation** remains available for legacy installer-managed credentials. Existing teams using the same App share its configured key references.
+
+In **Settings → GitLab/Gitea connections**, add or edit a self-hosted forge connection. The base URL is immutable after creation; moving a token to another host requires a new connection. Access tokens are write-only, and the plane-generated webhook secret is shown once after creation or rotation so it can be copied into the forge. Suspension pauses claiming its deployment jobs without deleting the stored credential metadata.
 
 In **Workers → Create worker**, set **Source** to **GitHub repository**. Choose the installation, repository and branch. Set the root directory and any install or build commands, then select **Create and queue build**. Worker Settings shows the first build and later pushes. To connect an existing Worker, open **Settings → GitHub deployments → Browse repositories**. Manual repository and branch fields remain available for installations with an older runner.
 

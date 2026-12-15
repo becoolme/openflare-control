@@ -113,14 +113,24 @@ sigstore_acquire_cosign_or_die() {
       die_unavailable 'E_COSIGN_UNAVAILABLE' "unable to copy OPENFLARE_COSIGN_BIN into the installer workspace: $OPENFLARE_COSIGN_BIN"
     source_description="pre-staged binary $OPENFLARE_COSIGN_BIN"
   else
-    local url err
+    local url err download_file download_rc=0
     url=$(sigstore_cosign_download_url)
     err="$INSTALLER_TMPDIR/cosign-download.err"
-    if ! curl -fsSL --connect-timeout 10 --max-time 600 --max-filesize 536870912 \
-        "${INSTALLER_CURL_CA_ARGS[@]}" -o "$target" "$url" 2>"$err"; then
+    download_file="$INSTALLER_TMPDIR/cosign.download"
+    installer_curl_download_capped "$url" "$download_file" 536870912 "$err" curl \
+      -fsSL --connect-timeout 10 --max-time 600 --max-filesize 536870912 \
+      "${INSTALLER_CURL_CA_ARGS[@]}" || download_rc=$?
+    if ((download_rc == 63)); then
+      rm -f -- "$download_file"
+      die_unavailable 'E_COSIGN_UNAVAILABLE' "the pinned cosign verifier download ($url) exceeded the 512 MiB installer bound; refusing to execute unverifiable code"
+    fi
+    if ((download_rc != 0)); then
+      rm -f -- "$download_file"
       print_file_tail_sanitized "$err" 30 >&2
       die_unavailable 'E_COSIGN_UNAVAILABLE' "unable to download the pinned cosign verifier ($url); release evidence signatures cannot be verified without it. Air-gap operators: pre-stage the exact pinned binary and set OPENFLARE_COSIGN_BIN, or mirror it and set OPENFLARE_COSIGN_URL - see docs/image-pinning.md"
     fi
+    mv -f -- "$download_file" "$target" 2>/dev/null || \
+      die_unavailable 'E_COSIGN_UNAVAILABLE' "unable to stage the pinned cosign verifier in the installer workspace: $target"
     source_description="download $url"
   fi
 
@@ -314,15 +324,14 @@ sigstore_verify_release_digest_evidence_or_die() {
   url="$(compose_release_image_digests_url).sigstore.json"
   err="$INSTALLER_TMPDIR/release-image-digests.sigstore.curl.err"
   local download_file="$INSTALLER_TMPDIR/release-image-digests.txt.sigstore.download"
-  local pipe_rc=0 size=0
-  curl -fsSL --connect-timeout 5 --max-time 30 --max-filesize 262144 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 262145 >"$download_file" || pipe_rc=$?
-  [[ -f $download_file ]] && \
-    size=$(stat -c %s "$download_file" 2>/dev/null || stat -f %z "$download_file" 2>/dev/null || echo 0)
-  if (( size > 262144 )); then
+  local download_rc=0
+  installer_curl_download_capped "$url" "$download_file" 262144 "$err" curl \
+    -fsSL --connect-timeout 5 --max-time 30 --max-filesize 262144 \
+    "${INSTALLER_CURL_CA_ARGS[@]}" || download_rc=$?
+  if (( download_rc == 63 )); then
     die_unavailable 'E_RELEASE_SIGNATURE_ASSET' "release evidence sigstore bundle for $tag exceeded the 256 KiB installer bound; refusing to trust unverifiable release evidence"
   fi
-  if (( pipe_rc != 0 )); then
+  if (( download_rc != 0 )); then
     rm -f -- "$download_file"
     print_file_tail_sanitized "$err" 30 >&2
     die_unavailable 'E_RELEASE_SIGNATURE_ASSET' \

@@ -2,6 +2,10 @@
 
 [English console docs](console.md) | [English README](../README.md) | [简体中文 README](../README.zh-CN.md)
 
+> 英文最新版（含 loopback-only 新流程与 hello 验证步骤）在文档站：
+> https://docs.openflare.app/getting-started/quickstart/
+> 本中文版为简要版，内容变化时以英文版为准。
+
 本文帮助你在几分钟内启动 OpenFlare：控制面、一个真实的 workerd 单元，以及 Web 控制台。
 更完整的安装、备份、升级和排障说明见
 [一键安装指南](one-click-installation.zh-CN.md)。

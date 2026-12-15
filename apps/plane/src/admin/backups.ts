@@ -13,6 +13,8 @@ import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
 const jobId = z.string().regex(/^[0-9a-z]+$/)
+
+export const createBackupJobInput = z.object({ kind: backupKind.optional() }).strict()
 // Artifact filenames are plane/runner-generated inside the shared backup
 // directory — the shape check makes path traversal structurally impossible
 // instead of relying on the writer's honesty.
@@ -67,8 +69,20 @@ export function mapBackupJob(r: Record<string, unknown>) {
     // Derived, not stored: the runner names sealed artifacts `.tar.gz.age`,
     // so the filename is the single source of truth for this flag.
     encrypted: r.artifact_file ? s(r.artifact_file).endsWith('.age') : null,
-    uploads: Array.isArray(r.uploads) ? r.uploads : [],
+    // Upload entries record the endpoint they targeted (#872); mask legacy
+    // userinfo the same way destination reads do.
+    uploads: Array.isArray(r.uploads)
+      ? r.uploads.map((u: unknown) =>
+          u && typeof u === 'object' && 'endpoint' in u
+            ? { ...u, endpoint: maskEndpointUserinfo((u as { endpoint: unknown }).endpoint) }
+            : u
+        )
+      : [],
     error: r.error ? s(r.error) : null,
+    attemptCount: Number(r.attempt_count ?? 0),
+    // Set only when a done report was accepted after the lease had already
+    // lapsed (#1773): the artifact is a genuine restore point, recorded late.
+    late: r.late === true,
   }
 }
 
@@ -82,10 +96,7 @@ export function mapBackupJob(r: Record<string, unknown>) {
  */
 export function registerBackups(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/backups', async (c) => {
-    const body = parse(
-      z.object({ kind: backupKind.optional() }).strict(),
-      await readJson(c).catch(() => ({}))
-    )
+    const body = parse(createBackupJobInput, await readJson(c).catch(() => ({})))
     // The insert is the single-flight check: concurrent triggers are decided
     // by the one-active unique index, not by a separate read.
     const job = await enqueueBackupJob(deps.pool, {

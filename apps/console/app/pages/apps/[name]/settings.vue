@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
 })
 const route = useRoute()
 const router = useRouter()
@@ -17,24 +18,50 @@ const draft = ref<ContainerSpecDraft | null>(null)
 watch(container, (c) => { if (c && !draft.value) draft.value = specDraftFrom(c) }, { immediate: true })
 const customInstance = computed(() => (container.value && !presetFor(container.value.instance) ? container.value.instance : null))
 
-const volumeCount = ref(0)
-watch(apiPath, async (path) => {
+const volumeCount = ref<number | null>(null)
+const volumeError = ref<string | null>(null)
+const volumeLoading = ref(false)
+async function loadVolumeCount() {
+  const path = apiPath.value
   if (!path) return
+  volumeError.value = null
+  volumeLoading.value = true
   try {
-    volumeCount.value = ((await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)).volumes ?? []).length
-  } catch {
-    volumeCount.value = 0
+    const count = ((await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)).volumes ?? []).length
+    if (path === apiPath.value) volumeCount.value = count
+  } catch (e) {
+    if (path !== apiPath.value) return
+    // Unknown is not zero: assuming zero would skip the single-replica rule
+    // for edits and let Save start a deploy the server then rejects.
+    volumeCount.value = null
+    volumeError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (path === apiPath.value) volumeLoading.value = false
   }
-}, { immediate: true })
+}
+watch(apiPath, () => void loadVolumeCount(), { immediate: true })
 
 const submitted = ref(false)
-const errors = computed(() => (draft.value ? specErrors(draft.value, volumeCount.value) : []))
+const specForm = useTemplateRef<HTMLFormElement>('specForm')
+const errors = computed(() => {
+  if (!draft.value) return []
+  if (volumeCount.value === null)
+    return ['Volume count not loaded yet — retry loading volumes before saving.']
+  return specErrors(draft.value, volumeCount.value)
+})
 const saveError = ref<string | null>(null)
+async function focusFirstInvalid() {
+  await nextTick()
+  specForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
 async function save() {
   submitted.value = true
   saveError.value = null
   const d = draft.value
-  if (!d || errors.value.length) return
+  if (!d || errors.value.length) {
+    await focusFirstInvalid()
+    return
+  }
   const done = await action.run(
     () =>
       consoleApi(apiPath.value, {
@@ -57,7 +84,15 @@ async function save() {
   await refresh()
   if (container.value) draft.value = specDraftFrom(container.value)
 }
+const isDirty = computed(
+  () =>
+    !!draft.value &&
+    !!container.value &&
+    JSON.stringify(draft.value) !== JSON.stringify(specDraftFrom(container.value))
+)
+const resetOpen = ref(false)
 function reset() {
+  resetOpen.value = false
   if (container.value) draft.value = specDraftFrom(container.value)
   submitted.value = false
 }
@@ -86,6 +121,9 @@ function openDelete() {
   confirmText.value = ''
   deleteOpen.value = true
 }
+function closeDelete() {
+  if (!action.pending.value) deleteOpen.value = false
+}
 async function submitDelete() {
   const c = container.value
   if (!c || !deleteReady.value) return
@@ -102,15 +140,29 @@ async function submitDelete() {
 
 <template>
   <div v-if="container && draft" style="display: flex; flex-direction: column; gap: 16px">
-    <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
-      <ContainerSpecForm v-model="draft" :volume-count="volumeCount" :current-instance="customInstance" :team-id="container?.teamId" />
+    <UiBanner v-if="volumeError" tone="warn" icon="warn" role="alert">
+      Volume count could not be loaded: {{ volumeError }}. Saving is blocked until the count is
+      known.
+      <UiButton size="sm" @click="loadVolumeCount">Retry</UiButton>
+    </UiBanner>
+    <UiBanner v-else-if="volumeLoading && volumeCount === null" tone="info" icon="info" role="status">
+      Loading volume count…
+    </UiBanner>
+    <form ref="specForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
+      <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" :show-errors="submitted" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
         <li v-for="e in errors" :key="e">{{ e }}</li>
       </ul>
       <p v-if="saveError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ saveError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" @click="reset">Reset</UiButton>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
+        <UiButton
+          variant="secondary"
+          type="button"
+          :disabled="!isDirty || action.pending.value"
+          @click="resetOpen = true"
+          >Reset</UiButton
+        >
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || volumeCount === null">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
       </div>
     </form>
 
@@ -153,7 +205,21 @@ async function submitDelete() {
       <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
     </section>
 
-    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert @close="deleteOpen = false">
+    <UiDialog :open="resetOpen" label="Reset settings" width="440px" alert @close="resetOpen = false">
+      <template #title>Discard unsaved changes?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          Resetting replaces every unsaved edit (image, ports, replicas and health check) with the
+          stored spec. This cannot be undone.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="resetOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" @click="reset">Reset settings</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert :static="action.pending.value" @close="closeDelete">
       <template #title>Delete {{ container.name }}?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">The app, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
@@ -162,7 +228,7 @@ async function submitDelete() {
           <input v-model="confirmText" class="inp mono" aria-label="Confirm app name" autocomplete="off" />
         </label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="deleteOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">Cancel</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete app' }}</UiButton>
         </div>
       </div>

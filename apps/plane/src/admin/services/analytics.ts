@@ -6,12 +6,29 @@ import {
   type AdminDeps,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
   rows,
   teamId,
 } from '../context.js'
+
+export const analyticsQueryInput = z
+  .object({
+    teamId,
+    dataset: z
+      .string()
+      .min(1)
+      .max(256)
+      .regex(/^[A-Za-z0-9_]+$/),
+    sql: z
+      .string()
+      .min(1)
+      .max(16 * 1024),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
 
 /**
  * Analytics Engine SQL query proxy. Datasets are write-created (CF
@@ -23,24 +40,7 @@ import {
  */
 export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/analytics/query', async (c) => {
-    const body = parse(
-      z
-        .object({
-          teamId,
-          dataset: z
-            .string()
-            .min(1)
-            .max(256)
-            .regex(/^[A-Za-z0-9_]+$/),
-          sql: z
-            .string()
-            .min(1)
-            .max(16 * 1024),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(analyticsQueryInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     // Fail closed like the cache-purge path: an unknown cell or one that
     // cannot prove the AE_QUERY channel would leave the op PENDING until
@@ -66,7 +66,7 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
         body.expiresAt ?? null,
       ]
     )
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Datasets the team's Workers declare through ANALYTICS_ENGINE bindings

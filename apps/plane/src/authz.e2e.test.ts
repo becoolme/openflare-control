@@ -29,13 +29,24 @@ import { testMetricsStore } from './metrics/testing.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { clearSecondFactors } from './mfa/store.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { buildRegistryRevisionAccessToken } from './buildRegistryRevisionLookup.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'authz-admin-token-0123456789abcdef000'
 const PASSWORD = 'authz-console-password-0123456789abc'
+const BUILD_REGISTRY_SECRET = 'authz-build-registry-secret-0123456789abcdef'
 const CELL = 'authz-cell'
-const RESOURCE_NAMES = ['kv', 'edge', 'assets', 'domains', 'projects', 'backups', 'workers']
+const RESOURCE_NAMES = [
+  'kv',
+  'edge',
+  'assets',
+  'domains',
+  'projects',
+  'backups',
+  'workers',
+  'flagship',
+]
 
 class NoBundles implements BundleStore {
   async put() {
@@ -105,7 +116,13 @@ maybe('authorization negative matrix e2e', () => {
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       containerUploadStore: new MemoryContainerUploadStore(),
-      imageBuilds: { enabled: true },
+      imageBuilds: {
+        enabled: true,
+        buildRegistry: {
+          registry: 'registry.example.test',
+          credentialSecret: BUILD_REGISTRY_SECRET,
+        },
+      },
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -616,6 +633,9 @@ maybe('authorization negative matrix e2e', () => {
         (await call('POST', base, cellsWrite, { teamId: 'authz-b', name: names.created })).status
       ).toBe(403)
       expect((await call('DELETE', `${base}/${streamId}`, cellsWrite)).status).toBe(403)
+      expect(
+        (await call('PATCH', `${base}/${streamId}`, cellsWrite, { name: names.created })).status
+      ).toBe(403)
 
       // The refused calls never reached the catalog insert or the purge
       // enqueue: the original row is untouched and no new row appeared.
@@ -652,6 +672,18 @@ maybe('authorization negative matrix e2e', () => {
         (await call('POST', base, k2Read, { teamId: 'authz-b', name: names.created })).status
       ).toBe(403)
       expect((await call('DELETE', `${base}/${createdId}`, k2Read)).status).toBe(403)
+      // Rename is a k2:write mutation and keeps the same stream_id.
+      expect(
+        (await call('PATCH', `${base}/${createdId}`, k2Read, { name: names.main })).status
+      ).toBe(403)
+      const renamed = await call('PATCH', `${base}/${createdId}`, k2Write, {
+        name: `${names.created}-renamed`,
+      })
+      expect(renamed.status).toBe(200)
+      expect(renamed.body.data.stream).toMatchObject({
+        stream_id: createdId,
+        name: `${names.created}-renamed`,
+      })
     })
 
     it('the async DROP purge op needs k2:write to poll and list', async () => {
@@ -682,6 +714,101 @@ maybe('authorization negative matrix e2e', () => {
       const cellsLedger = await call('GET', ledgerPath, cellsWrite)
       expect(cellsLedger.status).toBe(200)
       expect(cellsLedger.body.data.ops.map((op: any) => op.id)).not.toContain(opId)
+    })
+  })
+
+  describe('API keys: flagship apps use the flagship scope', () => {
+    const base = `/api/v1/cells/${CELL}/teams/authz-a/flagship/apps`
+    const appPath = `${base}/checkout`
+    const config = { flags: {} }
+    const stored = async () =>
+      (
+        await pool.query('select config from plane_flagship_apps where team_id=$1 and app_id=$2', [
+          'authz-a',
+          'checkout',
+        ])
+      ).rows
+
+    beforeAll(async () => {
+      await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+        CELL,
+        JSON.stringify({ flagship: true }),
+      ])
+      await pool.query('delete from plane_flagship_apps where team_id=$1 and app_id=$2', [
+        'authz-a',
+        'checkout',
+      ])
+    })
+
+    afterAll(async () => {
+      await pool.query('delete from plane_flagship_apps where team_id=$1 and app_id=$2', [
+        'authz-a',
+        'checkout',
+      ])
+    })
+
+    it('a teams-scoped key cannot list, overwrite or delete another team flagship config', async () => {
+      expect((await call('PUT', appPath, admin, { config })).status).toBe(201)
+      const before = await stored()
+      expect(before).toHaveLength(1)
+
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        [
+          'PUT',
+          appPath,
+          {
+            config: {
+              flags: {
+                injected: {
+                  type: 'boolean',
+                  enabled: true,
+                  variants: { on: true },
+                  defaultVariant: 'on',
+                },
+              },
+            },
+          },
+        ],
+        ['DELETE', appPath],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['cells:read'], ['cells:write']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(JSON.stringify(res.body)).not.toContain('checkout')
+        }
+      }
+      // Refused calls never reached the handler: the stored config is unchanged.
+      expect(await stored()).toEqual(before)
+    })
+
+    it('flagship:read lists but cannot write; flagship:write writes and deletes', async () => {
+      const reader = await key(['flagship:read'])
+      const listed = await call('GET', base, reader)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.apps.map((app: any) => app.appId)).toContain('checkout')
+      expect((await call('PUT', appPath, reader, { config })).status).toBe(403)
+      expect((await call('DELETE', appPath, reader)).status).toBe(403)
+
+      const writer = await key(['flagship:write'])
+      expect((await call('GET', base, writer)).status).toBe(403)
+      expect((await call('PUT', appPath, writer, { config })).status).toBe(201)
+      expect((await call('DELETE', appPath, writer)).status).toBe(200)
+      expect(await stored()).toEqual([])
+
+      // The master token still drives the whole surface.
+      expect((await call('PUT', appPath, admin, { config })).status).toBe(201)
+      expect((await call('GET', base, admin)).status).toBe(200)
+      expect((await call('DELETE', appPath, admin)).status).toBe(200)
+    })
+
+    it('a wildcard key still reaches flagship routes', async () => {
+      const auth = await key(['*'])
+      expect((await call('PUT', appPath, auth, { config })).status).toBe(201)
+      expect((await call('GET', base, auth)).status).toBe(200)
+      expect((await call('DELETE', appPath, auth)).status).toBe(200)
     })
   })
 
@@ -1108,6 +1235,7 @@ maybe('authorization negative matrix e2e', () => {
         ['POST', teamA, hook],
         ['PATCH', channel, { enabled: false }],
         ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['DELETE', channel],
         // A's channel id under B's URL must not resolve either.
@@ -1130,6 +1258,7 @@ maybe('authorization negative matrix e2e', () => {
         ['POST', teamA, hook],
         ['PATCH', channel, { enabled: false }],
         ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['DELETE', channel],
         ['GET', global],
@@ -1144,8 +1273,10 @@ maybe('authorization negative matrix e2e', () => {
       expect((await call('GET', g, reader)).status).toBe(200)
       for (const [method, path, body] of [
         ['PATCH', channel, { enabled: false }],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['POST', g + '/rotate-secret'],
+        ['POST', g + '/reveal-secret'],
         ['DELETE', g],
       ] as [string, string, unknown?][]) {
         expect((await call(method, path, reader, body)).status, `${method} ${path}`).toBe(403)
@@ -1347,7 +1478,9 @@ maybe('authorization negative matrix e2e', () => {
       `${discover(team)}/${installationId}/catalog`
     const unclaimedId = '900641001'
     const foreignId = '900641002'
+    const ownId = '900641003'
     const claimBindingId = `gb${'641'.padEnd(24, '0')}`
+    const ownClaimBindingId = `gb${'642'.padEnd(24, '0')}`
 
     let deployerA: Headers
     let workerToken: Headers
@@ -1371,7 +1504,7 @@ maybe('authorization negative matrix e2e', () => {
         expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
       })
       workerToken = bearer(minted.data.token)
-      for (const installationId of [unclaimedId, foreignId]) {
+      for (const installationId of [unclaimedId, foreignId, ownId]) {
         await pool.query(
           `insert into plane_github_installations
              (installation_id, app_id, account_login, account_type, status,
@@ -1397,18 +1530,36 @@ maybe('authorization negative matrix e2e', () => {
          on conflict (binding_id) do nothing`,
         [claimBindingId, foreignId, CELL]
       )
+      if (!(await workerExists('authz-a', 'discovery-own')))
+        await ok('POST', `/api/v1/cells/${CELL}/workers`, {
+          teamId: 'authz-a',
+          name: 'discovery-own',
+        })
+      await pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+            repo_owner, repo_name, branch)
+         values ($1, $2, 'authz-a', $3, 'authz-a:discovery-own', 'discovery-own',
+            'acme', 'owned-site', 'main')
+         on conflict (binding_id) do nothing`,
+        [ownClaimBindingId, ownId, CELL]
+      )
     })
 
     afterAll(async () => {
       await setAllowA(false)
-      await pool.query('delete from plane_git_repositories where binding_id=$1', [claimBindingId])
-      await pool.query('delete from plane_workers where id=$1', ['authz-b:discovery-claim'])
-      await pool.query('delete from plane_github_installations where installation_id=$1', [
-        foreignId,
+      await pool.query('delete from plane_git_repositories where binding_id in ($1,$2)', [
+        claimBindingId,
+        ownClaimBindingId,
       ])
-      await pool.query('delete from plane_github_installations where installation_id=$1', [
-        unclaimedId,
+      await pool.query('delete from plane_workers where id in ($1,$2)', [
+        'authz-b:discovery-claim',
+        'authz-a:discovery-own',
       ])
+      await pool.query(
+        'delete from plane_github_installations where installation_id in ($1,$2,$3)',
+        [foreignId, unclaimedId, ownId]
+      )
     })
 
     it('lets a same-team deployer list usable installations only when the team allows member container deploy', async () => {
@@ -1419,6 +1570,7 @@ maybe('authorization negative matrix e2e', () => {
       expect(res.status).toBe(200)
       const ids = res.body.data.installations.map((i: any) => i.installationId)
       expect(ids).toContain(unclaimedId)
+      expect(ids).toContain(ownId)
       expect(ids).not.toContain(foreignId)
       const text = JSON.stringify(res.body)
       expect(text).not.toContain('authz-private')
@@ -1454,6 +1606,7 @@ maybe('authorization negative matrix e2e', () => {
       expect(list.status).toBe(200)
       const ids = list.body.data.installations.map((i: any) => i.installationId)
       expect(ids).toContain(unclaimedId)
+      expect(ids).toContain(ownId)
       expect(ids).not.toContain(foreignId)
       // An installation team B claimed first is refused in the handler.
       const foreign = await call('GET', catalog('authz-a', foreignId), writer)
@@ -1485,15 +1638,16 @@ maybe('authorization negative matrix e2e', () => {
         expect(res.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
       }
 
-      it('admits a same-team deployer on an unclaimed usable installation', async () => {
+      it('admits a same-team deployer only on an installation the team binds', async () => {
         await setAllowA(false)
-        expect((await call('GET', preview('authz-a', unclaimedId), deployerA)).status).toBe(403)
+        expect((await call('GET', preview('authz-a', ownId), deployerA)).status).toBe(403)
         await setAllowA(true)
-        admitted(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
+        admitted(await call('GET', preview('authz-a', ownId), deployerA), 'deployer-a')
       })
 
-      it('rejects an installation another team claimed and an unknown installation', async () => {
+      it('rejects unclaimed, foreign-claimed and unknown installations', async () => {
         await setAllowA(true)
+        notOwned(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
         notOwned(await call('GET', preview('authz-a', foreignId), deployerA), 'deployer-a')
         const unknown = await call('GET', preview('authz-a', '900641999'), deployerA)
         expect(unknown.status).toBe(404)
@@ -1513,16 +1667,17 @@ maybe('authorization negative matrix e2e', () => {
         }
       })
 
-      it('API keys need containers:write; a write key gets the first-team claim', async () => {
+      it('API keys need containers:write; a write key still needs a team binding', async () => {
         for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
           const auth = await key(scopes)
           expect(
-            (await call('GET', preview('authz-a', unclaimedId), auth)).status,
+            (await call('GET', preview('authz-a', ownId), auth)).status,
             `${scopes} preview`
           ).toBe(403)
         }
         const writer = await key(['containers:write'])
-        admitted(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
+        admitted(await call('GET', preview('authz-a', ownId), writer), 'containers-write')
+        notOwned(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
         notOwned(await call('GET', preview('authz-a', foreignId), writer), 'containers-write')
       })
 
@@ -1801,6 +1956,29 @@ maybe('authorization negative matrix e2e', () => {
       })
       expect(viaKey.body?.error?.code).not.toBe('OF_STEP_UP_REQUIRED')
       expect(await workerExists('authz-a', 'app')).toBe(true)
+    })
+
+    it('keeps the build-registry revision lookup scoped to the shim credential', async () => {
+      const path = '/api/internal/build-registry/credential-revisions/authz-a'
+      const wildcard = await key(['*'])
+      for (const headers of [
+        { 'content-type': 'application/json' },
+        admin,
+        wildcard,
+        viewerA,
+        bearer('ofw_' + '0'.repeat(64)),
+      ]) {
+        const refused = await call('GET', path, headers)
+        expect(refused.status).toBe(401)
+        expect(refused.body.error.code).toBe('OF_BUILD_REGISTRY_REVISION_UNAUTHORIZED')
+      }
+      const valid = await call(
+        'GET',
+        path,
+        bearer(buildRegistryRevisionAccessToken(BUILD_REGISTRY_SECRET))
+      )
+      expect(valid.status).toBe(200)
+      expect(valid.body.data).toEqual({ teamId: 'authz-a', revision: 1 })
     })
 
     it('hides system build-registry credentials from members and other teams', async () => {

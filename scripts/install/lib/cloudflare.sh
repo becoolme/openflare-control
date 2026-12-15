@@ -40,7 +40,7 @@ cloudflare_api_request() {
   local auth_config="$INSTALLER_TMPDIR/cloudflare-auth.conf"
   local err_file="$INSTALLER_TMPDIR/cloudflare-curl.err"
   local url="https://api.cloudflare.com/client/v4$path"
-  local attempt max_attempts status sleep_seconds
+  local attempt max_attempts status sleep_seconds curl_rc
   local -a curl_args=()
 
   CF_HTTP_STATUS=000
@@ -55,7 +55,7 @@ cloudflare_api_request() {
   for ((attempt = 0; attempt <= max_attempts; attempt++)); do
     : >"$err_file"
     curl_args=(
-      -sS --config "$auth_config" -o "$output_file" -w '%{http_code}'
+      -sS --config "$auth_config" -w '%{http_code}'
       --connect-timeout 5 --max-time 20 --max-filesize 1048576 --request "$method"
     )
     if [[ -n $request_body_file ]]; then
@@ -63,8 +63,17 @@ cloudflare_api_request() {
     fi
 
     status=000
-    if status=$(curl "${curl_args[@]}" "$url" 2>"$err_file"); then
-      CF_HTTP_STATUS=$status
+    curl_rc=0
+    status=$(installer_curl_download_capped "$url" "$output_file" 1048576 "$err_file" \
+      curl "${curl_args[@]}") || curl_rc=$?
+    if ((curl_rc == 63)); then
+      printf '%s\n' 'Cloudflare API response body exceeded the 1 MiB installer bound' >>"$err_file"
+      rm -f -- "$auth_config"
+      CF_HTTP_STATUS=000
+      return 1
+    fi
+    if ((curl_rc != 0)); then
+      CF_HTTP_STATUS=000
     elif [[ $status =~ ^[0-9]{3}$ ]]; then
       CF_HTTP_STATUS=$status
     else
@@ -1299,7 +1308,14 @@ cloudflare_fetch_edge_ip_ranges_or_die() {
     case $url in
       *ips-v6*) is_v6=1 ;;
     esac
-    if ! curl -fsS --connect-timeout 5 --max-time 15 --max-filesize 16384 -o "$range_file" "$url" 2>"$INSTALLER_TMPDIR/cloudflare-ip-ranges.err"; then
+    local range_rc=0
+    installer_curl_download_capped "$url" "$range_file" 16384 \
+      "$INSTALLER_TMPDIR/cloudflare-ip-ranges.err" curl \
+      -fsS --connect-timeout 5 --max-time 15 --max-filesize 16384 || range_rc=$?
+    if ((range_rc == 63)); then
+      die_unavailable 'E_CLOUDFLARE_IP_RANGES' "Cloudflare edge IP ranges from $url exceeded the 16 KiB installer bound"
+    fi
+    if ((range_rc != 0)); then
       die_unavailable 'E_CLOUDFLARE_IP_RANGES' "unable to fetch Cloudflare edge IP ranges from $url"
     fi
     while IFS= read -r line || [[ -n $line ]]; do
@@ -1572,13 +1588,18 @@ cloudflare_doh_query_a_or_die() {
   local name=$1
   local body=$2
   local flat=$3
-  local encoded url status err
+  local encoded url status err curl_rc=0
   encoded=$(urlencode "$name")
   url="https://cloudflare-dns.com/dns-query?name=$encoded&type=A"
   err="$INSTALLER_TMPDIR/dns-query.err"
 
-  if ! status=$(curl -sS -o "$body" -w '%{http_code}' --connect-timeout 5 --max-time 12 \
-    --max-filesize 262144 --header 'accept: application/dns-json' "$url" 2>"$err"); then
+  status=$(installer_curl_download_capped "$url" "$body" 262144 "$err" curl \
+    -sS -w '%{http_code}' --connect-timeout 5 --max-time 12 \
+    --max-filesize 262144 --header 'accept: application/dns-json') || curl_rc=$?
+  if ((curl_rc == 63)); then
+    die_unavailable 'E_DNS_PROBE' "recursive DNS response for $name exceeded the 256 KiB installer bound"
+  fi
+  if ((curl_rc != 0)); then
     die_unavailable 'E_DNS_PROBE' "unable to reach public recursive DNS resolver while probing $name"
   fi
   [[ $status == 200 ]] || \

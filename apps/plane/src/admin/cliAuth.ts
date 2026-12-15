@@ -46,13 +46,13 @@ function approverTokenFingerprint(deps: AdminDeps): string {
     .digest('hex')
 }
 
-const approveInput = z
+export const cliAuthApproveInput = z
   .object({
     challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     label: z.string().min(1).max(80),
   })
   .strict()
-const exchangeInput = z
+export const cliAuthExchangeInput = z
   .object({
     code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     verifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
@@ -67,7 +67,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       'OF_CLI_AUTH_MASTER_ONLY',
       'CLI login approval requires the master admin token'
     )
-    const body = parse(approveInput, await readJson(c))
+    const body = parse(cliAuthApproveInput, await readJson(c))
     const code = b64url(randomBytes(32))
     // Rows outlive their code so a reopened approval link stays refused.
     await deps.pool.query(
@@ -128,65 +128,90 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   })
 
   app.post(CLI_AUTH_EXCHANGE_PATH, async (c) => {
-    const body = parse(exchangeInput, await readJson(c))
+    const body = parse(cliAuthExchangeInput, await readJson(c))
     const fail = () =>
       new OfControlError(400, 'Invalid or expired login code', 'OF_CLI_AUTH_INVALID')
-    // Consume atomically: a code can be tried once, success or not.
-    const {
-      rows: [row],
-    } = await deps.pool.query(
-      `update plane_cli_auth_codes set used_at=now()
-        where code_hash=$1 and used_at is null and expires_at>now()
-        returning challenge,label,approver_session_hash,approver_fingerprint`,
-      [sha256hex(body.code)]
-    )
-    if (!row) throw fail()
-    const expected = Buffer.from(String(row.challenge))
-    const actual = Buffer.from(b64url(createHash('sha256').update(body.verifier).digest()))
-    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw fail()
-    // The approval is only as live as the principal that granted it: the
-    // one-time code must not outlive the revocation that ended the grant.
-    // A session-approved code dies with that exact session — revocation,
-    // expiry, or a console-password/admin-token rotation that invalidates
-    // the session's credential fingerprint — and a token-approved code
-    // dies when the master credential family rotates. Rows approved before
-    // approver tracking existed carry nulls and fail closed: the code
-    // window is 120 seconds, so the operator simply reruns `of login`.
-    // The approving console user owns the key: disabling it revokes the key.
-    let createdBy: string | null = null
-    if (row.approver_session_hash !== null && row.approver_session_hash !== undefined) {
-      const {
-        rows: [live],
-      } = await deps.pool.query(
-        `select s.credential_fingerprint, s.login, ${ADMIN_USER_COLUMNS}
-           from plane_console_sessions s
-           ${ADMIN_USER_JOIN}
-          where s.id_hash=$1 and s.principal_kind='admin' and s.revoked_at is null
-            and s.expires_at>now() and s.idle_expires_at>now()`,
-        [String(row.approver_session_hash)]
-      )
-      if (!live || !adminSessionLive(deps, live)) throw fail()
-      createdBy = String(live.login)
-    } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
-      const current = Buffer.from(approverTokenFingerprint(deps))
-      const granted = Buffer.from(String(row.approver_fingerprint))
-      if (current.length !== granted.length || !timingSafeEqual(current, granted)) throw fail()
-    } else {
-      throw fail()
-    }
     const id = randomBytes(8).toString('hex')
     const key = `ofk_${randomBytes(24).toString('hex')}`
     const expiresAt = new Date(Date.now() + KEY_TTL_DAYS * 86_400_000).toISOString()
-    await deps.pool.query(
-      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
-      [id, String(row.label), sha256hex(key), JSON.stringify(['*']), expiresAt, createdBy]
-    )
+    let label = ''
+    // Consume the one-time code, revalidate the approval, and mint the key in
+    // one transaction. A transient failure before commit rolls the consumption
+    // back, so the user can retry within the code's short TTL instead of having
+    // to restart the browser approval flow. A rejection driven by the request
+    // itself (wrong verifier, revoked approver) commits the consumption first:
+    // the anonymous exchange must not let one code be tried with many verifiers.
+    const client = await deps.pool.connect()
+    let settled = false
+    const burn = async () => {
+      await client.query('commit')
+      settled = true
+      return fail()
+    }
+    try {
+      await client.query('begin')
+      const {
+        rows: [row],
+      } = await client.query(
+        `update plane_cli_auth_codes set used_at=now()
+          where code_hash=$1 and used_at is null and expires_at>now()
+          returning challenge,label,approver_session_hash,approver_fingerprint`,
+        [sha256hex(body.code)]
+      )
+      if (!row) throw fail()
+      const expected = Buffer.from(String(row.challenge))
+      const actual = Buffer.from(b64url(createHash('sha256').update(body.verifier).digest()))
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
+        throw await burn()
+      // The approval is only as live as the principal that granted it: the
+      // one-time code must not outlive the revocation that ended the grant.
+      // A session-approved code dies with that exact session — revocation,
+      // expiry, or a console-password/admin-token rotation that invalidates
+      // the session's credential fingerprint — and a token-approved code
+      // dies when the master credential family rotates. Rows approved before
+      // approver tracking existed carry nulls and fail closed: the code
+      // window is 120 seconds, so the operator simply reruns `of login`.
+      // The approving console user owns the key: disabling it revokes the key.
+      let createdBy: string | null = null
+      if (row.approver_session_hash !== null && row.approver_session_hash !== undefined) {
+        const {
+          rows: [live],
+        } = await client.query(
+          `select s.credential_fingerprint, s.login, ${ADMIN_USER_COLUMNS}
+             from plane_console_sessions s
+             ${ADMIN_USER_JOIN}
+            where s.id_hash=$1 and s.principal_kind='admin' and s.revoked_at is null
+              and s.expires_at>now() and s.idle_expires_at>now()`,
+          [String(row.approver_session_hash)]
+        )
+        if (!live || !adminSessionLive(deps, live)) throw await burn()
+        createdBy = String(live.login)
+      } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
+        const current = Buffer.from(approverTokenFingerprint(deps))
+        const granted = Buffer.from(String(row.approver_fingerprint))
+        if (current.length !== granted.length || !timingSafeEqual(current, granted))
+          throw await burn()
+      } else {
+        throw await burn()
+      }
+      label = String(row.label)
+      await client.query(
+        'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
+        [id, label, sha256hex(key), JSON.stringify(['*']), expiresAt, createdBy]
+      )
+      await client.query('commit')
+    } catch (error) {
+      if (!settled) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
     // The CLI is anonymous until this point; the minted key is its identity.
     auditHint(c, {
       actor: { kind: 'api_key', id },
       resourceKind: 'api_key',
       resourceId: id,
-      details: { label: String(row.label), scopes: ['*'], expiresAt },
+      details: { label, scopes: ['*'], expiresAt },
     })
     return c.json({ data: { token: key, keyId: id, expiresAt } })
   })

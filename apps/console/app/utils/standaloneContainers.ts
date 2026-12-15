@@ -126,10 +126,6 @@ export interface StandaloneContainer {
   secrets?: string[]
   activeDeploymentId?: string | null
   rollbackRetention?: number
-  /** True when the image's configured user is root (uid 0); null = unknown. */
-  runsAsRoot?: boolean | null
-  /** False when the cell cannot enforce disk quotas for this container. */
-  diskEnforced?: boolean | null
   createdAt?: string | null
   updatedAt?: string | null
   /** Public TCP exposures (containers-public-tcp-design); absent on older planes. */
@@ -378,16 +374,29 @@ export const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
 
-/** Returns an error message, or null when `path` is an acceptable mount point. */
+/** Returns an error message, or null when `path` is an acceptable mount point.
+ *  Mirrors the plane's `validContainerMountPath`: 2–256 characters of ASCII
+ *  letters, digits and `._-/`, normalized, and not under a pseudo-filesystem. */
 export function mountPathError(path: string): string | null {
   if (!path.startsWith('/')) return 'Mount path must be absolute.'
   if (path === '/') return 'Mount path cannot be the root directory.'
+  if (path.length > 256) return 'Mount path must be at most 256 characters.'
+  if (!/^[A-Za-z0-9._\-/]+$/.test(path))
+    return 'Mount path may only contain ASCII letters, digits, ".", "_", "-" and "/".'
   const segments = path.slice(1).split('/')
   if (path.endsWith('/') || segments.some((s) => s === '' || s === '.' || s === '..'))
     return 'Mount path must be normalized (no trailing slash, "." or "..").'
   for (const root of FORBIDDEN_MOUNT_ROOTS)
     if (path === root || path.startsWith(`${root}/`)) return `Mount path cannot be under ${root}.`
   return null
+}
+
+/** Volume size rule shared by the create form and its validators: the plane
+ *  accepts whole gigabytes from 1 to 100. */
+export function volumeSizeError(sizeGb: number | null | undefined): string | null {
+  return !Number.isInteger(sizeGb) || sizeGb! < 1 || sizeGb! > 100
+    ? 'Enter a whole number from 1 to 100 GB.'
+    : null
 }
 
 export interface ContainerEnvEntry {
@@ -551,6 +560,85 @@ export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[]
   return errors
 }
 
+/** Per-control version of `specErrors`; array entries align with `d.ports`. */
+export interface SpecFieldErrors {
+  image: string
+  ports: string
+  portNames: string[]
+  portNumbers: string[]
+  replicas: string
+  stopTimeout: string
+  healthCheckPort: string
+  healthCheckPath: string
+  healthCheckInterval: string
+  healthCheckTimeout: string
+  healthCheckRetries: string
+  healthCheckStartPeriod: string
+}
+
+export function specFieldErrors(d: ContainerSpecDraft, volumeCount: number): SpecFieldErrors {
+  const names = new Set<string>()
+  const portNames: string[] = []
+  const portNumbers: string[] = []
+  for (const p of d.ports) {
+    const nameErrors: string[] = []
+    if (!DNS_LABEL.test(p.name)) nameErrors.push('Port name must be a lowercase DNS label.')
+    if (names.has(p.name)) nameErrors.push('This port name is used twice.')
+    names.add(p.name)
+    portNames.push(nameErrors.join(' '))
+    portNumbers.push(
+      !Number.isInteger(p.containerPort) || p.containerPort! < 1 || p.containerPort! > 65535
+        ? 'Enter a container port between 1 and 65535.'
+        : ''
+    )
+  }
+  const ports: string[] = []
+  if (d.ports.length < 1) ports.push('Expose at least one port.')
+  if (d.ports.length > 16) ports.push('Use at most 16 ports.')
+  if (d.ports.filter((p) => p.protocol === 'tcp').length > 4) ports.push('Use at most 4 TCP ports.')
+  const hc = d.healthCheck
+  const integerError = (value: number, label: string) =>
+    !Number.isInteger(value) || value < 1 ? `Health check ${label} must be a positive integer.` : ''
+  return {
+    image: !d.image.trim()
+      ? 'Image is required.'
+      : /\s/.test(d.image.trim())
+        ? 'Image reference cannot contain spaces.'
+        : '',
+    ports: ports.join(' '),
+    portNames,
+    portNumbers,
+    replicas:
+      !Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8
+        ? 'Replicas must be between 1 and 8.'
+        : volumeCount > 0 && d.replicas !== 1
+          ? 'A container with volumes runs exactly one replica.'
+          : '',
+    stopTimeout:
+      d.stopTimeoutSecs !== null &&
+      (!Number.isInteger(d.stopTimeoutSecs) || d.stopTimeoutSecs < 1 || d.stopTimeoutSecs > 3600)
+        ? 'Enter 1–3600 seconds, or blank for the cell default.'
+        : '',
+    healthCheckPort:
+      hc.enabled && !names.has(hc.portName)
+        ? 'Choose one of the exposed ports.'
+        : hcOnTcpHttp(d)
+          ? 'An HTTP health check cannot target a TCP port.'
+          : '',
+    healthCheckPath:
+      hc.enabled && hc.kind === 'http' && !hc.path.startsWith('/')
+        ? 'Health check path must start with "/".'
+        : '',
+    healthCheckInterval: hc.enabled ? integerError(hc.intervalSecs, 'interval') : '',
+    healthCheckTimeout: hc.enabled ? integerError(hc.timeoutSecs, 'timeout') : '',
+    healthCheckRetries: hc.enabled ? integerError(hc.retries, 'retries') : '',
+    healthCheckStartPeriod:
+      hc.enabled && (!Number.isInteger(hc.startPeriodSecs) || hc.startPeriodSecs < 0)
+        ? 'Health check start period cannot be negative.'
+        : '',
+  }
+}
+
 function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
   const hc = d.healthCheck
   return (
@@ -617,8 +705,8 @@ export function createErrors(d: CreateDraft): string[] {
     if (mountErr) errors.push(`${v.name || 'Volume'}: ${mountErr}`)
     if (mounts.has(v.mountPath)) errors.push(`Two volumes mount at ${v.mountPath}.`)
     mounts.add(v.mountPath)
-    if (!Number.isInteger(v.sizeGb) || v.sizeGb < 1)
-      errors.push(`Volume ${v.name} needs a size of at least 1 GB.`)
+    const sizeErr = volumeSizeError(v.sizeGb)
+    if (sizeErr) errors.push(`Volume ${v.name}: ${sizeErr}`)
   }
   return errors
 }
@@ -926,7 +1014,7 @@ export interface ComposeFieldDiff {
 export interface ComposePreviewService {
   name: string
   composeName: string
-  action: 'create' | 'conflict'
+  action: 'create' | 'resume' | 'conflict'
   changes: ComposeFieldDiff[]
   service: ComposeServicePreview
 }
@@ -1073,10 +1161,81 @@ export interface CatalogTemplateRecipeInfo {
   settings: CatalogTemplateSetting[]
 }
 
+export interface CatalogStackServiceInfo {
+  key: string
+  primary?: boolean
+  dependsOn: string[]
+  recipe: CatalogTemplateRecipeInfo
+}
+
 export interface CatalogTemplateDetail extends CatalogTemplateSummary {
   features?: Record<string, unknown>
   diagnostics?: CatalogTemplateReason[]
   recipe?: CatalogTemplateRecipeInfo
+  /** Multi-service templates carry `stack` instead of a top-level `recipe`. */
+  stack?: { services: CatalogStackServiceInfo[] }
+}
+
+/** One deployable unit of a catalog template. Single-service templates yield
+ * one group with a `null` key; stacks yield one group per service. */
+export interface CatalogRecipeGroup {
+  key: string | null
+  primary: boolean
+  dependsOn: string[]
+  recipe: CatalogTemplateRecipeInfo
+}
+
+export function catalogRecipeGroups(detail: CatalogTemplateDetail | null): CatalogRecipeGroup[] {
+  if (!detail) return []
+  if (detail.stack)
+    return detail.stack.services.map((service) => ({
+      key: service.key,
+      primary: service.primary === true,
+      dependsOn: service.dependsOn,
+      recipe: service.recipe,
+    }))
+  return detail.recipe ? [{ key: null, primary: true, dependsOn: [], recipe: detail.recipe }] : []
+}
+
+export function catalogIsStack(detail: CatalogTemplateDetail | null): boolean {
+  return !!detail?.stack
+}
+
+/** Container names a create will produce: the primary is the app name, every
+ * other service is `${name}-${key}`. The primary is listed first. */
+export function catalogContainerNames(
+  name: string,
+  detail: CatalogTemplateDetail | null
+): string[] {
+  const groups = catalogRecipeGroups(detail)
+  const primary = groups.find((group) => group.primary)
+  return [
+    name,
+    ...groups
+      .filter((group) => group !== primary && group.key)
+      .map((group) => `${name}-${group.key}`),
+  ]
+}
+
+export interface CatalogDomainRequestRef {
+  /** Key into `CatalogDraft.domains`: the port name, prefixed by the service for stacks. */
+  draftKey: string
+  service: string | null
+  portName: string
+  requestedHost: string
+}
+
+export function catalogDomainRequests(
+  detail: CatalogTemplateDetail | null
+): CatalogDomainRequestRef[] {
+  return catalogRecipeGroups(detail).flatMap((group) =>
+    group.recipe.domainRequests.map((request) => ({
+      draftKey: group.key ? `${group.key}/${request.portName}` : request.portName,
+      service: group.key,
+      portName: request.portName,
+      requestedHost: request.requestedHost,
+    }))
+  )
 }
 
 export interface AppCatalogResponse {
@@ -1103,6 +1262,8 @@ export interface CatalogDraft {
   /** Keyed by the catalog port name. */
   domains: Record<string, string>
   instancePreset: CatalogInstancePreset
+  /** Per-service inputs of a stack template; empty for single-service templates. */
+  services: Record<string, { values: Record<string, string>; volumes: Record<string, number> }>
 }
 
 export function emptyCatalogDraft(): CatalogDraft {
@@ -1116,6 +1277,7 @@ export function emptyCatalogDraft(): CatalogDraft {
     domainMode: 'auto',
     domains: {},
     instancePreset: 'template',
+    services: {},
   }
 }
 
@@ -1126,16 +1288,23 @@ export function catalogDraftFor(
   prev?: Partial<CatalogDraft>
 ): CatalogDraft {
   const settings: Record<string, string> = {}
-  for (const setting of detail.recipe?.settings ?? []) {
-    settings[setting.key] =
-      !setting.generated && !setting.sensitive && !setting.inputPlaceholder
-        ? (setting.defaultValue ?? '')
-        : ''
-  }
   const volumes: Record<string, number> = {}
-  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = volume.sizeGb
+  const services: CatalogDraft['services'] = {}
+  for (const group of catalogRecipeGroups(detail)) {
+    const values: Record<string, string> = group.key ? {} : settings
+    const sizes: Record<string, number> = group.key ? {} : volumes
+    for (const setting of group.recipe.settings) {
+      values[setting.key] =
+        !setting.generated && !setting.sensitive && !setting.inputPlaceholder
+          ? (setting.defaultValue ?? '')
+          : ''
+    }
+    for (const volume of group.recipe.volumes) sizes[volume.name] = volume.sizeGb
+    if (group.key) services[group.key] = { values, volumes: sizes }
+  }
+  const requests = catalogDomainRequests(detail)
   const domains: Record<string, string> = {}
-  for (const request of detail.recipe?.domainRequests ?? []) domains[request.portName] = ''
+  for (const request of requests) domains[request.draftKey] = ''
   return {
     name: prev?.name || detail.id,
     project: prev?.project ?? '',
@@ -1143,13 +1312,14 @@ export function catalogDraftFor(
     templateId: detail.id,
     settings,
     volumes,
-    domainMode: detail.recipe?.domainRequests.length ? 'auto' : 'internal',
+    domainMode: requests.length ? 'auto' : 'internal',
     domains,
     instancePreset: 'template',
+    services,
   }
 }
 
-function validHostnameText(host: string): boolean {
+export function validHostnameText(host: string): boolean {
   return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
 }
 
@@ -1177,33 +1347,44 @@ export function catalogDraftErrors(
     errors.push('Choose a catalog template.')
     return errors
   }
-  if (!detail.available || !detail.recipe)
+  const groups = catalogRecipeGroups(detail)
+  if (!detail.available || !groups.length)
     errors.push('This template cannot be deployed on this cell.')
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
+  else if (catalogIsStack(detail)) {
+    for (const container of catalogContainerNames(d.name, detail))
+      if (container.length > 63)
+        errors.push(`Service container name ${container} is longer than 63 characters.`)
+  }
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))
     errors.push('Environment name must be a lowercase DNS label.')
-  for (const setting of detail.recipe?.settings ?? []) {
-    if (
-      setting.required &&
-      setting.editable &&
-      !setting.generated &&
-      (d.settings[setting.key] ?? '') === ''
-    )
-      errors.push(`Setting ${setting.key} is required.`)
-  }
-  for (const volume of detail.recipe?.volumes ?? []) {
-    const size = d.volumes[volume.name]
-    if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
-      errors.push(`Volume ${volume.name} size must be between 1 and 100 GB.`)
+  for (const group of groups) {
+    const values = group.key ? (d.services[group.key]?.values ?? {}) : d.settings
+    const sizes = group.key ? (d.services[group.key]?.volumes ?? {}) : d.volumes
+    const scope = group.key ? `${group.key}: ` : ''
+    for (const setting of group.recipe.settings) {
+      if (
+        setting.required &&
+        setting.editable &&
+        !setting.generated &&
+        (values[setting.key] ?? '') === ''
+      )
+        errors.push(`${scope}Setting ${setting.key} is required.`)
+    }
+    for (const volume of group.recipe.volumes) {
+      const size = sizes[volume.name]
+      if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
+        errors.push(`${scope}Volume ${volume.name} size must be between 1 and 100 GB.`)
+    }
   }
   if (d.domainMode === 'custom') {
     const seen = new Set<string>()
-    for (const request of detail.recipe?.domainRequests ?? []) {
-      const raw = d.domains[request.portName] ?? ''
+    for (const request of catalogDomainRequests(detail)) {
+      const raw = d.domains[request.draftKey] ?? ''
       const host = raw.trim().toLowerCase()
       if (!validHostnameText(host))
         errors.push(`Domain for port ${request.portName} must be a valid hostname.`)
@@ -1214,21 +1395,49 @@ export function catalogDraftErrors(
   return errors
 }
 
+function catalogValueOverrides(
+  recipe: CatalogTemplateRecipeInfo,
+  current: Record<string, string>
+): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const setting of recipe.settings) {
+    if (!setting.editable) continue
+    const value = current[setting.key] ?? ''
+    if (setting.generated || setting.sensitive || setting.inputPlaceholder) {
+      if (value !== '') values[setting.key] = value
+    } else if (value !== (setting.defaultValue ?? '')) values[setting.key] = value
+  }
+  return values
+}
+
 /** Body for an application catalog `POST …/containers`. Blank generated and
  * sensitive fields are omitted so the plane uses the recipe default or creates
  * the helper value; changing a static default to blank is still sent as an
  * explicit blank override. */
 export function catalogPayload(d: CatalogDraft, detail: CatalogTemplateDetail) {
+  const stack = catalogIsStack(detail)
   const values: Record<string, string> = {}
-  for (const setting of detail.recipe?.settings ?? []) {
-    if (!setting.editable) continue
-    const value = d.settings[setting.key] ?? ''
-    if (setting.generated || setting.sensitive || setting.inputPlaceholder) {
-      if (value !== '') values[setting.key] = value
-    } else if (value !== (setting.defaultValue ?? '')) values[setting.key] = value
-  }
   const volumes: Record<string, number> = {}
-  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = d.volumes[volume.name]!
+  const services: Record<
+    string,
+    { values?: Record<string, string>; volumes?: Record<string, number> }
+  > = {}
+  for (const group of catalogRecipeGroups(detail)) {
+    if (group.key) {
+      const input = d.services[group.key]
+      const serviceValues = catalogValueOverrides(group.recipe, input?.values ?? {})
+      const serviceVolumes: Record<string, number> = {}
+      for (const volume of group.recipe.volumes)
+        serviceVolumes[volume.name] = input?.volumes[volume.name] ?? volume.sizeGb
+      services[group.key] = {
+        ...(Object.keys(serviceValues).length ? { values: serviceValues } : {}),
+        ...(Object.keys(serviceVolumes).length ? { volumes: serviceVolumes } : {}),
+      }
+    } else {
+      Object.assign(values, catalogValueOverrides(group.recipe, d.settings))
+      for (const volume of group.recipe.volumes) volumes[volume.name] = d.volumes[volume.name]!
+    }
+  }
   const preset = INSTANCE_PRESETS.find((entry) => entry.id === d.instancePreset)
   return {
     name: d.name,
@@ -1238,12 +1447,14 @@ export function catalogPayload(d: CatalogDraft, detail: CatalogTemplateDetail) {
     templateInput: {
       ...(Object.keys(values).length ? { values } : {}),
       ...(Object.keys(volumes).length ? { volumes } : {}),
+      ...(stack ? { services } : {}),
       autoDomain: d.domainMode === 'auto',
       ...(d.domainMode === 'custom'
         ? {
-            domains: (detail.recipe?.domainRequests ?? []).map((request) => ({
-              hostname: (d.domains[request.portName] ?? '').trim().toLowerCase(),
+            domains: catalogDomainRequests(detail).map((request) => ({
+              hostname: (d.domains[request.draftKey] ?? '').trim().toLowerCase(),
               portName: request.portName,
+              ...(request.service ? { service: request.service } : {}),
             })),
           }
         : {}),

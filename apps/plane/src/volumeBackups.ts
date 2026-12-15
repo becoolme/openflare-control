@@ -5,7 +5,13 @@ import { insertAuditEvent } from './audit.js'
 import { volumeBackupPayload } from './backupPayloads.js'
 import { expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
-import { abortMultipartUpload, deleteObject, prefixedKey, type S3Destination } from './s3Client.js'
+import {
+  abortMultipartUpload,
+  deleteObject,
+  prefixedKey,
+  type S3Destination,
+  type S3TransportOptions,
+} from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
 /**
@@ -38,6 +44,10 @@ export interface VolumeBackupDeps {
   secrets: SecretsCipher
   /** age X25519 recipients (`age1…`) every volume archive is sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override (e.g. a loopback stub server).
+      Absent: plane-dialed S3 requests resolve through the pinned
+      `private-network` lookup at connect time. */
+  backupS3Transport?: S3TransportOptions
 }
 
 type Db = Pool | PoolClient
@@ -148,6 +158,60 @@ export async function loadDestination(
 ): Promise<LoadedDestination | null> {
   const { rows } = await db.query('select * from plane_backup_destinations where id=$1', [id])
   return rows[0] ? toDestination(rows[0] as Row, secrets) : null
+}
+
+const recordedText = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 ? value : null
+
+const normalizeEndpoint = (endpoint: string): string => endpoint.replace(/\/+$/, '')
+
+/**
+ * Where a recorded object deletion may go. The row's snapshot names the
+ * endpoint/bucket/region the object was written to; the live destination
+ * row supplies credentials. A bucket change at the same endpoint still
+ * deletes from the recorded bucket. An endpoint change — or a recorded
+ * bucket with no recorded endpoint to confirm against — cannot be managed
+ * through the live row and is reported as orphaned instead of deleting in
+ * a bucket the object was never written to. Rows without a snapshot
+ * (written before snapshot recording) keep the legacy live-row behaviour.
+ */
+export type RecordedDestinationDisposition =
+  | { kind: 'current'; dest: S3Destination }
+  | { kind: 'recorded-bucket'; dest: S3Destination }
+  | {
+      kind: 'orphaned'
+      snapshot: { endpoint: string | null; bucket: string | null; region: string | null }
+    }
+  | {
+      kind: 'missing'
+      snapshot: { endpoint: string | null; bucket: string | null; region: string | null }
+    }
+
+export function resolveRecordedDestination(
+  row: Row,
+  live: LoadedDestination | null
+): RecordedDestinationDisposition {
+  const snapshot = {
+    endpoint: recordedText(row.destination_endpoint),
+    bucket: recordedText(row.destination_bucket),
+    region: recordedText(row.destination_region),
+  }
+  if (!live) return { kind: 'missing', snapshot }
+  const endpointDiffers =
+    snapshot.endpoint !== null &&
+    normalizeEndpoint(snapshot.endpoint) !== normalizeEndpoint(live.dest.endpoint)
+  const bucketDiffers = snapshot.bucket !== null && snapshot.bucket !== live.dest.bucket
+  if (endpointDiffers || (bucketDiffers && snapshot.endpoint === null)) {
+    return { kind: 'orphaned', snapshot }
+  }
+  const dest: S3Destination = {
+    ...live.dest,
+    bucket: snapshot.bucket ?? live.dest.bucket,
+    region: snapshot.region ?? live.dest.region,
+  }
+  return dest.bucket === live.dest.bucket && dest.region === live.dest.region
+    ? { kind: 'current', dest }
+    : { kind: 'recorded-bucket', dest }
 }
 
 /** The destination a new backup goes to: the policy's (when enabled) or
@@ -393,8 +457,9 @@ export async function mintVolumeBackup(
     const { rows } = await client.query(
       `insert into plane_volume_backups
          (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
-          op_id, kind, status, destination_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING',$10)
+          op_id, kind, status, destination_id, destination_endpoint, destination_bucket,
+           destination_region)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING',$10,$11,$12,$13)
        returning *`,
       [
         id,
@@ -407,6 +472,9 @@ export async function mintVolumeBackup(
         opId,
         opts.kind,
         target.id,
+        target.dest.endpoint,
+        target.dest.bucket,
+        target.dest.region,
       ]
     )
     await client.query('commit')
@@ -488,23 +556,92 @@ export async function notifyVolumeBackupFailed(db: Db, row: Row, outcome: string
   )
 }
 
+const SYSTEM_ACTOR = 'volume-backup-scheduler'
+
+type OrphanedDisposition = Extract<
+  RecordedDestinationDisposition,
+  { kind: 'orphaned' } | { kind: 'missing' }
+>
+
+/**
+ * Record, durably and operator-visibly, that a stored copy can no longer be
+ * managed through its destination row (the row is gone, or the destination
+ * now points at another endpoint). The copy itself stays in the recorded
+ * bucket until an operator empties it — flagging it is what keeps the
+ * retention/release sweep from reporting it as deleted.
+ */
+async function flagOrphanedVolumeCopy(
+  db: Db,
+  row: Row,
+  disposition: OrphanedDisposition,
+  phase: 'prune' | 'release'
+): Promise<void> {
+  await insertAuditEvent(db, {
+    actorKind: 'system',
+    actorId: SYSTEM_ACTOR,
+    teamId: String(row.team_id),
+    action: 'backup.volume.orphaned_copy',
+    resourceKind: 'volume_backup',
+    resourceId: String(row.id),
+    outcome: 'failed',
+    details: {
+      phase,
+      volumeId: row.volume_id,
+      objectKey: row.object_key,
+      destinationId: row.destination_id,
+      recordedEndpoint: disposition.snapshot.endpoint,
+      recordedBucket: disposition.snapshot.bucket,
+      reason: disposition.kind === 'missing' ? 'destination-removed' : 'destination-repointed',
+    },
+  })
+  // Rows written before endpoint validation may carry userinfo in the
+  // endpoint; the log line never echoes it.
+  const loggedEndpoint = disposition.snapshot.endpoint?.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi,
+    '$1***@'
+  )
+  console.warn(
+    `[openflare-plane] volume backup ${String(row.id)}: copy ${String(row.object_key)} ` +
+      `in destination ${String(row.destination_id)} cannot be managed ` +
+      `(s3://${disposition.snapshot.bucket ?? '?'}/${String(row.object_key)} at ` +
+      `${loggedEndpoint ?? 'unknown endpoint'}); empty that bucket manually`
+  )
+}
+
 /**
  * Release what a finished-unsuccessfully backup holds in S3: abort an
  * open multipart upload, or delete an object that was completed but never
  * verified by a DONE ack. Best effort — a failure is retried by the next
- * sweep through the `upload_id` still being set.
+ * sweep through the `upload_id` still being set. A copy whose recorded
+ * bucket is no longer reachable through the live destination row is
+ * flagged as orphaned instead of being released in the wrong bucket.
  */
 export async function releaseUpload(
   deps: VolumeBackupDeps,
   row: Row,
   opts: { clear?: boolean } = {}
 ): Promise<boolean> {
-  if (!row.upload_id || !row.object_key || !row.destination_id) return true
-  const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
-  if (target) {
+  if (!row.upload_id || !row.object_key) return true
+  const target = row.destination_id
+    ? await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+    : null
+  const disposition = resolveRecordedDestination(row, target)
+  if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
+    // No managed delete is possible: flag the copy for manual cleanup, then
+    // stop tracking the upload so later sweeps do not retry a delete that
+    // can never reach the recorded bucket through the live row.
+    await flagOrphanedVolumeCopy(deps.pool, row, disposition, 'release')
+  } else {
     try {
-      if (row.upload_completed_at) await deleteObject(target.dest, String(row.object_key))
-      else await abortMultipartUpload(target.dest, String(row.object_key), String(row.upload_id))
+      if (row.upload_completed_at)
+        await deleteObject(disposition.dest, String(row.object_key), deps.backupS3Transport)
+      else
+        await abortMultipartUpload(
+          disposition.dest,
+          String(row.object_key),
+          String(row.upload_id),
+          deps.backupS3Transport
+        )
     } catch {
       return false
     }
@@ -528,8 +665,6 @@ export interface VolumeBackupTickResult {
   pruned: number
   restoresExpired: number
 }
-
-const SYSTEM_ACTOR = 'volume-backup-scheduler'
 
 /** Active backups whose op can no longer complete: expired op, or an op
  * that left PENDING without the backup row being finalized. */
@@ -706,10 +841,12 @@ export async function pruneVolumeBackups(
  * require `deleted_at is null`, so they block on that lock and then
  * no-match, and a backup can never end up both protected and pruned.
  *
- * The tombstone only commits after the object is gone. If the delete
- * fails, the plane crashes, or the connection drops mid-delete, the
- * transaction rolls back and the row stays visible for the next sweep to
- * retry, so a stored object is never left behind a tombstoned row.
+ * The tombstone only commits after the object is gone, or after the copy
+ * has been flagged as orphaned because its recorded bucket is no longer
+ * reachable through the live destination row. If the delete fails, the
+ * plane crashes, or the connection drops mid-delete, the transaction rolls
+ * back and the row stays visible for the next sweep to retry, so a stored
+ * object is never left behind a tombstoned row without a flag.
  */
 async function pruneVictim(
   deps: VolumeBackupDeps,
@@ -743,11 +880,21 @@ async function pruneVictim(
       await client.query('rollback')
       return false
     }
-    if (row.object_key && row.destination_id) {
-      const target = await loadDestination(client, deps.secrets, String(row.destination_id))
-      if (target) {
+    if (row.object_key) {
+      const target = row.destination_id
+        ? await loadDestination(client, deps.secrets, String(row.destination_id))
+        : null
+      const disposition = resolveRecordedDestination(row, target)
+      if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
+        // The copy sits in a bucket the live destination row no longer
+        // points at (or the row is gone): deleting through the live row
+        // would report success for a bucket the object was never written
+        // to. Flag it durably in this transaction, then tombstone the row —
+        // the copy stays flagged for manual emptying, not silently pruned.
+        await flagOrphanedVolumeCopy(client, row, disposition, 'prune')
+      } else {
         try {
-          await deleteObject(target.dest, String(row.object_key))
+          await deleteObject(disposition.dest, String(row.object_key), deps.backupS3Transport)
         } catch {
           // ignore: the object is still stored; roll back so the next sweep retries the delete
           await client.query('rollback')

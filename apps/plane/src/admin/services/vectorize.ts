@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   type AdminDeps,
   generatedId,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -19,6 +20,15 @@ const indexName = z
   .string()
   .max(64)
   .regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/)
+
+export const createVectorizeIndexInput = z
+  .object({
+    teamId,
+    name: indexName,
+    dimensions: z.number().int().min(1).max(1536),
+    metric,
+  })
+  .strict()
 
 export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/vectorize/indexes'
@@ -38,17 +48,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
 
   app.post(base, async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: indexName,
-          dimensions: z.number().int().min(1).max(1536),
-          metric,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createVectorizeIndexInput, await readJson(c))
     const [existing] = await rows(
       deps,
       `select index_id, team_id, cluster_id, name, dimensions, metric, created_at
@@ -148,6 +148,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
               seq: Number(pending.seq),
               channel: 'cell',
               status: 'PURGE_PENDING',
+              statusUrl: opStatusUrl(cell, String(pending.id)),
             },
           },
           202
@@ -173,6 +174,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
             seq: Number(inserted.rows[0]!.seq),
             channel: 'cell',
             status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, opId),
           },
         },
         202

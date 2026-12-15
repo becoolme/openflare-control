@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { GitInstallationInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 
 type Choice = Pick<
   GitInstallationInfo,
   'installationId' | 'appId' | 'accountLogin' | 'accountType' | 'status'
 >
 const props = defineProps<{ registered: GitInstallationInfo[] }>()
+const { t } = useI18n()
 const emit = defineEmits<{ select: [installation: Choice] }>()
 const entries = ref<Choice[]>([])
 const available = computed(() =>
@@ -46,22 +48,30 @@ function pick() {
 <template>
   <div class="gip control-row">
     <label v-if="available.length" class="control-field"
-      >GitHub account
-      <UiSelect v-model="selected" aria-label="GitHub account" @change="pick"
-        ><option value="" disabled>Select account</option
+      >{{ t('gitPicker.githubAccount') }}
+      <UiSelect v-model="selected" :aria-label="t('gitPicker.githubAccount')" @change="pick"
+        ><option value="" disabled>{{ t('gitPicker.selectAccount') }}</option
         ><option v-for="i in available" :key="i.installationId" :value="i.installationId"
           >{{ i.accountLogin }} · {{ i.installationId }}</option
         ></UiSelect
       >
     </label>
-    <span v-else-if="loaded && !next" class="gip-note">No new installations</span>
+    <span v-else-if="loaded && !next" class="gip-note">{{
+      t('gitPicker.noNewInstallations')
+    }}</span>
     <UiButton
       v-if="next"
       size="sm"
       style="margin-bottom: 2px"
       :disabled="loading"
       @click="discover"
-      >{{ loading ? 'Loading…' : loaded ? 'More installations' : 'Find installations' }}</UiButton
+      >{{
+        loading
+          ? t('common.loading')
+          : loaded
+            ? t('gitPicker.moreInstallations')
+            : t('gitPicker.findInstallations')
+      }}</UiButton
     >
     <span v-if="error" class="gip-err" role="alert">{{ error }}</span>
   </div>

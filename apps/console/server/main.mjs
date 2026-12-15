@@ -24,12 +24,19 @@ import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { createBearerTokenMatcher } from './adminToken.mjs'
 import { createStaticFiles } from './staticFiles.mjs'
+import {
+  STRICT_TRANSPORT_SECURITY,
+  collectInlineScriptHashes,
+  contentSecurityPolicy,
+} from './securityHeaders.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
@@ -38,12 +45,15 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   ROTATING_PATHS,
+  SECRET_ACCOUNT_ROUTES,
   VERIFY_PATH,
+  accountLinkBearerPath,
   canonicalPath,
   clearSessionCookies,
   clientIp,
   cookieMode,
   memberPage,
+  publicAccountRoute,
   publicStatic,
   readSessionToken,
   readSmallBody,
@@ -71,13 +81,22 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
 const publicDir = process.env.CONSOLE_PUBLIC_DIR ?? (existsSync(built) ? built : generated)
-/** Applied to every response (SPA shell, static assets and proxied plane
- *  API) so another origin cannot frame the console for UI redress and the
- *  browser never sniffs a static file into an active content type. The
- *  console has no cross-origin embedding requirement. */
+/** Applied to every response (SPA shell, static assets, proxied plane and
+ *  updater APIs, and console-generated errors) so another origin cannot
+ *  frame the console for UI redress, the browser never sniffs a static
+ *  file into an active content type, and even a script-execution flaw in
+ *  the SPA is contained by the policy (see ./securityHeaders.mjs). The
+ *  console has no cross-origin embedding requirement. The policy hashes
+ *  the inline scripts of the built SPA in `publicDir` as it stands at
+ *  startup — replacing the built files without restarting the console
+ *  leaves their hashes stale and the shell's inline scripts blocked.
+ *  Proxied JSON/download responses are unaffected by the policy (it only
+ *  governs documents), and a proxied document that sets its own policy
+ *  (the plane's authorize page) keeps it: the proxy's `writeHead` headers
+ *  win over this preset. */
 const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
-  'content-security-policy': "frame-ancestors 'none'",
+  'content-security-policy': contentSecurityPolicy(collectInlineScriptHashes(publicDir)),
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
 }
@@ -95,6 +114,7 @@ const secret = (name) => {
 }
 const adminToken = secret('PLANE_ADMIN_TOKEN')
 if (!adminToken) throw new Error('PLANE_ADMIN_TOKEN is required')
+const matchesAdminBearer = createBearerTokenMatcher(adminToken)
 // Optional updater sidecar credential. Unlike the required console secrets,
 // an empty/missing updater secret must not stop the console: deployments that
 // did not opt into the `update` compose profile simply show in-panel update
@@ -196,6 +216,16 @@ const sendCsrfRequired = (res) => {
     })
   )
 }
+// A password or one-time token must not cross a network in cleartext: the
+// same floor as the session cookie (cookieMode null).
+const sendInsecureOrigin = (res, action) =>
+  sendJson(res, 400, {
+    data: null,
+    error: {
+      code: 'OF_CONSOLE_INSECURE_ORIGIN',
+      message: `${action} needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.`,
+    },
+  })
 
 const updateProxy =
   updaterUrl && updaterToken
@@ -354,6 +384,10 @@ async function serveUpdate(req, res, update, sessionToken) {
 }
 
 function serveSpa(req, res, url) {
+  // Account-link URLs carry a one-time token: the page must never pass it on
+  // as a Referer, to the plane or to any other origin.
+  if (accountLinkBearerPath(new URL(url, 'http://console.local').pathname))
+    res.setHeader('referrer-policy', 'no-referrer')
   const file = safePath(url)
   if (file && sendFile(req, res, file)) return
   // SPA fallback (Nuxt generate emits 200.html for client routes).
@@ -398,16 +432,7 @@ async function signIn(req, res) {
       '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
     )
   }
-  if (!mode) {
-    return sendJson(res, 400, {
-      data: null,
-      error: {
-        code: 'OF_CONSOLE_INSECURE_ORIGIN',
-        message:
-          'Console sign-in needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.',
-      },
-    })
-  }
+  if (!mode) return sendInsecureOrigin(res, 'Console sign-in')
   const body = await readSmallBody(req, 8 * 1024)
   if (!body) {
     return sendJson(res, 413, {
@@ -448,16 +473,22 @@ async function signIn(req, res) {
   }
   const { token, principal, session, secondFactorRequired, secondFactorMethods } = result.data
   // Signing in again from the same browser ends the session it replaces.
+  // Only issue the new cookie once the plane confirms that replacement:
+  // when it does not, keep the previous cookie so the user can retry, and
+  // revoke the just-issued token (never sent to the browser) best-effort.
   const previous = readSessionToken(req.headers.cookie, mode)
-  if (previous) {
-    // Never block the fresh sign-in on the old session's revocation, but do
-    // not swallow it silently either: an unrevoked replaced session stays
-    // usable for whoever holds its token.
-    if (!(await revokeSessionOnPlane(previous))) {
-      console.warn(
-        '[openflare-console] sign-in replaced a session the plane did not confirm as revoked'
-      )
-    }
+  if (previous && previous !== token && !(await revokeSessionOnPlane(previous))) {
+    console.warn(
+      '[openflare-console] sign-in did not replace the previous session; the plane did not confirm its revocation'
+    )
+    await revokeSessionOnPlane(token)
+    return sendJson(res, 502, {
+      data: null,
+      error: {
+        code: 'OF_SIGN_IN_FAILED',
+        message: 'the control plane did not confirm the previous session ended; retry signing in',
+      },
+    })
   }
   const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
   sendJson(
@@ -480,6 +511,64 @@ async function signIn(req, res) {
         ...(mode === 'secure' ? clearSessionCookies('local') : []),
       ],
     }
+  )
+}
+
+/** First-run setup, invitations and password reset links (see
+ *  PUBLIC_ACCOUNT_ROUTES): the plane serves them without a session. Relayed
+ *  like sign-in, with the admin token, which the plane ignores on these routes
+ *  except to trust the relayed browser address for its per-address limits.
+ *  The browser's cookie and credentials are not forwarded; the answer passes
+ *  through with its status and Retry-After. Routes whose body carries a
+ *  password or a one-time token (SECRET_ACCOUNT_ROUTES) get sign-in's
+ *  cleartext floor. */
+async function relayAccountRoute(req, res, path) {
+  const method = (req.method ?? 'GET').toUpperCase()
+  let body
+  if (method !== 'GET') {
+    if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+    if (SECRET_ACCOUNT_ROUTES.has(`${method} ${path}`) && !cookieMode(req, trustProxy))
+      return sendInsecureOrigin(res, 'Console account links')
+    body = await readSmallBody(req, 16 * 1024)
+    if (!body) {
+      return sendJson(res, 413, {
+        data: null,
+        error: { code: 'OF_REQUEST_TOO_LARGE', message: 'request is too large' },
+      })
+    }
+  }
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        [CLIENT_IP_HEADER]: clientIp(req, trustProxy),
+        'user-agent': String(req.headers['user-agent'] ?? '').slice(0, 256),
+      },
+      body,
+      redirect: 'manual',
+    })
+  } catch {
+    return sendJson(res, 502, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'account response').catch(
+    // ignore: an unreadable answer is reported as an unavailable plane below
+    () => null
+  )
+  const retryAfter = upstream.headers.get('retry-after')
+  return sendJson(
+    res,
+    result ? upstream.status : 502,
+    result ?? {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane did not answer' },
+    },
+    { 'cache-control': 'no-store', ...(retryAfter ? { 'retry-after': retryAfter } : {}) }
   )
 }
 
@@ -711,6 +800,9 @@ async function handleSessionRequest(req, res, url) {
       .writeHead(302, {
         location,
         'cache-control': 'no-store',
+        // A malformed account-link path is not a public page but can still
+        // embed the token: the sign-in navigation must not get it as a Referer.
+        ...(accountLinkBearerPath(path) ? { 'referrer-policy': 'no-referrer' } : {}),
         ...(cookies ? { 'set-cookie': cookies } : {}),
       })
       .end()
@@ -728,10 +820,16 @@ async function handleSessionRequest(req, res, url) {
 }
 
 const server = createServer(async (req, res) => {
-  // Set once here so every response path (sendJson, sendFile, redirects and
-  // both proxy instances) carries the same hardening headers.
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
   try {
+    // Set once here so every response path (sendJson, sendFile, redirects and
+    // both proxy instances) carries the same hardening headers.
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+    // HSTS only where the browser-facing transport is TLS: exactly the
+    // secure-cookie classification (a TLS socket, a trusted proxy's
+    // `X-Forwarded-Proto: https`, or an `https:` Origin behind external TLS
+    // termination). Plain-HTTP loopback development gets no pin.
+    if (cookieMode(req, trustProxy) === 'secure')
+      res.setHeader('strict-transport-security', STRICT_TRANSPORT_SECURITY)
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
@@ -756,6 +854,11 @@ const server = createServer(async (req, res) => {
       await scopedProxy(req, res, path0)
       return
     }
+    const accountRoute = publicAccountRoute(req.method, path0)
+    if (accountRoute) {
+      await relayAccountRoute(req, res, accountRoute)
+      return
+    }
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
@@ -765,7 +868,7 @@ const server = createServer(async (req, res) => {
     const bearerTarget =
       !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
-      authorization !== 'Bearer ' + adminToken
+      !matchesAdminBearer(authorization)
         ? proxyTarget(url)
         : null
     if (bearerTarget) {
@@ -853,6 +956,11 @@ const server = createServer(async (req, res) => {
     else res.end()
   }
 })
+
+// Keep the Cloudflare edge ranges used by clientIp() fresh in the
+// background; the cache serves the built-in fallback until the first
+// sync lands, and keeps the last good snapshot on fetch failures.
+startCloudflareRangeSync()
 
 server.listen(port, () => {
   const bound = server.address()?.port ?? port

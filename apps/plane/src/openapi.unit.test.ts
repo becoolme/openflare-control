@@ -52,7 +52,8 @@ describe('OpenAPI management spec', () => {
   it('never describes internal or runner surfaces', () => {
     for (const path of Object.keys(doc.paths)) {
       expect(path.startsWith('/api/v1/')).toBe(true)
-      expect(path).not.toMatch(/^\/api\/internal|cli-auth|render-inputs/)
+      expect(path).not.toMatch(/^\/api\/internal|render-inputs/)
+      expect(path).not.toBe('/api/v1/cli-auth/pending')
     }
   })
 
@@ -155,14 +156,20 @@ describe('OpenAPI management spec', () => {
     expect(
       op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
     ).toMatchObject({ 'x-mcp': true })
-    expect(op('POST', '/api/v1/cli-auth/exchange')).toBeUndefined()
+    expect(op('POST', '/api/v1/cli-auth/exchange')).toMatchObject({
+      'x-mcp': false,
+      'x-openflare-typed': true,
+      security: [],
+    })
 
     const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
     const template = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
-    for (const path of ['/api/v1/cli-auth/exchange', '/api/v1/cells/:cellId/render-inputs']) {
+    for (const path of ['/api/v1/cli-auth/pending', '/api/v1/cells/:cellId/render-inputs']) {
       const converted = template(path)
       const operation =
-        runtimeDocument.paths[converted]?.post ?? runtimeDocument.paths[converted]?.get
+        runtimeDocument.paths[converted]?.post ??
+        runtimeDocument.paths[converted]?.get ??
+        runtimeDocument.paths[converted]?.delete
       expect(operation, path).toMatchObject({ 'x-mcp': false })
     }
   })
@@ -222,6 +229,22 @@ describe('OpenAPI management spec', () => {
         'x-openflare-master-only': true,
         security: [{ adminToken: [] }],
       })
+    // Flagship apps are feature-flag configuration consumed by a team's
+    // Workers, so they carry their own scope rather than inheriting the
+    // containing `teams` segment.
+    const flagship = '/api/v1/cells/:cellId/teams/:teamId/flagship/apps'
+    expect(op('GET', flagship)).toMatchObject({
+      'x-openflare-scope': ['flagship:read'],
+      'x-openflare-scope-check': 'scope',
+      security: [{ adminToken: [] }, { apiKey: ['flagship:read'] }],
+    })
+    for (const method of ['PUT', 'DELETE']) {
+      expect(op(method, `${flagship}/:appId`), `${method} flagship app`).toMatchObject({
+        'x-openflare-scope': ['flagship:write'],
+        'x-openflare-scope-check': 'scope',
+        security: [{ adminToken: [] }, { apiKey: ['flagship:write'] }],
+      })
+    }
     expect(op('GET', '/api/v1/identity')).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', OPENAPI_PATH)).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', '/api/v1/cells/:cellId/ops/:id')).toMatchObject({

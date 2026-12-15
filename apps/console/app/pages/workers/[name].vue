@@ -97,6 +97,21 @@ const unsupportedJson = computed(() => {
     cells.value.find(cell => cell.cellId === activeCell.value)?.capabilities?.jsonBindings !== true
 })
 const loadingSource = ref(false)
+const initialModulesJson = ref<string | null>(null)
+const initialMainModule = ref<string | null>(null)
+const deployDirty = computed(
+  () =>
+    deployOpen.value &&
+    ((initialModulesJson.value !== null &&
+        JSON.stringify(modules.value) !== initialModulesJson.value) ||
+      (initialMainModule.value !== null && mainModule.value !== initialMainModule.value) ||
+      Object.keys(configEdits.value).length > 0)
+)
+function closeDeploy() {
+  if (action.pending.value) return
+  if (deployDirty.value && !window.confirm(t('worker.discardDeployChanges'))) return
+  deployOpen.value = false
+}
 const assetDirectory = useTemplateRef('assetDirectory')
 let editorGeneration = 0
 watch([name, activeCell, () => route.query.team], () => { editorGeneration++; deployOpen.value = false })
@@ -116,6 +131,8 @@ async function openDeploy(field?: string) {
   invalidConfig.value = false
   loadingModule.value = false
   deployError.value = null
+  initialModulesJson.value = null
+  initialMainModule.value = null
   deployOpen.value = true
   activate.value = true
   baseVersion.value = w.activeVersionId
@@ -130,6 +147,8 @@ async function openDeploy(field?: string) {
     modules.value = source.modules
     mainModule.value = source.mainModule
     selectedFile.value = source.mainModule
+    initialModulesJson.value = JSON.stringify(source.modules)
+    initialMainModule.value = source.mainModule
   } catch (error) {
     if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
   } finally { if (generation === editorGeneration) loadingSource.value = false }
@@ -196,6 +215,9 @@ function toggleMenu(event: MouseEvent) {
   menuOpen.value = true
 }
 const confirmDelete = ref(false)
+function closeDelete() {
+  if (!action.pending.value) confirmDelete.value = false
+}
 async function submitDelete() {
   const w = worker.value
   if (!w) return
@@ -230,15 +252,15 @@ async function submitDelete() {
       <div style="display: flex; gap: 14px; align-items: center; min-width: 0">
         <span class="pico" style="width: 44px; height: 44px; border-radius: 11px; color: var(--accent)"><UiIcon name="zap" :size="20" /></span>
         <div style="min-width: 0">
-          <div style="display: flex; align-items: center; gap: 10px">
-            <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ worker.name }}</h1>
+          <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px">
+            <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em; min-width: 0; overflow-wrap: anywhere">{{ worker.name }}</h1>
             <UiBadge :tone="statusTone" dot>{{ worker.status }}</UiBadge>
             <span class="kind mono" style="font-size: 12px">{{ worker.workerId }}</span>
           </div>
-          <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap">
+          <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
             <template v-if="primaryHostname">
-              <span style="color: var(--t2)">{{ primaryHostname }}</span>
-              <UiIconButton icon="copy" label="Copy URL" @click="copyUrl" />
+              <span style="color: var(--t2); min-width: 0; overflow: hidden; text-overflow: ellipsis" :title="primaryHostname">{{ primaryHostname }}</span>
+              <UiIconButton icon="copy" :label="t('workers.copyUrl')" @click="copyUrl" />
             </template>
             <span v-else class="dim">{{ t('worker.noIngress') }}</span>
             <span class="dim">·</span>{{ worker.activeVersionId ?? t('worker.noActiveVersion') }}
@@ -272,7 +294,7 @@ async function submitDelete() {
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
-    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" @close="deployOpen = false">
+    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" :static="action.pending.value" @close="closeDeploy">
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
@@ -290,6 +312,7 @@ async function submitDelete() {
                 rows="12"
                 spellcheck="false"
                 class="mono dd-code"
+                :aria-label="t('worker.moduleSource', { name: selectedModule.name })"
               />
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>
@@ -301,19 +324,19 @@ async function submitDelete() {
             </div>
             <div class="dd-foot">
               <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>
-              <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert @close="confirmDelete = false">
+    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert :static="action.pending.value" @close="closeDelete">
       <template #title>{{ t('worker.deleteTitle', { name: worker.name }) }}</template>
       <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('worker.delete') }}</UiButton>
             </div>
           </div>

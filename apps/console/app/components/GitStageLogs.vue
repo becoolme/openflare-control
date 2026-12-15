@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { formatBytes } from '~/utils/format'
 type Stage = { stage: string; attempt: number; bytes: number; truncated: boolean }
+const { t } = useI18n()
 const props = defineProps<
   | { job: GitDeploymentJobInfo; logsBase?: never; poll?: boolean }
   | { job?: never; logsBase: string; poll?: boolean }
@@ -32,6 +34,7 @@ const operation = computed(() =>
 const opened = ref(false)
 const pending = ref(false)
 const error = ref('')
+const lastPollError = ref('')
 let generation = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
@@ -52,10 +55,18 @@ async function load(key = '', silent = false) {
       const result = await consoleApi<{ logs: Stage[] }>(base.value)
       if (generation === request) stages.value = result.logs
     }
+    // Only a fresh stage list clears the stale notice: a successful
+    // stage-content poll must not hide that the list itself failed to refresh.
+    if (request === generation && !key) lastPollError.value = ''
   } catch (e) {
     // A silent live refresh keeps the last good stage list/output visible;
     // only a user-triggered load reports the failure in place of the log.
-    if (request === generation && !silent) error.value = e instanceof Error ? e.message : String(e)
+    // Either way the failure is recorded so the retained logs are not
+    // mistaken for current ones.
+    if (request === generation) {
+      if (silent) lastPollError.value = e instanceof Error ? e.message : String(e)
+      else error.value = e instanceof Error ? e.message : String(e)
+    }
   } finally {
     if (request === generation) pending.value = false
   }
@@ -66,17 +77,31 @@ function stopPolling() {
     pollTimer = null
   }
 }
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function refreshPolling() {
+  return load('', true)
+    .then(() => (selected.value ? load(selected.value, true) : undefined))
+    .catch(() => undefined)
+}
 function schedulePolling() {
   stopPolling()
-  if (disposed || !props.poll || !opened.value) return
+  if (disposed || !props.poll || !opened.value || isHidden()) return
   pollTimer = setTimeout(() => {
     pollTimer = null
-    void load('', true)
-      .then(() => (selected.value ? load(selected.value, true) : Promise.resolve()))
-      .catch(() => undefined)
-      .then(() => schedulePolling())
+    void refreshPolling().then(() => schedulePolling())
   }, 3000)
 }
+// Pause polling while the tab is hidden; on becoming visible again refresh
+// once immediately when the panel is open instead of waiting 3s.
+function onVisibilityChange() {
+  if (isHidden()) {
+    stopPolling()
+    return
+  }
+  if (!disposed && props.poll && opened.value) void refreshPolling().then(() => schedulePolling())
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onVisibilityChange)
 function toggle(event: Event) {
   opened.value = (event.target as HTMLDetailsElement).open
   if (!opened.value) {
@@ -101,48 +126,58 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 <template>
   <details class="card gsl" @toggle="toggle"
-    ><summary>Stage logs</summary>
+    ><summary>{{ t('gitStageLogs.title') }}</summary>
     <div v-if="opened" class="gsl-body"
       ><div class="pnl-form control-row"
         ><label class="control-field"
-          >Attempt and stage
+          >{{ t('gitStageLogs.attemptAndStage') }}
           <UiSelect
-            aria-label="Attempt and stage"
+            :aria-label="t('gitStageLogs.attemptAndStage')"
             :value="selected"
             @change="load(($event.target as HTMLSelectElement).value)"
           >
-            <option value="">Select stage</option
-            ><option
+            <option value="">{{ t('gitStageLogs.selectStage') }}</option><option
               v-for="s in stages"
               :key="s.attempt + '/' + s.stage"
               :value="s.attempt + '/' + s.stage"
-              >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
+              >{{ t('gitStageLogs.attemptLabel', { attempt: s.attempt }) }} · {{ s.stage }} ·
+              {{ formatBytes(s.bytes) }}</option
             ></UiSelect
           ></label
         >
         <UiButton size="sm" :disabled="pending" @click="load()"
-          ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('gitStageLogs.refreshStages') }}</UiButton
         ></div
       >
+      <p v-if="lastPollError && !error" role="alert" class="pnl-note"
+        >Live refresh failed — showing last known logs: {{ lastPollError }}
+        <UiButton size="sm" @click="load()">Retry</UiButton></p
+      >
       <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
-      <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>
+      <p v-else-if="!stages.length" class="pnl-empty">{{ t('gitStageLogs.empty') }}</p>
       <div v-else-if="output" class="gsl-out"
-        ><p v-if="output.truncated" class="pnl-note">Output exceeded the capture limit.</p>
+        ><p v-if="output.truncated" class="pnl-note">{{ t('gitStageLogs.truncated') }}</p>
         <template v-if="output.stdout"
-          ><strong class="gsl-lbl">{{ operation ? 'Result' : 'stdout' }}</strong
+          ><strong class="gsl-lbl">{{
+            operation ? t('gitStageLogs.result') : t('gitStageLogs.stdout')
+          }}</strong
           ><pre>{{ output.stdout }}</pre>
         </template>
         <template v-if="output.stderr"
-          ><strong class="gsl-lbl">{{ operation ? 'Error' : 'stderr' }}</strong
+          ><strong class="gsl-lbl">{{
+            operation ? t('gitStageLogs.error') : t('gitStageLogs.stderr')
+          }}</strong
           ><pre>{{ output.stderr }}</pre>
         </template>
-        <p v-if="!output.truncated && !output.stdout && !output.stderr" class="pnl-note"
-          >No output</p
-        >
+        <p v-if="!output.truncated && !output.stdout && !output.stderr" class="pnl-note">{{
+          t('gitStageLogs.noOutput')
+        }}</p>
       </div>
     </div>
   </details>

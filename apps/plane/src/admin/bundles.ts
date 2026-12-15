@@ -29,6 +29,34 @@ async function registerBundleInTransaction(
 }
 
 /**
+ * Refuse a direct (not yet team-attributed) upload whose new digest would push
+ * the bytes of staged bundles that no version references past `quota`. The
+ * caller holds the global bundle lock in `client`'s transaction.
+ */
+async function assertStagedBundleBudget(
+  client: PoolClient,
+  d: string,
+  bytes: number,
+  quota: number
+): Promise<void> {
+  const existing = await client.query('select 1 from plane_bundle_objects where digest=$1', [d])
+  if (existing.rowCount) return
+  const used = await client.query(
+    `select coalesce(sum(b.bytes),0)::bigint as n
+       from plane_bundle_objects b
+      where not exists (select 1 from plane_versions v where v.bundle_sha256 = b.digest)`
+  )
+  const staged = Number(used.rows[0]?.n ?? 0)
+  if (staged + bytes > quota) {
+    throw new OfControlError(
+      409,
+      `Unreferenced bundle quota exceeded (${staged + bytes}/${quota} bytes)`,
+      TEAM_BUNDLE_QUOTA_CODE
+    )
+  }
+}
+
+/**
  * Verify and store one bundle object. Management uploads retain the legacy
  * raw-body digest form for old fixtures/clients; scoped artifact uploads pass
  * `requireRuntimeBundle` so only the canonical self-verifying runtime stored
@@ -60,56 +88,41 @@ export async function uploadPlaneBundle(
     throw new OfControlError(400, 'Digest does not match the runtime bundle or body')
   }
   const quota = effectiveTeamBundleQuotaBytes(deps.teamBundleQuotaBytes)
-  if (options.teamId && quota !== null) {
+  const quotaTeamId = quota !== null ? options.teamId : undefined
+  const stagedBudget = quota !== null && !quotaTeamId && Boolean(options.cellId)
+  const quotaEnforced = Boolean(quotaTeamId) || stagedBudget
+  const key = bundleKeyFor(d)
+  // Bytes first, registration second: a failed byte write must never leave a
+  // live registry row pointing at missing content. Without quota enforcement
+  // the byte write happens outside the database transaction, so a concurrent
+  // failed-deploy cleanup can still reclaim this identical digest before
+  // registration. Re-probe and repair it under the bundle mutation lock, which
+  // serializes that cleanup, version admission and retention, then commit the
+  // row only after the bytes are known to exist. A crash before commit leaves
+  // unreferenced bytes rather than a phantom registry row; ordinary
+  // registration failures are cleaned up below. With quota enforcement the
+  // quota is decided under the lock before any byte write, so a refused upload
+  // lands no bytes, registry row or claim.
+  try {
+    if (!quotaEnforced) await deps.bundleStore.put(key, bytes)
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
       // Canonical lock order is the global bundle lock first (version
       // admission holds it via its admission keys before claiming), then the
-      // per-team claim lock. Taking the team lock first here could deadlock
-      // against a concurrent version admission holding the global lock and
-      // waiting on the team lock.
+      // per-team claim lock. Taking the team lock first could deadlock against
+      // a concurrent version admission holding the global lock and waiting on
+      // the team lock. The same lock serializes the staged-bytes check with
+      // registration, retention and other staged uploads, so concurrent PUTs
+      // cannot jointly overshoot the budget.
       await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
-      await claimTeamBundle(client, options.teamId, d, bytes.byteLength, quota)
-      await registerBundleInTransaction(deps, client, d, bytes.byteLength)
-      await deps.bundleStore.put(bundleKeyFor(d), bytes)
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback').catch(() => undefined)
-      // The claim and registry row rolled back with the transaction; reclaim
-      // any bytes written before the failure unless a committed row or
-      // version references the digest.
-      await deleteFailedDeployBytes(deps.pool, deps.bundleStore, d).catch(() => false)
-      throw error
-    } finally {
-      client.release()
-    }
-    return
-  }
-  if (options.cellId && quota !== null) {
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // The global bundle lock (transaction-scoped here) serializes the
-      // staged-bytes check with registration, retention and other staged
-      // uploads, so concurrent PUTs cannot jointly overshoot the budget.
-      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
-      const existing = await client.query('select 1 from plane_bundle_objects where digest=$1', [d])
-      if (!existing.rowCount) {
-        const used = await client.query(
-          `select coalesce(sum(b.bytes),0)::bigint as n
-             from plane_bundle_objects b
-            where not exists (select 1 from plane_versions v where v.bundle_sha256 = b.digest)`
-        )
-        const staged = Number(used.rows[0]?.n ?? 0)
-        if (staged + bytes.byteLength > quota) {
-          throw new OfControlError(
-            409,
-            `Unreferenced bundle quota exceeded (${staged + bytes.byteLength}/${quota} bytes)`,
-            TEAM_BUNDLE_QUOTA_CODE
-          )
-        }
+      if (quotaTeamId && quota !== null) {
+        await claimTeamBundle(client, quotaTeamId, d, bytes.byteLength, quota)
+      } else if (stagedBudget && quota !== null) {
+        await assertStagedBundleBudget(client, d, bytes.byteLength, quota)
       }
+      const present = deps.bundleStore.has ? await deps.bundleStore.has(key) : false
+      if (!present) await deps.bundleStore.put(key, bytes)
       await registerBundleInTransaction(deps, client, d, bytes.byteLength)
       await client.query('commit')
     } catch (error) {
@@ -118,15 +131,17 @@ export async function uploadPlaneBundle(
     } finally {
       client.release()
     }
-    await deps.bundleStore.put(bundleKeyFor(d), bytes)
-    return
+  } catch (error) {
+    // The registry transaction (and any team claim) rolls back for ordinary
+    // failures; for an uncertain commit failure this recheck is exactly what
+    // keeps bytes owned by a row that did commit. Unreferenced bytes are not
+    // useful without the registry row, so reclaim them rather than shifting
+    // the leak to the object store. The transaction client is always released
+    // before this second pool connection is requested, so a size-one pool
+    // cannot deadlock.
+    await deleteFailedDeployBytes(deps.pool, deps.bundleStore, d).catch(() => false)
+    throw error
   }
-  await deps.store.registerBundleObject({
-    digest: d,
-    bytes: bytes.byteLength,
-    createdById: 'plane-api',
-  })
-  await deps.bundleStore.put(bundleKeyFor(d), bytes)
 }
 
 export function registerBundles(app: Hono, deps: AdminDeps): void {

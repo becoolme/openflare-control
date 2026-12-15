@@ -33,6 +33,9 @@ export interface AdminDeps {
   /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin
       sign-in through `POST /api/v1/auth/sign-in` is disabled. */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]); see
+      admin/setup.ts. Ignored while a console password is configured. */
+  setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -89,6 +92,9 @@ export interface AdminDeps {
   /** age X25519 recipients container volume archives are sealed to
       (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override for plane-dialed backup requests.
+      Production uses the pinned `private-network` lookup at connect time. */
+  backupS3Transport?: import('../s3Client.js').S3TransportOptions
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
@@ -102,6 +108,9 @@ export interface AdminDeps {
   d1TransferTeamQuotaBytes?: number
   /** Per-team live transfer artifact count ceiling. */
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Undefined constructs one scoped to the service registration. */
+  d1TransferQuota?: import('../d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -118,6 +127,21 @@ export interface AdminDeps {
     /** Deadline for one build-context read from the upload store (default 2
      * minutes); a stalled store is aborted instead of hanging the fetch. */
     contextFetchTimeoutMs?: number
+    /** Process-wide bound on concurrent detection previews (default 4);
+     * excess previews are refused with 429 instead of inflating in parallel. */
+    detectionPreviewMaxConcurrent?: number
+    /** Concurrent detection previews per authenticated principal (default 2). */
+    detectionPreviewMaxPerPrincipal?: number
+    /** Concurrent detection previews per team (default 2). */
+    detectionPreviewMaxPerTeam?: number
+    /** Deadline for one detection preview in milliseconds (default 30
+     * seconds); a preview that overruns it — or whose client disconnects —
+     * is cancelled instead of inflating to the decompressed cap. */
+    detectionPreviewTimeoutMs?: number
+    /** Shared detection-preview limiter. Absent: one limiter is built per
+     * route registration from the caps above, which is process-wide for the
+     * single plane app. */
+    detectionPreviewLimiter?: import('../containerUploadDetectionLimiter.js').ContainerUploadDetectionLimiter
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('../buildLimits.js').BuildLimits
     /** First-party build registry settings. Present: the plane mints the
@@ -193,7 +217,18 @@ export const MAX_JSON = 1024 * 1024
 
 export const cellId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
 export const teamId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
-export const workerName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+/**
+ * Canonical worker name (mirrors `validOfWorkerName` in openflare-control and
+ * the runtime's `valid_worker_name`): lowercase alphanumerics joined by single
+ * hyphens, at most 63 characters. The looser DNS-label shape admitted `--`
+ * (the `<worker>--<team>` hostname separator) and trailing hyphens, and such
+ * workers were silently excluded from every snapshot.
+ */
+export const workerName = z
+  .string()
+  .min(1)
+  .max(63)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 export const key = z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/)
 export const digest = z.string().regex(/^[0-9a-f]{64}$/)
 export const databaseId = z.string().regex(/^[a-z0-9]{26}$/)
@@ -258,6 +293,23 @@ export function requireMasterToken(
   // An admin console session resolves to the master principal; it carries no
   // Bearer header, so honour the resolved principal before the header check.
   if (isMaster(c)) return
+  requireBearerMasterToken(c, deps, code, message)
+}
+
+/**
+ * Bearer-only variant of {@link requireMasterToken}: an admin console
+ * session (the master principal) never satisfies it. Reserved for the
+ * audit-report route, whose only legitimate caller is the console server
+ * reporting its own events with the master token, while the handler trusts
+ * caller-supplied actor identity — a session principal must not be able to
+ * plant rows attributed to another operator.
+ */
+export function requireBearerMasterToken(
+  c: Context,
+  deps: Pick<AdminDeps, 'adminToken'>,
+  code = 'OF_CREDENTIAL_MASTER_ONLY',
+  message = 'Issuing or managing credentials requires the master admin token'
+): void {
   const header = c.req.header('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (!isAdminToken(token, deps.adminToken)) {
@@ -325,6 +377,13 @@ export async function readJsonOrEmpty(c: Context, max = MAX_JSON): Promise<unkno
   }
 }
 
+/** Relative URL a client polls to read an accepted op's terminal result.
+ *  Op-acceptance responses carry it so the submit -> poll -> result path is
+ *  self-describing without reading console source. */
+export function opStatusUrl(cell: string, opId: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/ops/${encodeURIComponent(opId)}`
+}
+
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value)
   if (!result.success) {
@@ -345,9 +404,13 @@ export const workerId = (team: string, name: string): string => `${team}:${name}
  * resourceId (`<declaringWorkerId>:<className>`). */
 export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
 export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
+/** Advisory-lock key for one team's Flagship app set. App create/delete hold
+ * it across their capacity/reference check and write, and version admission
+ * and activation hold it across the app existence recheck and publication. */
+export const flagshipLockKey = (teamId: string): string => `flagship:${teamId}`
 
 export const rows = async (
-  deps: AdminDeps | PoolClient,
+  deps: AdminDeps | PoolClient | { pool: Pool },
   sql: string,
   params: unknown[] = []
 ): Promise<Row[]> => {
@@ -372,7 +435,7 @@ export type Row = Record<string, unknown>
  * (`OF_RESOURCE_BUSY`) instead of queueing forever and starving the pool.
  */
 export async function withAdvisoryLocks<T>(
-  deps: AdminDeps,
+  deps: Pick<AdminDeps, 'pool' | 'advisoryLockTimeoutMs'>,
   keys: readonly string[],
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
@@ -396,13 +459,25 @@ export async function withAdvisoryLocks<T>(
   } finally {
     if (!broken) {
       for (const value of [...held].reverse()) {
-        await client
-          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
-          .catch(() => undefined)
+        try {
+          const unlocked = await client.query<{ unlocked: boolean }>(
+            'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+            [value]
+          )
+          // false means this session no longer held the lock (for example a
+          // callback left an aborted transaction that swallowed an unlock).
+          if (unlocked.rows[0]?.unlocked !== true) {
+            broken = new Error(`advisory lock ${value} was not held at unlock time`)
+          }
+        } catch (error) {
+          // ignore: a failed unlock marks the session broken; the client is then discarded via release(broken)
+          broken = error as Error
+        }
       }
     }
-    // An unexpected acquisition failure leaves the session's lock state
-    // unknown; discarding the connection releases whatever it holds.
+    // An acquisition failure or a failed unlock leaves the session's lock and
+    // transaction state unknown; discarding the connection releases whatever
+    // it holds instead of handing it to the next borrower.
     client.release(broken)
   }
 }
@@ -672,19 +747,48 @@ function decodeKvResult(kind: string, result: unknown): unknown {
   return out
 }
 
-export const mapOp = (r: Row) => ({
-  id: s(r.id),
-  seq: n(r.seq),
-  databaseId: nullableString(r.database_id),
-  workerId: nullableString(r.worker_id),
-  resourceKey: nullableString(r.resource_key),
-  kind: s(r.kind),
-  status: s(r.status),
-  result: decodeKvResult(s(r.kind), r.result),
-  error: nullableString(r.error),
-  expiresAt: iso(r.expires_at),
-  createdAt: iso(r.created_at),
-})
+/** Error text for an op that expired before the cell ever received it. One
+ *  wording for the sweeper transition and the read-path derivation below. */
+export const OP_EXPIRED_BEFORE_DELIVERY_ERROR =
+  'operation expired before the cell received it (cell offline or unreachable); resend to retry'
+
+/**
+ * Effective op status for wire reads. A PENDING op past `expires_at` that
+ * was never delivered can never be acked (the pull filters it out), so it
+ * reads EXPIRED instead of PENDING forever; the job sweeper writes the
+ * same transition into the row. Delivered ops keep PENDING: the cell may
+ * still be running them and a late ack must land. Derivation only applies
+ * when the row actually carries `delivered_at` — selects that omit the
+ * column keep their stored status rather than guessing never-delivered.
+ */
+export const opWireStatus = (r: Row): string => {
+  const status = s(r.status)
+  if (status !== 'PENDING' || !('delivered_at' in r) || r.delivered_at != null) return status
+  if (r.expires_at == null) return status
+  const expiresMs =
+    r.expires_at instanceof Date ? r.expires_at.getTime() : new Date(String(r.expires_at)).getTime()
+  return Number.isFinite(expiresMs) && expiresMs <= Date.now() ? 'EXPIRED' : status
+}
+
+export const mapOp = (r: Row) => {
+  const status = opWireStatus(r)
+  return {
+    id: s(r.id),
+    seq: n(r.seq),
+    databaseId: nullableString(r.database_id),
+    workerId: nullableString(r.worker_id),
+    resourceKey: nullableString(r.resource_key),
+    kind: s(r.kind),
+    status,
+    result: decodeKvResult(s(r.kind), r.result),
+    error:
+      status === 'EXPIRED' && s(r.status) === 'PENDING'
+        ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
+        : nullableString(r.error),
+    expiresAt: iso(r.expires_at),
+    createdAt: iso(r.created_at),
+  }
+}
 
 export const mapLog = (r: Row) => ({
   workerId: s(r.worker_id),

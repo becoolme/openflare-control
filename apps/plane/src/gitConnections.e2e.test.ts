@@ -4,7 +4,7 @@
  * the operator connections API, per-connection webhook ingress, connection
  * scoped bindings, and the runner claim contract that hands out the token.
  */
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -261,6 +261,129 @@ maybe('self-hosted forge connections', () => {
     expect(row.base_url).toBe('https://git.example.test/forge')
     expect(cipher.decrypt(row.access_token)).toBe('new-access-token-0002')
     expect(cipher.decrypt(row.webhook_secret)).toBe(rotated.body.data.webhookSecret)
+  })
+
+  it('refuses connection create/patch from a git-deploy API key, but keeps reads and bindings', async () => {
+    const { connection, webhookSecret } = await createConnection('gitlab')
+    const apiKeyToken = `ofk_${randomBytes(24).toString('hex')}`
+    const apiKeyId = `key-${randomUUID().slice(0, 12)}`
+    await pool.query(
+      'insert into plane_api_keys (id, label, token_hash, scopes) values ($1,$2,$3,$4)',
+      [
+        apiKeyId,
+        'forge-connections e2e',
+        createHash('sha256').update(apiKeyToken).digest('hex'),
+        JSON.stringify(['git-deploy:read', 'git-deploy:write']),
+      ]
+    )
+    const keyJson = {
+      authorization: `Bearer ${apiKeyToken}`,
+      'content-type': 'application/json',
+    }
+    try {
+      const created = await api(
+        'POST',
+        '/api/v1/git-deploy/connections',
+        {
+          provider: 'gitlab',
+          displayName: 'by key',
+          baseUrl: 'https://git.example.test/other',
+          accessToken: 'glpat-by-key-00000001',
+        },
+        keyJson
+      )
+      expect(created.status).toBe(403)
+      expect(created.body.error.code).toBe('OF_GIT_CONNECTION_MASTER_ONLY')
+
+      const path = `/api/v1/git-deploy/connections/${connection.connectionId}`
+      const patched = await api(
+        'PATCH',
+        path,
+        {
+          status: 'SUSPENDED',
+          accessToken: 'glpat-replaced-by-key-01',
+          rotateWebhookSecret: true,
+        },
+        keyJson
+      )
+      expect(patched.status).toBe(403)
+      expect(patched.body.error.code).toBe('OF_GIT_CONNECTION_MASTER_ONLY')
+      expect(JSON.stringify(patched.body)).not.toContain('webhookSecret')
+      const stored = (
+        await pool.query('select access_token, webhook_secret, status from plane_git_connections')
+      ).rows[0]
+      expect(stored.status).toBe('ACTIVE')
+      expect(cipher.decrypt(stored.access_token)).toBe(ACCESS_TOKEN)
+      expect(cipher.decrypt(stored.webhook_secret)).toBe(webhookSecret)
+
+      // Scoped reads and binding writes keep working for the same key.
+      expect((await api('GET', '/api/v1/git-deploy/connections', undefined, keyJson)).status).toBe(
+        200
+      )
+      const target = await createWorker()
+      const bound = await api(
+        'PUT',
+        bindingPath(target),
+        {
+          provider: 'gitlab',
+          connectionId: connection.connectionId,
+          repositoryOwner: 'platform',
+          repositoryName: `by-key-${randomUUID().slice(0, 8)}`,
+          branch: 'main',
+          rootDirectory: '.',
+        },
+        keyJson
+      )
+      expect(bound.status).toBe(201)
+    } finally {
+      await pool.query('delete from plane_api_keys where id=$1', [apiKeyId])
+    }
+  })
+
+  it('returns a rotated webhook secret from the UPDATE without a follow-up read', async () => {
+    const { connection, webhookSecret } = await createConnection('gitea')
+    // A transient failure on the old post-commit read must not lose the
+    // one-time rotated secret: the PATCH answers from its own UPDATE row.
+    const failingPool = new Proxy(pool, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return (text: unknown, values?: unknown[]) => {
+            if (String(text).includes('from plane_git_connections gc')) {
+              return Promise.reject(new Error('simulated dropped connection'))
+            }
+            return target.query(text as string, values as unknown[])
+          }
+        }
+        const value = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }) as unknown as Pool
+    const isolated = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool: failingPool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: cipher,
+      gitRunnerToken: RUNNER_TOKEN,
+      gitBinding: createGitHubBindingTestDeps().deps,
+    })
+    const res = await isolated.request(
+      `/api/v1/git-deploy/connections/${connection.connectionId}`,
+      {
+        method: 'PATCH',
+        headers: json,
+        body: JSON.stringify({ rotateWebhookSecret: true }),
+      }
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data: { connection: any; webhookSecret?: string } }
+    expect(body.data.webhookSecret).toEqual(expect.any(String))
+    expect(body.data.webhookSecret).not.toBe(webhookSecret)
+    expect(body.data.connection).toMatchObject({
+      connectionId: connection.connectionId,
+      bindings: expect.any(Number),
+    })
   })
 
   it('claims a forge connection for the first team and refuses foreign active or disabled bindings', async () => {

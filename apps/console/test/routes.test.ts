@@ -25,6 +25,7 @@ const PAGE_FOR: Record<string, string> = {
   '/observability/metrics': 'observability/metrics.vue',
   '/observability/analytics': 'observability/analytics.vue',
   '/usage': 'usage.vue',
+  '/users': 'users.vue',
   '/cells': 'cells.vue',
   '/hosts': 'hosts.vue',
   '/backups': 'backups.vue',
@@ -62,6 +63,7 @@ describe('navigation targets', () => {
       'variables.vue',
       'domains.vue',
       'volumes.vue',
+      'migration.vue',
       'settings.vue',
     ]) {
       expect(existsSync(`${pages}apps/[name]/${file}`), file).toBe(true)

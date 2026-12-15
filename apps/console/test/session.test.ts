@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  accountLinkBearerPath,
+  accountLinkPage,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -140,6 +142,62 @@ describe('request classification', () => {
       '::1'
     )
   })
+
+  it('trusts CF-Connecting-IP only when the last hop is a Cloudflare edge address', () => {
+    // 104.16.0.0/13 is a published Cloudflare range: the edge appends
+    // itself as the last hop, and Cloudflare overwrote CF-Connecting-IP
+    // with the real visitor address on the way in.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('198.51.100.7')
+    // IPv6 edge (2606:4700::/32) behaves the same way.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '2001:db8::1, 2606:4700::1', 'cf-connecting-ip': '2001:db8::1' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('2001:db8::1')
+    // Last hop outside Cloudflare ranges: the header is client-controlled
+    // here and must be ignored (the spoofed value must not win).
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '203.0.113.4', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('203.0.113.4')
+    // No trusted proxy: the header is never consulted.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        false
+      )
+    ).toBe('10.0.0.2')
+    // Edge hop present but the CF header is not a valid address: fall back.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': 'not-an-ip' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('104.16.5.5')
+  })
 })
 
 describe('auth route recognition', () => {
@@ -199,5 +257,50 @@ describe('redirect targets', () => {
     expect(publicStatic('/_nuxt/entry.js')).toBe(true)
     expect(publicStatic('/settings')).toBe(false)
     expect(publicStatic('/api/v1/cells')).toBe(false)
+  })
+
+  it('recognizes account-link pages and the account-link namespace', () => {
+    const invite = 'ofi_' + 'c'.repeat(64)
+    const reset = 'ofr_' + 'd'.repeat(64)
+    expect(accountLinkPage(`/invite/${invite}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}/`)).toBe(true)
+    expect(accountLinkPage(`/reset-password/${reset}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite.toUpperCase()}`)).toBe(true)
+    expect(accountLinkPage('/invite/ofi_short')).toBe(true)
+    expect(accountLinkPage(`/%69nvite/${invite}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite.replace('c', '%63')}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}%2fextra`)).toBe(false)
+    expect(accountLinkPage(`/invite/${invite}/extra`)).toBe(false)
+    expect(publicStatic(`/invite/${invite}`)).toBe(true)
+    expect(publicStatic(`/reset-password/${reset}`)).toBe(true)
+
+    // Setup and asking for a reset link stay public; other paths do not.
+    expect(publicStatic('/setup')).toBe(true)
+    expect(publicStatic('/forgot-password')).toBe(true)
+    expect(publicStatic('/setup/x')).toBe(false)
+    expect(publicStatic(`/invite/${invite}/extra`)).toBe(false)
+
+    expect(accountLinkBearerPath(`/invite/${invite}/extra`)).toBe(true)
+    expect(accountLinkBearerPath(`/%69nvite/${invite}`)).toBe(true)
+    expect(accountLinkBearerPath(`//reset-password/${reset}`)).toBe(true)
+    expect(accountLinkBearerPath('/invites')).toBe(false)
+    expect(accountLinkBearerPath('/settings')).toBe(false)
+  })
+
+  it('never copies an account-link path into a sign-in next target', () => {
+    const invite = 'ofi_' + 'e'.repeat(64)
+    expect(signInLocation(`/invite/${invite}/extra`)).toBe('/sign-in')
+    expect(signInLocation(`/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/reset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation(`/%69nvite/${invite}`)).toBe('/sign-in')
+    expect(signInLocation(`/%2freset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/%69nvite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/%2freset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInLocation(`/a/%2e%2e/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/../invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/a/%2e%2e/reset-password/${invite}?x=1`)).toBe('/sign-in')
+    expect(signInLocation('/settings')).toBe('/sign-in?next=%2Fsettings')
   })
 })

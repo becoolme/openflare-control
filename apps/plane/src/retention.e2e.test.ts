@@ -9,6 +9,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
+import { MemoryAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 
 const url = process.env.DATABASE_URL
@@ -213,6 +214,57 @@ maybe('retention e2e', () => {
     expect(pending.rows[0].n).toBe(2)
 
     expect((await call('DELETE', `/api/v1/cells/${cell}`)).status).toBe(200)
+  })
+
+  it('prunes expired unused OAuth registrations and keeps used or unexpired clients', async () => {
+    const expiredUnused = `mcp_client_expunused${suffix}`.slice(0, 64)
+    const expiredUsedByCode = `mcp_client_expcode${suffix}`.slice(0, 64)
+    const expiredUsedByToken = `mcp_client_exptoken${suffix}`.slice(0, 64)
+    const freshUnused = `mcp_client_fresh${suffix}`.slice(0, 64)
+    // expiresSql is a fixed SQL fragment from this test, never user input.
+    const insertClient = (clientId: string, expiresSql: string) =>
+      pool.query(
+        `insert into plane_oauth_clients
+           (client_id,client_name,redirect_uris,grant_types,response_types,expires_at)
+         values ($1,'retention-probe','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,${expiresSql})
+         on conflict (client_id) do update set expires_at=excluded.expires_at`,
+        [clientId]
+      )
+    await insertClient(expiredUnused, "now() - interval '1 day'")
+    await insertClient(expiredUsedByCode, "now() - interval '1 day'")
+    await insertClient(expiredUsedByToken, "now() - interval '1 day'")
+    await insertClient(freshUnused, "now() + interval '1 day'")
+    // Used clients: an authorization code (or a token) exists for each.
+    await pool.query(
+      `insert into plane_oauth_authorization_codes
+         (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,credential_fingerprint,expires_at)
+       values ($1,$2,'http://127.0.0.1/cb','mcp','http://localhost/mcp','challenge','api-key','key','fingerprint',now()+interval '1 hour')
+       on conflict (code_hash) do nothing`,
+      [`code-retention-${suffix}`, expiredUsedByCode]
+    )
+    await pool.query(
+      `insert into plane_oauth_tokens
+         (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
+       values ($1,$2,$3,'http://localhost/mcp','mcp','api-key','key','fingerprint',now()+interval '1 hour',now()+interval '1 hour')
+       on conflict (access_token_hash) do nothing`,
+      [`access-retention-${suffix}`, `refresh-retention-${suffix}`, expiredUsedByToken]
+    )
+
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 30,
+      keepPerCell: 20,
+    })
+    expect(pruned.status).toBe(200)
+    expect(pruned.body.data.oauthClientsDeleted).toBe(1)
+
+    const survivors = async (clientId: string) =>
+      (await pool.query('select client_id from plane_oauth_clients where client_id=$1', [clientId]))
+        .rows[0] !== undefined
+    expect(await survivors(expiredUnused)).toBe(false)
+    expect(await survivors(expiredUsedByCode)).toBe(true)
+    expect(await survivors(expiredUsedByToken)).toBe(true)
+    expect(await survivors(freshUnused)).toBe(true)
   })
 
   it('prunes resolved publications beyond keep-N while keeping the latest APPLIED one', async () => {
@@ -530,5 +582,28 @@ maybe('retention e2e', () => {
     ])
     await pool.query('delete from plane_teams where team_id=$1', [teamId])
     await pool.query('delete from plane_cells where cell_id=$1', [cluster])
+  })
+
+  it('reports orphaned asset file deletions in the pass report', async () => {
+    const assets = new MemoryAssetStore()
+    const orphanTeam = `retention-orphan-${suffix}`
+    const bytes = new TextEncoder().encode(`retention-orphan-${suffix}`)
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    await assets.putObject(orphanTeam, digest, bytes)
+    const writeTimes = (assets as unknown as { writeTimes: Map<string, number> }).writeTimes
+    for (const key of writeTimes.keys()) writeTimes.set(key, Date.now() - 2 * 86_400_000)
+
+    const report = await pruneRetention(
+      pool,
+      createPlaneStore(pool),
+      retentionFromEnv({}),
+      assets,
+      undefined,
+      undefined,
+      undefined,
+      { bundleStore }
+    )
+    expect(report.orphanedAssetObjectFilesDeleted).toBe(1)
+    expect(report.orphanedAssetManifestFilesDeleted).toBe(0)
   })
 })

@@ -13,7 +13,7 @@ import {
 import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -24,18 +24,19 @@ const action = useAction()
 /* Upload deployments are gated by the plane-wide build flag, not by a per-cell
  * capability: read the limits once so the panel can refuse an oversized pack
  * before it sends bytes. */
-const { data: buildSettings } = useLazyAsyncData(
-  () => 'image-build-settings',
-  async () => {
-    try {
-      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
-    } catch {
-      return null
-    }
-  }
+const {
+  data: buildSettings,
+  pending: buildSettingsPending,
+  error: buildSettingsError,
+  refresh: refreshBuildSettings,
+} = useLazyAsyncData(
+  () => 'image-build-settings:deployments',
+  () => consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
-const buildsKnown = computed(() => buildSettings.value !== undefined)
+const buildsKnown = computed(
+  () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
+)
 const auth = useConsoleAuth()
 const deployments = ref<StandaloneDeployment[]>([])
 const loading = ref(false)
@@ -60,20 +61,30 @@ watch(apiPath, () => void load(), { immediate: true })
 const activeId = computed(() => detail.value?.container.activeDeploymentId ?? deployments.value.find((d) => d.active)?.deploymentId ?? null)
 
 const memberRole = ref<string | null>(null)
+const memberRolePending = ref(false)
+const memberRoleError = ref<string | null>(null)
 let roleSeq = 0
+async function loadMemberRole() {
+  const mine = ++roleSeq
+  memberRole.value = null
+  memberRoleError.value = null
+  if (auth.legacyBasicAuth.value || auth.principal.value?.kind !== 'member' || !teamId.value) {
+    memberRolePending.value = false
+    return
+  }
+  memberRolePending.value = true
+  try {
+    const res = await consoleApi<{ teams?: { teamId: string; role: string }[] }>('/api/v1/identity/workers')
+    if (mine === roleSeq) memberRole.value = res.teams?.find((t) => t.teamId === teamId.value)?.role ?? 'viewer'
+  } catch (e) {
+    if (mine === roleSeq) memberRoleError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (mine === roleSeq) memberRolePending.value = false
+  }
+}
 watch(
   [teamId, () => auth.principal.value, () => auth.legacyBasicAuth.value],
-  async () => {
-    const mine = ++roleSeq
-    memberRole.value = null
-    if (auth.legacyBasicAuth.value || auth.principal.value?.kind !== 'member' || !teamId.value) return
-    try {
-      const res = await consoleApi<{ teams?: { teamId: string; role: string }[] }>('/api/v1/identity/workers')
-      if (mine === roleSeq) memberRole.value = res.teams?.find((t) => t.teamId === teamId.value)?.role ?? 'viewer'
-    } catch {
-      if (mine === roleSeq) memberRole.value = null
-    }
-  },
+  () => void loadMemberRole(),
   { immediate: true }
 )
 const canWrite = computed(() => {
@@ -89,7 +100,9 @@ const rollbackPlan = ref<ContainerRollbackPlan | null>(null)
 const rollbackEnvDiff = ref<ContainerRollbackEnvDiff | null>(null)
 const rollbackPlanError = ref<string | null>(null)
 const rollbackPlanLoading = ref(false)
+let rollbackSeq = 0
 async function openRollback(d: StandaloneDeployment) {
+  const seq = ++rollbackSeq
   target.value = d
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
@@ -99,22 +112,26 @@ async function openRollback(d: StandaloneDeployment) {
     const res = await consoleApi<{ plan: ContainerRollbackPlan; envDiff: ContainerRollbackEnvDiff }>(
       `${apiPath.value}/rollback/${encodeURIComponent(d.deploymentId)}/plan`
     )
+    if (seq !== rollbackSeq) return
     rollbackPlan.value = res.plan
     rollbackEnvDiff.value = res.envDiff
   } catch (e) {
-    rollbackPlanError.value = e instanceof Error ? e.message : String(e)
+    if (seq === rollbackSeq) rollbackPlanError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    rollbackPlanLoading.value = false
+    if (seq === rollbackSeq) rollbackPlanLoading.value = false
   }
 }
 function retryRollback() {
   if (target.value) void openRollback(target.value)
 }
 function closeRollback() {
+  if (action.pending.value) return
+  rollbackSeq++
   target.value = null
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
   rollbackPlanError.value = null
+  rollbackPlanLoading.value = false
 }
 async function rollback() {
   const d = target.value
@@ -275,8 +292,9 @@ async function pollBuilds() {
   await Promise.allSettled([load()])
   if (!hasRunningBuild.value) await Promise.allSettled([refresh()])
 }
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 function scheduleBuildPoll() {
-  if (buildPollDisposed || buildPollTimer !== null) return
+  if (buildPollDisposed || buildPollTimer !== null || isHidden()) return
   buildPollTimer = setTimeout(() => {
     buildPollTimer = null
     void pollBuilds()
@@ -286,6 +304,22 @@ function scheduleBuildPoll() {
       })
   }, 2500)
 }
+// Pause build polling while the tab is hidden; on becoming visible again
+// poll once immediately if a build is still running.
+function onBuildVisibilityChange() {
+  if (isHidden()) {
+    stopBuildPolling()
+    return
+  }
+  if (!buildPollDisposed && hasRunningBuild.value && buildPollTimer === null)
+    void pollBuilds()
+      .catch(() => undefined)
+      .then(() => {
+        if (!buildPollDisposed && hasRunningBuild.value) scheduleBuildPoll()
+      })
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onBuildVisibilityChange)
 watch(hasRunningBuild, (running) => {
   stopBuildPolling()
   if (running) scheduleBuildPoll()
@@ -293,33 +327,46 @@ watch(hasRunningBuild, (running) => {
 onBeforeUnmount(() => {
   buildPollDisposed = true
   stopBuildPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onBuildVisibilityChange)
 })
 </script>
 
 <template>
-  <section v-if="canWrite && activeCell && teamId" class="card csf-sec" data-upload-deploy>
+  <section v-if="activeCell && teamId && (canWrite || memberRolePending || memberRoleError)" class="card csf-sec" data-upload-deploy>
     <div class="ch-h">
       <span class="t">Deploy from an upload</span>
       <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>{{ buildsEnabled ? 'available' : 'disabled' }}</UiBadge>
     </div>
-    <AppUploadPanel
-      v-if="buildsEnabled"
-      :cell="activeCell"
-      :team-id="teamId"
-      :app-name="name"
-      mode="deploy"
-      :max-upload-bytes="buildSettings?.maxUploadBytes"
-      @deployed="load()"
-    />
-    <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>
-    <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
-      Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
-      so upload deployments are refused.
-    </UiBanner>
+    <p v-if="memberRoleError" role="alert" class="csf-hint" data-member-role-error style="color: var(--err)">
+      Could not verify write access for this team: {{ memberRoleError }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">Retry</UiButton>
+    </p>
+    <p v-else-if="memberRolePending" class="csf-hint" data-member-role-checking>Checking write access…</p>
+    <template v-if="canWrite">
+      <div v-if="buildSettingsError" role="alert" data-upload-deploy-error class="csf-hint" style="color: var(--err)">
+        Could not load image build settings: {{ buildSettingsError.message }}
+        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+      </div>
+      <AppUploadPanel
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="teamId"
+        :app-name="name"
+        mode="deploy"
+        :max-upload-bytes="buildSettings?.maxUploadBytes"
+        @deployed="load()"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
+        so upload deployments are refused.
+      </UiBanner>
+    </template>
   </section>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="loading" @click="load()">Retry</UiButton></p>
     <table class="tbl">
       <thead><tr><th>Deployment</th><th>Status</th><th>Source</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
       <tbody>
@@ -401,7 +448,7 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
   </section>
-  <UiDialog :open="!!target" label="Roll back" width="420px" @close="closeRollback">
+  <UiDialog :open="!!target" label="Roll back" width="420px" :static="action.pending.value" @close="closeRollback">
     <template #title>Roll back to {{ target?.deploymentId.slice(0, 18) }}?</template>
     <div class="dlg-body">
       <p v-if="rollbackPlanLoading" class="muted" style="font-size: 13px; margin: 0">Checking the frozen deployment…</p>
@@ -423,7 +470,7 @@ onBeforeUnmount(() => {
           @click="retryRollback"
           >Retry</UiButton
         >
-        <UiButton variant="secondary" @click="closeRollback">Cancel</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? 'Rolling back…' : 'Roll back' }}</UiButton>
       </div>
     </div>

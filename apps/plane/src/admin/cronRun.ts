@@ -7,7 +7,15 @@ import {
   OF_MAX_CRON_EXPR_LEN,
   OF_MAX_IDENTIFIER_LEN,
 } from 'openflare-control'
-import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './context.js'
+import {
+  type AdminDeps,
+  opExpiresAt,
+  opStatusUrl,
+  parse,
+  readJson,
+  rows,
+  workerId,
+} from './context.js'
 
 /**
  * Manual cron trigger ("Run now" — Cloudflare's test-scheduled analogue).
@@ -35,7 +43,7 @@ import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './
 export const CRON_RUN_KIND = 'CRON_RUN'
 export const CRON_RUN_DEFAULT_TTL_S = 600
 
-const runBody = z
+export const cronRunInput = z
   .object({
     scheduleId: z
       .string()
@@ -52,7 +60,7 @@ export function registerCronRun(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/cron/run', async (c) => {
     const cell = c.req.param('cellId')
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
-    const body = parse(runBody, await readJson(c))
+    const body = parse(cronRunInput, await readJson(c))
     if ((body.scheduleId === undefined) === (body.expression === undefined)) {
       throw new OfControlError(400, 'Exactly one of scheduleId/expression is required')
     }
@@ -91,6 +99,6 @@ export function registerCronRun(app: Hono, deps: AdminDeps): void {
        values ($1,$2,$3,$4,$5,$6,to_timestamp($7::double precision))`,
       [opId, cell, id, body.scheduleId ?? '', CRON_RUN_KIND, payload, expiresAt]
     )
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 }

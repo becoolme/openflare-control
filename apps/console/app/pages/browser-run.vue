@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+
 definePageMeta({
   nav: 'BrowserRun',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'browser run' }],
@@ -20,27 +26,29 @@ const browserWorkers = computed(() => overview.value?.workers ?? [])
 /* The attach picker needs every worker, while the overview intentionally
  * lists only workers already carrying a browser binding. */
 const allWorkers = ref<WorkerInfo[]>([])
-watch(
-  activeCell,
-  async (cell) => {
-    allWorkers.value = []
-    if (!cell) return
-    try {
-      const found = await consoleApi<{ workers: WorkerInfo[] }>(
-        `/api/v1/cells/${encodeURIComponent(cell)}/workers`
-      )
-      allWorkers.value = found.workers
-      const requested = typeof route.query.worker === 'string' ? route.query.worker : ''
-      if (requested && !selectedWorker.value) {
-        selectedWorker.value =
-          allWorkers.value.find((worker) => worker.name === requested)?.workerId ?? ''
-      }
-    } catch {
-      allWorkers.value = []
+const workersError = ref<string | null>(null)
+async function loadAllWorkers(cell: string) {
+  allWorkers.value = []
+  workersError.value = null
+  if (!cell) return
+  try {
+    const found = await consoleApi<{ workers: WorkerInfo[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/workers`
+    )
+    if (cell !== activeCell.value) return
+    allWorkers.value = found.workers
+    const requested = typeof route.query.worker === 'string' ? route.query.worker : ''
+    if (requested && !selectedWorker.value) {
+      selectedWorker.value =
+        allWorkers.value.find((worker) => worker.name === requested)?.workerId ?? ''
     }
-  },
-  { immediate: true }
-)
+  } catch (e) {
+    if (cell !== activeCell.value) return
+    allWorkers.value = []
+    workersError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(activeCell, (cell) => void loadAllWorkers(cell), { immediate: true })
 
 const query = ref('')
 const filteredWorkers = computed(() => {
@@ -57,6 +65,8 @@ const filteredWorkers = computed(() => {
 const selectedWorker = ref('')
 const bindingName = ref('BROWSER')
 const formError = ref<string | null>(null)
+const fieldErrors = reactive({ worker: '', bindingName: '' })
+const attachForm = ref<HTMLFormElement | null>(null)
 const bindingNameRe = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const selectableWorkers = computed(() =>
   allWorkers.value.filter((worker) => worker.status === 'ACTIVE' && worker.activeVersionId)
@@ -64,13 +74,20 @@ const selectableWorkers = computed(() =>
 
 async function submitAttach() {
   formError.value = null
+  fieldErrors.worker = ''
+  fieldErrors.bindingName = ''
   const worker = allWorkers.value.find((item) => item.workerId === selectedWorker.value)
   if (!worker) {
-    formError.value = 'Pick a deployed worker.'
+    fieldErrors.worker = workersError.value
+      ? 'Worker list could not be loaded — retry loading workers, then pick one.'
+      : 'Pick a deployed worker.'
+    await focusFirstInvalidControl(attachForm.value)
     return
   }
   if (!bindingNameRe.test(bindingName.value.trim())) {
-    formError.value = 'Binding names must be valid JavaScript identifiers, for example BROWSER.'
+    fieldErrors.bindingName =
+      'Binding names must be valid JavaScript identifiers, for example BROWSER.'
+    await focusFirstInvalidControl(attachForm.value)
     return
   }
   const done = await action.run(
@@ -84,9 +101,23 @@ async function submitAttach() {
   if (done !== undefined) {
     bindingName.value = 'BROWSER'
     await refresh()
+    return
   }
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['bindingName', ['bindingname', 'binding name', 'name']],
+    ['worker', ['worker']],
+  ] as const)
+  if (field && isFieldValidationStatus(detail?.status)) fieldErrors[field] = message
+  else formError.value = message
+  await focusFirstInvalidControl(attachForm.value)
 }
 
+const removeTarget = ref<BrowserRunWorkerInfo | null>(null)
+function closeRemoveBinding() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeBinding(worker: BrowserRunWorkerInfo) {
   const done = await action.run(
     () =>
@@ -95,19 +126,30 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
       }),
     { success: `browser binding removed from ${worker.name}` }
   )
-  if (done !== undefined) await refresh()
+  if (done !== undefined) {
+    removeTarget.value = null
+    await refresh()
+  }
 }
 
 /* Control-plane Quick Actions live in the dedicated section component; the
  * page supplies the overview-derived capability/provisioning signals and
  * refreshes overview + runs when the component reports mutations. */
 const browserRuns = ref<BrowserRunListItem[]>([])
+const runsError = ref<string | null>(null)
 async function refreshRuns() {
   if (!activeCell.value || !activeTeam.value) return
+  const cell = activeCell.value
+  const team = activeTeam.value
   try {
-    browserRuns.value = (await apiListBrowserRuns(activeCell.value, activeTeam.value)).runs
-  } catch {
-    browserRuns.value = []
+    const runs = (await apiListBrowserRuns(cell, team)).runs
+    if (cell !== activeCell.value || team !== activeTeam.value) return
+    browserRuns.value = runs
+    runsError.value = null
+  } catch (e) {
+    if (cell !== activeCell.value || team !== activeTeam.value) return
+    // Keep previously loaded runs; only record that this refresh failed.
+    runsError.value = e instanceof Error ? e.message : String(e)
   }
 }
 watch([activeCell, activeTeam], () => void refreshRuns(), { immediate: true })
@@ -224,7 +266,8 @@ const restSnippet = `# OpenFlare control-plane binding record
       <table class="tbl">
         <thead><tr><th>Action</th><th>Status</th><th>Input</th><th>Result</th><th>Error</th></tr></thead>
         <tbody>
-          <tr v-if="browserRuns.length === 0"><td colspan="5" class="muted" style="padding: 16px">No control-plane Browser Run actions yet.</td></tr>
+          <tr v-if="runsError"><td colspan="5" role="alert" style="padding: 16px; color: var(--err)">Could not load runs: {{ runsError }} <UiButton size="sm" @click="refreshRuns">Retry</UiButton></td></tr>
+          <tr v-else-if="browserRuns.length === 0"><td colspan="5" class="muted" style="padding: 16px">No control-plane Browser Run actions yet.</td></tr>
           <tr v-for="run in browserRuns" :key="run.id">
             <td class="mono">{{ run.action ?? '—' }}</td>
             <td><UiBadge :tone="run.status === 'DONE' ? 'ok' : run.status === 'FAILED' || run.status === 'EXPIRED' ? 'err' : 'warn'">{{ run.status }}</UiBadge></td>
@@ -243,22 +286,39 @@ const restSnippet = `# OpenFlare control-plane binding record
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.</div>
         </div>
       </div>
-      <form class="br-attach" @submit.prevent="submitAttach">
+      <form ref="attachForm" class="br-attach" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Worker</span>
-          <UiSelect v-model="selectedWorker">
+          <UiSelect
+            id="browser-worker"
+            v-model="selectedWorker"
+            :aria-invalid="fieldErrors.worker ? 'true' : undefined"
+            :aria-describedby="fieldErrors.worker ? 'browser-worker-error' : undefined"
+            @change="fieldErrors.worker = ''"
+          >
             <option value="" disabled>Select a deployed worker…</option>
             <option v-for="worker in selectableWorkers" :key="worker.workerId" :value="worker.workerId">{{ worker.name }} · {{ worker.teamId }}</option>
           </UiSelect>
+          <span v-if="fieldErrors.worker" id="browser-worker-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.worker }}</span>
         </label>
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Binding name</span>
-          <input v-model="bindingName" class="inp" placeholder="BROWSER" />
+          <input
+            id="browser-binding-name"
+            v-model="bindingName"
+            class="inp"
+            placeholder="BROWSER"
+            :aria-invalid="fieldErrors.bindingName ? 'true' : undefined"
+            :aria-describedby="fieldErrors.bindingName ? 'browser-binding-name-error' : undefined"
+            @input="fieldErrors.bindingName = ''"
+          />
+          <span v-if="fieldErrors.bindingName" id="browser-binding-name-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.bindingName }}</span>
         </label>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !overview?.capability">
           <UiIcon name="plus" />{{ action.pending.value ? 'Publishing…' : 'Attach binding' }}
         </UiButton>
-        <p v-if="formError" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
+        <p v-if="workersError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">Could not load workers: {{ workersError }} <UiButton size="sm" @click="loadAllWorkers(activeCell)">Retry</UiButton></p>
+        <p v-if="formError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
       </form>
     </section>
 
@@ -285,7 +345,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             <td><span v-for="binding in worker.bindings" :key="binding.name" class="pill mono" style="margin-right: 6px">{{ binding.name }}</span></td>
             <td><span class="mono muted" style="font-size: 12px">{{ worker.activeVersionId.slice(0, 18) }}</span></td>
             <td><span class="mono muted" style="font-size: 12px">{{ worker.hostnames[0] ?? '—' }}</span></td>
-            <td style="text-align: right"><UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="removeBinding(worker)"><UiIcon name="trash" :size="12" />Remove</UiButton></td>
+            <td style="text-align: right"><UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="removeTarget = worker"><UiIcon name="trash" :size="12" />Remove</UiButton></td>
           </tr>
         </tbody>
       </table>
@@ -325,6 +385,28 @@ const restSnippet = `# OpenFlare control-plane binding record
         </div>
       </section>
     </div>
+
+    <UiDialog :open="removeTarget" label="Remove browser binding" width="440px" alert @close="closeRemoveBinding">
+      <template #title>Remove browser binding from {{ removeTarget?.name }}?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          A new version without the
+          <span class="mono">{{ removeTarget?.bindings.map((b) => b.name).join(', ') }}</span>
+          binding will be created, activated and published. Worker code referencing the binding
+          will fail.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveBinding">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="removeBinding(removeTarget!)"
+            >{{ action.pending.value ? 'Removing…' : 'Remove binding' }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 

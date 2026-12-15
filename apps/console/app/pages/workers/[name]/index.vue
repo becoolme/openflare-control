@@ -9,7 +9,7 @@ import { useI18n } from '~/composables/useI18n'
  *  drawing fake data. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name) }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
 const { t } = useI18n()
@@ -48,11 +48,18 @@ async function cancelGitJob() {
 
 const metricsPath = computed(() => worker.value && activeCell.value ? '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   + '/teams/' + encodeURIComponent(worker.value.teamId) + '/workers/' + encodeURIComponent(worker.value.name) + '/metrics' : '')
-const { data: workerMetrics, error: metricsError } = useLazyAsyncData(
+const {
+  data: workerMetrics,
+  pending: metricsPending,
+  error: metricsError,
+} = useLazyAsyncData(
   () => 'worker-metrics:' + metricsPath.value,
   () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
-const metricsUnavailable = computed(() => Boolean(metricsError.value))
+const metricsUnavailable = computed(
+  () => Boolean(metricsError.value) || (!metricsPending.value && !workerMetrics.value)
+)
+const metricsLoading = computed(() => metricsPending.value && !workerMetrics.value)
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -65,9 +72,9 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -75,21 +82,21 @@ const errRate = computed(() => {
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">{{ t('overview.configuration') }}</span></div>
         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>
-          <div style="display: flex; justify-content: space-between"><span class="muted">{{ t('overview.team') }}</span><span class="mono">{{ worker.teamId }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('overview.team') }}</span><span class="mono">{{ worker.teamId }}</span></div>
         </div>
       </section>
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">{{ t('overview.hostnames') }}</span><NuxtLink :to="workerPath(worker, '/domains')" class="muted" style="font-size: 12.5px">{{ t('overview.manage') }}</NuxtLink></div>
         <div v-if="(detail?.hostnames.length ?? 0) === 0" class="muted" style="font-size: 13px">{{ t('overview.noHostnames') }}</div>
-        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 4px 0">
+        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0">
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
-            <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
-            <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
+            <span v-if="!isRoutedHostname(h)" style="min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</span>
+            <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit; min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</a>
             <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="`Copy ${h.hostname} URL`" @click="copy(workerUrl(h.hostname))" />
           </span>
           <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>

@@ -12,7 +12,10 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import {
+  allowGitHubBinding,
+  createGitHubBindingTestDeps,
+} from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -427,6 +430,48 @@ maybe('GitHub git-deploy plane foundation', () => {
         ])
       ).rows
     ).toEqual([])
+  })
+
+  it('rechecks the installation status under the binding lock after the GitHub probe', async () => {
+    const f = await createFixture()
+    const workerName = 'suspend-' + f.suffix
+    await insertWorker(f.cell, f.team, workerName)
+    // The bind-time probe runs after the fail-fast status check. Suspending
+    // the installation while that probe is in flight must not be overwritten
+    // by an ACTIVE binding.
+    githubBinding.setHandler(async (call) => {
+      await pool.query(
+        "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+        [f.installationId]
+      )
+      return allowGitHubBinding(call)
+    })
+    try {
+      const res = await api(
+        'PUT',
+        `/api/v1/cells/${f.cell}/teams/${f.team}/workers/${workerName}/git-deploy/binding`,
+        {
+          installationId: f.installationId,
+          repositoryOwner: f.owner,
+          repositoryName: f.repo,
+          branch: f.branch,
+          rootDirectory: 'apps/suspended',
+          installCommand: 'pnpm install',
+          buildCommand: 'pnpm build',
+        }
+      )
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
+      expect(
+        (
+          await pool.query('select binding_id from plane_git_repositories where worker_id=$1', [
+            `${f.team}:${workerName}`,
+          ])
+        ).rows
+      ).toEqual([])
+    } finally {
+      githubBinding.setHandler()
+    }
   })
 
   it('serializes a concurrent first claim of an unclaimed installation to one team', async () => {
@@ -1512,6 +1557,127 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(await jobsFor(fixture.workerId)).toHaveLength(1)
   })
 
+  it('never rolls production back to a delayed ancestor push or a replayed payload', async () => {
+    const fixture = await createFixture()
+    const beforeA = commitSha()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const shaMid = commitSha()
+    const shaC = commitSha()
+    const shaD = commitSha()
+    const byCommit = async (sha: string) =>
+      (await jobsFor(fixture.workerId)).find((job) => job.commit_sha === sha)
+
+    // Push B is delivered and deployed first; its payload records A as the
+    // previous tip even though A's own delivery was held by the provider.
+    const pushB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(pushB.status).toBe(202)
+    expect(pushB.body.data.outcome).toBe('ENQUEUED')
+    await pool.query(
+      "update plane_git_deployments set status='SUCCEEDED', finished_at=now() where deployment_id=$1",
+      [pushB.body.data.deploymentId]
+    )
+
+    // A's first delivery arrives late: it is recorded stale and never queued,
+    // so the deployed B cannot be rolled back to A.
+    const delayedA = await webhook(payloadFor(fixture, shaA, { before: beforeA }))
+    expect(delayedA.status).toBe(202)
+    expect(delayedA.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaA)).toMatchObject({ status: 'SUPERSEDED', error_code: 'STALE_PUSH' })
+    expect(await byCommit(shaB)).toMatchObject({ status: 'SUCCEEDED' })
+    expect((await jobsFor(fixture.workerId)).some((job) => job.status === 'QUEUED')).toBe(false)
+
+    // Replaying B's signed payload under a fresh delivery id creates no
+    // second deployment for the already-deployed commit.
+    const replayB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(replayB.status).toBe(202)
+    expect(replayB.body.data).toMatchObject({
+      outcome: 'DEDUPLICATED',
+      deploymentId: pushB.body.data.deploymentId,
+    })
+    expect((await jobsFor(fixture.workerId)).filter((job) => job.commit_sha === shaB)).toHaveLength(
+      1
+    )
+
+    // The in-order next push C (before=B) still enqueues normally.
+    const pushC = await webhook(payloadFor(fixture, shaC, { before: shaB }))
+    expect(pushC.body.data.outcome).toBe('ENQUEUED')
+    expect(await byCommit(shaC)).toMatchObject({ status: 'QUEUED' })
+
+    // An intermediate push generated before C but delivered after it is
+    // stale even though its own commit never became a processed tip.
+    const delayedMid = await webhook(payloadFor(fixture, shaMid, { before: shaB }))
+    expect(delayedMid.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaMid)).toMatchObject({
+      status: 'SUPERSEDED',
+      error_code: 'STALE_PUSH',
+    })
+    expect(await byCommit(shaC)).toMatchObject({ status: 'QUEUED' })
+
+    // A push from the current head supersedes C as before.
+    const pushD = await webhook(payloadFor(fixture, shaD, { before: shaC }))
+    expect(pushD.body.data.outcome).toBe('ENQUEUED')
+    expect(pushD.body.data.supersededDeploymentIds).toEqual([pushC.body.data.deploymentId])
+    expect(await byCommit(shaD)).toMatchObject({ status: 'QUEUED' })
+
+    // A further stale record becomes the newest history row, but it is audit
+    // history only: the binding still reports D as the latest known commit
+    // and an operator redeploy redeploys D, not the ignored ancestor.
+    const shaMid2 = commitSha()
+    const delayedMid2 = await webhook(payloadFor(fixture, shaMid2, { before: shaB }))
+    expect(delayedMid2.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaMid2)).toMatchObject({
+      status: 'SUPERSEDED',
+      error_code: 'STALE_PUSH',
+    })
+    const binding = await api('GET', `${scopedPath(fixture)}/binding`)
+    expect(binding.body.data.binding).toMatchObject({
+      latestDeploymentId: pushD.body.data.deploymentId,
+      latestCommitSha: shaD,
+    })
+    const redeployed = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(redeployed.status).toBe(201)
+    expect(redeployed.body.data.job).toMatchObject({ commitSha: shaD, status: 'QUEUED' })
+    expect(redeployed.body.data.supersededDeploymentIds).toEqual([pushD.body.data.deploymentId])
+  })
+
+  it('deploys a force-push that rolls the branch back to an earlier deployed commit', async () => {
+    const fixture = await createFixture()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const shaC = commitSha()
+    const succeed = (deploymentId: string) =>
+      pool.query(
+        "update plane_git_deployments set status='SUCCEEDED', finished_at=now() where deployment_id=$1",
+        [deploymentId]
+      )
+
+    const pushB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(pushB.body.data.outcome).toBe('ENQUEUED')
+    await succeed(pushB.body.data.deploymentId)
+    const pushC = await webhook(payloadFor(fixture, shaC, { before: shaB }))
+    expect(pushC.body.data.outcome).toBe('ENQUEUED')
+    await succeed(pushC.body.data.deploymentId)
+
+    // `git push --force` from C back to B: the before tip is the head, so
+    // this is a new rollback deploy, not a delayed ancestor.
+    const rollback = await webhook(payloadFor(fixture, shaB, { before: shaC }))
+    expect(rollback.status).toBe(202)
+    expect(rollback.body.data.outcome).toBe('ENQUEUED')
+    expect(rollback.body.data.deploymentId).not.toBe(pushB.body.data.deploymentId)
+    const rollbackJob = (await jobsFor(fixture.workerId)).find(
+      (job) => job.deployment_id === rollback.body.data.deploymentId
+    )
+    expect(rollbackJob).toMatchObject({ commit_sha: shaB, status: 'QUEUED' })
+
+    // Replaying the rollback payload under a fresh delivery id deduplicates.
+    const replay = await webhook(payloadFor(fixture, shaB, { before: shaC }))
+    expect(replay.body.data).toMatchObject({
+      outcome: 'DEDUPLICATED',
+      deploymentId: rollback.body.data.deploymentId,
+    })
+  })
+
   it('pages and filters commit history without skipping deployments sharing a timestamp', async () => {
     const fixture = await createFixture()
     const ids = []
@@ -2021,7 +2187,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(staleOwner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
   })
 
-  it('fails expired externally visible attempts instead of re-executing them', async () => {
+  it('reconciles an expired VERIFYING attempt from its activation coordinates instead of failing it', async () => {
     await subscribeDeployNotifications()
     const fixture = await createFixture()
     const enqueued = await webhook(payloadFor(fixture, commitSha()))
@@ -2034,15 +2200,16 @@ maybe('GitHub git-deploy plane foundation', () => {
       })
       expect(updated.status).toBe(200)
     }
+    const fencedDigest = artifactDigest()
     await simulateDeployFence(deploymentId, {
       versionId: 'version-expiry',
-      artifactDigest: artifactDigest(),
+      artifactDigest: fencedDigest,
       planeRevision: 1,
     })
     await expireLease(deploymentId)
 
-    // Even a well-formed completion is fenced off after ownership expires:
-    // the plane never turns an uncertain runner outcome into success.
+    // A completion presenting fabricated coordinates is still refused: lease
+    // expiry does not loosen the coordinate match against the fence commit.
     const lateComplete = await api(
       'POST',
       `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
@@ -2054,8 +2221,11 @@ maybe('GitHub git-deploy plane foundation', () => {
       }
     )
     expect(lateComplete.status).toBe(409)
-    expect(lateComplete.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(lateComplete.body.error.code).toBe('OF_GIT_DEPLOYMENT_RESULT_MISMATCH')
 
+    // The next claim sweeps the expired lease: activation already committed,
+    // so the job reconciles to SUCCEEDED from the stored coordinates —
+    // never FAILED while the new version is live.
     const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
       runnerId: 'runner-b',
     })
@@ -2064,17 +2234,48 @@ maybe('GitHub git-deploy plane foundation', () => {
     const [row] = await jobsFor(fixture.workerId)
     expect(row).toMatchObject({
       deployment_id: deploymentId,
-      status: 'FAILED',
-      error_code: 'RUNNER_LEASE_EXPIRED',
+      status: 'SUCCEEDED',
+      version_id: 'version-expiry',
+      artifact_digest: fencedDigest,
+      error_code: null,
+      error_message: null,
       runner_id: 'runner-a',
     })
-    expect(row.error_message).toContain('externally visible')
     expect(row.finished_at).not.toBeNull()
     const events = await eventsFor(deploymentId)
-    expect(events.at(-1)).toMatchObject({ state: 'FAILED', step: 'lease-expired' })
+    expect(events.at(-1)).toMatchObject({ state: 'SUCCEEDED', step: 'lease-expired' })
+    expect(events.at(-1).metadata).toMatchObject({
+      previousStatus: 'VERIFYING',
+      leaseExpiredAfterActivation: true,
+      versionId: 'version-expiry',
+    })
     const notified = await notificationsFor(deploymentId)
-    expect(notified.map((n) => n.event_type)).toEqual(['deploy.failed'])
-    expect(notified[0].payload.data.errorCode).toBe('RUNNER_LEASE_EXPIRED')
+    expect(notified.map((n) => n.event_type)).toEqual(['deploy.succeeded'])
+    expect(notified[0].payload.data).toMatchObject({
+      deploymentId,
+      versionId: 'version-expiry',
+    })
+    // Commit status agrees with history: success, never failure.
+    const commitStatus = await pool.query(
+      'select state from plane_git_commit_statuses where deployment_id=$1',
+      [deploymentId]
+    )
+    expect(commitStatus.rows.map((r) => r.state)).toEqual(['success'])
+
+    // And the owning runner's own late completion with the true coordinates
+    // now settles idempotently on that same SUCCEEDED.
+    const trueComplete = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      {
+        runnerId: 'runner-a',
+        versionId: 'version-expiry',
+        artifactDigest: fencedDigest,
+        planeRevision: 1,
+      }
+    )
+    expect(trueComplete.status).toBe(200)
+    expect(trueComplete.body.data.job.status).toBe('SUCCEEDED')
   })
 
   it('stops reclaiming local-phase attempts at the bounded retry count', async () => {

@@ -134,6 +134,55 @@ sudo ofctl install --non-interactive \
 sudo ofctl install --non-interactive --config answers.env
 ```
 
+The one-liner is trust-on-first-use (TOFU): the bootstrap script executes
+over TLS to GitHub before any signature check can run - the verification
+logic is part of the payload it executes - and `latest` moves as new
+releases publish. Once running, the bootstrap verifies the downloaded
+`ofctl` before installing it: the published sha256 must match and the
+sigstore bundle must verify with a sha256-pin-verified cosign under the
+exact release-workflow certificate identity
+(`https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main`,
+issuer `https://token.actions.githubusercontent.com`). The verified
+alternative pins a tag, downloads the bootstrap with its checksum and
+signature assets, verifies both with a locally trusted `cosign`, and only
+then runs it:
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sh install
+```
+
+The sha256 asset is a transport/TOFU integrity check (it proves the bytes
+match the published checksum); the sigstore check is the authenticity
+proof. Both must pass before `sh install` runs.
+
+Bootstrap trust-root environment invariants mirror the installer and
+updater validation, because a `curl | sh` run inherits its wrapper's
+environment:
+
+- `OPENFLARE_RELEASE_REPO` is accepted only with the canonical value
+  `becoolme/openflare-control`. Any other repository is refused before any
+  download, instead of deriving the sigstore identity from itself and
+  re-trusting a fork's signer while the checks still pass. A deliberate
+  mirror operator sets `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` explicitly;
+  only then does the identity follow the mirror repository.
+- `OPENFLARE_COSIGN_SHA256` (64 lowercase hex characters) is valid only
+  together with `OPENFLARE_COSIGN_URL` or `OPENFLARE_COSIGN_BIN`; a
+  standalone value is refused instead of re-pinning the verifier for the
+  default cosign download URL.
+- `OPENFLARE_COSIGN_URL` and `OPENFLARE_COSIGN_BIN` are mutually exclusive.
+
+These refusals apply even under `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`,
+exactly as in the installer. See [image pinning](image-pinning.md#escape-hatch-and-air-gap-operation)
+for the mirror/air-gap modes.
+
 | Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
@@ -234,7 +283,21 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
 > a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
 > otherwise a client picks its own address for every attempt and only the
-> per-login and account-wide ceilings still hold.
+> per-login and account-wide ceilings still hold. `CF-Connecting-IP` and
+> `True-Client-IP` are stripped inbound at the console proxy before
+> anything reaches the plane. The console itself reads
+> `CF-Connecting-IP` only when `CONSOLE_TRUST_PROXY` is on **and** the
+> last `X-Forwarded-For` hop falls inside Cloudflare's published IP
+> ranges (kept fresh by the background sync in
+> `apps/console/server/cloudflareRanges.mjs`, which caches the lists in
+> memory and falls back to a built-in snapshot when fetching fails) -
+> that proves the request
+> really arrived via a Cloudflare edge, which is what makes the header
+> (set by Cloudflare, overwriting any client copy) believable. In every
+> other case the header is ignored and the recorded address is the last
+> proxy hop or the socket peer. If Cloudflare's ranges change and this
+> hop stops matching, the recorded address degrades to the edge hop -
+> less precise, never forgeable.
 
 > **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for
@@ -491,7 +554,20 @@ The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The p
 For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and read `GET /metrics` over loopback or a private network. `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) bounds the lookback and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000) bounds the response. The endpoint is disabled when the token is unset. Naming, label handling and a scrape example are in [observability/prometheus.md](observability/prometheus.md).
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
-run. Publication pruning deletes terminal rows beyond the newest N per cell and
+run. It is intentionally API-only operator automation for an exceptional manual
+sweep; the normal operator entry points are the in-process sweep and the
+`src/maintain.ts` cron command above, and the console does not duplicate that
+destructive action. An operator with the master token invokes it explicitly:
+
+```sh
+curl -fsS -X POST \
+  -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"keepPerCell":20,"logRetentionDays":7,"opsRetentionDays":30}' \
+  "$PLANE_URL/api/v1/maintenance/prune"
+```
+
+Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
@@ -522,6 +598,9 @@ packing a context.
 - `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
   platform-default upload-storage quota. A team's `uploadStorageBytes` quota
   overrides it; `null` means this default and `0` disables uploads for the team.
+  Each stream reserves its bytes before it starts, so concurrent uploads cannot
+  overshoot the quota and a declared body that cannot fit is refused before it
+  is read.
 - `PLANE_IMAGE_STORAGE_BYTES` (default `10737418240`, 10 GiB): platform-default
   image-storage quota. A team's `imageStorageBytes` quota overrides it; `null`
   means this default and `0` disables the plane-side completion check for the
@@ -774,7 +853,11 @@ unchanged and starts none of these services. Three services start together:
   `dist/buildRegistryProxy.js`). It serves the Distribution token flow,
   enforces the per-team `<teamId>/` repository ACL and the per-team storage
   quota, terminates TLS, and proxies to the upstream without forwarding
-  client credentials. It publishes `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
+  client credentials. It asks the plane's narrow authenticated internal
+  endpoint for the hidden credential revision on every verification, so a
+  revision bump retires older passwords immediately without mounting a
+  control-plane database credential in the shim. It publishes
+  `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
 - `build-runner` — the image build executor above, on the `builds` network
   with the plane and the shim.
 
@@ -799,6 +882,14 @@ validates them):
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
 | `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                                                                                |
 
+The compose file wires `BUILD_REGISTRY_PLANE_URL` to `http://plane:8787`;
+operators do not add a new secret or database network. A custom shim deployment
+must point that setting at the plane origin and keep the shim on a network that
+can reach the plane's internal build-registry revision endpoint. The endpoint
+authenticates with a token derived from the shared registry credential secret,
+so the raw secret is not transmitted and no control-plane database credential
+is mounted in the shim.
+
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
 installation needs no action. To enable builds: write the four secret files
@@ -816,9 +907,11 @@ pull, `push` credentials pull/push/delete, each strictly under their own
 `<teamId>/` prefix; cross-team push/pull and catalog listing are refused.
 The plane mints and stores the hidden pull credential per team and derives the
 push credential for each claim from the shared secret; neither appears in the
-member-facing credential list or in an audit payload. Image GC remains a
-follow-up; builds can be leased, pushed and activated, with registry bytes
-reclaimed later.
+member-facing credential list or in an audit payload. The stored pull row's
+revision is the shim's current revision for that team: after a rotation, older
+pull and push passwords and already-issued bearer tokens are refused, while other
+teams keep their own current revisions. Image GC remains a follow-up; builds
+can be leased, pushed and activated, with registry bytes reclaimed later.
 
 ## Cutting a release
 
@@ -1126,12 +1219,25 @@ excluded from the scan and advance only through the operator confirm-cutover
 API call; migrations created with `cutoverMode: automatic` are confirmed by
 the same reconciler. See the migration runbook below.
 
-| Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state, fail or complete call from the old attempt. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
-| Backup (backup-runner)                        | `pending` → `running` → `succeeded`; or `failed`                                                                                 | A claim with `{ "heartbeat": true }` gets a 5 min lease. The runner heartbeats every lease/5. A legacy claim without heartbeats gets a 6 h lease. A job whose lease lapsed becomes `failed` with a "stopped heartbeating" error. A `pending` job unclaimed for 24 h becomes `failed` with a "no backup runner claimed" error. The plane answers a late complete or heartbeat from a reaped job with 404 `OF_BACKUP_JOB_NOT_RUNNING`. Enqueueing reaps dead jobs first, so a crashed runner never blocks new backups with `OF_BACKUP_BUSY`.                                                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (backup), `apps/backup-runner/test/heartbeat.test.mjs`                                                                              |
-| Cell publication (cell ack)                   | `PENDING` → `APPLIED`, `PARTIAL` or `REJECTED` (with reason); or `EXPIRED` or `SUPERSEDED` (with reason)                         | A publication stays visibly `PENDING`, with its `expiresAt`, while the cell is offline. Once the signature expires (1 h TTL, renewed every 15 min while the plane is up), the sweeper marks it `SUPERSEDED` if the cell already acknowledged a newer revision, and `EXPIRED` otherwise. A genuine late ack still replaces `EXPIRED` or `SUPERSEDED`. An edge render failure is acked as `REJECTED` with the cell's reason, and a sweep never overwrites it.                                                                                                                                                        | `apps/plane/src/jobTerminalStates.e2e.test.ts` (publication)                                                                                                                       |
-| Upgrade / edge mode / scale-to-zero (updater) | `QUEUED` → `RUNNING` (per step) → `SUCCEEDED`; or `FAILED` (at the failed step, with error) or `INTERRUPTED`                     | If the updater restarts while a job is active, the job becomes `INTERRUPTED` and keeps its step, a reason and `finishedAt`. Later mutating jobs are blocked until the operator acknowledges it, and repeated restarts never rewrite that verdict. A reconcile or `cell-init` render failure during an edge-mode switch ends the job as `FAILED` at `reconcile` or `restart`, and no later container is recreated. Reconcile and compose calls have hard exec timeouts.                                                                                                                                             | `apps/updater/test/jobs.test.mjs` ("updater interrupted mid-job ..."), `apps/updater/test/edgeMode.test.mjs` ("edge render failure ...", "cell-init client-IP render failure ...") |
+PostgreSQL template server certificates rotate through a separate bounded
+scan every `PLANE_POSTGRES_TLS_ROTATION_SCAN_MS` (default `60000`; `0`
+disables it). The scan evaluates a random batch of PostgreSQL template
+containers per pass and reissues the platform-CA leaf when it enters its
+renewal window (30 days before expiry), when its SAN inventory no longer
+matches the cell public TCP address, or when the stored certificate and key
+are missing, damaged or mismatched. Each rotation is an ordinary audited
+immutable deployment (`container.postgresTls.rotate`), so instances pick up
+the new secret files through the same reconciliation a deploy uses and data
+volumes are untouched. Disabling the scan leaves certificates to expire
+without replacement, so it is a deliberate operator choice, not a tuning
+knob.
+
+| Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Pinned by                                                                                                                                                                          |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible — except `VERIFYING`: activation, `active_version_id`, the signed publication and the job coordinates commit atomically when the job enters `VERIFYING`, so a lease that lapses after that commit reconciles the job to `SUCCEEDED` from the stored coordinates (event step `lease-expired`) instead of marking the live deployment `FAILED`. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state or fail call from the old attempt; a late complete that re-presents the exact stored coordinates is acknowledged (idempotently once `SUCCEEDED`), because it only confirms an activation that already committed. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
+| Backup (backup-runner)                        | `pending` → `running` → `succeeded`; or `failed`                                                                                 | A claim with `{ "heartbeat": true }` gets a 5 min lease. The runner heartbeats every lease/5. A legacy claim without heartbeats gets a 6 h lease. A job whose lease lapses is requeued to `pending` while attempts remain (at most 2 claims total, so a heartbeat-lost claim response — the runner never learned the job id — recovers on the next claim instead of burning the scheduled backup); only when the attempt budget is exhausted does it become `failed` with a "stopped heartbeating" error. A `pending` job unclaimed (or un-reclaimed after a requeue) for 24 h becomes `failed` with a "no backup runner claimed" error. A `done` report from a runner that finished during a partition longer than the lease is still recorded inside a 24 h grace window after the requeue/reap, flagged `late` on the job and every upload; heartbeats and `failed` reports from a reaped job keep answering 404 `OF_BACKUP_JOB_NOT_RUNNING`. Enqueueing reaps dead jobs first, so a crashed runner never blocks new backups with `OF_BACKUP_BUSY` once the attempt budget is exhausted.                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (backup), `apps/backup-runner/test/heartbeat.test.mjs`                                                                              |
+| Cell publication (cell ack)                   | `PENDING` → `APPLIED`, `PARTIAL` or `REJECTED` (with reason); or `EXPIRED` or `SUPERSEDED` (with reason)                         | A publication stays visibly `PENDING`, with its `expiresAt`, while the cell is offline. Once the signature expires (1 h TTL, renewed every 15 min while the plane is up), the sweeper marks it `SUPERSEDED` if the cell already acknowledged a newer revision, and `EXPIRED` otherwise. A genuine late ack still replaces `EXPIRED` or `SUPERSEDED`. An edge render failure is acked as `REJECTED` with the cell's reason, and a sweep never overwrites it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (publication)                                                                                                                       |
+| Upgrade / edge mode / scale-to-zero (updater) | `QUEUED` → `RUNNING` (per step) → `SUCCEEDED`; or `FAILED` (at the failed step, with error) or `INTERRUPTED`                     | If the updater restarts while a job is active, the job becomes `INTERRUPTED` and keeps its step, a reason and `finishedAt`. Later mutating jobs are blocked until the operator acknowledges it, and repeated restarts never rewrite that verdict. A reconcile or `cell-init` render failure during an edge-mode switch ends the job as `FAILED` at `reconcile` or `restart`, and no later container is recreated. Reconcile and compose calls have hard exec timeouts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `apps/updater/test/jobs.test.mjs` ("updater interrupted mid-job ..."), `apps/updater/test/edgeMode.test.mjs` ("edge render failure ...", "cell-init client-IP render failure ...") |
 
 Known follow-ups (not fixed here):
 
@@ -1140,9 +1246,12 @@ Known follow-ups (not fixed here):
 - Raw meter batches (`plane_meter_batches`) and per-team CPU deltas
   (`plane_team_cpu_usage`) still grow indefinitely. Retention needs per-day
   rollups first, because past-month team usage reads the raw rows directly.
-- Backup completion is fenced by job status, not by a per-claim lease token.
-  This is correct because backup job ids are never requeued. If reclaiming a
-  backup job is ever added, it needs a lease id the way git deployments have one.
+- Backup completion is fenced by job status plus the lease-expiry state
+  windows (requeued `pending`, or `failed` with the lease-expired error), not
+  by a per-claim lease token. That relies on the single-flight runner model:
+  with several backup-runner replicas sharing one token, a stale attempt's
+  heartbeat could extend a newer attempt's lease and a per-claim token (the
+  way git deployments fence by runner id) would be needed.
 - Cell operations and container deployments are outside this guarantee and need
   their own lease and sweep audit.
 
@@ -1162,19 +1271,30 @@ every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
 
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
-  cutover through the API (bound to the endpoint-diff digest) enters the
-  point of no return. Creation can instead set `cutoverMode: automatic`,
-  which records the creation-time endpoint digest and lets the migration
-  reconciler perform that confirmation when `awaiting-cutover` is reached.
-  If the planned public-TCP edge address changes, automatic creation requires
+  cutover through the API binds the exact endpoint-diff digest, including
+  every planned target host port. Creation can instead set
+  `cutoverMode: automatic`, which records the creation-time endpoint digest
+  and lets the migration reconciler perform that confirmation when
+  `awaiting-cutover` is reached. If the planned public-TCP edge address or
+  host-port mapping changes, automatic creation requires
   `acknowledgeEndpointChange: true`, matching the manual confirmation rule.
   `sourceRetentionHours` chooses the source grace window (default 24 hours,
-  bounded to 1-168 hours) and is fixed for the migration. One cutover
-  transaction then moves the container and its live volumes to the target
-  cell, releases the source public-TCP ports into a 24h cooldown, allocates
-  target exposures (same host port preferred; any change is recorded under
+  bounded to 1-168 hours) and is fixed for the migration. Before the cutover
+  transaction changes ownership, it recomputes the target allocation under
+  the target public-port allocation lock, treating active and cooling-down
+  ports as busy. If that exact mapping no longer matches the confirmed
+  digest, the transaction writes the refreshed plan, clears the stale
+  confirmation, returns the migration to `awaiting-cutover`, and makes no
+  ownership, volume, route, source-port-release or target-port-allocation
+  change; an old digest then answers
+  409 `OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH` and the refreshed
+  endpoint must be confirmed again. Once the mapping still matches, the same
+  transaction moves the container and its live volumes to the target cell,
+  releases the source public-TCP ports into a 24h cooldown, allocates target
+  exposures (same host port preferred; any change is recorded under
   `endpointChanges` in the `cutover` step output), and arms
-  `sourceRetainUntil`. Because hostnames stay attached to the container id,
+  `sourceRetainUntil`. That placement commit is the point of no return.
+  Because hostnames stay attached to the container id,
   the edge route index joins them to the new target placement immediately;
   public TCP is likewise absent from the retained source entry. The source
   cell otherwise keeps a byte-for-byte copy of its pre-cutover stopped
@@ -1246,6 +1366,88 @@ re-driving after a plane crash resumes instead of duplicating work.
   moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
+
+#### Console operator flow
+
+The standalone-container detail page has a **Migration** tab at
+`/apps/{name}/migration` (the legacy `/containers/s/{name}/migration`
+link redirects there). Use it as the operator surface; it calls only the
+container-scoped migration API described above.
+
+1. **Plan.** Choose the target cell, cutover mode and source retention
+   window. When public TCP exposures exist, review the pre-creation
+   source/target edge-endpoint preview; the exact target host port is still
+   assigned during cutover. Automatic cutover cannot be armed from the
+   console without acknowledging a previewed edge-address change. The
+   console keeps one browser-local caller key for the unchanged draft, so
+   retrying the same interrupted submission asks the plane to
+   resume the same migration rather than creating a duplicate. If planning
+   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
+   created and the container was not frozen; do not treat the form as an
+   in-progress migration. A caller-key or active-migration conflict is a
+   refusal too. Retrying the unchanged draft resumes the migration that
+   caller key originally created; for an active-migration conflict, locate
+   the existing migration id through audit output or runbook evidence and
+   open it instead of planning a duplicate.
+2. **Open existing work.** There is no container-scoped migration list
+   endpoint. Paste a migration id from audit output, a plane response, or
+   the runbook evidence into the **Open migration id** form. Absence of the
+   id in the console is not evidence that no migration exists.
+3. **Monitor.** The state banner and step table are the authoritative
+   migration state machine and executor evidence. The console polls while
+   the migration is non-terminal; do not infer progress from cell ops,
+   container status, target shadows or volume rows alone. A step in `CONFLICT`
+   or non-retryable `FAILED` blocks that migration until the recovery procedure
+   below is completed.
+4. **Confirm cutover.** In manual mode, confirmation is bound to the exact
+   endpoint-diff digest shown by the plane. Review the planned source and
+   target edge endpoints before submitting; the target host port is only
+   evidence after the cutover allocation. If the public edge address changes,
+   the console requires the endpoint-change acknowledgement, matching the
+   plane's 400 `OF_CONFIRMATION_REQUIRED` rule. If the target address is
+   operator-controlled DNS or an external edge mapping rather than a plane
+   edge address, repointing that DNS/configuration is an operator checklist
+   item: neither the plane nor the console performs it. Cutover is the point
+   of no return.
+5. **Finish.** After `done`, inspect the recorded endpoint changes and use
+   the target-cell switch to operate the container on its new cell. Source
+   data remains until `sourceRetainUntil`; `done` is not evidence that the
+   source copy has already been cleaned.
+
+#### Conflict and rollback recovery
+
+Use rollback as the recovery mechanism for a migration blocked before
+`cutover`. Do not edit the frozen source deployment, copy data by hand, or
+delete target volumes as a substitute for rollback.
+
+- **`MIGRATION_TARGET_VOLUME_CONFLICT`:** the target volume was pre-existing,
+  non-empty, or its emptiness was unknown. This happens before any apply
+  operation is minted, so the migration did not write that target volume.
+  Inspect the conflict details and step error in the console, decide whether
+  the target volume may be emptied outside the migration or whether another
+  target/volume layout is required, then roll the migration back. Only plan
+  a fresh migration after the conflict cause is removed. Unknown emptiness
+  is deliberately treated as a conflict; never force or overwrite it.
+- **`MIGRATION_RESTORE_APPLY_INCONCLUSIVE`:** an apply operation reached a
+  terminal failure after writing may already have started, so the target may
+  be partially written. First inspect the named target volume and the cell
+  operation/restore evidence. Clean or retire the affected target volume
+  outside the migration only after that inspection; rollback intentionally
+  retains target volume data and will not clean it. Then request rollback
+  from the console with a reason that records the evidence. Do not retry the
+  same blocked step and do not delete source data.
+- **Rollback verification:** `rolling-back` is not complete merely because
+  the target shadow disappeared. Wait for `rolled-back`, which is entered
+  only after target absence evidence and a fresh source full-cell status
+  report prove the exact frozen deployment is desired, non-stopped and
+  ready. Read the rollback step output for the publication/status revisions,
+  superseded operation identities, released backup protections and
+  `targetVolumes: retained` / `retainedTargetVolumes` evidence. If rollback
+  remains in `waiting` evidence, repair the reporting cell rather than
+  starting the source manually.
+- **After `cutover`:** rollback is unavailable by design. Use forward
+  recovery on the target cell and the recorded cutover/step evidence; do not
+  attempt to reverse the migration through the rollback API.
 
 ## Failure modes
 

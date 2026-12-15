@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
 import { FailureBudget, insertAuditEvent } from '../audit.js'
@@ -64,7 +64,29 @@ export interface McpOauthConfig {
    * calls; the tool response is unaffected once the budget is exhausted.
    * Default 60. */
   accessRequestAuditBudget?: number
+  /** Database-backed global cap on successful dynamic registrations within
+   * one rate-limit window, across every source IP and replica. The per-IP
+   * limiter is bypassed by a distributed client, so this budget is what
+   * bounds registration churn. Default DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW. */
+  registrationGlobalPerWindow?: number
+  /** Hard cap on stored dynamically registered client rows. Expired unused
+   * registrations are reclaimed before the cap is enforced, and at the cap
+   * the oldest never-authorized registration is evicted, so only clients
+   * that already obtained a code or token can make registration refuse.
+   * Default DEFAULT_MAX_REGISTERED_CLIENTS. */
+  maxRegisteredClients?: number
+  /** Seconds a dynamically registered client that is never authorized stays
+   * usable. Issuing an authorization code for the client clears the expiry.
+   * Default DEFAULT_CLIENT_REGISTRATION_TTL_S (30 days). */
+  clientRegistrationTtlS?: number
 }
+
+/** Default global dynamic-registration budget per rate-limit window. */
+export const DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW = 1000
+/** Default hard cap on stored dynamically registered clients. */
+export const DEFAULT_MAX_REGISTERED_CLIENTS = 10_000
+/** Default lifetime of a never-authorized dynamic registration, in seconds (30 days). */
+export const DEFAULT_CLIENT_REGISTRATION_TTL_S = 30 * 24 * 3600
 
 export interface OAuthTokenRecord {
   accessTokenHash: string
@@ -288,7 +310,16 @@ async function dynamicClient(
   if (!CLIENT_ID_LENGTH.test(clientId)) return null
   const {
     rows: [row],
-  } = await deps.pool.query('select * from plane_oauth_clients where client_id=$1', [clientId])
+  } = await deps.pool.query(
+    `select * from plane_oauth_clients
+      where client_id=$1
+        and (expires_at is null or expires_at > now()
+             or exists (select 1 from plane_oauth_tokens t
+                         where t.client_id = plane_oauth_clients.client_id)
+             or exists (select 1 from plane_oauth_authorization_codes a
+                         where a.client_id = plane_oauth_clients.client_id))`,
+    [clientId]
+  )
   if (!row) return null
   return {
     clientId: row.client_id,
@@ -495,12 +526,154 @@ async function cimdClient(
   }
 }
 
+/** Positive CIMD metadata cache lifetime: long enough to collapse a burst
+ * of authorize/token/revoke calls for one client, short enough that a
+ * metadata change (new redirect URI, renamed client) lands within a minute. */
+export const CIMD_CACHE_TTL_MS = 60_000
+/** Failed CIMD resolutions are cached only briefly: a metadata server that
+ * is down must not turn every call into a fresh 5s fetch, but a client whose
+ * document appears moments later should not stay locked out for long. */
+export const CIMD_NEGATIVE_CACHE_TTL_MS = 15_000
+/** Process-wide (per OAuth app) cap on concurrent outbound CIMD fetches, so
+ * many distinct slow metadata URLs cannot pile up unbounded requests. */
+export const CIMD_MAX_CONCURRENT_FETCHES = 8
+/** Bound on cached CIMD entries; the oldest are evicted past this. */
+export const CIMD_CACHE_MAX_ENTRIES = 512
+
+interface CimdCacheEntry {
+  value: RegisteredClient | null
+  expiresAt: number
+}
+
+/**
+ * In-memory CIMD client-metadata cache with singleflight coalescing.
+ *
+ * Without it, every authorize/token/revoke for a URL client_id performed a
+ * fresh outbound fetch (up to the 5s timeout): a slow third-party metadata
+ * host stalled all such flows, and callers presenting many distinct URLs
+ * each triggered another unbounded fetch. `resolve` now:
+ *
+ * - serves positive results for `ttlMs` and failures for `negativeTtlMs`,
+ * - coalesces concurrent resolutions of the same clientId onto one fetch,
+ * - refuses (without caching) new fetches once `maxConcurrent` fetches are
+ *   already in flight, bounding outbound concurrency.
+ *
+ * Exported for tests; production constructs one instance per OAuth app.
+ */
+export class CimdClientCache {
+  private readonly entries = new Map<string, CimdCacheEntry>()
+  private readonly inFlight = new Map<string, Promise<RegisteredClient | null>>()
+  private activeFetches = 0
+  private readonly ttlMs: number
+  private readonly negativeTtlMs: number
+  private readonly maxConcurrent: number
+  private readonly maxEntries: number
+  private readonly now: () => number
+
+  constructor(
+    opts: {
+      ttlMs?: number
+      negativeTtlMs?: number
+      maxConcurrent?: number
+      maxEntries?: number
+      now?: () => number
+    } = {}
+  ) {
+    this.ttlMs = opts.ttlMs ?? CIMD_CACHE_TTL_MS
+    this.negativeTtlMs = opts.negativeTtlMs ?? CIMD_NEGATIVE_CACHE_TTL_MS
+    this.maxConcurrent = opts.maxConcurrent ?? CIMD_MAX_CONCURRENT_FETCHES
+    this.maxEntries = opts.maxEntries ?? CIMD_CACHE_MAX_ENTRIES
+    this.now = opts.now ?? Date.now
+    if (!Number.isSafeInteger(this.ttlMs) || this.ttlMs < 0) {
+      throw new Error('CIMD cache TTL must be a non-negative integer')
+    }
+    if (!Number.isSafeInteger(this.negativeTtlMs) || this.negativeTtlMs < 0) {
+      throw new Error('CIMD negative cache TTL must be a non-negative integer')
+    }
+    if (!Number.isSafeInteger(this.maxConcurrent) || this.maxConcurrent < 1) {
+      throw new Error('CIMD max concurrent fetches must be a positive integer')
+    }
+    if (!Number.isSafeInteger(this.maxEntries) || this.maxEntries < 0) {
+      throw new Error('CIMD cache max entries must be a non-negative integer')
+    }
+  }
+
+  async resolve(
+    clientId: string,
+    fetchClient: () => Promise<RegisteredClient | null>
+  ): Promise<RegisteredClient | null> {
+    const cached = this.entries.get(clientId)
+    if (cached) {
+      if (cached.expiresAt > this.now()) {
+        // Refresh recency so eviction drops the least recently used entry.
+        this.entries.delete(clientId)
+        this.entries.set(clientId, cached)
+        return cached.value
+      }
+      this.entries.delete(clientId)
+    }
+    const pending = this.inFlight.get(clientId)
+    if (pending) return pending
+    if (this.activeFetches >= this.maxConcurrent) {
+      // Saturated: fail this resolution without caching the refusal, so a
+      // later retry (once fetches drain) can still succeed.
+      return null
+    }
+    this.activeFetches += 1
+    const promise: Promise<RegisteredClient | null> = (async () => {
+      try {
+        return await fetchClient()
+      } catch {
+        // ignore: any fetch failure is a failed CIMD resolution (null), cached briefly
+        return null
+      }
+    })()
+      .then((value) => {
+        this.store(clientId, value)
+        return value
+      })
+      .finally(() => {
+        this.activeFetches -= 1
+        if (this.inFlight.get(clientId) === promise) this.inFlight.delete(clientId)
+      })
+    this.inFlight.set(clientId, promise)
+    return promise
+  }
+
+  private store(clientId: string, value: RegisteredClient | null): void {
+    const ttlMs = value ? this.ttlMs : this.negativeTtlMs
+    if (ttlMs <= 0 || this.maxEntries === 0) return
+    // Re-insert so a refreshed entry counts as most recently used.
+    this.entries.delete(clientId)
+    this.entries.set(clientId, { value, expiresAt: this.now() + ttlMs })
+    if (this.entries.size <= this.maxEntries) return
+    const now = this.now()
+    for (const [key, entry] of this.entries) {
+      if (this.entries.size <= this.maxEntries) break
+      if (entry.expiresAt <= now) this.entries.delete(key)
+    }
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      this.entries.delete(oldest)
+    }
+  }
+}
+
 async function resolveClient(
   deps: McpPrincipalDeps,
   config: McpOauthConfig,
-  clientId: string
+  clientId: string,
+  cimdCache?: CimdClientCache
 ): Promise<RegisteredClient | null> {
-  return (await dynamicClient(deps, clientId)) ?? (await cimdClient(config, clientId))
+  const dynamic = await dynamicClient(deps, clientId)
+  if (dynamic) return dynamic
+  // Only well-formed metadata-document URLs ever fetch (or enter the cache);
+  // anything else is the cheap local rejection inside cimdClient.
+  if (!cimdCache || !validClientMetadataDocumentUrl(clientId)) {
+    return cimdClient(config, clientId)
+  }
+  return cimdCache.resolve(clientId, () => cimdClient(config, clientId))
 }
 
 function oauthJsonError(
@@ -670,6 +843,36 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
   }
 }
 
+/**
+ * Run `work` on a pooled connection, rolling back on failure. The client is
+ * released back to the pool only when the rollback succeeds: if the
+ * rollback itself fails (the connection was dropped mid-transaction), the
+ * client is released with the rollback error so pg destroys it instead of
+ * handing the next borrower an aborted or still-open transaction.
+ * Exported for tests.
+ */
+export async function runWithRollback<T>(
+  connection: PoolClient,
+  work: () => Promise<T>
+): Promise<T> {
+  let releaseError: Error | undefined
+  try {
+    return await work()
+  } catch (error) {
+    try {
+      await connection.query('rollback')
+    } catch (rollbackError) {
+      // ignore: the rollback error is not thrown; it destroys the client via
+      // release(error) in the finally below, and the original error wins
+      releaseError =
+        rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError))
+    }
+    throw error
+  } finally {
+    connection.release(releaseError)
+  }
+}
+
 async function rotateToken(
   deps: McpPrincipalDeps,
   config: McpOauthConfig,
@@ -679,7 +882,7 @@ async function rotateToken(
   const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const connection = await deps.pool.connect()
-  try {
+  return runWithRollback(connection, async () => {
     await connection.query('begin')
     const rotation = await connection.query(
       'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 and revoked_at is null',
@@ -718,12 +921,7 @@ async function rotateToken(
       refreshToken,
       expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
     }
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 /**
@@ -747,7 +945,7 @@ async function consumeAuthorizationCode(
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlS * 1000)
   const connection = await deps.pool.connect()
-  try {
+  return runWithRollback(connection, async () => {
     await connection.query('begin')
     const consumed = await connection.query(
       `update plane_oauth_authorization_codes
@@ -784,12 +982,7 @@ async function consumeAuthorizationCode(
       refreshToken,
       expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
     }
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 /**
@@ -879,7 +1072,7 @@ async function revokeTokenGrant(
   token: Pick<OAuthTokenRecord, 'accessTokenHash' | 'authorizationCodeHash'>
 ): Promise<void> {
   const connection = await deps.pool.connect()
-  try {
+  await runWithRollback(connection, async () => {
     await connection.query('begin')
     await connection.query(
       `select access_token_hash from plane_oauth_tokens
@@ -898,18 +1091,43 @@ async function revokeTokenGrant(
     }
     await revokeTokenChain(connection, token.accessTokenHash)
     await connection.query('commit')
-  } catch (error) {
-    await connection.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    connection.release()
-  }
+  })
 }
 
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
   const app = new Hono()
   const rateLimits = { ...DEFAULT_RATE_LIMIT, ...config.rateLimit }
+  // Global registration bounds are hard safety limits, not per-IP courtesy
+  // limits: an invalid value falls back to the default instead of silently
+  // disabling the bound (for example 0 or NaN from a hand-built config).
+  const boundedRegistrationValue = (
+    value: number | undefined,
+    fallback: number,
+    maximum: number
+  ): number =>
+    value !== undefined && Number.isSafeInteger(value) && value >= 1 && value <= maximum
+      ? value
+      : fallback
+  const registrationGlobalPerWindow = boundedRegistrationValue(
+    config.registrationGlobalPerWindow,
+    DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+    10_000_000
+  )
+  const maxRegisteredClients = boundedRegistrationValue(
+    config.maxRegisteredClients,
+    DEFAULT_MAX_REGISTERED_CLIENTS,
+    10_000_000
+  )
+  const clientRegistrationTtlS = boundedRegistrationValue(
+    config.clientRegistrationTtlS,
+    DEFAULT_CLIENT_REGISTRATION_TTL_S,
+    365 * 24 * 3600
+  )
   const rateLimiter = new FixedWindowRateLimiter()
+  /** One CIMD metadata cache per OAuth app: authorize/token/revoke share
+   * positive/negative results and singleflight fetches instead of each
+   * performing a fresh outbound fetch. */
+  const cimdCache = new CimdClientCache()
   /** Caps refusal events like the management API's credential failures. */
   const refusalBudget = new FailureBudget(300, 60_000)
   const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
@@ -1006,35 +1224,126 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const clientId = `mcp_client_${randomBytes(12).toString('hex')}`
     const clientSecret =
       authMethod === 'client_secret_basic' ? `mcp_secret_${base64url(randomBytes(32))}` : null
-    await deps.pool.query(
-      `insert into plane_oauth_clients
-       (client_id,client_secret_hash,client_name,redirect_uris,token_endpoint_auth_method,scope,grant_types,response_types,client_uri,logo_uri,tos_uri,policy_uri,contacts,software_id,software_version,application_type)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-      [
-        clientId,
-        clientSecret ? sha256(clientSecret) : null,
-        parsed.data.client_name ?? 'MCP client',
-        JSON.stringify(parsed.data.redirect_uris),
-        authMethod,
-        MCP_SCOPE,
-        JSON.stringify(parsed.data.grant_types ?? PUBLIC_GRANT_TYPES),
-        JSON.stringify(parsed.data.response_types ?? PUBLIC_RESPONSE_TYPES),
-        parsed.data.client_uri ?? null,
-        parsed.data.logo_uri ?? null,
-        parsed.data.tos_uri ?? null,
-        parsed.data.policy_uri ?? null,
-        parsed.data.contacts ? JSON.stringify(parsed.data.contacts) : null,
-        parsed.data.software_id ?? null,
-        parsed.data.software_version ?? null,
-        parsed.data.application_type ?? null,
-      ]
-    )
+    let issuedAt = Math.floor(Date.now() / 1000)
+    // The per-IP limiter above is per process and per source, so a
+    // distributed unauthenticated client bypasses it. Enforce the global
+    // budget and the total-row cap in the database, serialized across IPs
+    // and replicas by a transaction-scoped advisory lock; the count-then-
+    // insert race without the lock would let concurrent registrations all
+    // observe the same headroom. Expired never-authorized registrations are
+    // reclaimed first (bounded per request) so they never consume the cap
+    // when the retention sweep is disabled or has not run yet.
+    const connection = await deps.pool.connect()
+    try {
+      await connection.query('begin')
+      await connection.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        'plane-oauth-register',
+      ])
+      // The expiry/used predicates are repeated as direct quals on the
+      // target row (not only inside the id subquery) so that a row locked
+      // by a concurrent approval -- which clears expires_at under the lock
+      // -- is rechecked against its new version and skipped after the wait
+      // instead of being deleted from the stale subquery snapshot.
+      await connection.query(
+        `delete from plane_oauth_clients c
+          where c.client_id in (
+           select c2.client_id from plane_oauth_clients c2
+            where c2.expires_at is not null and c2.expires_at <= now()
+              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+            order by c2.expires_at limit 1000)
+            and c.expires_at is not null and c.expires_at <= now()
+            and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+            and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`
+      )
+      const windowCount = await connection.query(
+        `select count(*)::int as n from plane_oauth_clients
+          where created_at >= now() - ($1::int * interval '1 millisecond')`,
+        [rateLimits.windowMs]
+      )
+      // Refusals commit rather than roll back: the only write so far is the
+      // expired-registration reclaim above, and rolling it back would let a
+      // full cap of expired rows be re-pruned and restored on every attempt
+      // without ever freeing a slot.
+      if ((windowCount.rows[0]?.n ?? 0) >= registrationGlobalPerWindow) {
+        await connection.query('commit')
+        c.header('retry-after', String(Math.ceil(rateLimits.windowMs / 1000)))
+        return oauthJsonError(c, 429, 'temporarily_unavailable', 'too many client registrations')
+      }
+      const totalCount = await connection.query(
+        `select count(*)::int as n from plane_oauth_clients`
+      )
+      // At the cap, evict the oldest never-authorized registration instead of
+      // refusing: unauthorized rows are cheap to mint (bounded only by the
+      // global per-window budget) and live until their TTL, so refusing here
+      // would let a single source fill the cap and lock out every legitimate
+      // client. Only clients that already obtained a code or token are
+      // protected. The used/expiry predicates are repeated on the target row
+      // for the same concurrent-approval reason as the reclaim above. The
+      // cap is refused only when every stored row has been authorized.
+      const overCap = Math.max(0, (totalCount.rows[0]?.n ?? 0) - maxRegisteredClients + 1)
+      const evicted =
+        overCap === 0
+          ? 0
+          : ((
+              await connection.query(
+                `delete from plane_oauth_clients c
+                  where c.client_id in (
+                   select c2.client_id from plane_oauth_clients c2
+                    where c2.expires_at is not null
+                      and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+                      and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+                    order by c2.created_at, c2.client_id limit $1)
+                    and c.expires_at is not null
+                    and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+                    and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`,
+                [Math.min(overCap, 1000)]
+              )
+            ).rowCount ?? 0)
+      if (evicted < overCap) {
+        await connection.query('commit')
+        c.header('retry-after', '3600')
+        return oauthJsonError(c, 429, 'temporarily_unavailable', 'too many client registrations')
+      }
+      issuedAt = Math.floor(Date.now() / 1000)
+      await connection.query(
+        `insert into plane_oauth_clients
+         (client_id,client_secret_hash,client_name,redirect_uris,token_endpoint_auth_method,scope,grant_types,response_types,client_uri,logo_uri,tos_uri,policy_uri,contacts,software_id,software_version,application_type,expires_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now() + ($17::int * interval '1 second'))`,
+        [
+          clientId,
+          clientSecret ? sha256(clientSecret) : null,
+          parsed.data.client_name ?? 'MCP client',
+          JSON.stringify(parsed.data.redirect_uris),
+          authMethod,
+          MCP_SCOPE,
+          JSON.stringify(parsed.data.grant_types ?? PUBLIC_GRANT_TYPES),
+          JSON.stringify(parsed.data.response_types ?? PUBLIC_RESPONSE_TYPES),
+          parsed.data.client_uri ?? null,
+          parsed.data.logo_uri ?? null,
+          parsed.data.tos_uri ?? null,
+          parsed.data.policy_uri ?? null,
+          parsed.data.contacts ? JSON.stringify(parsed.data.contacts) : null,
+          parsed.data.software_id ?? null,
+          parsed.data.software_version ?? null,
+          parsed.data.application_type ?? null,
+          clientRegistrationTtlS,
+        ]
+      )
+      await connection.query('commit')
+    } catch (error) {
+      await connection.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      connection.release()
+    }
     c.header('cache-control', 'no-store')
     return c.json(
       {
         client_id: clientId,
         ...(clientSecret ? { client_secret: clientSecret, client_secret_expires_at: 0 } : {}),
-        client_id_issued_at: Math.floor(Date.now() / 1000),
+        client_id_issued_at: issuedAt,
+        client_id_expires_at: issuedAt + clientRegistrationTtlS,
         client_name: parsed.data.client_name ?? 'MCP client',
         redirect_uris: parsed.data.redirect_uris,
         token_endpoint_auth_method: authMethod,
@@ -1104,7 +1413,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     if (!validResource(resource, urls.resource))
       return invalidRequest('resource does not match this MCP server')
     if (!clientId || !redirectUri) return invalidRequest('client_id and redirect_uri are required')
-    const client = await resolveClient(deps, config, clientId)
+    const client = await resolveClient(deps, config, clientId, cimdCache)
     if (!client || !client.redirectUris.includes(redirectUri))
       return invalidRequest('unknown client or redirect_uri')
     const scope = normalizeScope(input.get('scope'))
@@ -1229,23 +1538,67 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     }
 
     const code = `mcp_code_${base64url(randomBytes(32))}`
-    await deps.pool.query(
-      `insert into plane_oauth_authorization_codes
-       (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,principal_credential,credential_fingerprint,expires_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes')`,
-      [
-        sha256(code),
-        client.clientId,
-        redirectUri,
-        scope,
-        urls.resource,
-        codeChallenge,
-        principal.type,
-        principal.id,
-        principal.encryptedCredential ?? null,
-        principal.credentialFingerprint,
-      ]
-    )
+    // Issuing a code is the moment a registration becomes used: clear its
+    // unused-registration expiry in the same transaction so the row can
+    // never be pruned (or rejected as expired) between approval and the
+    // token exchange that follows. For a metadata-document client there is
+    // no stored row and the update matches nothing.
+    const codeConnection = await deps.pool.connect()
+    let registeredClientVanished = false
+    try {
+      await codeConnection.query('begin')
+      if (CLIENT_ID_LENGTH.test(client.clientId)) {
+        // Re-validate the stored registration under a row lock: the client
+        // resolved above could have expired and been pruned while the
+        // credential checks ran. Locking the row also serializes against a
+        // concurrent prune until the code exists and the expiry is cleared.
+        // A metadata-document client has no stored row and skips this.
+        const locked = await codeConnection.query(
+          `select client_id from plane_oauth_clients
+            where client_id=$1
+              and (expires_at is null or expires_at > now()
+                   or exists (select 1 from plane_oauth_tokens t
+                               where t.client_id = plane_oauth_clients.client_id)
+                   or exists (select 1 from plane_oauth_authorization_codes a
+                               where a.client_id = plane_oauth_clients.client_id))
+            for update`,
+          [client.clientId]
+        )
+        registeredClientVanished = locked.rows[0] === undefined
+      }
+      if (registeredClientVanished) {
+        await codeConnection.query('rollback')
+      } else {
+        await codeConnection.query(
+          `insert into plane_oauth_authorization_codes
+         (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,principal_credential,credential_fingerprint,expires_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes')`,
+          [
+            sha256(code),
+            client.clientId,
+            redirectUri,
+            scope,
+            urls.resource,
+            codeChallenge,
+            principal.type,
+            principal.id,
+            principal.encryptedCredential ?? null,
+            principal.credentialFingerprint,
+          ]
+        )
+        await codeConnection.query(
+          `update plane_oauth_clients set expires_at=null where client_id=$1`,
+          [client.clientId]
+        )
+        await codeConnection.query('commit')
+      }
+    } catch (error) {
+      await codeConnection.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      codeConnection.release()
+    }
+    if (registeredClientVanished) return invalidRequest('unknown client or redirect_uri')
     const target = new URL(redirectUri)
     target.searchParams.set('code', code)
     target.searchParams.set('iss', urls.issuer)
@@ -1297,7 +1650,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           : 'exactly one client authentication method is required'
       )
     }
-    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    const client = await resolveClient(deps, config, clientCredentials.clientId, cimdCache)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (
@@ -1540,7 +1893,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           : 'exactly one client authentication method is required'
       )
     }
-    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    const client = await resolveClient(deps, config, clientCredentials.clientId, cimdCache)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (

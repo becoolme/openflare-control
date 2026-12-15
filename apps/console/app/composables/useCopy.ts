@@ -1,3 +1,5 @@
+import { useI18n } from './useI18n'
+
 /**
  * Clipboard copy with toast feedback. The clipboard API rejects outside
  * secure contexts and when permission is denied — that failure is surfaced
@@ -8,12 +10,13 @@
  */
 export function useCopy() {
   const toasts = useToasts()
+  const { t } = useI18n()
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text)
-      toasts.ok('copied')
+      toasts.ok(t('common.copiedToast'))
     } catch {
-      toasts.err('copy failed — clipboard unavailable')
+      toasts.err(t('common.copyFailed'))
     }
   }
   return { copy }
