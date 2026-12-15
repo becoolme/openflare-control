@@ -3,8 +3,14 @@ import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsole
 import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
 
 const POLL_MS = 30 * 60 * 1000
-const { active, refresh, dismiss } = useAdvisories()
+const { active, error, refresh, dismiss } = useAdvisories()
 const toasts = useToasts()
+const feedErrorDismissed = ref(false)
+watch(error, () => (feedErrorDismissed.value = false))
+function retryFeed() {
+  feedErrorDismissed.value = false
+  void refresh()
+}
 let timer: ReturnType<typeof setInterval> | undefined
 let stopped = false
 
@@ -47,6 +53,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div v-if="error && !feedErrorDismissed" class="advisories" data-advisory-feed-error>
+    <UiBanner tone="warn" icon="warn" role="alert">
+      <span
+        >Advisory feed could not be loaded{{ ': ' + error }}. Active advisories may be
+        missing.</span
+      >
+      <UiButton size="sm" @click="retryFeed">Retry</UiButton>
+      <UiButton size="sm" @click="feedErrorDismissed = true">Dismiss</UiButton>
+    </UiBanner>
+  </div>
   <div v-if="banners.length" class="advisories" data-advisory-banners>
     <UiBanner
       v-for="advisory in banners"

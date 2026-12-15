@@ -84,7 +84,10 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
-onMounted(() => void run(async () => Promise.all([reload(), loadTeams()]).then(() => undefined)))
+async function loadAll() {
+  return run(async () => Promise.all([reload(), loadTeams()]).then(() => undefined))
+}
+onMounted(() => void loadAll())
 
 const expiryUseable = computed(() => {
   const max = policy.value?.maxExpiryDays ?? 90
@@ -144,8 +147,16 @@ function revokeKey(key: MemberApiKey) {
   })
 }
 async function copyToken() {
-  await navigator.clipboard.writeText(createdToken.value)
-  note.value = 'API key copied.'
+  if (!createdToken.value) return
+  try {
+    await navigator.clipboard.writeText(createdToken.value)
+    note.value = 'API key copied.'
+    error.value = ''
+  } catch {
+    error.value =
+      'Copy failed — clipboard unavailable. Select the key above and copy it manually before hiding it.'
+    note.value = ''
+  }
 }
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 const scopeText = (key: MemberApiKey) =>
@@ -162,7 +173,10 @@ const teamText = (key: MemberApiKey) =>
         >Personal credentials for automation, limited to your current membership</span
       ></header
     >
-    <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
+    <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)"
+      >{{ error }}
+      <UiButton v-if="!loaded" size="sm" :disabled="busy" @click="loadAll">Reload</UiButton></p
+    >
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
     <template v-else>

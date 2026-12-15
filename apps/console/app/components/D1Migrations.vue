@@ -51,11 +51,12 @@ async function apply() {
     }
     if (!result.opId) return 'Already applied'
     const op = await waitForOp(props.cell, result.opId, 12000)
-    return op.error ?? op.status
+    if (op.status === 'DONE') return 'Applied'
+    return `FAILED${op.error ? `: ${op.error}` : ''} — fix the SQL and reapply`
   })
   if (done !== undefined) {
     note.value = done
-    if (done === 'DONE' || done === 'Already applied') {
+    if (done === 'Applied' || done === 'Already applied') {
       file.value = null
       if (input.value) input.value.value = ''
     }
@@ -91,8 +92,14 @@ async function apply() {
     <p v-if="waiting" class="pnl-note" role="status"
       >Waiting for a pending operation on this database to finish…</p
     >
-    <p v-if="note" class="pnl-note" role="status"
-      >Last apply · <span class="mono">{{ note }}</span></p
+    <UiBanner v-if="note.startsWith('FAILED')" tone="err" icon="warn" role="alert"
+      >Last apply failed · <span class="mono">{{ note }}</span> Fix the SQL file and reapply the
+      migration.</UiBanner
+    >
+    <p v-else-if="note" class="pnl-note" role="status"
+      >Last apply · <span class="mono">{{ note }}</span><template v-if="note === 'Applied'">
+        — migration applied successfully.</template
+      ></p
     >
     <UiBanner v-if="error" tone="err" icon="warn" role="alert">{{ error.message }}</UiBanner>
     <table

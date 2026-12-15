@@ -42,18 +42,22 @@ const targets = computed(() =>
 watch(owner, () => {
   target.value = ''
 })
-onMounted(async () => {
+async function loadWorkers() {
+  loading.value = true
   try {
     const data = await consoleApi<{ workers: WorkerInfo[] }>(
       '/api/v1/cells/' + encodeURIComponent(props.cell) + '/workers'
     )
     workers.value = data.workers
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value =
+      'Could not load workers — use Retry to load the list again. ' +
+      (e instanceof Error ? e.message : String(e))
   } finally {
     loading.value = false
   }
-})
+}
+onMounted(() => void loadWorkers())
 async function save() {
   const worker = selected.value
   if (!worker || busy.value) return
@@ -171,7 +175,12 @@ async function save() {
           </div>
         </details>
       </fieldset>
-      <p v-if="error" role="alert" class="wf-err">{{ error }}</p>
+      <p v-if="error" role="alert" class="wf-err"
+        >{{ error }}
+        <UiButton size="sm" type="button" :disabled="loading || busy" @click="loadWorkers"
+          >Retry</UiButton
+        ></p
+      >
       <div class="dlg-acts"
         ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
           >Cancel</UiButton

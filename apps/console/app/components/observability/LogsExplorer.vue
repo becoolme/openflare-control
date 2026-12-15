@@ -131,9 +131,14 @@ const invocationCursor = ref<string | null>(null)
 const stats = ref<StatsBucket[]>([])
 const fieldKeys = ref<string[]>([])
 const pending = ref(false)
+const loadingMore = ref(false)
+const loadMoreError = ref('')
 const error = ref('')
 const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
 const drawerError = ref('')
+const bodyCopied = ref(false)
+const bodyCopyError = ref('')
+let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
 async function load() {
   pending.value = true
@@ -170,24 +175,34 @@ async function load() {
   }
 }
 async function loadMore() {
-  if (view.value === 'events' && nextCursor.value) {
-    const p = new URLSearchParams(params.value)
-    p.set('limit', '200')
-    p.set('before', nextCursor.value)
-    const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
-      `/api/v1/observability/logs?${p}`
-    )
-    logs.value = [...logs.value, ...data.logs]
-    nextCursor.value = data.nextCursor
-  } else if (view.value === 'invocations' && invocationCursor.value) {
-    const p = new URLSearchParams(params.value)
-    p.set('limit', '100')
-    p.set('cursor', invocationCursor.value)
-    const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
-      `/api/v1/observability/invocations?${p}`
-    )
-    invocations.value = [...invocations.value, ...data.invocations]
-    invocationCursor.value = data.nextCursor
+  if (loadingMore.value) return
+  loadingMore.value = true
+  loadMoreError.value = ''
+  try {
+    if (view.value === 'events' && nextCursor.value) {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '200')
+      p.set('before', nextCursor.value)
+      const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/logs?${p}`
+      )
+      logs.value = [...logs.value, ...data.logs]
+      nextCursor.value = data.nextCursor
+    } else if (view.value === 'invocations' && invocationCursor.value) {
+      const p = new URLSearchParams(params.value)
+      p.set('limit', '100')
+      p.set('cursor', invocationCursor.value)
+      const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+        `/api/v1/observability/invocations?${p}`
+      )
+      invocations.value = [...invocations.value, ...data.invocations]
+      invocationCursor.value = data.nextCursor
+    }
+  } catch (e) {
+    // Keep the loaded rows; only the older-page fetch failed.
+    loadMoreError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loadingMore.value = false
   }
 }
 async function loadFields() {
@@ -218,6 +233,8 @@ async function setView(value: string) {
   await router.push({ path: route.path, query: { ...route.query, view: value } })
 }
 async function loadInvocation(invocationId: string) {
+  bodyCopied.value = false
+  bodyCopyError.value = ''
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
   try {
@@ -468,15 +485,19 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
   }
 })
 
-const bodyCopied = ref(false)
 async function copyRequestBody() {
   const text = requestBodyView.value?.text
   if (!text) return
+  bodyCopied.value = false
+  bodyCopyError.value = ''
   try {
     await navigator.clipboard.writeText(text)
     bodyCopied.value = true
+    if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+    bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
   } catch {
     bodyCopied.value = false
+    bodyCopyError.value = 'Copy failed — select the body and copy manually.'
   }
 }
 
@@ -738,8 +759,13 @@ const timelineMetaOf = (row: LogRow) => {
             v-if="nextCursor || invocationCursor"
             variant="secondary"
             size="sm"
+            :disabled="loadingMore"
+            :loading="loadingMore"
             @click="loadMore"
-            >Load older</UiButton
+            >{{ loadingMore ? 'Loading…' : 'Load older' }}</UiButton
+          >
+          <span v-if="loadMoreError" role="alert" style="color: var(--err); margin-left: 10px"
+            >Could not load older entries: {{ loadMoreError }}</span
           ></div
         >
       </section>
@@ -838,9 +864,12 @@ const timelineMetaOf = (row: LogRow) => {
                 · {{ requestBodyView.size }} bytes</template
               >
             </span>
+            <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
+              bodyCopyError
+            }}</span>
             <UiButton
               v-if="requestBodyView.state === 'captured'"
-              style="margin-left: auto"
+              :style="bodyCopyError ? undefined : 'margin-left: auto'"
               size="sm"
               variant="secondary"
               @click="copyRequestBody"

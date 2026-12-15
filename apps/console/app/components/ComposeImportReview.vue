@@ -39,6 +39,11 @@ function resetReview() {
   confirmed.value = false
   revisionChanged.value = false
 }
+// Editing any reviewed input invalidates the preview: the old revision and
+// confirmation must not stay deployable for text that was never reviewed.
+watch([text, project, environment], () => {
+  if (preview.value || deployed.value || confirmed.value) resetReview()
+})
 
 async function review() {
   if (!canReview.value) return
