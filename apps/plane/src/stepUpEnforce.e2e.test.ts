@@ -832,7 +832,10 @@ maybe('step-up enforcement e2e', () => {
       expect(res.status, res.text).toBe(200)
       expect(res.body.data).toMatchObject({ purpose: 'step_up', action, resource })
       expect(res.body.data.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
-      const ttl = Date.parse(res.body.data.stepUpTokenExpiresAt) - Date.now()
+      // The expiry is minted on the database clock (`now()` in SQL), so the
+      // TTL comparison must use that clock too: a containerized Postgres can
+      // sit milliseconds ahead of the test host and fail this bound spuriously.
+      const ttl = Date.parse(res.body.data.stepUpTokenExpiresAt) - (await dbNow()).getTime()
       expect(ttl).toBeGreaterThan(100_000)
       expect(ttl).toBeLessThanOrEqual(120_000)
       return res.body.data.stepUpToken as string
