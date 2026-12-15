@@ -129,6 +129,10 @@ describe('error-copy: MemberWorker failures', () => {
       .findAll('button')
       .find((b) => b.text().includes('Publish source'))!
       .trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Confirm publish'))!
+      .trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Publish failed — your edits are kept')
