@@ -110,10 +110,10 @@ This is the reference list of what "enabled" means. The all-in-one installer set
 ## Manual Compose: containers, Apps, and image builds
 
 :::caution[Linux only]
-The control-plane all-in-one Containers and Standalone Containers overlays are supported on a Linux host running a rootful Docker daemon. They are not supported on the macOS/Docker Desktop loopback path, OrbStack, or another VM-backed Docker service: the overlays move the cell into the host network namespace, expect host loopback semantics, grant `NET_ADMIN` to the container supervisors, use the host Docker socket group, and require a gVisor runtime registered with host networking. The base loopback quickstart still works on macOS, but Container workers and Apps are effectively unavailable there. Use a Linux host for these features; the installer is the supported production path.
+The control-plane all-in-one Containers and Standalone Containers overlays are supported on a Linux host running a rootful Docker daemon. They are not supported on the macOS/Docker Desktop loopback path, OrbStack, or another VM-backed Docker service: the overlays move the cell into the host network namespace, expect host loopback semantics, grant `NET_ADMIN` to the container supervisors, use the host Docker socket group, and normally use a gVisor runtime registered with host networking (or the explicit unsandboxed `runc` development opt-in). The base loopback quickstart still works on macOS, but Container workers and Apps are effectively unavailable there. Use a Linux host for these features; the installer is the supported production path.
 :::
 
-The installer normally assembles these pieces. This section is the complete manual contract for a single Linux host, including the parts that otherwise fail one container at a time. Run its commands from the control-repository checkout root. The Containers overlay requires Docker Compose v2.24.4 or newer because it uses `!reset`/`!override` merge semantics, even though the base manual stack accepts Compose v2.20. It uses the test registry name `registry.openflare.test:5000` and the manual-setup config root `<checkout>/.aio-config`; replace `<checkout>` with the absolute path of that checkout.
+The installer normally assembles these pieces. This section is the complete manual contract for a single Linux host, including the parts that otherwise fail one container at a time. Run its commands from the control-repository checkout root. The examples use the compose files in that checkout because this is the control-plane development path. When running published release images instead, first follow the [verified compose bundle steps](/docker/manual-compose/#get-the-verified-compose-bundle) and use the matching stamped base and overlay copies from that bundle in place of the release-owned `-f` arguments (with `--project-directory .` as that page shows); do not mix a checkout base file with overlay files from another release. The Containers overlay requires Docker Compose v2.24.4 or newer because it uses `!reset`/`!override` merge semantics, even though the base manual stack accepts Compose v2.20. It uses the test registry name `registry.openflare.test:5000` and the manual-setup config root `<checkout>/.aio-config`; replace `<checkout>` with the absolute path of that checkout.
 
 Start from a checkout whose base manual Compose configuration has been generated but not necessarily started yet. If `.env` does not exist yet, generate it:
 
@@ -125,7 +125,7 @@ That writes the base `.env`, generates the base secrets under `.aio-config/secre
 
 ### 1. Prepare the Linux host
 
-Install gVisor and register `runsc` with Docker before touching Compose. For the combined containers+builds host, include `--allow-suid`: the build runner detects `runsc` and runs its rootless BuildKit daemon under it, and rootlesskit needs the setuid `newuidmap`/`newgidmap` helpers inside the sandbox. For containers without image builds, `--network=host` alone is sufficient.
+Install gVisor following the [gVisor install guide](https://gvisor.dev/docs/user_guide/install/), then register `runsc` with Docker before touching Compose. For the combined containers+builds host, include `--allow-suid`: the build runner detects `runsc` and runs its rootless BuildKit daemon under it, and rootlesskit needs the setuid `newuidmap`/`newgidmap` helpers inside the sandbox. For containers without image builds, `--network=host` alone is sufficient.
 
 ```bash
 sudo runsc install -- --network=host --allow-suid
@@ -226,7 +226,7 @@ install -d -m 0700 .aio-config/build-runner-workspace .aio-config/build-runner-c
 
 The workspace and cache roots must be distinct and must not contain one another.
 
-The plane, registry shim and build-runner run as uid 1000. On Linux, make the `0600` secret files readable by that uid and the runner directories writable by it, without widening either one; ownership is the simplest arrangement. When the files and directories are root-owned this is:
+The plane, registry shim and build-runner run as uid 1000. On Linux, make the `0600` secret files readable by that uid and the runner directories writable by it, without widening either one; ownership is the simplest arrangement. Run this when they are root-owned or owned by any other uid that is not 1000 (skip it only when they already belong to uid 1000):
 
 ```bash
 sudo chown 1000:1000 .aio-config/secrets/build_runner_token .aio-config/secrets/build_registry_credential_secret
@@ -237,7 +237,7 @@ Never substitute the token or credential secret as plain environment values. Eve
 
 ### 4. Give the build registry a trusted certificate
 
-`PLANE_BUILD_REGISTRY_HOST` is a bare `host[:port]` with no scheme. The certificate's SAN covers the bare host (`registry.openflare.test` here; certificates do not contain ports). `PLANE_BUILD_REGISTRY_HOSTNAME` must be that bare host whenever `PLANE_BUILD_REGISTRY_HOST` carries a port, because Docker network aliases cannot contain the port.
+`PLANE_BUILD_REGISTRY_HOST` is a bare `host[:port]` with no scheme. The certificate's SAN covers the bare host (`registry.openflare.test` here; certificates do not contain ports). `PLANE_BUILD_REGISTRY_HOSTNAME` must be that bare host whenever `PLANE_BUILD_REGISTRY_HOST` carries a port, because a DNS name never contains the port.
 
 For a production-style setup with a certificate already trusted by the host and container system roots, place the certificate and key in the two TLS source files, make the registry name resolve to the Docker host, and skip the private-CA override below. The shim publishes `127.0.0.1:5000` by default. If the registry name resolves to a non-loopback interface — including the host's public address, even when the only cell is local — set `BUILD_REGISTRY_BIND` to that interface address and firewall the port; remote cells require the same treatment.
 
@@ -256,6 +256,7 @@ openssl req -newkey rsa:2048 -nodes \
 printf '%s\n' 'subjectAltName=DNS:registry.openflare.test' 'extendedKeyUsage=serverAuth' 'keyUsage=digitalSignature,keyEncipherment' > "$work/san.ext"
 openssl x509 -req -in "$work/server.csr" \
   -CA .aio-config/build-registry-ca.crt -CAkey "$work/ca.key" \
+  -CAserial "$work/ca.srl" -CAcreateserial \
   -out .aio-config/secrets/build_registry_tls_cert \
   -days 365 -extfile "$work/san.ext"
 rm -rf "$work"
@@ -336,7 +337,6 @@ docker compose --env-file .env \
   -f docker-compose.build-ca.local.yml \
   logs --tail=100 plane build-registry build-runner of-container-agent of-container-runner
 ```
-
 
 ## Enable containers on an all-in-one install
 

@@ -78,6 +78,8 @@ test('containers guide documents the complete manual Linux path', () => {
       'Docker Compose v2.24.4',
       'rootful Docker daemon',
       'sudo runsc install -- --network=host --allow-suid',
+      '-CAcreateserial',
+      'verified compose bundle',
       'stat -c %g /var/run/docker.sock',
       'COMPOSE_PROFILES=containers,builds',
       'OPENFLARE_ENABLE_CONTAINERS=1',
