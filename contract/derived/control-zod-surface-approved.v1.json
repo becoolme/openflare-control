@@ -18348,6 +18348,8 @@
               "r2:write",
               "queues:read",
               "queues:write",
+              "k2:read",
+              "k2:write",
               "hyperdrive:read",
               "hyperdrive:write",
               "pg:read",
@@ -18380,6 +18382,8 @@
               "notifications:write",
               "observability:read",
               "observability:write",
+              "vectorize:read",
+              "vectorize:write",
               "flagship:read",
               "flagship:write"
             ]
@@ -18396,6 +18400,8 @@
             "r2:write",
             "queues:read",
             "queues:write",
+            "k2:read",
+            "k2:write",
             "hyperdrive:read",
             "hyperdrive:write",
             "pg:read",
@@ -18428,6 +18434,8 @@
             "notifications:write",
             "observability:read",
             "observability:write",
+            "vectorize:read",
+            "vectorize:write",
             "flagship:read",
             "flagship:write"
           ]
@@ -18451,6 +18459,8 @@
               "r2:write",
               "queues:read",
               "queues:write",
+              "k2:read",
+              "k2:write",
               "hyperdrive:read",
               "hyperdrive:write",
               "pg:read",
@@ -18483,6 +18493,8 @@
               "notifications:write",
               "observability:read",
               "observability:write",
+              "vectorize:read",
+              "vectorize:write",
               "flagship:read",
               "flagship:write"
             ]
@@ -18499,6 +18511,8 @@
             "r2:write",
             "queues:read",
             "queues:write",
+            "k2:read",
+            "k2:write",
             "hyperdrive:read",
             "hyperdrive:write",
             "pg:read",
@@ -18531,6 +18545,8 @@
             "notifications:write",
             "observability:read",
             "observability:write",
+            "vectorize:read",
+            "vectorize:write",
             "flagship:read",
             "flagship:write"
           ]
@@ -21507,6 +21523,8 @@
               "r2:write",
               "queues:read",
               "queues:write",
+              "k2:read",
+              "k2:write",
               "hyperdrive:read",
               "hyperdrive:write",
               "pg:read",
@@ -21539,6 +21557,8 @@
               "notifications:write",
               "observability:read",
               "observability:write",
+              "vectorize:read",
+              "vectorize:write",
               "flagship:read",
               "flagship:write"
             ]
@@ -21555,6 +21575,8 @@
             "r2:write",
             "queues:read",
             "queues:write",
+            "k2:read",
+            "k2:write",
             "hyperdrive:read",
             "hyperdrive:write",
             "pg:read",
@@ -21587,6 +21609,8 @@
             "notifications:write",
             "observability:read",
             "observability:write",
+            "vectorize:read",
+            "vectorize:write",
             "flagship:read",
             "flagship:write"
           ]
@@ -21781,6 +21805,8 @@
               "r2:write",
               "queues:read",
               "queues:write",
+              "k2:read",
+              "k2:write",
               "hyperdrive:read",
               "hyperdrive:write",
               "pg:read",
@@ -21813,6 +21839,8 @@
               "notifications:write",
               "observability:read",
               "observability:write",
+              "vectorize:read",
+              "vectorize:write",
               "flagship:read",
               "flagship:write"
             ]
@@ -21829,6 +21857,8 @@
             "r2:write",
             "queues:read",
             "queues:write",
+            "k2:read",
+            "k2:write",
             "hyperdrive:read",
             "hyperdrive:write",
             "pg:read",
@@ -21861,6 +21891,8 @@
             "notifications:write",
             "observability:read",
             "observability:write",
+            "vectorize:read",
+            "vectorize:write",
             "flagship:read",
             "flagship:write"
           ]
@@ -21884,6 +21916,8 @@
               "r2:write",
               "queues:read",
               "queues:write",
+              "k2:read",
+              "k2:write",
               "hyperdrive:read",
               "hyperdrive:write",
               "pg:read",
@@ -21916,6 +21950,8 @@
               "notifications:write",
               "observability:read",
               "observability:write",
+              "vectorize:read",
+              "vectorize:write",
               "flagship:read",
               "flagship:write"
             ]
@@ -21932,6 +21968,8 @@
             "r2:write",
             "queues:read",
             "queues:write",
+            "k2:read",
+            "k2:write",
             "hyperdrive:read",
             "hyperdrive:write",
             "pg:read",
@@ -21964,6 +22002,8 @@
             "notifications:write",
             "observability:read",
             "observability:write",
+            "vectorize:read",
+            "vectorize:write",
             "flagship:read",
             "flagship:write"
           ]

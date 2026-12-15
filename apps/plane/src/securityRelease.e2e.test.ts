@@ -92,6 +92,7 @@ maybe('release security route inventory e2e', () => {
       signing: resolvePlaneSigningKey('release-security-signing-key-00000001'),
       metrics: testMetricsStore(),
       githubWebhookSecret: 'release-security-webhook-secret',
+      githubAppId: '123456',
     }
     app = createApp(deps)
   })

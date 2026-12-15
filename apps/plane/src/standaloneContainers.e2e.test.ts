@@ -745,6 +745,54 @@ maybe('standalone containers e2e', () => {
       env: [{ name: 'STILL', value: 'here' }],
     })
     expect(restored.status).toBe(200)
+
+    // Stopping keeps the same deployment; starting it again re-runs the
+    // retained spec and must re-prove the credential scope like rollback
+    // and retained-image patches do.
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerStoppedState":true}'::jsonb
+        where cell_id=$1`,
+      [cell2]
+    )
+    expect((await call('POST', `${base2}/credroll/stop`)).status).toBe(200)
+
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+    const blockedStart = await call('POST', `${base2}/credroll/start`)
+    expect(blockedStart.status).toBe(422)
+    expect(blockedStart.body.error?.code ?? blockedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_SCOPE'
+    )
+    const stoppedRow = (
+      await pool.query('select status from plane_containers where team_id=$1 and name=$2', [
+        team2,
+        'credroll',
+      ])
+    ).rows[0]
+    expect(stoppedRow.status).toBe('STOPPED')
+
+    // A credential deleted after admission fails the same check on start.
+    await pool.query('delete from plane_registry_credentials where credential_ref=$1', [ref])
+    const deletedStart = await call('POST', `${base2}/credroll/start`)
+    expect(deletedStart.status).toBe(422)
+    expect(deletedStart.body.error?.code ?? deletedStart.body.code).toBe(
+      'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
+    )
+
+    // Restoring a credential that covers the image lets the container
+    // start again — the check is against the live row, not a snapshot.
+    await pool.query(
+      `insert into plane_registry_credentials
+         (credential_ref, team_id, name, registry, username, password, repository_prefix)
+       values ($1,$2,'narrow-me','ghcr.io','bot',$3,'acme/')`,
+      [ref, team2, cipher.encrypt('pat-narrow')]
+    )
+    const restarted = await call('POST', `${base2}/credroll/start`)
+    expect(restarted.status).toBe(200)
+    expect(restarted.body.data.container).toMatchObject({ status: 'ACTIVE' })
   })
 
   it('verifies a custom domain and routes it', async () => {

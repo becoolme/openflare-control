@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { RunnerError, Redactor } from 'openflare-runner-core'
+import { GitHubAppClient } from '../lib/githubApp.mjs'
 import { GitHubProvider } from '../lib/providers/github.mjs'
 import { GitProviderRegistry } from '../lib/providers/index.mjs'
 import { GitRunnerService, previewOfJob } from '../lib/runner.mjs'
 import {
+  jsonResponse,
   memoryLogger,
   sha256Hex,
   testCommitSha,
@@ -19,7 +21,7 @@ import {
   testToken,
 } from './helpers.mjs'
 
-/** @param {{ claim?: unknown, failThrows?: boolean, commitStatus?: unknown }} [options] */
+/** @param {{ claim?: unknown, failThrows?: boolean, commitStatus?: unknown, finishCommitStatusThrows?: boolean }} [options] */
 function planeMock(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
@@ -82,6 +84,9 @@ function planeMock(options = {}) {
      */
     async finishCommitStatus(statusId, runnerId, result) {
       calls.push({ type: 'finishCommitStatus', statusId, runnerId, result })
+      if (options.finishCommitStatusThrows) {
+        throw new RunnerError('PLANE_API_ERROR', 'plane unavailable', { step: 'commit-status' })
+      }
       return {}
     },
   }
@@ -607,6 +612,54 @@ test('keyless commit status delivery scopes the plane token to the delivery, not
   ])
 })
 
+test('keyless runner delivers a commit status through a real token-only GitHub client', async () => {
+  // End to end regression for the no-mounted-key deployment: the plane mints
+  // the delivery token, and a GitHubAppClient without App credentials sends
+  // the status with that token. Before the fix this always failed with
+  // GITHUB_APP_CREDENTIALS_UNAVAILABLE and no status ever reached GitHub.
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    deploymentId: 'gd0123456789abcdef01234567',
+    provider: 'github',
+    installationId: '123456',
+    repoOwner: 'octo-org',
+    repoName: 'worker-repo',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const httpCalls = []
+  const statusClient = new GitHubAppClient({
+    appId: null,
+    privateKey: null,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (url, init) => {
+      httpCalls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(201, { id: 1 })
+    },
+  })
+  const provider = new GitHubProvider(null, {
+    tokenProvider: async () => ({ token: testInstallationToken }),
+    statusClient,
+  })
+  const fixture = serviceFixture({
+    plane: planeMock({ commitStatus: delivery }),
+    providers: new GitProviderRegistry([provider]),
+  })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
+  assert.equal(httpCalls.length, 1)
+  assert.equal(
+    httpCalls[0]?.url,
+    `https://github-api.test/repos/octo-org/worker-repo/statuses/${testCommitSha}`
+  )
+  const headers = /** @type {Record<string, string>} */ (httpCalls[0]?.init.headers)
+  assert.equal(headers.authorization, `Bearer ${testInstallationToken}`)
+})
+
 test('commit status delivery failures are reported for retry, redacted, and never throw', async () => {
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
@@ -702,6 +755,47 @@ test('commit status delivery with an invalid repository shape fails permanently 
     fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
   )
   assert.equal(finish?.result?.permanent, true)
+})
+
+test('a failed permanent commit-status finish is logged instead of silently swallowed', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: null,
+    repoOwner: 'octo-org',
+    repoName: '../../orgs/x',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  const github = githubMock()
+  const plane = planeMock({ commitStatus: delivery, finishCommitStatusThrows: true })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: false, statusId: delivery.statusId })
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.permanent, true, 'the terminal result was still attempted')
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) =>
+        entry.level === 'error' &&
+        entry.message.includes('failed to record commit status delivery result') &&
+        entry.message.includes('PLANE_API_ERROR')
+    ),
+    true,
+    'the bookkeeping failure is logged with the plane error'
+  )
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) => entry.level === 'warn' && entry.message.includes('commit status delivery failed')
+    ),
+    true,
+    'the original delivery failure is still reported'
+  )
 })
 
 test('commit status delivery uses the connection token handed out for a forge', async () => {

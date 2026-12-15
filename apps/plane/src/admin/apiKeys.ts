@@ -50,6 +50,7 @@ export const API_KEY_RESOURCES = [
   'd1',
   'r2',
   'queues',
+  'k2',
   'hyperdrive',
   'pg',
   'workflows',
@@ -66,6 +67,7 @@ export const API_KEY_RESOURCES = [
   'browser-run',
   'notifications',
   'observability',
+  'vectorize',
   'flagship',
 ] as const
 
@@ -111,12 +113,13 @@ interface OpAuthorizationInput {
  * - DROP/STORAGE_PURGE need their server-minted payload discriminator. Those
  *   kinds are not accepted by the client-facing generic op endpoint, so that
  *   discriminator is control-plane attestation rather than a client claim.
- * - K2/vectorize do not yet have first-class API-key resources. Their purge
- *   operations remain under the deliberately broad `cells:write` scope, the
- *   same effective scope their management paths had when this matrix was
- *   introduced. CACHE_PURGE is a team-level lifecycle mutation because its
- *   endpoint is team-scoped; AE_QUERY remains the cell-level read surface it
- *   had before resource scopes existed.
+ * - K2 has its own first-class API-key resource, so a DROP with payload
+ *   kind `k2` needs `k2:write`, matching the stream management routes.
+ *   Vectorize has its own `vectorize` resource, so its purge is
+ *   `vectorize:write` like its management routes. CACHE_PURGE is a
+ *   team-level lifecycle mutation because its endpoint is team-scoped;
+ *   AE_QUERY remains the cell-level read surface it had before resource
+ *   scopes existed.
  */
 export function opScope(input: OpAuthorizationInput): string | null {
   if (input.channel === 'd1') return 'd1:write'
@@ -177,7 +180,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
           : undefined
       if (kind === 'd1') return 'd1:write'
       if (kind === 'queue') return 'queues:write'
-      if (kind === 'k2') return 'cells:write'
+      if (kind === 'k2') return 'k2:write'
       return null
     }
     case 'STORAGE_PURGE': {
@@ -185,7 +188,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
         input.payload && typeof input.payload === 'object'
           ? (input.payload as Record<string, unknown>).storage
           : undefined
-      if (storage === 'vectorize') return 'cells:write'
+      if (storage === 'vectorize') return 'vectorize:write'
       return null
     }
     default:
@@ -205,6 +208,7 @@ const CELL_OP_LEDGER_SCOPES = [
   'd1:write',
   'queues:read',
   'queues:write',
+  'k2:write',
   'workflows:read',
   'workflows:write',
   'workers:read',
@@ -216,6 +220,8 @@ const CELL_OP_LEDGER_SCOPES = [
   'cells:write',
   'backups:read',
   'backups:write',
+  'vectorize:read',
+  'vectorize:write',
 ] as const
 
 // Kinds a client may mint through POST /cell-ops are limited to workflow and
@@ -445,6 +451,18 @@ export function staticScopeRequirement(
       return { type: 'deferred', admission: GENERIC_CELL_OP_SUBMISSION_SCOPES }
     }
     if (method === 'GET' || method === 'HEAD') return anyOf(CELL_OP_LEDGER_SCOPES)
+  }
+
+  // The legacy cell log route serves the same tenant log data as the
+  // observability API. Without this override the path fallback treats `cells`
+  // as the operative resource because `logs` is not an API-key resource.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 5 &&
+    segments[4] === 'logs'
+  ) {
+    return anyOf(['observability:read'])
   }
 
   // The low-level D1 channel accepts only mutating kinds. Unlike `/d1-ops`'s

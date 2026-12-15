@@ -136,6 +136,42 @@ maybe('plane pool and advisory-lock wait bounds', () => {
     }
   })
 
+  it('discards the client when an aborted transaction makes the unlock fail', async () => {
+    const pool = lockPool()
+    const key = `${prefix}:aborted`
+    try {
+      // A callback whose rollback was swallowed leaves the transaction
+      // aborted; pg_advisory_unlock then fails in the finally block.
+      const failure = await withAdvisoryLocks(deps(pool, 500), [key], async (client) => {
+        await client.query('begin')
+        await client.query('select 1/0').catch(() => undefined)
+        throw new Error('callback failed after aborting its transaction')
+      }).catch((error: unknown) => error)
+      expect((failure as Error).message).toBe('callback failed after aborting its transaction')
+      // Destroying the connection releases the held session lock too.
+      expect(await isFree(key)).toBe(true)
+      // The broken connection was not returned to the pool.
+      expect(pool.totalCount).toBe(0)
+    } finally {
+      await pool.end()
+    }
+  })
+
+  it('discards the client when an unlock reports the lock was not held', async () => {
+    const pool = lockPool()
+    const key = `${prefix}:self-unlocked`
+    try {
+      // A callback that unlocks the key itself makes the finally-block unlock
+      // return false; the session's lock state is no longer trustworthy.
+      await withAdvisoryLocks(deps(pool, 500), [key], async (client) => {
+        await client.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      })
+      expect(pool.totalCount).toBe(0)
+    } finally {
+      await pool.end()
+    }
+  })
+
   it('fails a pool checkout fast once every connection is busy', async () => {
     const pool = new Pool(
       dbPoolOptions(url!, { ...dbPoolConfigFromEnv({}), max: 1, connectionTimeoutMs: 200 })

@@ -1122,6 +1122,29 @@ create index if not exists plane_cell_ops_status_created on plane_cell_ops (stat
 -- own gate; NULL means deliverable as soon as it is PENDING.
 alter table plane_cell_ops add column if not exists not_before timestamptz;
 
+-- Cell pull delivery tracking: `delivered_at` is the first time the plane
+-- offered the op to its cell, `last_delivered_at` the most recent offer.
+-- A PENDING op with `delivered_at` set is a re-check (the cell started it
+-- and has not acked: running in the background, deferred, spawned, or its
+-- ack POST failed); a NULL one is a first claim. The cell-ops pull keeps
+-- the two buckets separate so a page of deferred ops cannot starve new
+-- work. Both stay NULL for ops never offered (including rows predating
+-- these columns, which read as first claims on their next pull).
+alter table plane_cell_ops add column if not exists delivered_at timestamptz;
+alter table plane_cell_ops add column if not exists last_delivered_at timestamptz;
+create index if not exists plane_cell_ops_pending_seq
+  on plane_cell_ops (cell_id, seq) where status='PENDING';
+-- Re-check scans: oldest-offered first (rotation), and by seq so a group's
+-- earliest waiting ops reach the candidate set even behind a large backlog
+-- of never-offered ops. `last_delivered_at` is stamped together with
+-- `delivered_at`, so it is never NULL inside these partial indexes.
+create index if not exists plane_cell_ops_pending_redelivery
+  on plane_cell_ops (cell_id, last_delivered_at, seq)
+  where status='PENDING' and delivered_at is not null;
+create index if not exists plane_cell_ops_pending_redelivery_seq
+  on plane_cell_ops (cell_id, seq)
+  where status='PENDING' and delivered_at is not null;
+
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
 -- trustworthy historical principal or completion timestamp.
@@ -4241,6 +4264,9 @@ create table if not exists plane_volume_backups (
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
+  destination_endpoint text,
+  destination_bucket text,
+  destination_region text,
   object_key text,
   upload_id text,
   upload_completed_at timestamptz,
@@ -4255,12 +4281,20 @@ create table if not exists plane_volume_backups (
 );
 -- The cell declares bytes/sha256/part-count when it OPENS the multipart
 -- upload; complete and the op ack must agree with the declaration, and the
--- completed object is independently measured (HeadObject) before the backup
--- may finish. Without the persisted declaration the cell controlled every
--- value the plane recorded.
+-- completed object is independently measured (HeadObject size/ETag and a
+-- streamed SHA-256 over its bytes) before the backup may finish. Without
+-- the persisted declaration the cell controlled every value the plane
+-- recorded.
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
+-- Where the object was actually written (endpoint/bucket/region at upload
+-- start). Retention and failed-upload release compare it with the live
+-- destination row: a destination re-pointed after the upload must not
+-- redirect deletion to a bucket the object was never written to.
+alter table plane_volume_backups add column if not exists destination_endpoint text;
+alter table plane_volume_backups add column if not exists destination_bucket text;
+alter table plane_volume_backups add column if not exists destination_region text;
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.

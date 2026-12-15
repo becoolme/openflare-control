@@ -64,8 +64,74 @@ test('a done report failure is retried and never contradicted by a failed report
   )
   assert.equal(posts[0].artifact, artifact)
   assert.deepEqual(posts[0].uploads, [
-    { destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${artifact.file}` },
+    {
+      destinationId: 'd1',
+      name: 'offsite',
+      status: 'done',
+      key: `p/${artifact.file}`,
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    },
   ])
+})
+
+test('an upload failure after the artifact landed still records its key and target', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return {
+        destinations: [
+          {
+            id: 'd1',
+            name: 'offsite',
+            endpoint: 'https://s3.example',
+            bucket: 'backups',
+            accessKey: 'access-key-value',
+            secretKey: 'secret-key-value',
+            region: 'auto',
+            prefix: 'p',
+          },
+        ],
+      }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let uploads = 0
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploads += 1
+      if (uploads === 2) throw new Error('sidecar upload lost')
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    destinationStillEnabledImpl: async () => true,
+    throttledDestinationCheckImpl: () => async () => true,
+    logger: silent,
+  })
+  assert.equal(posts[0].uploads[0].status, 'failed')
+  assert.deepEqual(
+    {
+      key: posts[0].uploads[0].key,
+      endpoint: posts[0].uploads[0].endpoint,
+      bucket: posts[0].uploads[0].bucket,
+      region: posts[0].uploads[0].region,
+    },
+    {
+      key: `p/${artifact.file}`,
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    }
+  )
 })
 
 test('an execution failure still reports failed', async () => {
@@ -97,4 +163,47 @@ test('an execution failure still reports failed', async () => {
     ['failed']
   )
   assert.match(posts[0].error, /pg_dump failed/)
+})
+
+test('a heartbeat lease loss aborts the executing backup with the typed reason', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [] }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let seenSignal = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: ({ signal }) => {
+      seenSignal = signal
+      // Wedged execution: settles only when the lease-loss cancellation
+      // reaches it, which is what lets this job complete at all.
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    },
+    startHeartbeatImpl: ({ onLeaseLost }) => {
+      setTimeout(onLeaseLost, 10)
+      return { stop() {} }
+    },
+    logger: silent,
+  })
+
+  assert.ok(seenSignal instanceof AbortSignal, 'execution receives the cancellation signal')
+  assert.equal(seenSignal.aborted, true)
+  assert.equal(seenSignal.reason.code, 'BACKUP_LEASE_LOST')
+  assert.deepEqual(
+    posts.map((body) => body.outcome),
+    ['failed']
+  )
+  assert.match(posts[0].error, /backup lease lost/)
 })

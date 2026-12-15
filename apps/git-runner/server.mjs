@@ -34,6 +34,18 @@ try {
         timeoutMs: config.githubTimeoutMs,
       })
     : null
+  // Commit statuses are sent with a plane-minted installation token, which
+  // needs no App signing credentials. A keyless runner therefore gets a
+  // token-only client for status delivery even though `githubClient` (the
+  // signing client, also used by the catalog server) stays null.
+  const githubStatusClient =
+    githubClient ??
+    new GitHubAppClient({
+      appId: null,
+      privateKey: null,
+      apiBaseUrl: config.githubApiUrl,
+      timeoutMs: config.githubTimeoutMs,
+    })
   const cloner = new GitCloner({
     processRunner,
     gitBinary: config.gitBinary,
@@ -107,14 +119,14 @@ try {
     // Forge providers need no runner config: the plane hands each claimed
     // GitLab/Gitea job its connection base URL and token.
     providers: new GitProviderRegistry([
-      new GitHubProvider(
-        githubClient,
-        githubClient
+      new GitHubProvider(githubClient, {
+        statusClient: githubStatusClient,
+        ...(githubClient
           ? {}
           : {
               tokenProvider: (job) => planeClient.createInstallationToken(job),
-            }
-      ),
+            }),
+      }),
       new GitLabProvider(),
       new GiteaProvider(),
     ]),

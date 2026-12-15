@@ -196,6 +196,8 @@
                         "r2:write",
                         "queues:read",
                         "queues:write",
+                        "k2:read",
+                        "k2:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
                         "pg:read",
@@ -228,6 +230,8 @@
                         "notifications:write",
                         "observability:read",
                         "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
                         "flagship:read",
                         "flagship:write"
                       ]
@@ -448,6 +452,8 @@
                         "r2:write",
                         "queues:read",
                         "queues:write",
+                        "k2:read",
+                        "k2:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
                         "pg:read",
@@ -480,6 +486,8 @@
                         "notifications:write",
                         "observability:read",
                         "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
                         "flagship:read",
                         "flagship:write"
                       ]
@@ -934,6 +942,8 @@
                         "r2:write",
                         "queues:read",
                         "queues:write",
+                        "k2:read",
+                        "k2:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
                         "pg:read",
@@ -966,6 +976,8 @@
                         "notifications:write",
                         "observability:read",
                         "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
                         "flagship:read",
                         "flagship:write"
                       ]
@@ -5885,6 +5897,7 @@
               "d1:write",
               "queues:read",
               "queues:write",
+              "k2:write",
               "workflows:read",
               "workflows:write",
               "workers:read",
@@ -5895,7 +5908,9 @@
               "cells:read",
               "cells:write",
               "backups:read",
-              "backups:write"
+              "backups:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           }
         ],
@@ -5908,6 +5923,7 @@
           "d1:write",
           "queues:read",
           "queues:write",
+          "k2:write",
           "workflows:read",
           "workflows:write",
           "workers:read",
@@ -5918,7 +5934,9 @@
           "cells:read",
           "cells:write",
           "backups:read",
-          "backups:write"
+          "backups:write",
+          "vectorize:read",
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8571,12 +8589,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "k2:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "k2:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8612,12 +8630,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "k2:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "k2:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8663,12 +8681,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "k2:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "k2:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8712,12 +8730,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "k2:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "k2:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8763,12 +8781,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "k2:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "k2:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -9151,12 +9169,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "observability:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "observability:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27259,12 +27277,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "vectorize:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27300,12 +27318,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "vectorize:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27351,12 +27369,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "vectorize:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27402,12 +27420,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "vectorize:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false

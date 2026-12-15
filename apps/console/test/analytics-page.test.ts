@@ -7,8 +7,10 @@ import UiButton from '~/components/ui/Button.vue'
 describe('analytics engine page', () => {
   const api = vi.fn()
   let declared: { dataset: string; workers: string[] }[] = []
+  let declaredFailure: Error | null = null
   beforeEach(() => {
     declared = []
+    declaredFailure = null
     vi.useFakeTimers()
     api.mockReset()
     for (const [name, value] of Object.entries({
@@ -19,16 +21,27 @@ describe('analytics engine page', () => {
       useLazyAsyncData: (_key: unknown, fetcher: () => Promise<unknown>) => {
         const data = ref<unknown>(null)
         const pending = ref(true)
-        void fetcher().then((v) => {
-          data.value = v
-          pending.value = false
-        })
-        return { data, pending }
+        const error = ref<Error | null>(null)
+        const load = () =>
+          fetcher()
+            .then((v) => {
+              data.value = v
+              error.value = null
+              pending.value = false
+            })
+            .catch((e: Error) => {
+              error.value = e
+              pending.value = false
+            })
+        void load()
+        return { data, pending, error, refresh: load }
       },
       definePageMeta: () => undefined,
       consoleApi: (url: string, init?: unknown) =>
         url.includes('/analytics/datasets')
-          ? Promise.resolve({ datasets: declared })
+          ? declaredFailure
+            ? Promise.reject(declaredFailure)
+            : Promise.resolve({ datasets: declared })
           : api(url, init),
       useCellSelection: () => ({ activeCell: ref('cell-1') }),
       useTeamSelection: () => ({ activeTeam: ref('team-1') }),
@@ -87,6 +100,25 @@ describe('analytics engine page', () => {
     expect(textarea()).toContain('FROM requests')
     expect(textarea()).not.toContain('jobs')
     expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(false)
+  })
+
+  it('reports a declared-datasets load failure instead of claiming no Worker binds one, and retries', async () => {
+    declaredFailure = new Error('datasets endpoint down')
+    const page = mountPage()
+    await flushPromises()
+    const failure = page.find('[data-testid="ae-declared-error"]')
+    expect(failure.exists()).toBe(true)
+    expect(failure.text()).toContain('Could not load declared datasets')
+    expect(failure.text()).toContain('datasets endpoint down')
+    expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(false)
+    expect(page.text()).not.toContain('binds an Analytics Engine dataset yet')
+    // Retry re-runs the fetch; with the failure cleared the genuine empty
+    // state appears instead.
+    declaredFailure = null
+    await failure.find('button').trigger('click')
+    await flushPromises()
+    expect(page.find('[data-testid="ae-declared-error"]').exists()).toBe(false)
+    expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(true)
   })
 
   it('reports a completed query with zero rows instead of the never-run hint', async () => {

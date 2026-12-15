@@ -111,11 +111,7 @@ import {
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
 import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
-import {
-  assertCredentialScope,
-  createImageDigestResolver,
-  type ResolveImageDigest,
-} from '../imageResolver.js'
+import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
   composeServiceCreateInput,
@@ -158,7 +154,7 @@ import {
   expireContainerExecs,
   validateContainerExecCommand,
 } from '../containerExec.js'
-import { loadRegistryCredential } from './registryCredentials.js'
+import { assertSpecCredentialScope, loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
   DEFAULT_ROLLBACK_RETENTION,
@@ -1931,10 +1927,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // the admission-time resolveImage path — re-prove the credential
       // scope against the current credential, which may have narrowed or
       // been deleted since the spec was first admitted (#915).
-      if (typeof spec.imageCredentialRef === 'string' && spec.imageCredentialRef) {
-        const credential = await loadRegistryCredential(deps, client, team, spec.imageCredentialRef)
-        assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
-      }
+      await assertSpecCredentialScope(deps, client, team, spec)
       const secrets = await secretKeys(client, id)
       assertContainerSpec(
         spec,
@@ -3460,6 +3453,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const id = s(row.container_id)
       if (s(row.status) !== 'STOPPED')
         throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
+      // Starting re-runs the retained active deployment without passing
+      // the admission-time resolveImage path or the redeploy recheck —
+      // re-prove its credential scope against the live credential before
+      // the container flips back to ACTIVE (#915).
+      await assertSpecCredentialScope(deps, client, team, row.spec as ContainerSpec | null)
       await client.query(
         `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
         [id]

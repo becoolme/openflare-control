@@ -356,10 +356,10 @@ edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
-`r2`, `queues`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
-`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability` and
-`flagship`, or `*`
+`r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
+`domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
+`containers`, `browser-run`, `notifications`, `observability`, `vectorize` and `flagship`,
+or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 
@@ -405,27 +405,30 @@ Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
 operation kind is the authorization boundary:
 
-| Operation kind                                                         | Required scope              |
-| ---------------------------------------------------------------------- | --------------------------- |
-| `KV_GET`, `KV_LIST`                                                    | `kv:read`                   |
-| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                 | `kv:write`                  |
-| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                             | `r2:read`                   |
-| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`             | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                | `d1:write`                  |
-| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`           | `queues:write`              |
-| `WF_GET`                                                               | `workflows:read`            |
-| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                      | `workflows:write`           |
-| `CRON_RUN`                                                             | `workers:write`             |
-| `CACHE_PURGE`                                                          | `teams:write`               |
-| `AE_QUERY`                                                             | `cells:read`                |
-| `DROP` with server-minted payload kind `d1` / `queue`                  | `d1:write` / `queues:write` |
-| `DROP` with server-minted payload kind `k2`; vectorize `STORAGE_PURGE` | `cells:write`               |
+| Operation kind                                                 | Required scope              |
+| -------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                            | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`         | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                     | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`     | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`        | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`   | `queues:write`              |
+| `WF_GET`                                                       | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`              | `workflows:write`           |
+| `CRON_RUN`                                                     | `workers:write`             |
+| `CACHE_PURGE`                                                  | `teams:write`               |
+| `AE_QUERY`                                                     | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`          | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`                    | `k2:write`                  |
+| `STORAGE_PURGE` with server-minted payload storage `vectorize` | `vectorize:write`           |
 
 The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
 even for a SELECT because SQL parsing is not an authorization boundary.
 `QUEUE_PULL` leases messages and is therefore a mutation even though it returns
-them. K2 and Vectorize do not yet have first-class API-key resources, so their
-purge lifecycle remains under the existing broad cell-control scope.
+them. K2 has its own first-class API-key resource, so its purge lifecycle
+needs `k2:write`. Vectorize has its own `vectorize` resource: reads need
+`vectorize:read` and writes — including index creation and the storage
+purge — need `vectorize:write`, not the containing `cells` scope.
 
 `GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
 API-key caller the plane reads the stored op row first and requires the exact
@@ -741,6 +744,14 @@ Preview Workers (`pr-<n>--<worker>`) are excluded from Worker lists and
 refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 `docs/previews.md` for the lifecycle and safety model.
 
+Minting a share link is a sensitive-read step-up action
+(`workers.git.preview.link` for Workers, `containers.git.preview.link` for
+standalone apps; Recommended `grace`): for `TOKEN` previews the link carries
+the decrypted preview access token, so a console session must have confirmed
+its second factor within the grace window before the token is revealed. A
+`PUBLIC` preview's URL is also returned by the preview reads themselves and
+needs no link minting from the console.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
@@ -985,7 +996,9 @@ original addresses. A name-based R2 binding or a logical KV binding can
 contain different data from the management browser. Inspect both stores
 before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
-K2 streams are cell/team-scoped ownership records. The wrangler-facing
+K2 streams are cell/team-scoped ownership records. The stream routes have
+their own API-key scope: reads need `k2:read` and mutations (create,
+delete/purge) need `k2:write`. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns
@@ -1112,7 +1125,8 @@ deletes first (version 400). The render-input credential payload is
 `ofpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
-ready binding. `index_id` includes a per-incarnation component, so deleting
+ready binding. For API keys, reads need `vectorize:read` and creation or
+deletion needs `vectorize:write`. `index_id` includes a per-incarnation component, so deleting
 and re-creating an index never reopens the previous physical index. DELETE
 requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 `STORAGE_PURGE {storage:"vectorize", storageId, tenantId}` cell op, and returns
@@ -1254,8 +1268,9 @@ Tenant isolation is enforced in the query layer rather than by trusting
 `ofw_` tokens are restricted to their own worker, and master-token callers
 may pass `team=`. The routes use the `observability:read` API-key scope.
 The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
-it reads the same store. New log batches are no longer written to the legacy
-PostgreSQL `plane_logs` table; the table remains for this release.
+it reads the same store and requires the same `observability:read` API-key
+scope. New log batches are no longer written to the legacy PostgreSQL
+`plane_logs` table; the table remains for this release.
 
 ### User-defined metric alert rules
 
@@ -1374,7 +1389,11 @@ certificate, cell and quota events, either installation-wide or per team:
 - `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
 
 Scope: `notifications:read` / `notifications:write`. Team members read their
-team's channels and, as `deployer`, manage them. Payload format, signature
+team's channels and, as `deployer`, manage them. For an interactive console
+session, creating a channel and `rotate-secret` are step-up actions in both
+scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
+`teams.notification_channel.create` / `.rotate_secret` per team), Recommended
+`grace` because the generic-webhook forms return the signing secret. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 
@@ -1549,9 +1568,20 @@ lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   structured `fields`, stores the batch in the plane-local observability
   store, and may return `fastDrain` worker ids for cells to drain quickly.
 
-Ops are returned `PENDING` + unexpired in SERIAL order. A cell may re-pull
-in-flight ops; dedup is the cell's id/seq contract, unchanged from the runtime
-side.
+Ops are returned `PENDING` + unexpired, each page sorted by `seq`. Both pull
+endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
+above 100 to the hard cap, and rejects non-integer or non-positive values
+with 400. On the generic cell-ops pull the plane also tracks delivery per
+op: never-delivered ops (first claims) reserve the majority of each page
+(three quarters at the cell's page size of 64) and are picked round-robin
+by op kind and resource, while re-checks of
+already-delivered ops rotate least-recently delivered first into the
+remaining slots, so a page of still-waiting ops (a running volume archive,
+a deferred executor, an unacked outcome) cannot hide new work for unrelated
+resources. Per-resource order is preserved: the picker never places a later
+op for a resource ahead of an earlier pending op for that resource in the
+same page. A cell may re-pull in-flight ops; dedup is the
+cell's id/seq contract, unchanged from the runtime side.
 
 ## E2E coverage
 

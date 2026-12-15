@@ -431,8 +431,14 @@ maybe('traffic analytics e2e', () => {
     expect(rolled.rows[0]?.requests).toBe('10')
 
     // Once the day is durable and clean, the scan must not select it again.
-    const second = await rollupTrafficDay(pool, rollupNow)
-    expect(second.hosts).toBe(0)
+    // Every pass also re-rolls yesterday for any host with traffic then, so
+    // the pass's host count depends on the clock (just after UTC midnight
+    // the earlier tests' minutes are yesterday's); a re-rolled day would be
+    // deleted and re-inserted, so check this row's version instead.
+    const version = 'select xmin::text as v from plane_traffic_day where hostname=$1 and day=$2'
+    const before = (await pool.query(version, [hostname, day])).rows[0]?.v
+    await rollupTrafficDay(pool, rollupNow)
+    expect((await pool.query(version, [hostname, day])).rows[0]?.v).toBe(before)
   })
 
   it('deletes analytics on release and fences them from the next claimant', async () => {

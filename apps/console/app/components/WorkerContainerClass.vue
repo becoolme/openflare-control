@@ -39,7 +39,7 @@ interface ContainerDetail {
   }[]
 }
 
-const { data, pending, error } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `worker-container:${props.cell}:${props.workerId}:${props.className}`,
   async () => {
     if (!props.cell) return { detail: null, missing: false }
@@ -100,9 +100,25 @@ const imageSummary = (d: Declaration | null) => {
     </div>
 
     <UiSkeletonPage v-if="pending && !data" label="Loading container…" />
-    <section v-else-if="error" class="card" style="padding: 16px 18px; color: var(--err)">{{
-      error.message
-    }}</section>
+    <section
+      v-else-if="error"
+      class="card"
+      style="
+        padding: 16px 18px;
+        color: var(--err);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      "
+      role="alert"
+    >
+      <span>Could not load this container class — try again.</span>
+      <span class="dim">{{ error.message }}</span>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()"
+        >Retry</UiButton
+      >
+    </section>
     <section v-else-if="missing" class="card" style="padding: 16px 18px" role="status" data-problem>
       <div style="font-weight: 600">Container not found</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px"
@@ -112,7 +128,7 @@ const imageSummary = (d: Declaration | null) => {
     </section>
 
     <template v-else-if="c && detail">
-      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <div class="ctr-metrics">
         <UiMetricCard label="Instance type"
           ><template #value style="font-size: 15px">{{
             c.schedulingPolicy === 'durable_object'
@@ -186,18 +202,20 @@ const imageSummary = (d: Declaration | null) => {
         <div style="padding: 12px 14px; border-bottom: 1px solid var(--b1)"
           ><span class="gl">Named images</span></div
         >
-        <table class="tbl">
-          <thead
-            ><tr><th>Name</th><th>Image</th><th>Registry credential</th></tr></thead
-          >
-          <tbody>
-            <tr v-for="i in c.namedImages" :key="i.name" :data-named-image="i.name">
-              <td class="mono">{{ i.name }}</td>
-              <td class="mono" style="overflow-wrap: anywhere">{{ i.image }}</td>
-              <td>{{ i.registryCredential ? 'configured' : 'none' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="ctr-table-wrap">
+          <table class="tbl">
+            <thead
+              ><tr><th>Name</th><th>Image</th><th>Registry credential</th></tr></thead
+            >
+            <tbody>
+              <tr v-for="i in c.namedImages" :key="i.name" :data-named-image="i.name">
+                <td class="mono">{{ i.name }}</td>
+                <td class="mono" style="overflow-wrap: anywhere">{{ i.image }}</td>
+                <td>{{ i.registryCredential ? 'configured' : 'none' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="card" style="padding: 0" aria-label="Version history">
@@ -215,34 +233,40 @@ const imageSummary = (d: Declaration | null) => {
             >latest {{ detail.history.length }} versions of {{ c.workerName }}</span
           >
         </div>
-        <table class="tbl">
-          <thead
-            ><tr
-              ><th>Version</th><th>Status</th><th>Created</th><th>Image</th><th>Instance type</th
-              ><th style="text-align: right">Max</th></tr
-            ></thead
-          >
-          <tbody>
-            <tr v-for="v in detail.history" :key="v.versionId" :data-version="v.versionId">
-              <td class="mono">{{ v.versionId }}</td>
-              <td
-                ><UiBadge :tone="v.active ? 'ok' : 'neu'">{{
-                  v.active ? 'active' : v.status.toLowerCase()
-                }}</UiBadge></td
-              >
-              <td class="dim">{{ when(v.createdAt) }}</td>
-              <td class="mono" style="overflow-wrap: anywhere">{{ imageSummary(v.container) }}</td>
-              <td>{{
-                v.container
-                  ? v.container.schedulingPolicy === 'durable_object'
-                    ? 'per object'
-                    : containerInstanceLabel(v.container.instance)
-                  : '—'
-              }}</td>
-              <td class="num" style="text-align: right">{{ v.container?.maxInstances ?? '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="ctr-table-wrap">
+          <table class="tbl">
+            <thead
+              ><tr
+                ><th>Version</th><th>Status</th><th>Created</th><th>Image</th><th>Instance type</th
+                ><th style="text-align: right">Max</th></tr
+              ></thead
+            >
+            <tbody>
+              <tr v-for="v in detail.history" :key="v.versionId" :data-version="v.versionId">
+                <td class="mono">{{ v.versionId }}</td>
+                <td
+                  ><UiBadge :tone="v.active ? 'ok' : 'neu'">{{
+                    v.active ? 'active' : v.status.toLowerCase()
+                  }}</UiBadge></td
+                >
+                <td class="dim">{{ when(v.createdAt) }}</td>
+                <td class="mono" style="overflow-wrap: anywhere">{{
+                  imageSummary(v.container)
+                }}</td>
+                <td>{{
+                  v.container
+                    ? v.container.schedulingPolicy === 'durable_object'
+                      ? 'per object'
+                      : containerInstanceLabel(v.container.instance)
+                    : '—'
+                }}</td>
+                <td class="num" style="text-align: right">{{
+                  v.container?.maxInstances ?? '—'
+                }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </template>
   </div>
@@ -263,5 +287,23 @@ const imageSummary = (d: Declaration | null) => {
 .ctr-dl dd {
   margin: 0;
   min-width: 0;
+}
+.ctr-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.ctr-table-wrap {
+  overflow-x: auto;
+}
+@media (max-width: 720px) {
+  .ctr-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .ctr-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

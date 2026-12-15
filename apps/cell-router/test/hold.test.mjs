@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import http from 'node:http'
 import net from 'node:net'
 import { createHttpHandler, createUpgradeHandler } from '../lib/proxy.mjs'
@@ -8,6 +10,15 @@ import { loadConfig } from '../lib/config.mjs'
 import { resolveUpstream } from '../lib/routeIndex.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function waitUntil(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await sleep(5)
+  }
+  if (!predicate()) throw new Error('condition not reached before timeout')
+}
 
 /** A loopback port that nothing listens on (yet). */
 async function freePort() {
@@ -28,10 +39,12 @@ function tableFor(endpoints) {
   }
 }
 
-async function startRouter(table, hold) {
+async function startRouter(table, hold, { connectTimeoutMs, httpRequest, netConnect } = {}) {
   const resolve = (host) => resolveUpstream(table.current ?? table, host, 'local')
-  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 5000, hold }))
-  server.on('upgrade', createUpgradeHandler({ resolve, hold }))
+  const server = http.createServer(
+    createHttpHandler({ resolve, idleTimeoutMs: 5000, hold, connectTimeoutMs, httpRequest })
+  )
+  server.on('upgrade', createUpgradeHandler({ resolve, hold, connectTimeoutMs, netConnect }))
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   return {
     port: /** @type {net.AddressInfo} */ (server.address()).port,
@@ -83,6 +96,65 @@ function echoUpstream() {
   return { server, state }
 }
 
+const connectRefusedError = () =>
+  Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' })
+
+/** HTTP double whose first connect fails fast and whose later connects never finish. */
+function firstRefusedThenHangingHttpRequest(starts) {
+  let calls = 0
+  return (options) => {
+    calls += 1
+    starts.push(`${options.host}:${options.port}`)
+    const upstream = new PassThrough()
+    upstream.reusedSocket = false
+    if (calls === 1) {
+      process.nextTick(() => upstream.destroy(connectRefusedError()))
+      return upstream
+    }
+    const socket = new EventEmitter()
+    socket.connecting = true
+    process.nextTick(() => upstream.emit('socket', socket))
+    return upstream
+  }
+}
+
+/** HTTP double: a reused pooled socket that resets, then fresh connects that are refused. */
+function staleSocketThenRefusedHttpRequest(starts) {
+  let calls = 0
+  return (options) => {
+    calls += 1
+    starts.push(`${options.host}:${options.port}`)
+    const upstream = new PassThrough()
+    upstream.reusedSocket = calls === 1
+    if (calls === 1) {
+      const socket = new EventEmitter()
+      socket.connecting = false
+      process.nextTick(() => {
+        upstream.emit('socket', socket)
+        process.nextTick(() =>
+          upstream.destroy(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))
+        )
+      })
+      return upstream
+    }
+    process.nextTick(() => upstream.destroy(connectRefusedError()))
+    return upstream
+  }
+}
+
+/** TCP double whose first connect fails fast and whose later connects never finish. */
+function firstRefusedThenHangingNetConnect(starts, timeouts) {
+  let calls = 0
+  return ({ host, port }) => {
+    calls += 1
+    starts.push(`${host}:${port}`)
+    const upstream = new PassThrough()
+    upstream.setTimeout = (ms) => timeouts.push(ms)
+    if (calls === 1) process.nextTick(() => upstream.destroy(connectRefusedError()))
+    return upstream
+  }
+}
+
 test('isRetryableConnectError only accepts "nobody listening" codes', () => {
   const err = (code) => Object.assign(new Error('x'), { code })
   assert.equal(isRetryableConnectError(err('ECONNREFUSED')), true)
@@ -122,6 +194,39 @@ test('hold sessions back off, honour the deadline and release their slot', async
   assert.equal(hold.heldCount(), 0, 'release is idempotent')
   const disabled = startHoldSession(createUpstreamHold({ holdMs: 0, maxHeld: 1 }))
   assert.equal(disabled.wait(() => {})?.reason, 'disabled')
+})
+
+test('a delayed retry timer expires instead of starting a late retry', async () => {
+  let now = 0
+  const hold = createUpstreamHold({ holdMs: 10, maxHeld: 1 })
+  const session = startHoldSession(hold, () => now)
+  let retries = 0
+  let expired = null
+  session.onExpiry((verdict) => (expired = verdict))
+  assert.equal(session.remainingMs(), 10)
+  assert.equal(
+    session.wait(() => (retries += 1)),
+    null
+  )
+  // The retry timer is due at the deadline, but the event loop runs it late.
+  now = 11
+  await sleep(40)
+  assert.equal(retries, 0)
+  assert.equal(session.expired, true)
+  assert.equal(expired?.reason, 'expired')
+  assert.ok(expired.heldMs >= 10)
+  assert.equal(hold.heldCount(), 0, 'expiry releases the hold slot')
+})
+
+test('a disabled hold has no expiry budget', async () => {
+  const session = startHoldSession(createUpstreamHold({ holdMs: 0, maxHeld: 1 }))
+  let expired = false
+  session.onExpiry(() => (expired = true))
+  assert.equal(session.remainingMs(), Number.POSITIVE_INFINITY)
+  assert.equal(session.wait(() => {})?.reason, 'disabled')
+  await sleep(20)
+  assert.equal(expired, false)
+  session.end()
 })
 
 test('config parses the hold knobs with bounds', () => {
@@ -199,6 +304,47 @@ test('a hold that runs out answers 503 with Retry-After', async () => {
   await router.close()
 })
 
+test('the HTTP hold deadline bounds the last multi-endpoint reconnect', async () => {
+  const starts = []
+  const table = { current: tableFor(['refused.test:1']) }
+  const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
+  const router = await startRouter(table, hold, {
+    connectTimeoutMs: 2000,
+    httpRequest: firstRefusedThenHangingHttpRequest(starts),
+  })
+  const started = Date.now()
+  const pending = request(router.port)
+  await waitUntil(() => hold.heldCount() === 1)
+  table.current = tableFor(['hanging-one.test:2', 'hanging-two.test:2'])
+  const res = await pending
+  assert.equal(res.status, 503)
+  assert.equal(res.headers['retry-after'], '5')
+  assert.equal(starts[0], 'refused.test:1')
+  assert.equal(starts.length, 2, 'no further endpoint starts once the deadline is spent')
+  assert.match(starts[1], /^hanging-(one|two)\.test:2$/)
+  assert.ok(Date.now() - started < 1200, 'the fixed per-attempt cap does not extend the hold')
+  assert.equal(hold.heldCount(), 0)
+  await router.close()
+})
+
+test('a stale pooled socket followed by a refused reconnect is still held', async () => {
+  const starts = []
+  const hold = createUpstreamHold({ holdMs: 300, maxHeld: 10 })
+  const router = await startRouter(tableFor(['recreated.test:1']), hold, {
+    connectTimeoutMs: 2000,
+    httpRequest: staleSocketThenRefusedHttpRequest(starts),
+  })
+  try {
+    const res = await request(router.port)
+    assert.equal(res.status, 503, 'held until the deadline, not an immediate 502')
+    assert.equal(res.headers['retry-after'], '5')
+    assert.ok(starts.length >= 3, 'the stale reset is retried fresh, then held and retried')
+    assert.equal(hold.heldCount(), 0)
+  } finally {
+    await router.close()
+  }
+})
+
 test('holding disabled keeps the immediate 502', async () => {
   const port = await freePort()
   const router = await startRouter(
@@ -273,6 +419,31 @@ test('a client that disconnects while held releases its slot', async () => {
   await router.close()
 })
 
+test('a client that disconnects during a held reconnect stops the deadline work', async () => {
+  const starts = []
+  const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
+  const router = await startRouter(tableFor(['refused.test:1']), hold, {
+    connectTimeoutMs: 2000,
+    httpRequest: firstRefusedThenHangingHttpRequest(starts),
+  })
+  const req = http.request({
+    host: '127.0.0.1',
+    port: router.port,
+    path: '/',
+    agent: false,
+    headers: { host: 'w.example.com' },
+  })
+  req.on('error', () => {})
+  req.end()
+  await waitUntil(() => starts.length === 2)
+  assert.equal(hold.heldCount(), 1)
+  req.destroy()
+  await waitUntil(() => hold.heldCount() === 0)
+  await sleep(550)
+  assert.equal(starts.length, 2, 'neither the retry nor the expiry path starts more work')
+  await router.close()
+})
+
 /** Open a raw upgrade request against the router; collects the response. */
 async function rawUpgrade(routerPort) {
   const client = net.connect({ host: '127.0.0.1', port: routerPort })
@@ -313,6 +484,64 @@ test('a websocket upgrade is held and then tunnels', async () => {
   assert.match(state.received, /ping$/)
   client.destroy()
   upstream.close()
+  await router.close()
+})
+
+test('a websocket client that disconnects during a held reconnect stops the deadline work', async () => {
+  const starts = []
+  const timeouts = []
+  const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
+  const router = await startRouter(tableFor(['refused.test:1']), hold, {
+    connectTimeoutMs: 2000,
+    netConnect: firstRefusedThenHangingNetConnect(starts, timeouts),
+  })
+  const { client } = await rawUpgrade(router.port)
+  await waitUntil(() => starts.length === 2)
+  assert.equal(hold.heldCount(), 1)
+  client.destroy()
+  await waitUntil(() => hold.heldCount() === 0)
+  await sleep(550)
+  assert.equal(starts.length, 2, 'neither the retry nor the expiry path starts more work')
+  await router.close()
+})
+
+test('websocket holding disabled keeps the immediate 502', async () => {
+  const port = await freePort()
+  const router = await startRouter(
+    tableFor([`127.0.0.1:${port}`]),
+    createUpstreamHold({ holdMs: 0, maxHeld: 1 })
+  )
+  const started = Date.now()
+  const { state } = await rawUpgrade(router.port)
+  await waitUntil(() => state.closed)
+  assert.match(state.received, /^HTTP\/1.1 502 Bad Gateway\r\n/)
+  assert.equal(state.received.includes('retry-after'), false)
+  assert.ok(Date.now() - started < 500)
+  await router.close()
+})
+
+test('the websocket hold deadline bounds the last multi-endpoint reconnect', async () => {
+  const starts = []
+  const timeouts = []
+  const table = { current: tableFor(['refused.test:1']) }
+  const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
+  const router = await startRouter(table, hold, {
+    connectTimeoutMs: 2000,
+    netConnect: firstRefusedThenHangingNetConnect(starts, timeouts),
+  })
+  const { client, state } = await rawUpgrade(router.port)
+  await waitUntil(() => hold.heldCount() === 1)
+  table.current = tableFor(['hanging-one.test:2', 'hanging-two.test:2'])
+  await waitUntil(() => state.received.includes('retry-after: 5'), 1500)
+  assert.match(state.received, /^HTTP\/1.1 503 Service Unavailable\r\n/)
+  assert.equal(starts[0], 'refused.test:1')
+  assert.equal(starts.length, 2, 'no further endpoint starts once the deadline is spent')
+  assert.match(starts[1], /^hanging-(one|two)\.test:2$/)
+  assert.equal(timeouts.length, 2)
+  assert.ok(timeouts[1] > 0)
+  assert.ok(timeouts[1] < 1000, 'the connect timeout uses the remaining hold budget')
+  assert.equal(hold.heldCount(), 0)
+  client.destroy()
   await router.close()
 })
 

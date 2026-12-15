@@ -433,6 +433,23 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Set a Postgres database credential',
       [`PUT ${CELL}/pg/:pgId/credential`],
     ],
+    // Creating a team webhook channel returns its generated signing secret
+    // once, and rotating replaces it (invalidating the old secret). Both
+    // return secret material, like the installation siblings
+    // (`notifications.channel.*`, installation category), so they sit in
+    // this Recommended-grace category rather than the routine teams one.
+    [
+      'teams.notification_channel.create',
+      'medium',
+      'Add a team notification channel',
+      ['POST /api/v1/teams/:teamId/notifications/channels'],
+    ],
+    [
+      'teams.notification_channel.rotate_secret',
+      'medium',
+      "Rotate a team notification channel's signing secret",
+      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
+    ],
   ],
   installation: [
     [
@@ -579,6 +596,22 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a template database password',
       [`POST ${CONTAINER}/secrets/:key/reveal`],
     ],
+    [
+      // Both preview-link POSTs only read, but for TOKEN previews the answer
+      // decrypts the persistent preview access token into a share URL, so
+      // minting one is a sensitive read like `containers.secret.reveal`
+      // (both routes are already denied to MCP as secret-bearing).
+      'workers.git.preview.link',
+      'critical',
+      'Reveal a pull request preview access token in a share link',
+      [`POST ${WORKER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'containers.git.preview.link',
+      'critical',
+      'Reveal a standalone app preview access token in a share link',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -706,12 +739,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${WORKER}/git-deploy/previews/:previewId/approve`],
     ],
     [
-      'workers.git.preview.link',
-      'low',
-      'Create a pull request preview link',
-      [`POST ${WORKER}/git-deploy/previews/:previewId/link`],
-    ],
-    [
       'workers.git.preview.delete',
       'low',
       'Delete a pull request preview',
@@ -830,12 +857,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Approve a standalone app preview',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/approve`],
-    ],
-    [
-      'containers.git.preview.link',
-      'low',
-      'Create a standalone app preview link',
-      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
     [
       'containers.git.preview.resume',
@@ -1087,12 +1108,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['DELETE /api/v1/teams/:teamId/projects/:project/environments/:env'],
     ],
     [
-      'teams.notification_channel.create',
-      'low',
-      'Add a team notification channel',
-      ['POST /api/v1/teams/:teamId/notifications/channels'],
-    ],
-    [
       'teams.notification_channel.update',
       'low',
       'Change a team notification channel',
@@ -1103,12 +1118,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Delete a team notification channel',
       ['DELETE /api/v1/teams/:teamId/notifications/channels/:channelId'],
-    ],
-    [
-      'teams.notification_channel.rotate_secret',
-      'low',
-      "Rotate a team notification channel's signing secret",
-      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
     ],
     [
       'teams.notification_channel.test',

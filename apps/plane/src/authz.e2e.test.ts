@@ -562,6 +562,138 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('API keys: K2 streams use the k2 scope', () => {
+    const base = `/api/v1/cells/${CELL}/k2/streams`
+    const suffix = Date.now().toString(36)
+    const names = {
+      main: `audit-k2-${suffix}`,
+      created: `audit-k2-create-${suffix}`,
+      purge: `audit-k2-purge-${suffix}`,
+    }
+    let streamId = ''
+    let priorCapabilities: unknown
+    let capabilitiesCaptured = false
+
+    beforeAll(async () => {
+      const { rows: cellRows } = await pool.query(
+        'select capabilities from plane_cells where cluster_id=$1',
+        [CELL]
+      )
+      priorCapabilities = cellRows[0]?.capabilities ?? null
+      capabilitiesCaptured = true
+      const created = await ok('POST', base, { teamId: 'authz-b', name: names.main })
+      streamId = created.data.stream.stream_id
+    })
+
+    afterAll(async () => {
+      await pool.query(
+        `delete from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and payload->>'kind'='k2' and resource_key in (
+            select stream_id from plane_k2_streams where cluster_id=$1 and name = any($2::text[])
+          )`,
+        [CELL, Object.values(names)]
+      )
+      await pool.query(
+        'delete from plane_k2_streams where cluster_id=$1 and name = any($2::text[])',
+        [CELL, Object.values(names)]
+      )
+      if (!capabilitiesCaptured) {
+        // The capture failed before any test in this block ran, so this
+        // block never changed the row; leave other describes' state alone.
+      } else if (priorCapabilities == null) {
+        await pool.query('update plane_cells set capabilities=null where cluster_id=$1', [CELL])
+      } else {
+        await pool.query('update plane_cells set capabilities=$2::jsonb where cluster_id=$1', [
+          CELL,
+          JSON.stringify(priorCapabilities),
+        ])
+      }
+    })
+
+    it('a cells-scoped key cannot list another team K2 stream', async () => {
+      const cellsRead = await key(['cells:read'])
+      for (const path of [base, `${base}/${streamId}`, `${base}/${streamId}/binding`]) {
+        const res = await call('GET', path, cellsRead)
+        expect(res.status, path).toBe(403)
+        expect(JSON.stringify(res.body)).not.toContain(streamId)
+      }
+    })
+
+    it('a cells-scoped key cannot create or delete another team K2 stream', async () => {
+      const cellsWrite = await key(['cells:write'])
+      expect(
+        (await call('POST', base, cellsWrite, { teamId: 'authz-b', name: names.created })).status
+      ).toBe(403)
+      expect((await call('DELETE', `${base}/${streamId}`, cellsWrite)).status).toBe(403)
+
+      // The refused calls never reached the catalog insert or the purge
+      // enqueue: the original row is untouched and no new row appeared.
+      expect((await call('GET', `${base}/${streamId}`, admin)).status).toBe(200)
+      const { rows: createdRows } = await pool.query(
+        'select 1 from plane_k2_streams where cluster_id=$1 and team_id=$2 and name=$3',
+        [CELL, 'authz-b', names.created]
+      )
+      expect(createdRows).toHaveLength(0)
+      const { rows: ops } = await pool.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and resource_key=$2 and payload->>'kind'='k2'`,
+        [CELL, streamId]
+      )
+      expect(ops).toHaveLength(0)
+    })
+
+    it('the k2 scope admits reads and writes', async () => {
+      const k2Write = await key(['k2:write'])
+      const created = await call('POST', base, k2Write, {
+        teamId: 'authz-b',
+        name: names.created,
+      })
+      expect(created.status).toBe(201)
+      const createdId = created.body.data.stream.stream_id as string
+
+      const k2Read = await key(['k2:read'])
+      const listed = await call('GET', base, k2Read)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.streams.map((s: any) => s.stream_id)).toContain(createdId)
+      expect((await call('GET', `${base}/${createdId}`, k2Read)).status).toBe(200)
+      expect((await call('GET', `${base}/${createdId}/binding`, k2Read)).status).toBe(200)
+      expect(
+        (await call('POST', base, k2Read, { teamId: 'authz-b', name: names.created })).status
+      ).toBe(403)
+      expect((await call('DELETE', `${base}/${createdId}`, k2Read)).status).toBe(403)
+    })
+
+    it('the async DROP purge op needs k2:write to poll and list', async () => {
+      await pool.query('update plane_cells set capabilities=$2::jsonb where cluster_id=$1', [
+        CELL,
+        JSON.stringify({ d1: true, d1CellOps: true, k2: true }),
+      ])
+      const scratch = await ok('POST', base, { teamId: 'authz-b', name: names.purge })
+      const scratchId = scratch.data.stream.stream_id as string
+
+      const cellsWrite = await key(['cells:write'])
+      expect((await call('DELETE', `${base}/${scratchId}`, cellsWrite)).status).toBe(403)
+
+      const k2Write = await key(['k2:write'])
+      const purge = await call('DELETE', `${base}/${scratchId}`, k2Write)
+      expect(purge.status).toBe(202)
+      const opId = purge.body.data.opId as string
+
+      const poll = `/api/v1/cells/${CELL}/ops/${opId}`
+      expect((await call('GET', poll, cellsWrite)).status).toBe(403)
+      expect((await call('GET', poll, await key(['k2:read']))).status).toBe(403)
+      expect((await call('GET', poll, k2Write)).status).toBe(200)
+
+      const ledgerPath = `/api/v1/cells/${CELL}/cell-ops`
+      const k2Ledger = await call('GET', ledgerPath, k2Write)
+      expect(k2Ledger.status).toBe(200)
+      expect(k2Ledger.body.data.ops.map((op: any) => op.id)).toContain(opId)
+      const cellsLedger = await call('GET', ledgerPath, cellsWrite)
+      expect(cellsLedger.status).toBe(200)
+      expect(cellsLedger.body.data.ops.map((op: any) => op.id)).not.toContain(opId)
+    })
+  })
+
   describe('API keys: flagship apps use the flagship scope', () => {
     const base = `/api/v1/cells/${CELL}/teams/authz-a/flagship/apps`
     const appPath = `${base}/checkout`
