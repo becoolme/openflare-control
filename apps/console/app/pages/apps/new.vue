@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
@@ -714,7 +715,7 @@ async function focusFirstInvalid() {
       </UiBanner>
       <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
         Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
-        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
       </UiBanner>
       <AppUploadPanel
         v-else-if="buildsEnabled"
@@ -746,7 +747,7 @@ async function focusFirstInvalid() {
       </UiBanner>
       <UiBanner v-else-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
         Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
-        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+        <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
       </UiBanner>
       <AppGitImport
         v-else-if="buildsEnabled"
@@ -791,7 +792,7 @@ async function focusFirstInvalid() {
         </span>
         <UiBanner v-if="buildSettingsErrorMessage" tone="err" icon="warn" role="alert" data-build-settings-error>
           Image build availability could not be loaded: {{ buildSettingsErrorMessage }}
-          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="buildSettingsPending" @click="retryKeepingFocus('data-build-settings-error', refreshBuildSettings)">Retry</UiButton>
         </UiBanner>
         <AppUploadDropZone
           v-if="!buildSettingsErrorMessage"
@@ -937,7 +938,7 @@ async function focusFirstInvalid() {
         </div>
         <UiBanner v-if="projectsErrorMessage" tone="err" icon="warn" role="alert" data-projects-error>
           Projects could not be loaded: {{ projectsErrorMessage }}
-          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="projectsPending" @click="refreshProjects()">Retry</UiButton>
+          <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="projectsPending" @click="retryKeepingFocus('data-projects-error', refreshProjects)">Retry</UiButton>
         </UiBanner>
         <p v-else-if="projectsPending" class="csf-hint">Loading projects…</p>
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the app are created for it.</p>
@@ -949,7 +950,7 @@ async function focusFirstInvalid() {
           <p v-if="templatesPending && !templateData" class="csf-hint">Loading templates…</p>
           <UiBanner v-if="templatesErrorMessage" tone="err" icon="warn" role="alert" data-templates-error>
             Templates could not be loaded: {{ templatesErrorMessage }}
-            <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="templatesPending" @click="refreshTemplates()">Retry</UiButton>
+            <UiButton variant="secondary" size="sm" type="button" style="margin-left: 8px" :disabled="templatesPending" @click="retryKeepingFocus('data-templates-error', refreshTemplates)">Retry</UiButton>
           </UiBanner>
           <div v-if="templates.length" class="nc-tpl-grid">
             <button

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { D1DatabaseInfo, D1StatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 definePageMeta({
@@ -329,7 +330,7 @@ async function submitDelete() {
         <span>{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
         <span v-if="statsTruncated">{{ t('d1.statsTruncated', { count: STATS_LIMIT }) }}</span>
         <span v-if="failedStatsCount" role="alert" style="color: var(--err)" data-d1-stats-error>
-          {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="loadStats()">{{ t('common.retry') }}</UiButton>
+          {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
         </span>
       </div>
     </section>

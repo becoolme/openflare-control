@@ -103,8 +103,9 @@ const pageComponents = {
   RowMenu: simple(),
 }
 
-function mountPage(page: Component) {
+function mountPage(page: Component, options: { attachTo?: Element } = {}) {
   return mount(page, {
+    ...options,
     global: {
       components: pageComponents,
       stubs: { teleport: true },
@@ -252,7 +253,7 @@ describe('create app fetch failures', () => {
     failProjects = true
     failTemplates = true
     routeQuery = { source: 'image' }
-    const wrapper = mountPage(AppsNewPage)
+    const wrapper = mountPage(AppsNewPage, { attachTo: document.body })
     await flushPromises()
     await nextTick()
     await flushPromises()
@@ -267,10 +268,13 @@ describe('create app fetch failures', () => {
     expect(wrapper.find('[data-template="postgres"]').exists()).toBe(false)
 
     failProjects = false
+    ;(wrapper.get('[data-projects-error] button').element as HTMLElement).focus()
     await wrapper.get('[data-projects-error] button').trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.find('[data-projects-error]').exists()).toBe(false)
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.isConnected).toBe(true)
     expect(
       wrapper.find('select[aria-label="Project mode"] option[value="existing"]').exists()
     ).toBe(true)
@@ -397,7 +401,7 @@ describe('D1 list stats failures', () => {
   })
 
   it('marks failed probes unavailable, labels totals partial and retries without a reload', async () => {
-    const wrapper = mountPage(D1ListPage)
+    const wrapper = mountPage(D1ListPage, { attachTo: document.body })
     await flushPromises()
     await nextTick()
     await flushPromises()
@@ -414,6 +418,7 @@ describe('D1 list stats failures', () => {
 
     failStats = false
     holdStatsRetry = true
+    ;(wrapper.get('[data-d1-stats-error] button').element as HTMLElement).focus()
     await wrapper.get('[data-d1-stats-error] button').trigger('click')
     await nextTick()
     expect(releaseStatsRetry).not.toBeNull()
@@ -422,6 +427,8 @@ describe('D1 list stats failures', () => {
     await flushPromises()
     await nextTick()
     expect(wrapper.find('[data-d1-stats-error]').exists()).toBe(false)
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.isConnected).toBe(true)
     expect(failedRow().text()).toContain('0 pending')
     expect(failedRow().text()).not.toContain('unavailable')
     // The 101st database is outside the probe cap, so the totals remain partial.
