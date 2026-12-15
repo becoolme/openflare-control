@@ -432,6 +432,10 @@ maybe('container volume backups e2e', () => {
                 plane_container_volumes, plane_container_deployments, plane_containers,
                 plane_backup_destinations, plane_cell_tokens, plane_cells, plane_publications cascade`
     )
+    // Redeploying the seeded legacy PostgreSQL container issues platform-CA
+    // certificates. The CA row is shared by every file and sealed with the
+    // cipher of whichever file created it, so start from no CA here.
+    await pool.query('truncate plane_postgres_tls_ca')
     await pool.query(
       `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
     )
@@ -481,6 +485,8 @@ maybe('container volume backups e2e', () => {
       `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_backup_destinations, plane_publications cascade`
     )
+    // The CA this file created is sealed with this file's cipher.
+    await pool?.query('truncate plane_postgres_tls_ca')
     await pool?.query(
       `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
     )

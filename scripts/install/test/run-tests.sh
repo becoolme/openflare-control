@@ -342,6 +342,66 @@ test_cli_token_refusal_never_echoes_value() {
   fi
 }
 
+test_capped_download_streaming() {
+  test_begin 'capped curl downloads stream at most one byte past their bound'
+  local dir="$TEST_TMP/capped-download"
+  mkdir -p "$dir"
+  local small_rc=0 exact_rc=0 oversize_rc=0 failing_rc=0 status_rc=0
+  local capped_fixture size status
+
+  # The mock is parameterized so it can be removed before any assertion runs;
+  # a failed assertion must never leak a curl override into later tests.
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    [[ -n $out ]] || return 2
+    case $capped_fixture in
+      small) printf 'abc' >"$out" ;;
+      exact) printf 'abcd' >"$out" ;;
+      oversize) head -c 128 /dev/zero | tr '\0' 'x' >"$out" ;;
+      failing)
+        printf 'partial' >"$out"
+        return 22
+        ;;
+      status)
+        printf 'ok' >"$out"
+        printf '200'
+        ;;
+      *) return 2 ;;
+    esac
+  }
+
+  capped_fixture=small
+  installer_curl_download_capped 'https://example.test/small' "$dir/small" 4 "$dir/err" curl -fsS || small_rc=$?
+  capped_fixture=exact
+  installer_curl_download_capped 'https://example.test/exact' "$dir/exact" 4 "$dir/err" curl -fsS || exact_rc=$?
+  capped_fixture=oversize
+  installer_curl_download_capped 'https://example.test/oversize' "$dir/oversize" 4 "$dir/err" curl -fsS || oversize_rc=$?
+  capped_fixture=failing
+  installer_curl_download_capped 'https://example.test/failing' "$dir/failing" 64 "$dir/err" curl -fsS || failing_rc=$?
+  capped_fixture=status
+  status=$(installer_curl_download_capped 'https://example.test/status' "$dir/status-body" 4 "$dir/err" curl -fsS -w '%{http_code}') || status_rc=$?
+  unset -f curl
+
+  assert_eq 0 "$small_rc" 'in-bound capped download status' || return 1
+  assert_eq abc "$(cat "$dir/small")" 'in-bound capped download content' || return 1
+  assert_eq 0 "$exact_rc" 'exact-bound capped download status' || return 1
+  assert_eq abcd "$(cat "$dir/exact")" 'exact-bound capped download content' || return 1
+  assert_eq 63 "$oversize_rc" 'oversize capped download status' || return 1
+  size=$(installer_file_size_bytes "$dir/oversize")
+  assert_eq 5 "$size" 'oversize capped download stops at bound plus one' || return 1
+  assert_eq 22 "$failing_rc" 'downloader failure status is preserved' || return 1
+  assert_eq partial "$(cat "$dir/failing")" 'downloader failure keeps bounded partial evidence' || return 1
+  assert_eq 0 "$status_rc" 'status-capturing capped download status' || return 1
+  assert_eq 200 "$status" 'curl write-out stdout survives the capped sink' || return 1
+  assert_eq ok "$(cat "$dir/status-body")" 'status-capturing capped download body' || return 1
+}
+
 test_validation_and_normalization() {
   test_begin 'input validation normalizes hostnames and rejects unsafe values'
   set_valid_inputs
@@ -4448,6 +4508,13 @@ EOF
   printf '2400:cb00::/32\n' >"$dir/ips-v6-truncated.txt"
   expect_failure_with 'Cloudflare edge IP range response was incomplete' \
     cf_edge_fetch_case "$dir/ips-v4-truncated.txt" "$dir/ips-v6-truncated.txt" || return 1
+
+  # The response body is capped while streaming, before range parsing or any
+  # post-transfer check has a chance to run.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-oversize.txt"
+  head -c 20000 /dev/zero | tr '\0' 'x' >>"$dir/ips-v4-oversize.txt"
+  expect_failure_with 'exceeded the 16 KiB installer bound' \
+    cf_edge_fetch_case "$dir/ips-v4-oversize.txt" "$dir/ips-v6.txt" || return 1
 }
 
 test_cloudflare_name_server_validation_fails_closed() {
@@ -4842,6 +4909,42 @@ test_cloudflare_api_rate_limit_retry() {
     return 1
   fi
   assert_content_line "$(cat "$out")" 'status=200 count=2' || return 1
+
+  # An oversized API body is refused after one attempt: it is neither retried
+  # nor allowed to grow past the streaming sink's one-byte detection margin.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-oversize"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local oversize_err="$TEST_TMP/cf-oversize.err"
+  if (
+    sleep() { :; }
+    curl() {
+      local -a args=("$@")
+      local index output=''
+      for ((index = 0; index < ${#args[@]}; index++)); do
+        if [[ ${args[$index]} == -o ]]; then
+          index=$((index + 1))
+          output=${args[$index]}
+        fi
+      done
+      [[ -n $output ]] || return 2
+      local count=0
+      [[ -f $INSTALLER_TMPDIR/oversize-count ]] && count=$(cat "$INSTALLER_TMPDIR/oversize-count")
+      count=$((count + 1))
+      printf '%s' "$count" >"$INSTALLER_TMPDIR/oversize-count"
+      head -c 1100000 /dev/zero | tr '\0' 'x' >"$output"
+      printf '200'
+    }
+    cloudflare_api_request token GET '/oversize' "$INSTALLER_TMPDIR/oversize.json"
+  ) >"$out" 2>"$oversize_err"; then
+    test_fail 'oversized Cloudflare API body was accepted'
+    return 1
+  fi
+  assert_eq 1 "$(cat "$INSTALLER_TMPDIR/oversize-count")" 'oversized Cloudflare API body is not retried' || return 1
+  assert_eq 1048577 "$(installer_file_size_bytes "$INSTALLER_TMPDIR/oversize.json")" 'oversized Cloudflare API body stops at bound plus one' || return 1
+  grep -Fq 'exceeded the 1 MiB installer bound' "$INSTALLER_TMPDIR/cloudflare-curl.err" || {
+    test_fail 'oversized Cloudflare API refusal did not name the byte bound'
+    return 1
+  }
 }
 
 run_cloudflare_create_dns_mock() {
@@ -7393,7 +7496,15 @@ test_release_image_digest_enforcement() {
   # instead of filling the installer tempdir before verification ever runs.
   compose_fetch_release_image_digests_oversize_fixture() {
     curl() {
-      head -c 262144 /dev/zero | tr '\0' 'x'
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift 2 ;;
+          *) shift ;;
+        esac
+      done
+      [[ -n $out ]] || return 2
+      head -c 262144 /dev/zero | tr '\0' 'x' >"$out"
       return 0
     }
     compose_fetch_release_image_digests_or_die
@@ -8255,6 +8366,32 @@ EOF_FAKE_COSIGN
     test_fail 'pin-correct pre-staged cosign was rejected'
     return 1
   }
+
+  # The mirror-downloaded acquisition path streams through the shared capped
+  # sink and is pin-verified exactly like the pre-staged binary.
+  sigstore_downloaded_cosign_fixture() {
+    curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift 2 ;;
+          *) shift ;;
+        esac
+      done
+      [[ -n $out ]] || return 2
+      cat "$work/fake-cosign" >"$out"
+      return 0
+    }
+    unset OPENFLARE_COSIGN_BIN
+    OPENFLARE_COSIGN_URL='https://mirror.example.test/cosign'
+    OPENFLARE_COSIGN_SHA256=$fake_sha
+    SIGSTORE_COSIGN_BIN_RESOLVED=''
+    sigstore_acquire_cosign_or_die
+  }
+  if ! ( trap - EXIT; sigstore_downloaded_cosign_fixture ) >"$work/downloaded-cosign.out" 2>"$work/downloaded-cosign.err"; then
+    test_fail "pin-correct mirror-downloaded cosign was rejected: $(cat "$work/downloaded-cosign.err")"
+    return 1
+  fi
 
   # The acquisition smoke check is bounded too. This timeout double returns
   # the conventional status immediately, so the test exercises classification
@@ -10611,6 +10748,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 # INSTALLER_TEST_SHARD=<index>/<count> (1-based, round-robin); unset runs all.
 INSTALLER_TESTS=(
   test_cli_precedence
+  test_capped_download_streaming
   test_edge_https_probe_enforces_body_size_bound
   test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization

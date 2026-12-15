@@ -8,10 +8,12 @@ const nameHintId = `${uid}-name-hint`
 const nameErrorId = `${uid}-name-error`
 const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
+const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
 const name = ref('')
 const source = ref('')
 function edit(key: string | null) {
+  confirmRemove.value = null
   original.value = key
   name.value = key ?? ''
   source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
@@ -54,6 +56,7 @@ function apply() {
   close()
 }
 function remove(key: string) {
+  confirmRemove.value = null
   emit('change', Object.fromEntries(Object.entries(props.values).filter(([name]) => name !== key)))
 }
 </script>
@@ -69,23 +72,37 @@ function remove(key: string) {
         <pre>{{ JSON.stringify(value, null, 2) }}</pre>
       </div>
       <div class="pnl-acts">
-        <UiButton
-          type="button"
-          size="sm"
-          :aria-label="'Edit ' + key"
-          :disabled="editing"
-          @click="edit(key)"
-          >Edit</UiButton
-        >
-        <UiButton
-          type="button"
-          size="sm"
-          class="danger"
-          :aria-label="'Remove ' + key"
-          :disabled="editing"
-          @click="remove(key)"
-          >Remove</UiButton
-        >
+        <template v-if="confirmRemove === key">
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="'Confirm remove ' + key"
+            :title="`Remove ${key}? Its JSON value must be re-entered to restore it.`"
+            @click="remove(key)"
+            >Confirm remove</UiButton
+          >
+          <UiButton type="button" size="sm" @click="confirmRemove = null">Cancel</UiButton>
+        </template>
+        <template v-else>
+          <UiButton
+            type="button"
+            size="sm"
+            :aria-label="'Edit ' + key"
+            :disabled="editing"
+            @click="edit(key)"
+            >Edit</UiButton
+          >
+          <UiButton
+            type="button"
+            size="sm"
+            class="danger"
+            :aria-label="'Remove ' + key"
+            :disabled="editing"
+            @click="confirmRemove = key"
+            >Remove</UiButton
+          >
+        </template>
       </div>
     </div>
     <div v-if="editing" class="json-fields pnl-form">

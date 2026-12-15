@@ -419,6 +419,16 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.match(plan.command?.[2] ?? '', /ALTER ROLE postgres PASSWORD NULL/)
   assert.match(plan.command?.[2] ?? '', /PG_VERSION.*openflare-application-role/s)
   assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
+  // Existing data volumes migrate in place instead of refusing to start:
+  // a one-off server on a private socket creates (or resets) the role,
+  // transfers the application database's objects, then drops the
+  // postgres password before the marker is written.
+  assert.doesNotMatch(plan.command?.[2] ?? '', /refusing to start/)
+  assert.match(plan.command?.[2] ?? '', /ALTER ROLE app LOGIN NOSUPERUSER/)
+  assert.match(plan.command?.[2] ?? '', /unix_socket_directories=/)
+  assert.match(plan.command?.[2] ?? '', /ALTER %s %I\.%I OWNER TO app/)
+  assert.match(plan.command?.[2] ?? '', /ALTER SCHEMA %I OWNER TO app/)
+  assert.match(plan.command?.[2] ?? '', /migration server/)
   assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
   assert.match(plan.check, /sslmode=require.*pg_stat_ssl.*= t$/s)
 

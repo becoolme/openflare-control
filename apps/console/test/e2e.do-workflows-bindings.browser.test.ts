@@ -571,6 +571,13 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       ['Terminate', 'terminated'],
     ] as const) {
       await page.getByRole('button', { name: verb, exact: true }).click()
+      if (verb === 'Terminate') {
+        // terminate confirms in a dialog naming the instance first
+        const term = page.getByRole('alertdialog')
+        await expect.poll(() => term.textContent(), T).toContain('Terminate instance inst-1?')
+        expect(instances.get('inst-1')).toBe('queued')
+        await term.getByRole('button', { name: 'Terminate instance' }).click()
+      }
       await expect.poll(() => pre.textContent(), T).toContain(`"status": "${status}"`)
       expect(instances.get('inst-1')).toBe(status)
     }

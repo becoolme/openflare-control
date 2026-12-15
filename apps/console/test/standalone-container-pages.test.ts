@@ -1041,6 +1041,33 @@ describe('standalone container settings', () => {
     )
   })
 
+  it('disables Reset while clean and confirms before discarding edits', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const reset = () => w.findAll('button').find((b) => b.text() === 'Reset')!
+    expect(reset().attributes('disabled')).toBeDefined()
+    const image = w.get('input[aria-label="Image reference"]')
+    await image.setValue('ghcr.io/acme/api:2')
+    expect(reset().attributes('disabled')).toBeUndefined()
+    await reset().trigger('click')
+    await flushPromises()
+    // Nothing discarded yet: the dialog asks first.
+    expect(w.text()).toContain('Discard unsaved changes?')
+    expect((w.get('input[aria-label="Image reference"]').element as HTMLInputElement).value).toBe(
+      'ghcr.io/acme/api:2'
+    )
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Reset settings')!
+      .trigger('click')
+    await flushPromises()
+    expect((w.get('input[aria-label="Image reference"]').element as HTMLInputElement).value).toBe(
+      'ghcr.io/acme/api:1'
+    )
+    expect(reset().attributes('disabled')).toBeDefined()
+  })
+
   it('saves the spec as a PATCH', async () => {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)

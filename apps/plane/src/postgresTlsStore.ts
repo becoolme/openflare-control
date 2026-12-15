@@ -1,6 +1,15 @@
 /** Database access for the singleton PostgreSQL template CA. */
 import type { PoolClient } from 'pg'
-import { generatePostgresTlsCa, type PostgresTlsCaMaterial } from './postgresTls.js'
+import { publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
+import {
+  POSTGRES_SERVER_CERT_SECRET,
+  POSTGRES_SERVER_KEY_SECRET,
+  generatePostgresTlsCa,
+  issuePostgresServerCertificate,
+  postgresCertificateNames,
+  type PostgresServerCertificateMaterial,
+  type PostgresTlsCaMaterial,
+} from './postgresTls.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { rows, s } from './admin/context.js'
 
@@ -45,4 +54,37 @@ export async function ensurePostgresTlsCa(
     ]
   )
   return generated
+}
+
+/**
+ * Issue a platform-CA server certificate for one PostgreSQL template
+ * container and store both secret files in the caller's transaction,
+ * replacing any previous values. Used when a container that predates the
+ * platform CA moves onto the template command that reads those files.
+ */
+export async function storePostgresServerCertificate(
+  client: PoolClient,
+  secrets: SecretsCipher,
+  container: { containerId: string; name: string; capabilities: OfCellCapabilities | null },
+  now = new Date()
+): Promise<PostgresServerCertificateMaterial> {
+  const ca = await ensurePostgresTlsCa(client, secrets, now)
+  const pool = publicTcpCapabilityOf(container.capabilities)
+  const material = await issuePostgresServerCertificate(
+    ca,
+    postgresCertificateNames(`${container.name}.internal`, pool?.address),
+    now
+  )
+  for (const [key, value] of [
+    [POSTGRES_SERVER_CERT_SECRET, material.certificateChainPem],
+    [POSTGRES_SERVER_KEY_SECRET, material.privateKeyPem],
+  ] as const)
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,true)
+       on conflict (container_id, key) do update
+         set value=excluded.value, as_file=true, updated_at=now()`,
+      [container.containerId, key, secrets.encrypt(value)]
+    )
+  return material
 }

@@ -91,6 +91,10 @@ async function submitAttach() {
   }
 }
 
+const removeTarget = ref<BrowserRunWorkerInfo | null>(null)
+function closeRemoveBinding() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeBinding(worker: BrowserRunWorkerInfo) {
   const done = await action.run(
     () =>
@@ -99,7 +103,10 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
       }),
     { success: `browser binding removed from ${worker.name}` }
   )
-  if (done !== undefined) await refresh()
+  if (done !== undefined) {
+    removeTarget.value = null
+    await refresh()
+  }
 }
 
 /* Control-plane Quick Actions live in the dedicated section component; the
@@ -299,7 +306,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             <td><span v-for="binding in worker.bindings" :key="binding.name" class="pill mono" style="margin-right: 6px">{{ binding.name }}</span></td>
             <td><span class="mono muted" style="font-size: 12px">{{ worker.activeVersionId.slice(0, 18) }}</span></td>
             <td><span class="mono muted" style="font-size: 12px">{{ worker.hostnames[0] ?? '—' }}</span></td>
-            <td style="text-align: right"><UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="removeBinding(worker)"><UiIcon name="trash" :size="12" />Remove</UiButton></td>
+            <td style="text-align: right"><UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="removeTarget = worker"><UiIcon name="trash" :size="12" />Remove</UiButton></td>
           </tr>
         </tbody>
       </table>
@@ -339,6 +346,28 @@ const restSnippet = `# OpenFlare control-plane binding record
         </div>
       </section>
     </div>
+
+    <UiDialog :open="removeTarget" label="Remove browser binding" width="440px" alert @close="closeRemoveBinding">
+      <template #title>Remove browser binding from {{ removeTarget?.name }}?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          A new version without the
+          <span class="mono">{{ removeTarget?.bindings.map((b) => b.name).join(', ') }}</span>
+          binding will be created, activated and published. Worker code referencing the binding
+          will fail.
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveBinding">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="removeBinding(removeTarget!)"
+            >{{ action.pending.value ? 'Removing…' : 'Remove binding' }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 

@@ -44,6 +44,7 @@ import {
   clientIp,
   cookieMode,
   memberPage,
+  publicAccountRoute,
   publicStatic,
   readSessionToken,
   readSmallBody,
@@ -489,6 +490,60 @@ async function signIn(req, res) {
   )
 }
 
+/** First-run setup, invitations and password reset links (see
+ *  PUBLIC_ACCOUNT_ROUTES): the plane serves them without a session. Relayed
+ *  like sign-in, with the admin token, which the plane ignores on these routes
+ *  except to trust the relayed browser address for its per-address limits.
+ *  The browser's cookie and credentials are not forwarded; the answer passes
+ *  through with its status and Retry-After. */
+async function relayAccountRoute(req, res, path) {
+  const method = (req.method ?? 'GET').toUpperCase()
+  let body
+  if (method !== 'GET') {
+    if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+    body = await readSmallBody(req, 16 * 1024)
+    if (!body) {
+      return sendJson(res, 413, {
+        data: null,
+        error: { code: 'OF_REQUEST_TOO_LARGE', message: 'request is too large' },
+      })
+    }
+  }
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        [CLIENT_IP_HEADER]: clientIp(req, trustProxy),
+        'user-agent': String(req.headers['user-agent'] ?? '').slice(0, 256),
+      },
+      body,
+      redirect: 'manual',
+    })
+  } catch {
+    return sendJson(res, 502, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'account response').catch(
+    // ignore: an unreadable answer is reported as an unavailable plane below
+    () => null
+  )
+  const retryAfter = upstream.headers.get('retry-after')
+  return sendJson(
+    res,
+    result ? upstream.status : 502,
+    result ?? {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane did not answer' },
+    },
+    { 'cache-control': 'no-store', ...(retryAfter ? { 'retry-after': retryAfter } : {}) }
+  )
+}
+
 /** POST /api/v1/auth/verify (the second sign-in step, or a step-up), POST
  *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app) and POST
  *  /api/v1/auth/mfa/passkeys (registering a passkey). The plane checks the
@@ -760,6 +815,11 @@ const server = createServer(async (req, res) => {
     if (publicTarget) {
       delete req.headers.authorization
       await scopedProxy(req, res, path0)
+      return
+    }
+    const accountRoute = publicAccountRoute(req.method, path0)
+    if (accountRoute) {
+      await relayAccountRoute(req, res, accountRoute)
       return
     }
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane

@@ -255,11 +255,16 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         .poll(async () => (await detail(name)).secretKeys)
         .toEqual(['API_SECRET', 'BULK_ONE', 'BULK_TWO'])
 
-      // Remove secret
+      // Remove secret (two-step: Remove arms, Confirm remove deletes)
       await secrets
         .getByRole('row')
         .filter({ hasText: 'API_SECRET' })
         .getByRole('button', { name: 'Remove' })
+        .click()
+      await secrets
+        .getByRole('row')
+        .filter({ hasText: 'API_SECRET' })
+        .getByRole('button', { name: 'Confirm remove' })
         .click()
       await secrets.getByRole('cell', { name: 'API_SECRET', exact: true }).waitFor({
         state: 'detached',
@@ -303,11 +308,16 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       await expect.poll(() => clipboard(page)).toBe(expected)
       expect(expected).toContain('GREETING=')
 
-      // Remove var
+      // Remove var (two-step confirmation)
       await vars
         .getByRole('row')
         .filter({ hasText: 'GREETING' })
         .getByRole('button', { name: 'Remove' })
+        .click()
+      await vars
+        .getByRole('row')
+        .filter({ hasText: 'GREETING' })
+        .getByRole('button', { name: 'Confirm remove' })
         .click()
       await vars.getByRole('cell', { name: 'GREETING', exact: true }).waitFor({ state: 'detached' })
       await expect

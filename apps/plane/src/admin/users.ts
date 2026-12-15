@@ -35,6 +35,8 @@ import { hashPassword, passwordProblem, PASSWORD_MAX_LENGTH } from '../auth/pass
 import { secondFactorExistsSql } from '../mfa/store.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import { rekeySecondFactors } from '../mfa/rekey.js'
+import { emailDeliveryAvailable, sendAccountEmail } from './accountLinks.js'
+import { loadStepUpPolicy } from '../stepUp/enforce.js'
 
 /**
  * Console users (multi-user sign-in, phase 1): `plane_users` rows, their
@@ -49,7 +51,11 @@ import { rekeySecondFactors } from '../mfa/rekey.js'
  *    or `ofm_` credential while it has none). Every other session of the
  *    user ends; the current one is carried over to the new credential.
  *  - `GET/PATCH /api/v1/auth/profile`: the caller's own display name and
- *    email.
+ *    email. Email is the channel self-service password reset sends links
+ *    to, so changing it proves the current password (or, while the user has
+ *    none, its legacy credential or a fresh second-factor confirmation),
+ *    spends the user's open self-service reset links and, when email can go
+ *    out, tells the old address.
  *
  *  - `POST /api/v1/users/:login/rename`: a user renames itself, or an owner
  *    or admin renames another user. The old login is retired for good.
@@ -108,9 +114,12 @@ export const updateProfileInput = z
   .object({
     email: emailSchema.nullable().optional(),
     displayName: displayNameSchema.nullable().optional(),
+    /** Needed to change `email`: the current password, or while the user has
+     *  none the legacy credential it signed in with. */
+    currentPassword: passwordSchema.optional(),
   })
   .strict()
-  .refine((body) => Object.keys(body).length > 0, 'Nothing to change')
+  .refine((body) => body.email !== undefined || body.displayName !== undefined, 'Nothing to change')
 
 const iso = (value: unknown): string | null =>
   value == null ? null : new Date(value as string | Date).toISOString()
@@ -391,6 +400,89 @@ function reauthRateLimited(c: Context, retryAfter: number): Response {
   )
 }
 
+/**
+ * Prove the caller's current credential for a sensitive change of its own
+ * account (`purpose` names it in the audit row). Wrong answers count against
+ * the shared re-auth buckets; past them the result is a 429 response to
+ * return as is. A wrong answer throws 401 OF_REAUTH_FAILED.
+ */
+async function proveCurrentPassword(
+  c: Context,
+  deps: AdminDeps,
+  session: ConsoleSession,
+  password: string,
+  purpose: 'password_change' | 'email_change'
+): Promise<{ legacy: boolean } | Response> {
+  const principal: SessionPrincipal = { kind: session.kind, login: session.login }
+  const attempt = reauthAttemptKey(session)
+  const wait = await reserveAttempt(deps.pool, attempt)
+  if (wait > 0) return reauthRateLimited(c, wait)
+  const proved = await verifyCredentials(deps, principal.login, password).catch(
+    async (error: unknown) => {
+      // Busy, not a wrong password: give the attempt back.
+      await releaseAttempt(deps.pool, attempt)
+      throw error
+    }
+  )
+  if (
+    !proved ||
+    proved.principal.kind !== principal.kind ||
+    proved.principal.login !== principal.login
+  ) {
+    const { lockedForSeconds: locked } = await recordAttemptFailure(deps.pool, attempt)
+    await insertAuditEvent(deps.pool, {
+      actorKind: principal.kind,
+      actorId: principalActor(principal).id,
+      action: 'auth.reauth.failed',
+      resourceKind: 'user',
+      resourceId: principal.login,
+      outcome: 'failed',
+      requestId: requestIdOf(c),
+      sourceIp: requestIp(c),
+      details: {
+        method: 'password',
+        purpose,
+        ...(locked ? { lockedForSeconds: locked } : {}),
+      },
+    }).catch(() => {})
+    if (locked) return reauthRateLimited(c, locked)
+    throw new OfControlError(401, 'The current password is incorrect', 'OF_REAUTH_FAILED')
+  }
+  await releaseAttempt(deps.pool, attempt)
+  return { legacy: proved.legacy }
+}
+
+/** Tell the old address that the account's email changed. Runs after the
+ * response; a failure is logged only, the change is committed. */
+function notifyEmailChanged(deps: AdminDeps, login: string, oldEmail: string): void {
+  if (!emailDeliveryAvailable(deps)) return
+  void sendAccountEmail(
+    deps,
+    oldEmail,
+    'Your OpenFlare console email address was changed',
+    [
+      `The email address of the OpenFlare console user "${login}" at ${deps.consolePublicOrigin} was changed on ${new Date().toUTCString()}.`,
+      '',
+      'This address no longer receives password reset links for that user.',
+      'If you did not make this change, contact an owner or admin of the installation: they can disable the user, set its email back and issue a password reset link.',
+    ].join('\n')
+  ).catch((error: unknown) => {
+    // ignore: the change is committed and the response already sent; the operator sees the log.
+    console.error(
+      '[openflare-plane] email change notice failed:',
+      error instanceof Error ? error.message : error
+    )
+  })
+}
+
+/** The console session proved a second factor within the step-up policy's
+ * grace minutes. */
+async function freshStepUp(c: Context, deps: AdminDeps, session: ConsoleSession) {
+  if (!session.hasFactor || session.stepUpAgeSeconds === null) return false
+  const policy = c.get('stepUpPolicy') ?? (await loadStepUpPolicy(deps.pool))
+  return session.stepUpAgeSeconds < policy.graceMinutes * 60
+}
+
 export function registerUsers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/users', async (c) => {
     await managerRole(c, deps)
@@ -644,41 +736,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const body = parse(changePasswordInput, await readJson(c, 8 * 1024))
     const problem = passwordProblem(body.newPassword, principal.login)
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
-    const attempt = reauthAttemptKey(session)
-    const wait = await reserveAttempt(deps.pool, attempt)
-    if (wait > 0) return reauthRateLimited(c, wait)
-    const proved = await verifyCredentials(deps, principal.login, body.currentPassword).catch(
-      async (error: unknown) => {
-        // Busy, not a wrong password: give the attempt back.
-        await releaseAttempt(deps.pool, attempt)
-        throw error
-      }
+    const proved = await proveCurrentPassword(
+      c,
+      deps,
+      session,
+      body.currentPassword,
+      'password_change'
     )
-    if (
-      !proved ||
-      proved.principal.kind !== principal.kind ||
-      proved.principal.login !== principal.login
-    ) {
-      const { lockedForSeconds: locked } = await recordAttemptFailure(deps.pool, attempt)
-      await insertAuditEvent(deps.pool, {
-        actorKind: principal.kind,
-        actorId: principalActor(principal).id,
-        action: 'auth.reauth.failed',
-        resourceKind: 'user',
-        resourceId: principal.login,
-        outcome: 'failed',
-        requestId: requestIdOf(c),
-        sourceIp: requestIp(c),
-        details: {
-          method: 'password',
-          purpose: 'password_change',
-          ...(locked ? { lockedForSeconds: locked } : {}),
-        },
-      }).catch(() => {})
-      if (locked) return reauthRateLimited(c, locked)
-      throw new OfControlError(401, 'The current password is incorrect', 'OF_REAUTH_FAILED')
-    }
-    await releaseAttempt(deps.pool, attempt)
+    if (proved instanceof Response) return proved
     const passwordHash = await hashPassword(body.newPassword)
     const result = await withTransaction(deps, async (db) => {
       const [user] = await rows(
@@ -754,30 +819,77 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         'Changing the profile needs a console session',
         'OF_CONSOLE_SESSION_REQUIRED'
       )
-    const body = parse(updateProfileInput, await readJson(c))
-    const [updated] = await rows(
+    const body = parse(updateProfileInput, await readJson(c, 8 * 1024))
+    const [current] = await rows(
       deps,
-      `update plane_users
-          set email = case when $2 then $3 else email end,
-              display_name = case when $4 then $5 else display_name end
-        where login=$1 and disabled_at is null returning login`,
-      [
-        session.login,
-        body.email !== undefined,
-        body.email ?? null,
-        body.displayName !== undefined,
-        body.displayName ?? null,
-      ]
-    ).catch(emailConflict)
-    if (!updated) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      `select email, (password_hash is not null) as has_password
+         from plane_users where login=$1 and disabled_at is null`,
+      [session.login]
+    )
+    if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+    const oldEmail = current.email == null ? null : String(current.email)
+    const emailChanges = body.email !== undefined && body.email !== oldEmail
+    // How the change of the recovery address was confirmed (audit detail).
+    let emailProof: 'password' | 'legacy_credential' | 'step_up' | undefined
+    if (emailChanges) {
+      if (body.currentPassword !== undefined) {
+        const proved = await proveCurrentPassword(
+          c,
+          deps,
+          session,
+          body.currentPassword,
+          'email_change'
+        )
+        if (proved instanceof Response) return proved
+        emailProof = proved.legacy ? 'legacy_credential' : 'password'
+      } else if (current.has_password !== true && (await freshStepUp(c, deps, session))) {
+        emailProof = 'step_up'
+      } else {
+        throw new OfControlError(
+          403,
+          current.has_password === true
+            ? 'Changing your email needs your current password (`currentPassword`)'
+            : 'Changing your email needs the credential you signed in with (`currentPassword`) or a fresh second-factor confirmation',
+          'OF_REAUTH_REQUIRED'
+        )
+      }
+    }
+    const resetLinksSpent = await withTransaction(deps, async (db) => {
+      const [updated] = await rows(
+        db,
+        `update plane_users
+            set email = case when $2 then $3 else email end,
+                display_name = case when $4 then $5 else display_name end
+          where login=$1 and disabled_at is null returning login`,
+        [
+          session.login,
+          emailChanges,
+          body.email ?? null,
+          body.displayName !== undefined,
+          body.displayName ?? null,
+        ]
+      ).catch(emailConflict)
+      if (!updated) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      if (!emailChanges) return 0
+      // Self-service links went to the old address; links an owner or admin
+      // generated were handed over directly and stay.
+      const { rowCount } = await db.query(
+        `update plane_password_resets set used_at=now()
+          where login=$1 and used_at is null and created_by is null`,
+        [session.login]
+      )
+      return rowCount ?? 0
+    })
     auditHint(c, {
       resourceKind: 'user',
       resourceId: session.login,
       details: {
-        ...(body.email !== undefined ? { email: body.email } : {}),
+        ...(emailChanges ? { email: body.email, previousEmail: oldEmail, emailProof } : {}),
+        ...(resetLinksSpent ? { resetLinksSpent: resetLinksSpent } : {}),
         ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
       },
     })
+    if (emailChanges && oldEmail) notifyEmailChanged(deps, session.login, oldEmail)
     return c.json({ data: mapUser((await loadUser(deps, session.login))!) })
   })
 }

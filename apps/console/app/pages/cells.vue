@@ -21,10 +21,17 @@ const endpointCell = ref<CellInfo | null>(null)
 const endpointText = ref('')
 const endpointError = ref<string | null>(null)
 
+const confirmClearEndpoints = ref(false)
+function closeEndpoints() {
+  if (action.pending.value) return
+  endpointDialog.value = false
+  confirmClearEndpoints.value = false
+}
 function openEndpoints(cell: CellInfo) {
   endpointCell.value = cell
   endpointText.value = (cell.endpoints ?? []).join('\n')
   endpointError.value = null
+  confirmClearEndpoints.value = false
   endpointDialog.value = true
 }
 
@@ -37,6 +44,22 @@ async function submitEndpoints() {
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
   if (endpoints.length === 0) {
+    // Clearing a cell that had endpoints unwires it from the edge, so it
+    // needs an explicit second confirmation before the DELETE goes out.
+    // Decide from the freshest list we can get: the dialog's snapshot may be
+    // stale if another operator wired endpoints after this page loaded.
+    let hadEndpoints = (cell.endpoints ?? []).length > 0
+    try {
+      await refresh()
+    } catch {
+      // Fall back to the snapshot taken when the dialog opened.
+    }
+    const fresh = cells.value.find((c) => c.cellId === cell.cellId)
+    if ((fresh?.endpoints ?? []).length > 0) hadEndpoints = true
+    if (hadEndpoints && !confirmClearEndpoints.value) {
+      confirmClearEndpoints.value = true
+      return
+    }
     // Clearing is a deliberate act: DELETE removes the registry row, which
     // takes the cell out of the edge (the router answers 503-unwired for
     // its workers) without touching placement or state.
@@ -48,6 +71,7 @@ async function submitEndpoints() {
       { success: `endpoints cleared for ${cell.cellId}` }
     )
     if (done !== undefined) {
+      confirmClearEndpoints.value = false
       endpointDialog.value = false
       await refresh()
       await refreshCellSelection()
@@ -179,7 +203,7 @@ async function submitToggleDrain() {
       </table>
     </section>
 
-    <UiDialog :open="endpointDialog" width="460px" @close="endpointDialog = false">
+    <UiDialog :open="endpointDialog" width="460px" @close="closeEndpoints">
       <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
@@ -198,11 +222,34 @@ async function submitToggleDrain() {
               autofocus
               class="inp mono"
               aria-label="Edge endpoints"
+              @input="confirmClearEndpoints = false"
             />
+            <div
+              v-if="confirmClearEndpoints"
+              role="alertdialog"
+              aria-label="Confirm clearing endpoints"
+              style="font-size: 12.5px"
+            >
+              Clear all endpoints for {{ endpointCell?.cellId }}? The cell leaves the edge and its
+              workers answer 503 until endpoints are registered again.
+              <UiButton
+                variant="secondary"
+                type="button"
+                :disabled="action.pending.value"
+                @click="confirmClearEndpoints = false"
+                >Keep endpoints</UiButton
+              >
+            </div>
             <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="endpointDialog = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
+              <UiButton variant="secondary" type="button" @click="closeEndpoints">Cancel</UiButton>
+              <UiButton
+                variant="primary"
+                :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
+                type="submit"
+                :disabled="action.pending.value"
+                >{{ confirmClearEndpoints ? 'Confirm clear endpoints' : 'Save' }}</UiButton
+              >
             </div>
           </form>
     </UiDialog>
