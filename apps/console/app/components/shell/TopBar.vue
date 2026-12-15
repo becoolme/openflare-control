@@ -42,6 +42,9 @@ const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
+const paletteLoading = ref(false)
+const paletteError = ref<string | null>(null)
+let paletteSeq = 0
 
 function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -51,17 +54,25 @@ function onKey(e: KeyboardEvent) {
 }
 watch(paletteOpen, async (openNow) => {
   if (!openNow) return
+  const seq = ++paletteSeq
   paletteQuery.value = ''
+  paletteError.value = null
   await nextTick()
   paletteInput.value?.focus()
   if (activeCell.value) {
+    paletteLoading.value = true
     try {
       const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
       )
+      if (seq !== paletteSeq) return
       paletteWorkers.value = data.workers
-    } catch {
+    } catch (e) {
+      if (seq !== paletteSeq) return
       paletteWorkers.value = []
+      paletteError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (seq === paletteSeq) paletteLoading.value = false
     }
   }
 })
@@ -240,7 +251,22 @@ function goFirst() {
               }}</span>{{ item.label }}
             </a>
             <div
-              v-if="paletteItems.length === 0"
+              v-if="paletteLoading"
+              class="muted"
+              style="padding: 14px 10px; font-size: 13px"
+              role="status"
+              >Loading workers…</div
+            >
+            <div
+              v-else-if="paletteError"
+              class="muted"
+              style="padding: 14px 10px; font-size: 13px"
+              role="alert"
+              >Couldn't load workers — pages are still available.
+              <span class="mono">{{ paletteError }}</span></div
+            >
+            <div
+              v-else-if="paletteItems.length === 0"
               class="muted"
               style="padding: 14px 10px; font-size: 13px"
               >{{ t('topbar.noMatches') }}</div

@@ -668,6 +668,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       )
       if (!user) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       let fingerprint: string
+      let apiKeysRevoked = 0
       if (principal.kind === 'member') {
         // The new random credential is the member's session epoch; the old
         // `ofm_` (legacy sign-in, Basic, credential-derived MCP grants) ends.
@@ -680,6 +681,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         await revokeMemberCredentialGrants(db, principal.login)
       } else {
         fingerprint = userSessionFingerprint(deps, principal.login, String(user.session_epoch))
+        // `ofk_` keys its console sessions minted (`of login` included) end
+        // with the old password, like every other session: rotating a
+        // leaked password must not leave the leaker a `*` key.
+        const { rowCount } = await db.query(
+          'update plane_api_keys set revoked_at=now() where created_by=$1 and revoked_at is null',
+          [principal.login]
+        )
+        apiKeysRevoked = rowCount ?? 0
       }
       // Keep the current session on the new credential; end every other.
       await db.query(
@@ -692,7 +701,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         principal.login,
         session.idHash
       )
-      return { sessionsRevoked }
+      return { sessionsRevoked, apiKeysRevoked }
     })
     auditHint(c, {
       resourceKind: 'user',
@@ -700,6 +709,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: {
         first: proved.legacy,
         ...(result.sessionsRevoked ? { sessionsRevoked: result.sessionsRevoked } : {}),
+        ...(result.apiKeysRevoked ? { revokedApiKeyCount: result.apiKeysRevoked } : {}),
       },
     })
     return c.json({ data: { changed: true, sessionsRevoked: result.sessionsRevoked } })

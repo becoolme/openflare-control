@@ -7772,6 +7772,7 @@ doctor_test_run() {
         case $1 in
           -o) out=$2; shift ;;
           -I) head=1 ;;
+          --resolve) printf 'resolve %s\n' "$2" >>"$DOCTOR_TEST_CALLS"; shift ;;
           *) url=$1 ;;
         esac
         shift
@@ -7793,7 +7794,10 @@ doctor_test_run() {
     edge_openssl() {
       local IFS=' '
       case $1 in
-        s_client) printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' ;;
+        s_client)
+          printf 'openssl %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
+          printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'
+          ;;
         x509)
           case "$*" in
             *-enddate*) printf 'notAfter=Feb 20 12:00:00 2027 GMT\n' ;;
@@ -8016,6 +8020,81 @@ test_doctor_failures_exit_nonzero() {
   assert_eq 1 "$DOCTOR_TEST_RC" 'failed upload exit code' || return 1
   doctor_test_expect_line '^FAIL  backup-dest +offsite r2 \(bucket of-backups\): last upload failed: AccessDenied for \[redacted\]' || return 1
   doctor_test_assert_no_secrets || return 1
+}
+
+test_doctor_containers_overlay_retires_plane_loopback() {
+  test_begin 'doctor does not require the plane-loopback the Containers overlay retires, and its hints carry the overlays'
+
+  # Base topology: a missing plane-loopback is still a failure, and the hint
+  # recreates it from the base file only.
+  doctor_test_fixture doctor-base-loopback
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "missing plane-loopback without the overlay fails ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  containers +plane-loopback: container does not exist' || return 1
+  if grep -Fq 'containers.yml' "$DOCTOR_TEST_OUT"; then
+    test_fail "base-topology hint names an overlay: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # Containers overlay: plane-loopback is retired, so its absence passes.
+  doctor_test_fixture doctor-containers-loopback
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "retired plane-loopback must not fail doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  if grep -Fq 'plane-loopback' "$DOCTOR_TEST_OUT"; then
+    test_fail "overlay doctor still mentions plane-loopback: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # A genuinely missing service gets a recreate hint with every overlay, and
+  # a stalled cell points at cell-controller only.
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\ncell-router|oa-cell-router-1|running|Up 2 hours (healthy)'/}
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":43,"ackStatus":"PENDING","issuedAt":"2026-12-05T11:00:00.000Z"}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing cell-router fails doctor' || return 1
+  doctor_test_expect_line '^FAIL  containers +cell-router: container does not exist' || return 1
+  doctor_test_expect_line "-f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml up -d cell-router" || return 1
+  doctor_test_expect_line 'the cell cannot pull from the plane: check the cell-controller container and its logs' || return 1
+  if grep -Fq 'plane-loopback' "$DOCTOR_TEST_OUT"; then
+    test_fail "overlay doctor hints mention plane-loopback: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+test_doctor_probes_the_traefik_bind_address() {
+  test_begin 'doctor probes TLS and the edge on the OF_TLS_BIND address Traefik publishes, loopback otherwise'
+
+  doctor_test_fixture doctor-edge-loopback
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "default bind doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  grep -Fq 'openssl s_client -connect 127.0.0.1:443 -servername console.example.com' "$DOCTOR_TEST_CALLS" || {
+    test_fail "default bind TLS probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  grep -Fq 'resolve openflare-doctor-probe.example.com:443:127.0.0.1' "$DOCTOR_TEST_CALLS" || {
+    test_fail "default bind edge probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+
+  doctor_test_fixture doctor-edge-bind
+  printf 'OF_TLS_BIND=203.0.113.10\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "pinned bind doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  grep -Fq 'openssl s_client -connect 203.0.113.10:443 -servername console.example.com' "$DOCTOR_TEST_CALLS" || {
+    test_fail "pinned bind TLS probe did not use OF_TLS_BIND: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  grep -Fq 'resolve openflare-doctor-probe.example.com:443:203.0.113.10' "$DOCTOR_TEST_CALLS" || {
+    test_fail "pinned bind edge probe did not use OF_TLS_BIND: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  if grep -Fq '127.0.0.1:443' "$DOCTOR_TEST_CALLS"; then
+    test_fail "pinned bind still probes loopback: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-edge-wildcard
+  printf 'OF_TLS_BIND=0.0.0.0\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  grep -Fq 'openssl s_client -connect 127.0.0.1:443 ' "$DOCTOR_TEST_CALLS" || {
+    test_fail "wildcard bind TLS probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
 }
 
 test_doctor_standalone_trust_reporting() {
@@ -10622,6 +10701,8 @@ INSTALLER_TESTS=(
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
   test_doctor_failures_exit_nonzero
+  test_doctor_containers_overlay_retires_plane_loopback
+  test_doctor_probes_the_traefik_bind_address
   test_doctor_standalone_trust_reporting
   test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine

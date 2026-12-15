@@ -12,32 +12,47 @@ import {
 const props = defineProps<{ cell: string; team: string; name: string; workerId: string }>()
 const { has } = useCellCapabilities()
 const rows = ref<ContainerListRow[]>([])
+const error = ref('')
 const hasApps = computed(() => rows.value.some(isStandaloneRow))
+async function loadRelated() {
+  const { cell, team, name } = props
+  rows.value = []
+  error.value = ''
+  if (!cell || !(has('containers') || has('standaloneContainers'))) return
+  try {
+    const res = await consoleApi<{ containers: ContainerListRow[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/containers`
+    )
+    if (cell !== props.cell || name !== props.name) return
+    rows.value = (res.containers ?? []).filter((r) =>
+      isStandaloneRow(r)
+        ? r.teamId === team && r.workerName === name
+        : r.workerId === props.workerId
+    )
+  } catch (e) {
+    if (cell !== props.cell || name !== props.name) return
+    rows.value = []
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
 watch(
   () => [props.cell, props.team, props.name] as const,
-  async ([cell, team, name]) => {
-    rows.value = []
-    if (!cell || !(has('containers') || has('standaloneContainers'))) return
-    try {
-      const res = await consoleApi<{ containers: ContainerListRow[] }>(
-        `/api/v1/cells/${encodeURIComponent(cell)}/containers`
-      )
-      if (cell !== props.cell || name !== props.name) return
-      rows.value = (res.containers ?? []).filter((r) =>
-        isStandaloneRow(r)
-          ? r.teamId === team && r.workerName === name
-          : r.workerId === props.workerId
-      )
-    } catch {
-      rows.value = []
-    }
-  },
-  { immediate: true }
+  () => void loadRelated(),
+  {
+    immediate: true,
+  }
 )
 </script>
 
 <template>
-  <section v-if="rows.length" class="card" style="padding: 16px" data-related-containers>
+  <section v-if="error" class="card" style="padding: 16px" data-related-containers-error>
+    <div class="ch-h"><span class="t">Related containers</span></div>
+    <p class="muted" role="alert" style="font-size: 12.5px; margin: 4px 0 0">
+      Could not load related containers: {{ error }}
+      <UiButton size="sm" @click="loadRelated">Retry</UiButton>
+    </p>
+  </section>
+  <section v-else-if="rows.length" class="card" style="padding: 16px" data-related-containers>
     <div class="ch-h"
       ><span class="t">Related containers</span
       ><NuxtLink v-if="hasApps" :to="APPS_PAGE" class="muted" style="font-size: 12.5px"

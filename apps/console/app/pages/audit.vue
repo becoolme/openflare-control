@@ -66,12 +66,20 @@ const exportHref = (format: 'csv' | 'json') =>
 
 // Reading the audit log is a step-up action: a plain download link cannot
 // carry the confirmation, so the export goes through stepUpDownload.
+const exportError = ref<string | null>(null)
+const exportPending = ref(false)
 async function exportAudit(format: 'csv' | 'json') {
-  error.value = null
+  if (exportPending.value) return
+  exportPending.value = true
+  exportError.value = null
   try {
     await stepUpDownload(exportHref(format), `audit-events.${format}`)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    // Kept separate from the list error so a failed export never hides the
+    // events already on screen.
+    exportError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    exportPending.value = false
   }
 }
 
@@ -91,11 +99,12 @@ onMounted(() => load())
           {{ t('audit.subtitle') }}
         </p>
       </div>
-      <div style="display: flex; gap: 8px">
-        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
-        <UiButton size="sm" data-export="json" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
+      <div style="display: flex; gap: 8px; align-items: center">
+        <UiButton size="sm" data-export="csv" :disabled="exportPending" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
+        <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
+    <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">Export failed: {{ exportError }}</p>
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">

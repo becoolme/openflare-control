@@ -231,7 +231,9 @@
                         "observability:read",
                         "observability:write",
                         "vectorize:read",
-                        "vectorize:write"
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -485,7 +487,9 @@
                         "observability:read",
                         "observability:write",
                         "vectorize:read",
-                        "vectorize:write"
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -973,7 +977,9 @@
                         "observability:read",
                         "observability:write",
                         "vectorize:read",
-                        "vectorize:write"
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -2376,7 +2382,7 @@
       "post": {
         "operationId": "post_auth_password",
         "summary": "Set or change your own password",
-        "description": "Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.",
+        "description": "Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included) and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.",
         "tags": [
           "management"
         ],
@@ -20426,12 +20432,12 @@
           },
           {
             "apiKey": [
-              "teams:read"
+              "flagship:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:read"
+          "flagship:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -20485,12 +20491,12 @@
           },
           {
             "apiKey": [
-              "teams:write"
+              "flagship:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:write"
+          "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -20542,12 +20548,12 @@
           },
           {
             "apiKey": [
-              "teams:write"
+              "flagship:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:write"
+          "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false

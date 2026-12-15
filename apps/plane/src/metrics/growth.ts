@@ -17,6 +17,13 @@ import { runWithJobContext } from '../observability.js'
 export const PLANE_GROWTH_NODE = 'plane'
 export const PLANE_GROWTH_CELL = 'plane'
 export const DEFAULT_TABLE_GROWTH_INTERVAL_MS = 300_000
+/**
+ * Shortest sane sampling interval. The catalog query behind one sample can
+ * take seconds on a contended Postgres; allowing sub-minute intervals (the
+ * deployment env once permitted 1ms) would hammer the catalog even with
+ * single-flight ticks, so anything below this is rejected.
+ */
+export const MIN_TABLE_GROWTH_INTERVAL_MS = 60_000
 
 /**
  * Append-only or otherwise growth-prone tables worth trend lines. The list is
@@ -135,23 +142,49 @@ export function startTableGrowthSampler(
     log?: (msg: string, extra?: object) => void
     reportError?: (error: unknown) => void
   } = {}
-): { stop(): void } {
+): { stop(): void; runOnce(): Promise<void> } {
   const intervalMs = opts.intervalMs ?? DEFAULT_TABLE_GROWTH_INTERVAL_MS
-  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
-    throw new Error('table growth interval must be a positive integer')
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < MIN_TABLE_GROWTH_INTERVAL_MS) {
+    throw new Error(
+      `table growth interval must be an integer of at least ${MIN_TABLE_GROWTH_INTERVAL_MS}ms`
+    )
   }
-  const tick = () =>
-    runWithJobContext('table-growth-sampler', async () => {
+  // Single-flight, like the metrics runner: a tick that finds a previous
+  // sample still awaiting its catalog query is skipped instead of stacking
+  // concurrent queries (and pool connections) on an already degraded
+  // Postgres. The slot frees in `finally`, so one failure cannot wedge it.
+  let inFlight: Promise<void> | null = null
+  let stopped = false
+  const tick = (): Promise<void> => {
+    if (stopped) return Promise.resolve()
+    if (inFlight) return inFlight
+    inFlight = runWithJobContext('table-growth-sampler', async () => {
       try {
         await writeTableGrowth(db, sink, { tables: opts.tables })
       } catch (error) {
-        if (opts.reportError) opts.reportError(error)
-        else opts.log?.('table growth sampler failed', { error: String(error) })
+        try {
+          if (opts.reportError) opts.reportError(error)
+          else opts.log?.('table growth sampler failed', { error: String(error) })
+        } catch {
+          // ignore: a throwing reporter must not reject the tick (the
+          // interval discards it, which would surface as an unhandled
+          // rejection) or wedge the single-flight slot
+        }
       }
+    }).finally(() => {
+      inFlight = null
     })
+    return inFlight
+  }
   const timer = setInterval(() => void tick(), intervalMs)
   timer.unref()
-  return { stop: () => clearInterval(timer) }
+  return {
+    stop: () => {
+      stopped = true
+      clearInterval(timer)
+    },
+    runOnce: tick,
+  }
 }
 
 /** Fixed cumulative bounds; the first bucket starts below a fast sweep. */

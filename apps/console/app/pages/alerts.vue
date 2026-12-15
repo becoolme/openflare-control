@@ -168,20 +168,20 @@ async function create() {
 const rulePath = (rule: AlertRule) => `/api/v1/metrics/alert-rules/${encodeURIComponent(rule.ruleId)}`
 
 async function toggle(rule: AlertRule) {
-  await action.run(
+  const done = await action.run(
     () => consoleApi(rulePath(rule), { method: 'PATCH', body: { enabled: !rule.enabled } }),
     { success: `${rule.name} ${rule.enabled ? 'disabled' : 'enabled'}` }
   )
-  await refreshRules()
+  if (done !== undefined) await refreshRules()
 }
 
 async function remove(rule: AlertRule) {
   if (!window.confirm(`Delete alert rule '${rule.name}'? Its open alerts resolve on the next round.`))
     return
-  await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
+  const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
     success: `${rule.name} deleted`,
   })
-  await refreshRules()
+  if (done !== undefined) await refreshRules()
 }
 
 function describe(rule: AlertRule): string {
@@ -307,7 +307,7 @@ const matchText = (rule: AlertRule) =>
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
           <UiButton size="sm" @click="showForm = false">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :loading="action.pending.value">Create rule</UiButton>
+          <UiButton variant="primary" size="sm" type="submit">Create rule</UiButton>
         </div>
       </form>
     </section>
@@ -338,8 +338,8 @@ const matchText = (rule: AlertRule) =>
             <td class="sm mono">{{ r.bucket }}</td>
             <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? 'Enabled' : 'Disabled' }}</UiBadge></td>
             <td><div class="tbl-acts">
-              <UiButton size="sm" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
-              <UiButton size="sm" class="danger" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
+              <UiButton size="sm" class="danger" :disabled="action.pending.value" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
             </div></td>
           </tr>
         </tbody>

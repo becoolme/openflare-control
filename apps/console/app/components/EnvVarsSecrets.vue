@@ -169,6 +169,13 @@ const pasteOpen = ref(false)
 const pasteText = ref('')
 const pasteError = ref<string | null>(null)
 const pasteTarget = ref<'vars' | 'secrets'>('vars')
+const pasteBusy = ref(false)
+function closePaste() {
+  // Closing mid-save would strand the loop's failure report on a hidden
+  // dialog while the remaining entries keep submitting.
+  if (pasteBusy.value) return
+  pasteOpen.value = false
+}
 
 function openPaste(target: 'vars' | 'secrets') {
   pasteTarget.value = target
@@ -179,21 +186,27 @@ function openPaste(target: 'vars' | 'secrets') {
 
 const parsedFile = computed(() => parseEnvFile(pasteText.value))
 async function applyPaste() {
+  if (pasteBusy.value) return
   pasteError.value = null
   const { entries, errors } = parsedFile.value
   if (!entries.length || errors.length) return
   const base = props.path
   const kind = pasteTarget.value
   const failed: string[] = []
-  for (const entry of entries) {
-    const done = await action.run(() =>
-      writeEnv(
-        `${base}/${kind === 'vars' ? 'vars' : 'secrets'}/${encodeURIComponent(entry.key)}`,
-        'PUT',
-        { value: entry.value }
+  pasteBusy.value = true
+  try {
+    for (const entry of entries) {
+      const done = await action.run(() =>
+        writeEnv(
+          `${base}/${kind === 'vars' ? 'vars' : 'secrets'}/${encodeURIComponent(entry.key)}`,
+          'PUT',
+          { value: entry.value }
+        )
       )
-    )
-    if (done === undefined) failed.push(entry.key)
+      if (done === undefined) failed.push(entry.key)
+    }
+  } finally {
+    pasteBusy.value = false
   }
   if (failed.length) {
     pasteError.value = `Failed: ${failed.join(', ')}`
@@ -354,7 +367,13 @@ async function copyEnv() {
   </section>
 
   <!-- .env bulk paste dialog -->
-  <UiDialog :open="pasteOpen" label="Paste .env" width="520px" @close="pasteOpen = false">
+  <UiDialog
+    :open="pasteOpen"
+    label="Paste .env"
+    width="520px"
+    :static="pasteBusy"
+    @close="closePaste"
+  >
     <template #title>Paste .env into {{ pasteTarget }}</template>
     <div class="dlg-body">
       <textarea
@@ -375,14 +394,17 @@ async function copyEnv() {
         pasteError
       }}</p>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
+        <UiButton variant="secondary" :disabled="pasteBusy" @click="closePaste">Cancel</UiButton>
         <UiButton
           variant="primary"
           :disabled="
-            action.pending.value || !parsedFile.entries.length || parsedFile.errors.length > 0
+            pasteBusy ||
+            action.pending.value ||
+            !parsedFile.entries.length ||
+            parsedFile.errors.length > 0
           "
           @click="applyPaste"
-          >{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton
+          >{{ pasteBusy || action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton
         >
       </div>
     </div>
