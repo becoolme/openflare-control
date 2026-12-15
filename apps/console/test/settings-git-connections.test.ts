@@ -208,6 +208,20 @@ describe('settings git connection management', () => {
     expect(section.get('[data-test="git-connection-webhook-secret"]').text()).toBe('rotated-secret')
   })
 
+  it('surfaces an item read failure without opening a stale edit dialog', async () => {
+    mocks.gitConnection.mockRejectedValue(new Error('connection missing'))
+    const page = mountPage()
+    await flushPromises()
+
+    await openEdit(page)
+    await flushPromises()
+
+    const section = page.get('section.git-connections')
+    expect(section.text()).toContain('connection missing')
+    expect(section.text()).not.toContain('Edit connection')
+    expect(mocks.patchGitConnection).not.toHaveBeenCalled()
+  })
+
   it('does not race duplicate edit clicks while the item read is in flight', async () => {
     let finishRead!: (value: { connection: GitConnectionInfo }) => void
     mocks.gitConnection.mockImplementation(

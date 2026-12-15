@@ -60,7 +60,7 @@
       "operation": "GET /api/v1/certificates",
       "decision": "intentional",
       "client": "operator-controlled migration automation",
-      "reason": "Imported-certificate metadata is master-token migration evidence for automation. The console is not the intended client for a one-shot host-local migration artifact.",
+      "reason": "Imported-certificate metadata is master-token migration evidence for automation. The console is not a master-token client for a one-shot migration artifact.",
       "evidence": [
         {
           "file": "docs/acme-json-import.md",
@@ -73,7 +73,7 @@
       "operation": "POST /api/v1/certificates/import",
       "decision": "intentional",
       "client": "operator-controlled migration automation",
-      "reason": "ACME import is a one-shot master-token migration action whose input already lives on the plane host. The installer uses the equivalent in-plane importer, while the API remains for operator-controlled migration automation.",
+      "reason": "ACME import is a one-shot master-token migration action. The installer uses the equivalent in-plane importer, while the API remains for operator-controlled migration automation.",
       "evidence": [
         {
           "file": "docs/acme-json-import.md",

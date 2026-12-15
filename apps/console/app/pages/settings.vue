@@ -280,6 +280,7 @@ async function openGitConnectionEdit(connection: GitConnectionInfo) {
 
 function closeGitConnectionDialog() {
   gitConnectionDialogOpen.value = false
+  gitConnectionForm.accessToken = ''
   gitConnectionFormError.value = null
   gitConnectionFormActionError.value = null
 }

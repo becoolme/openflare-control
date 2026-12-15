@@ -232,6 +232,7 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
         label="Copy the webhook secret"
         width="520px"
         alert
+        static
         @close="emit('dismissSecret')"
       >
         <div class="dlg-h">Copy the webhook secret</div>

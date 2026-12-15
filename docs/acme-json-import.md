@@ -54,7 +54,7 @@ curl -fsS \
 - `GET /api/v1/certificates` lists imported metadata only — never key bytes.
 - The import and list routes are master-token-only and intentionally API-only.
   Their intended client is operator-controlled migration automation; the console
-  is not meant to upload a file that already lives on the plane host.
+  is not a master-token client for a one-shot migration artifact.
 
 The response separates:
 

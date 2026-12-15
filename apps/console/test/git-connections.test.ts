@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GitConnections from '~/components/GitConnections.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
+import Dialog from '~/components/ui/Dialog.vue'
 import Select from '~/components/ui/Select.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
 import {
@@ -238,6 +239,7 @@ describe('GitConnections', () => {
     )
     expect(wrapper.text()).toContain('shown exactly once')
     expect(wrapper.text()).toContain(connection.webhookPath)
+    expect(wrapper.findAllComponents(Dialog)[1]?.props('static')).toBe(true)
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'I saved it')!
