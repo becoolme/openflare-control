@@ -1,0 +1,412 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  computed,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
+import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
+import D1TableExplorer from '~/components/D1TableExplorer.vue'
+import MetricChart from '~/components/MetricChart.vue'
+import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
+import RowMenu from '~/components/RowMenu.vue'
+import TopBar from '~/components/shell/TopBar.vue'
+import UiDialog from '~/components/ui/Dialog.vue'
+import UiIconButton from '~/components/ui/IconButton.vue'
+import TailPage from '~/pages/observability/tail.vue'
+import { emptySpecDraft } from '~/utils/standaloneContainers'
+
+const d1Mocks = vi.hoisted(() => ({
+  consoleApi: vi.fn(),
+  waitForOp: vi.fn(),
+}))
+vi.mock('~/composables/useConsoleApi', () => ({
+  consoleApi: d1Mocks.consoleApi,
+  waitForOp: d1Mocks.waitForOp,
+  ConsoleApiError: class ConsoleApiError extends Error {},
+}))
+
+const routerPush = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-router')>()
+  return { ...actual, useRouter: () => ({ push: routerPush }) }
+})
+
+function keydown(el: Element, key: string, init: KeyboardEventInit = {}) {
+  el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+}
+
+function stubVueAutoImports() {
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    reactive,
+    onMounted,
+    onBeforeUnmount,
+    definePageMeta: () => undefined,
+  }))
+    vi.stubGlobal(name, value)
+}
+
+afterEach(() => {
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe('UiDialog keyboard interaction', () => {
+  const Host = defineComponent({
+    components: { UiDialog },
+    setup() {
+      const open = ref(false)
+      return { open }
+    },
+    template: `
+      <button class="opener" type="button" @click="open = true">Open details</button>
+      <UiDialog :open="open" label="Example dialog" width="320px" @close="open = false">
+        <input aria-label="Name">
+        <button type="button">Save</button>
+      </UiDialog>`,
+  })
+
+  it('focuses the dialog, traps Tab, closes on Escape and restores the opener', async () => {
+    const w = mount(Host, { attachTo: document.body })
+    const opener = w.get<HTMLButtonElement>('.opener')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+
+    const panel = document.body.querySelector<HTMLElement>('[role="dialog"]')
+    expect(panel).not.toBeNull()
+    expect(document.activeElement).toBe(panel)
+
+    keydown(panel!, 'Tab')
+    const input = document.body.querySelector<HTMLElement>('input[aria-label="Name"]')!
+    expect(document.activeElement).toBe(input)
+    keydown(input, 'Tab', { shiftKey: true })
+    const save = document.body.querySelector<HTMLElement>('button:not(.opener)')!
+    expect(document.activeElement).toBe(save)
+    keydown(save, 'Tab')
+    expect(document.activeElement).toBe(input)
+
+    keydown(input, 'Escape')
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener.element)
+    w.unmount()
+  })
+
+  it('uses the title as the accessible name when no label prop is given', async () => {
+    const w = mount(UiDialog, {
+      attachTo: document.body,
+      props: { open: true, title: 'Delete thing' },
+      slots: { default: '<p>Are you sure?</p>' },
+    })
+    await flushPromises()
+    const panel = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    const heading = panel.querySelector<HTMLElement>('.dlg-h')!
+    expect(panel.getAttribute('aria-label')).toBeNull()
+    expect(panel.getAttribute('aria-labelledby')).toBe(heading.id)
+    w.unmount()
+  })
+})
+
+describe('RowMenu keyboard interaction', () => {
+  const actions = [
+    { key: 'open', label: 'Open' },
+    { key: 'copy', label: 'Copy URL' },
+    { key: 'delete', label: 'Delete', danger: true },
+  ]
+  const Host = defineComponent({
+    setup() {
+      const open = ref(false)
+      return () =>
+        h('div', [
+          h(
+            'button',
+            { class: 'opener', type: 'button', onClick: () => (open.value = true) },
+            'More'
+          ),
+          open.value
+            ? h(RowMenu, {
+                actions,
+                x: 10,
+                y: 10,
+                onClose: () => (open.value = false),
+                onPick: () => (open.value = false),
+              })
+            : null,
+        ])
+    },
+  })
+
+  it('focuses the first item, arrows through items and restores focus on Escape', async () => {
+    const w = mount(Host, { attachTo: document.body })
+    const opener = w.get<HTMLButtonElement>('.opener')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+
+    const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(items()).toHaveLength(3)
+    expect(document.activeElement).toBe(items()[0])
+
+    keydown(document.activeElement!, 'ArrowDown')
+    expect(document.activeElement).toBe(items()[1])
+    keydown(document.activeElement!, 'End')
+    expect(document.activeElement).toBe(items()[2])
+    keydown(document.activeElement!, 'ArrowDown')
+    expect(document.activeElement).toBe(items()[0])
+    keydown(document.activeElement!, 'Home')
+    expect(document.activeElement).toBe(items()[0])
+
+    keydown(document.activeElement!, 'Escape')
+    await flushPromises()
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(opener.element)
+    w.unmount()
+  })
+})
+
+describe('MetricChart keyboard inspection', () => {
+  it('moves the inspected bucket with arrows, Home and End and describes its values', async () => {
+    stubVueAutoImports()
+    const points = [0.1, 0.2, 0.3].map((v, i) => ({ t: i * 60_000, v }))
+    const w = mount(MetricChart, {
+      attachTo: document.body,
+      props: {
+        title: 'CPU',
+        series: [{ label: 'cell-1', points }],
+        format: (v: number) => `${Math.round(v * 100)}%`,
+      },
+    })
+    const plot = w.get('[data-plot]')
+    expect(plot.attributes('tabindex')).toBe('0')
+    const describedBy = plot.attributes('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    const live = document.getElementById(describedBy!)!
+    expect(live.textContent).toContain('arrow keys')
+
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('[data-tooltip]').text()).toContain('20%')
+    expect(live.textContent).toContain('cell-1: 20%')
+    keydown(plot.element, 'Home')
+    await nextTick()
+    expect(w.get('[data-tooltip]').text()).toContain('10%')
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(w.get('[data-tooltip]').text()).toContain('30%')
+    keydown(plot.element, 'Escape')
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('D1 table cell inspection', () => {
+  function mockD1Op() {
+    d1Mocks.consoleApi.mockImplementation(
+      async (_path: string, init?: { body?: { sql?: string } }) => {
+        const sql = init?.body?.sql ?? ''
+        return { opId: sql.startsWith('SELECT COUNT') ? 'data' : 'schema' }
+      }
+    )
+    d1Mocks.waitForOp.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'data') {
+        return {
+          status: 'DONE',
+          result: {
+            results: [
+              { results: [{ n: 1 }], meta: {} },
+              { results: [{ id: 1, note: 'a long value' }], meta: {} },
+            ],
+          },
+        }
+      }
+      return {
+        status: 'DONE',
+        result: {
+          results: [
+            {
+              results: [
+                { cid: 0, name: 'id', type: 'INTEGER', notnull: 0, dflt_value: null, pk: 1 },
+              ],
+              meta: {},
+            },
+            { results: [], meta: {} },
+            { results: [], meta: {} },
+            {
+              results: [{ type: 'table', sql: 'CREATE TABLE t (id INTEGER PRIMARY KEY)' }],
+              meta: {},
+            },
+          ],
+        },
+      }
+    })
+  }
+
+  it('exposes each truncated value through a named button', async () => {
+    stubVueAutoImports()
+    mockD1Op()
+    const w = mount(D1TableExplorer, {
+      props: { cell: 'cell-1', database: 'db-1', table: 'notes' },
+    })
+    await flushPromises()
+    const button = w.get('button[aria-label="Inspect note in row 1"]')
+    expect(button.text()).toBe('a long value')
+    await button.trigger('click')
+    expect(w.emitted('inspect')).toEqual([['note — row 1', 'a long value']])
+    w.unmount()
+  })
+})
+
+describe('ContainerSpecForm custom instance preset', () => {
+  it('keeps Current available after another preset is chosen', async () => {
+    stubVueAutoImports()
+    const custom = { vcpuMicros: 750_000, memoryMib: 768, diskMb: 3000 }
+    const spec = ref({ ...emptySpecDraft(), instancePreset: 'custom' })
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(ContainerSpecForm, { modelValue: spec.value, currentInstance: custom, teamId: null })
+      },
+    })
+    const w = mount(Host)
+    const current = () => w.findAll('[role="radio"]').find((b) => b.text().includes('Current'))!
+    expect(current().attributes('aria-checked')).toBe('true')
+    await w.findAll('[role="radio"]')[0]!.trigger('click')
+    expect(spec.value.instancePreset).toBe('xs')
+    expect(current().exists()).toBe(true)
+    expect(current().attributes('aria-checked')).toBe('false')
+    await current().trigger('click')
+    expect(spec.value.instancePreset).toBe('custom')
+    expect(current().attributes('aria-checked')).toBe('true')
+    w.unmount()
+  })
+})
+
+describe('R2PublicAccessDialog accessible names', () => {
+  it('names the domain input and every removal button', async () => {
+    stubVueAutoImports()
+    vi.stubGlobal('useAction', () => ({ pending: ref(false), run: vi.fn() }))
+    vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+    const w = mount(R2PublicAccessDialog, {
+      attachTo: document.body,
+      props: {
+        cell: 'cell-1',
+        bucket: {
+          bucket_name: 'files',
+          bucket_id: 'b1',
+          team_id: 'team-1',
+          cluster_id: 'cell-1',
+          created_at: '',
+          public_access: true,
+          domains: ['files.example.com', 'cdn.example.com'],
+        },
+      },
+      global: { components: { UiIconButton } },
+    })
+    await flushPromises()
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.querySelector('.domain-add input')?.getAttribute('aria-label')).toBe(
+      'Domain hostname (leave blank for automatic)'
+    )
+    const removals = [...dialog.querySelectorAll<HTMLElement>('.domain-row button')]
+    expect(removals.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Remove files.example.com',
+      'Remove cdn.example.com',
+    ])
+    w.unmount()
+  })
+})
+
+describe('command palette keyboard interaction', () => {
+  const cellRefs = {
+    cells: ref([{ cellId: 'cell-1' }]),
+    cellId: ref('cell-1'),
+    activeCell: ref('cell-1'),
+    refresh: vi.fn(),
+  }
+  const teamRefs = {
+    teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
+    teamId: ref('team-1'),
+    refresh: vi.fn(),
+  }
+
+  beforeEach(() => {
+    routerPush.mockReset()
+    vi.stubGlobal('useCellSelection', () => cellRefs)
+    vi.stubGlobal('useTeamSelection', () => teamRefs)
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref(null),
+      refresh: vi.fn(),
+      signOut: vi.fn(),
+    }))
+    vi.stubGlobal('useToasts', () => ({ err: vi.fn() }))
+    vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
+    vi.stubGlobal('useTheme', () => ({ theme: ref('light'), toggleTheme: vi.fn() }))
+    vi.stubGlobal(
+      'consoleApi',
+      vi.fn(async () => ({ workers: [] }))
+    )
+  })
+
+  it('moves focus through results and returns focus to Search on Escape', async () => {
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+    await search.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    expect(document.activeElement).toBe(input)
+    const links = () => [...dialog.querySelectorAll<HTMLElement>('.pal-item')]
+    expect(links().length).toBeGreaterThan(3)
+
+    keydown(input, 'ArrowDown')
+    await nextTick()
+    expect(document.activeElement).toBe(links()[1])
+    keydown(document.activeElement!, 'ArrowUp')
+    expect(document.activeElement).toBe(links()[0])
+    keydown(document.activeElement!, 'End')
+    expect(document.activeElement).toBe(links().at(-1))
+    keydown(document.activeElement!, 'Home')
+    expect(document.activeElement).toBe(links()[0])
+
+    keydown(document.activeElement!, 'Escape')
+    await flushPromises()
+    expect(document.body.querySelector('.dlg')).toBeNull()
+    expect(document.activeElement).toBe(search.element)
+    w.unmount()
+  })
+})
+
+describe('live tail filter labels', () => {
+  it('names both text inputs', () => {
+    stubVueAutoImports()
+    vi.stubGlobal('useRoute', () => ({ path: '/observability/tail', query: {} }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        onopen: (() => void) | null = null
+        onerror: (() => void) | null = null
+        addEventListener() {}
+        close() {}
+      }
+    )
+    const w = mount(TailPage)
+    expect(w.get('input[aria-label="Worker ids"]').exists()).toBe(true)
+    expect(w.get('input[aria-label="Message contains"]').exists()).toBe(true)
+    w.unmount()
+  })
+})

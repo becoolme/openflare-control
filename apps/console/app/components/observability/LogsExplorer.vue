@@ -669,14 +669,23 @@ const timelineMetaOf = (row: LogRow) => {
                   }}</UiBadge></td
                 >
                 <td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
-                <td style="max-width: 520px"
-                  ><div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{
-                    row.message
-                  }}</div
-                  ><div v-if="row.invocationId" class="mono dim" style="font-size: 11px">{{
-                    row.invocationId
-                  }}</div></td
-                >
+                <td style="max-width: 520px">
+                  <button
+                    v-if="row.invocationId"
+                    type="button"
+                    class="log-open"
+                    :aria-label="`Open invocation ${row.invocationId}`"
+                    @click.stop="openInvocation(row.invocationId)"
+                  >
+                    <span class="log-open-msg">{{ row.message }}</span>
+                    <span class="mono dim log-open-id">{{ row.invocationId }}</span>
+                  </button>
+                  <div
+                    v-else
+                    style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                    >{{ row.message }}</div
+                  >
+                </td>
                 <td class="mono" style="font-size: 12px" :title="hint"
                   >{{ row.clientIp || '—' }}
                   <span v-if="row.country" class="dim">{{ row.country }}</span></td
@@ -707,15 +716,16 @@ const timelineMetaOf = (row: LogRow) => {
               >
                 <td class="mono">{{ fmt(row.startedAtMs) }}</td><td>{{ row.trigger || '—' }}</td
                 ><td class="mono" style="font-size: 12px">{{ row.workerId.split(':').at(-1) }}</td>
-                <td
-                  style="
-                    max-width: 340px;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                  "
-                  >{{ row.method }} {{ row.url || '' }}</td
-                >
+                <td style="max-width: 340px">
+                  <button
+                    type="button"
+                    class="log-open log-open-request"
+                    :aria-label="`Open invocation ${row.invocationId}`"
+                    @click.stop="openInvocation(row.invocationId)"
+                    ><span v-if="row.method" class="mono">{{ row.method }} </span
+                    >{{ row.url || '' }}</button
+                  >
+                </td>
                 <td
                   ><UiBadge
                     :tone="row.outcome === 'exception' || (row.status ?? 0) >= 500 ? 'err' : 'neu'"
@@ -917,6 +927,32 @@ const timelineMetaOf = (row: LogRow) => {
 </template>
 
 <style scoped>
+.log-open {
+  display: block;
+  width: 100%;
+  max-width: inherit;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.log-open-msg,
+.log-open-request {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-open-msg {
+  display: block;
+}
+.log-open-id {
+  display: block;
+  font-size: 11px;
+}
 .inv-drawer {
   position: absolute;
   right: 0;

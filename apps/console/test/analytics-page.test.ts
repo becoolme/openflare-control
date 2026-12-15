@@ -54,9 +54,9 @@ describe('analytics engine page', () => {
     const page = mountPage()
     await flushPromises()
     expect((page.find('input').element as HTMLInputElement).value).toBe('my_dataset')
-    expect((page.find('textarea').element as HTMLTextAreaElement).value).toContain(
-      'FROM my_dataset'
-    )
+    const sql = page.get('textarea')
+    expect(sql.attributes('aria-label')).toBe('SQL query')
+    expect((sql.element as HTMLTextAreaElement).value).toContain('FROM my_dataset')
     expect(page.text()).not.toContain('openflare_logs')
     expect(page.find('[data-testid="ae-write-example"]').text()).toContain('writeDataPoint')
     expect(page.text()).toContain('Run a query to see results.')

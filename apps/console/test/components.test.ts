@@ -7,6 +7,10 @@ import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
 import ErrorDetail from '~/components/ui/ErrorDetail.vue'
+import Menu from '~/components/ui/Menu.vue'
+import MenuItem from '~/components/ui/MenuItem.vue'
+import Num from '~/components/ui/Num.vue'
+import Tab from '~/components/ui/Tab.vue'
 
 /** Renders NuxtLink as a plain anchor so tests do not need a router. */
 const NuxtLink = defineComponent({
@@ -163,6 +167,61 @@ describe('ResourceBindingChip', () => {
   it('lets the board override the label', () => {
     const wrapper = mount(BindingChip, { props: { kind: 'kv', label: 'SESSIONS' } })
     expect(wrapper.find('b').text()).toBe('SESSIONS')
+  })
+})
+
+describe('UiMenu', () => {
+  it('exposes menu semantics on the container and both item variants', () => {
+    const wrapper = mount(Menu, {
+      props: { label: 'Row actions' },
+      slots: { default: '<button type="button">Open</button>' },
+    })
+    expect(wrapper.attributes('role')).toBe('menu')
+    expect(wrapper.attributes('aria-label')).toBe('Row actions')
+
+    const linked = mount(MenuItem, {
+      props: { to: '/workers' },
+      slots: { default: 'Open' },
+      global,
+    })
+    expect(linked.attributes('role')).toBe('menuitem')
+    expect(linked.attributes('href')).toBe('/workers')
+    const action = mount(MenuItem, { slots: { default: 'Rename' }, global })
+    expect(action.attributes('role')).toBe('menuitem')
+    expect(action.attributes('href')).toBe('#')
+  })
+})
+
+describe('UiTab', () => {
+  it('renders navigation only when a destination exists', () => {
+    const linked = mount(Tab, {
+      props: { to: '/workers', active: true },
+      slots: { default: 'Workers' },
+      global,
+    })
+    expect(linked.element.tagName).toBe('A')
+    expect(linked.attributes('href')).toBe('/workers')
+
+    const current = mount(Tab, { slots: { default: 'Current' }, global })
+    expect(current.element.tagName).toBe('SPAN')
+    expect(current.attributes('href')).toBeUndefined()
+    expect(current.attributes('aria-current')).toBe('page')
+  })
+})
+
+describe('UiNum', () => {
+  it('makes the exact compacted value available to keyboard and assistive-tech users', () => {
+    const wrapper = mount(Num, { props: { value: 1_389_730 } })
+    expect(wrapper.text()).toBe('1.39M')
+    expect(wrapper.attributes()).toMatchObject({
+      title: '1,389,730',
+      tabindex: '0',
+      'aria-label': '1,389,730',
+    })
+
+    const exact = mount(Num, { props: { value: 42 } })
+    expect(exact.attributes('tabindex')).toBeUndefined()
+    expect(exact.attributes('aria-label')).toBeUndefined()
   })
 })
 

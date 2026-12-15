@@ -5,7 +5,7 @@
  * presentational — the page owns validation, mutations and the inline
  * error text, so this stays mountable without Nuxt composables.
  */
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
@@ -27,6 +27,8 @@ const props = defineProps<{
 }>()
 const draft = defineModel<string>('draft', { required: true })
 const copied = ref<string | null>(null)
+const hostnameInputId = `worker-hostname-input-${useId()}`
+const hostnameErrorId = `worker-hostname-error-${useId()}`
 async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value)
@@ -225,6 +227,7 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="`Copy TXT record name for ${h.hostname}`"
                           @click="copyText(`_openflare.${h.hostname}`)"
                           >{{ copied === `_openflare.${h.hostname}` ? 'Copied' : 'Copy' }}</button
                         ></span
@@ -236,6 +239,7 @@ function domainConnectProvider(h: WorkerHostname) {
                         <button
                           type="button"
                           class="dns-copy"
+                          :aria-label="`Copy TXT record value for ${h.hostname}`"
                           @click="copyText(h.verificationToken!)"
                           >{{ copied === h.verificationToken ? 'Copied' : 'Copy' }}</button
                         ></span
@@ -255,17 +259,25 @@ function domainConnectProvider(h: WorkerHostname) {
                     <td>
                       <span class="dns-cell"
                         ><code>{{ h.hostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{
-                          copied === h.hostname ? 'Copied' : 'Copy'
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="`Copy CNAME record name for ${h.hostname}`"
+                          @click="copyText(h.hostname)"
+                          >{{ copied === h.hostname ? 'Copied' : 'Copy' }}</button
+                        ></span
                       >
                     </td>
                     <td>
                       <span v-if="defaultHostname" class="dns-cell"
                         ><code>{{ defaultHostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{
-                          copied === defaultHostname ? 'Copied' : 'Copy'
-                        }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          :aria-label="`Copy CNAME record target for ${h.hostname}`"
+                          @click="copyText(defaultHostname)"
+                          >{{ copied === defaultHostname ? 'Copied' : 'Copy' }}</button
+                        ></span
                       >
                       <span v-else class="dim">Enable the managed hostname first</span>
                     </td>
@@ -318,6 +330,10 @@ function domainConnectProvider(h: WorkerHostname) {
           <td colspan="3">
             <input
               v-model="draft"
+              :id="hostnameInputId"
+              aria-label="Hostname to attach"
+              :aria-invalid="error ? 'true' : undefined"
+              :aria-describedby="error ? hostnameErrorId : undefined"
               placeholder="api.example.com"
               style="width: 100%"
               class="mono"
@@ -334,6 +350,7 @@ function domainConnectProvider(h: WorkerHostname) {
     </table>
     <div
       v-if="error"
+      :id="hostnameErrorId"
       role="alert"
       style="
         padding: 10px 16px;

@@ -5,6 +5,8 @@
  * here through the `anchor` event). Exactly one menu open at a time per
  * page is enforced by the parent through v-model:open.
  */
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+
 export interface RowMenuAction {
   key: string
   label: string
@@ -13,18 +15,90 @@ export interface RowMenuAction {
 }
 defineProps<{ actions: RowMenuAction[]; x: number; y: number }>()
 const emit = defineEmits<{ pick: [key: string]; close: [] }>()
+
+const menu = ref<HTMLElement | null>(null)
+const activeIndex = ref(0)
+// The opener still has focus while this component is created. Remember it so
+// closing the menu never drops keyboard focus onto <body>.
+const returnFocus =
+  typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null
+
+function items() {
+  return Array.from(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])
+}
+function focusItem(index: number) {
+  const all = items()
+  if (!all.length) {
+    menu.value?.focus()
+    return
+  }
+  activeIndex.value = (index + all.length) % all.length
+  all[activeIndex.value]?.focus()
+}
+function restoreFocus() {
+  if (returnFocus?.isConnected && menu.value?.contains(document.activeElement)) returnFocus.focus()
+}
+function closeAndRestore() {
+  restoreFocus()
+  emit('close')
+}
+function onKeydown(event: KeyboardEvent) {
+  const all = items()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeAndRestore()
+    return
+  }
+  if (!all.length) return
+  const current = all.indexOf(document.activeElement as HTMLElement)
+  const base = current >= 0 ? current : activeIndex.value
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    focusItem(base + 1)
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    focusItem(base - 1)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    focusItem(0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    focusItem(all.length - 1)
+  } else if (event.key === ' ' && current >= 0) {
+    event.preventDefault()
+    all[current]?.click()
+  }
+}
+
+onMounted(async () => {
+  await nextTick()
+  focusItem(0)
+})
+onBeforeUnmount(restoreFocus)
 </script>
 
 <template>
   <Teleport to="body">
     <div class="rm-backdrop" @click="emit('close')" @contextmenu.prevent="emit('close')" />
-    <div class="rmenu menu" :style="{ left: `${x}px`, top: `${y}px` }" role="menu">
+    <div
+      ref="menu"
+      class="rmenu menu"
+      :style="{ left: `${x}px`, top: `${y}px` }"
+      role="menu"
+      tabindex="-1"
+      @keydown="onKeydown"
+    >
       <a
-        v-for="a in actions"
+        v-for="(a, index) in actions"
         :key="a.key"
         href="#"
         role="menuitem"
+        :tabindex="index === activeIndex ? 0 : -1"
         :class="{ danger: a.danger }"
+        @focus="activeIndex = index"
         @click.prevent="emit('pick', a.key)"
       >
         <UiIcon v-if="a.icon" :name="a.icon as never" :size="14" />{{ a.label }}

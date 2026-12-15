@@ -80,9 +80,9 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
       <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="rows = []; dropped = 0">Clear</UiButton><UiButton variant="secondary" size="sm" @click="paused = !paused">{{ paused ? 'Resume display' : 'Pause display' }}</UiButton></div>
     </div>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
-      <input v-model="form.workers" placeholder="Worker ids, comma separated" style="min-width:280px;flex:1">
+      <input v-model="form.workers" aria-label="Worker ids" placeholder="Worker ids, comma separated" style="min-width:280px;flex:1">
       <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
-      <input v-model="form.q" placeholder="Message contains">
+      <input v-model="form.q" aria-label="Message contains" placeholder="Message contains">
       <UiButton type="submit" size="sm">Apply</UiButton>
     </form>
     <section class="card" style="padding:0">

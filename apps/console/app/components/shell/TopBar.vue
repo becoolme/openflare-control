@@ -41,6 +41,9 @@ const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
+const paletteDialog = ref<HTMLElement | null>(null)
+const searchButton = ref<HTMLElement | null>(null)
+const paletteActive = ref(0)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
 
 function onKey(e: KeyboardEvent) {
@@ -50,8 +53,16 @@ function onKey(e: KeyboardEvent) {
   }
 }
 watch(paletteOpen, async (openNow) => {
-  if (!openNow) return
+  if (!openNow) {
+    // The watcher runs before the teleport is removed, so this still knows
+    // whether closing strands focus inside the palette.
+    const hadPaletteFocus = paletteDialog.value?.contains(document.activeElement) === true
+    if (hadPaletteFocus) await nextTick()
+    if (hadPaletteFocus) searchButton.value?.focus()
+    return
+  }
   paletteQuery.value = ''
+  paletteActive.value = 0
   await nextTick()
   paletteInput.value?.focus()
   if (activeCell.value) {
@@ -64,6 +75,9 @@ watch(paletteOpen, async (openNow) => {
       paletteWorkers.value = []
     }
   }
+})
+watch(paletteQuery, () => {
+  paletteActive.value = 0
 })
 
 const PAGES = computed(() => [
@@ -92,9 +106,37 @@ function go(to: string) {
   paletteOpen.value = false
   void router.push(to)
 }
-function goFirst() {
-  const first = paletteItems.value[0]
-  if (first) go(first.to)
+function goActive() {
+  const item = paletteItems.value[paletteActive.value] ?? paletteItems.value[0]
+  if (item) go(item.to)
+}
+function paletteLinks() {
+  return Array.from(paletteDialog.value?.querySelectorAll<HTMLElement>('.pal-item') ?? [])
+}
+function focusPaletteItem(index: number) {
+  const links = paletteLinks()
+  if (!links.length) return
+  paletteActive.value = Math.max(0, Math.min(index, links.length - 1))
+  const target = links[paletteActive.value]
+  target?.focus()
+  target?.scrollIntoView({ block: 'nearest' })
+}
+function onPaletteKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    paletteOpen.value = false
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const links = paletteLinks()
+  if (!links.length) return
+  event.preventDefault()
+  const focused = links.indexOf(document.activeElement as HTMLElement)
+  const base = focused >= 0 ? focused : paletteActive.value
+  if (event.key === 'Home') focusPaletteItem(0)
+  else if (event.key === 'End') focusPaletteItem(links.length - 1)
+  else if (event.key === 'ArrowDown') focusPaletteItem(focused >= 0 ? base + 1 : base + 1)
+  else focusPaletteItem(focused >= 0 ? base - 1 : links.length - 1)
 }
 </script>
 
@@ -149,7 +191,7 @@ function goFirst() {
       <span v-else class="crumb">{{ crumb.label }}</span>
     </template>
     <div style="flex: 1; min-width: 12px"></div>
-    <button type="button" class="search" @click="paletteOpen = true">
+    <button ref="searchButton" type="button" class="search" @click="paletteOpen = true">
       <svg
         width="14"
         height="14"
@@ -194,10 +236,12 @@ function goFirst() {
         @click.self="paletteOpen = false"
       >
         <div
+          ref="paletteDialog"
           class="dlg"
           role="dialog"
           :aria-label="t('topbar.commandPalette')"
           style="width: 520px; overflow: hidden"
+          @keydown="onPaletteKeydown"
         >
           <input
             ref="paletteInput"
@@ -217,15 +261,15 @@ function goFirst() {
               font-size: 14px;
               box-sizing: border-box;
             "
-            @keydown.escape="paletteOpen = false"
-            @keydown.enter="goFirst"
+            @keydown.enter="goActive"
           />
           <div style="max-height: 300px; overflow-y: auto; padding: 6px">
             <a
-              v-for="item in paletteItems"
+              v-for="(item, index) in paletteItems"
               :key="item.to"
-              href="#"
+              :href="item.to"
               class="pal-item"
+              :class="{ 'is-active': index === paletteActive }"
               style="
                 display: flex;
                 gap: 10px;
@@ -233,6 +277,7 @@ function goFirst() {
                 padding: 9px 10px;
                 border-radius: 6px;
               "
+              @mouseenter="paletteActive = index"
               @click.prevent="go(item.to)"
             >
               <span class="kind mono" style="font-size: 11px; min-width: 64px">{{
@@ -278,6 +323,7 @@ function goFirst() {
   font-size: 13.5px;
 }
 .pal-item:hover,
+.pal-item.is-active,
 .pal-item:focus-visible {
   background: var(--b1);
   outline: none;
