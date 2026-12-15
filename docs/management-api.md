@@ -968,18 +968,33 @@ renew before expiry. See [acme-json-import.md](acme-json-import.md).
 ### Service resources
 
 Each service has a resource table plus a data channel. Data operations are
-asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
-polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`. An op that passes its
+asynchronous cell-ops, so they return `{opId, channel, statusUrl}` (`202`) and
+the caller polls `statusUrl` — a relative URL like
+`/api/v1/cells/{cell}/ops/{opId}` — as `GET <statusUrl>?waitMs=`. The full
+submit -> poll -> result sequence is:
+
+```sh
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  "$PLANE/api/v1/cells/$CELL/d1/databases/<database-id>/query" \
+  -d '{"sql":"select 1"}'
+# {"data":{"opId":"<id>","channel":"d1","statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
+curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
+# {"data":{"channel":"d1","op":{"id":"<id>","status":"DONE","result":[...],"error":null,...}}}
+```
+
+An op that passes its
 `expiresAt` before the cell ever received it reads `EXPIRED` (the job sweeper
 writes the same transition); an op the cell did receive stays `PENDING` so a
-late ack can still land.
+late ack can still land. The per-resource `GET .../ops` routes stay collection
+reads (recent ops for that resource); there is no per-resource GET-by-id alias
+— poll the returned `statusUrl` for one operation.
 
 | Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages`; producers/consumers are worker bindings                                                                                                                                                                                                                                                         |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
 | K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                                                                                                                                               |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
@@ -1051,7 +1066,7 @@ catalog rows; missing, cross-team/cell, or purge-pending references fail
 closed. DELETE scans every version for producer bindings and queue
 consumer/DLQ references and returns 409 while referenced. Otherwise it
 submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
-returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
+returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING", statusUrl}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
 ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
 the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
@@ -1063,7 +1078,7 @@ D1 migrations are idempotent control-plane operations rather than bare SQL
 batches. `POST .../d1/databases/{id}/migrations` filters names already present
 in the plane migration ledger before enqueueing `MIGRATIONS_APPLY`. If nothing
 remains it returns `200 {status:"NOOP", alreadyApplied}` and no op; otherwise it
-returns `202 {opId, seq, alreadyApplied, reused}`. While an unexpired migration
+returns `202 {opId, seq, channel:"d1", status:"PENDING", reused, alreadyApplied, statusUrl}`. While an unexpired migration
 op is pending for the same database, a retry of the same pending migration set
 reuses that op (`reused:true`) and a different set returns 409 instead of
 interleaving two migration chains. The ledger filter, in-flight check and op
@@ -1683,6 +1698,22 @@ a render gate (`k8s` job) plus `of-k8s-check`.
 
 ### Queues HTTP pull consumers
 
+Sending messages (the producer side) is
+`POST /api/v1/cells/{cellId}/queues/{queueId}/messages` with a body of the
+form `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}`.
+`messages` is required: a non-empty array of 1-100 entries, each with a
+`body` string (1 byte to 128 KiB; aggregate at most 256 KiB), an optional
+`contentType` (`text` default, `json`, or `bytes`), an optional `encoding`
+(`utf8` default, or `base64` for `bytes` bodies), and an optional `delaySecs`
+(integer 0-86,400). A bare `{"body":"..."}` POST is rejected with an error
+naming this envelope. `idempotencyKey` (1-256 characters, in the body or as
+the `Idempotency-Key` header — sending both with different values is a 400)
+makes a retried POST safe: the same key with the same payload replays the
+original op (same `opId`, no duplicate delivery), and the same key with a
+different payload is a `409`. Without a key every POST is a new send. The
+response is `202 {opId, channel:"cell", messages:<count>, statusUrl}`; poll
+`statusUrl` for the terminal result.
+
 Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
 an HTTP pull consumer. Conflicting configuration returns 409.
 
@@ -1693,8 +1724,9 @@ an HTTP pull consumer. Conflicting configuration returns 409.
 | POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
 
 Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
-202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
-`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+202 with `{data:{opId,channel:"cell",statusUrl}}`. Read the terminal result
+through `GET <statusUrl>?waitMs=12000` (the unified
+`GET /api/v1/cells/{cellId}/ops/{opId}` read). A pull result contains
 `messages` and `message_backlog_count`. Each message includes `id`, an opaque
 `lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
 Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.

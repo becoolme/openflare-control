@@ -7,6 +7,7 @@ import {
   databaseId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -152,7 +153,10 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
       )
       return Number(inserted.rows[0]!.seq)
     })
-    return c.json({ data: { id, seq, channel: 'd1' } }, 201)
+    return c.json(
+      { data: { id, opId: id, seq, channel: 'd1', statusUrl: opStatusUrl(cell, id) } },
+      201
+    )
   })
 
   app.get('/api/v1/cells/:cellId/d1-ops', async (c) => {
@@ -201,7 +205,18 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
       ]
     )
     const [op] = await rows(deps, 'select seq from plane_cell_ops where id=$1', [id])
-    return c.json({ data: { id, seq: Number(op!.seq), channel: 'cell' } }, 201)
+    return c.json(
+      {
+        data: {
+          id,
+          opId: id,
+          seq: Number(op!.seq),
+          channel: 'cell',
+          statusUrl: opStatusUrl(cell, id),
+        },
+      },
+      201
+    )
   })
 
   app.get('/api/v1/cells/:cellId/cell-ops', async (c) => {

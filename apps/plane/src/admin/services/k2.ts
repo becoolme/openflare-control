@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -178,6 +179,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
               seq: Number(pending.seq),
               channel: 'cell',
               status: 'PURGE_PENDING',
+              statusUrl: opStatusUrl(cell, String(pending.id)),
             },
           },
           202
@@ -197,6 +199,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
             seq: Number(inserted.rows[0]!.seq),
             channel: 'cell',
             status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, opId),
           },
         },
         202
