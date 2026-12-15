@@ -88,6 +88,9 @@ async function submitAttach() {
 }
 
 const removeTarget = ref<BrowserRunWorkerInfo | null>(null)
+function closeRemoveBinding() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeBinding(worker: BrowserRunWorkerInfo) {
   const done = await action.run(
     () =>
@@ -330,7 +333,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       </section>
     </div>
 
-    <UiDialog :open="removeTarget" label="Remove browser binding" width="440px" alert @close="removeTarget = null">
+    <UiDialog :open="removeTarget" label="Remove browser binding" width="440px" alert @close="closeRemoveBinding">
       <template #title>Remove browser binding from {{ removeTarget?.name }}?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
@@ -340,7 +343,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           will fail.
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="removeTarget = null">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveBinding">Cancel</UiButton>
           <UiButton
             variant="primary"
             style="background: var(--err)"

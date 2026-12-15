@@ -179,8 +179,21 @@ async function toggle(event: Event) {
   }
 }
 
-function setTtlUnit(value: unknown) {
+function invalidateSave() {
   confirmSave.value = false
+  saved.value = false
+  tornDownCount.value = 0
+}
+async function reloadPreviews() {
+  invalidateSave()
+  await run(load)
+}
+function onTtlInput() {
+  ttlTouched.value = true
+  invalidateSave()
+}
+function setTtlUnit(value: unknown) {
+  invalidateSave()
   const next = value === 'hours' ? 'hours' : 'days'
   const previous = form.ttlUnit
   if (next === previous) return
@@ -296,12 +309,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
       <form class="pnl-form" @submit.prevent="save">
         <fieldset :disabled="pending || !settings" class="pv-fields">
           <label class="pv-check">
-            <input
-              v-model="form.enabled"
-              type="checkbox"
-              name="enabled"
-              @change="confirmSave = false"
-            />
+            <input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
             Build previews for pull requests to the production branch
           </label>
           <div class="control-row">
@@ -316,8 +324,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
                   :step="form.ttlUnit === 'days' ? 0.1 : 1"
                   name="ttl"
                   aria-label="Preview lifetime"
-                  @input="ttlTouched = true"
-                  @change="confirmSave = false"
+                  @input="onTtlInput"
                 />
                 <UiSelect
                   :model-value="form.ttlUnit"
@@ -363,7 +370,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
             ></span
           >
           <div class="pnl-acts">
-            <UiButton size="sm" :disabled="pending" @click="run(load)">Reload</UiButton>
+            <UiButton size="sm" :disabled="pending" @click="reloadPreviews">Reload</UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending || !settings">
               Save preview settings
             </UiButton>

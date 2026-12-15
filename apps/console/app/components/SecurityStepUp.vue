@@ -179,6 +179,7 @@ function confirmPreset() {
 function save() {
   const body = changes.value
   if (!body || !graceValid.value) return
+  pendingPreset.value = null
   return run(() => put(body, 'Step-up policy saved.'))
 }
 function discard() {
@@ -233,7 +234,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         tokens and MCP clients are not asked: issuing each of them is itself protected.</p
       >
       <div
-        v-if="pendingPreset"
+        v-if="pendingPreset && changes"
         class="pnl-note"
         role="alertdialog"
         aria-label="Confirm preset"

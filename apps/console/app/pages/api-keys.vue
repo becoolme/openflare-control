@@ -77,6 +77,9 @@ async function createKey() {
 }
 
 const revokeTarget = ref<ApiKey | null>(null)
+function closeRevoke() {
+  if (!action.pending.value) revokeTarget.value = null
+}
 async function revokeKey(key: ApiKey) {
   const done = await action.run(
     () =>
@@ -206,14 +209,14 @@ async function copyToken() {
       </table>
     </section>
 
-    <UiDialog :open="revokeTarget" label="Revoke API key" width="440px" alert @close="revokeTarget = null">
+    <UiDialog :open="revokeTarget" label="Revoke API key" width="440px" alert @close="closeRevoke">
       <template #title>Revoke '{{ revokeTarget?.label }}'?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
           Integrations using this key will stop working immediately. This cannot be undone.
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="revokeTarget = null">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRevoke">Cancel</UiButton>
           <UiButton
             variant="primary"
             style="background: var(--err)"

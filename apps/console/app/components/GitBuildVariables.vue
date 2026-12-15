@@ -3,18 +3,46 @@ import { ref } from 'vue'
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
 const entries = defineModel<GitBuildVariable[]>({ required: true })
-const confirmRemove = ref<number | null>(null)
+const confirmRemove = ref<{
+  index: number
+  name: string
+  value?: string
+  secret: boolean
+} | null>(null)
 function set(index: number, patch: Partial<GitBuildVariable>) {
+  confirmRemove.value = null
   entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
 }
+function isArmed(index: number, entry: GitBuildVariable) {
+  const armed = confirmRemove.value
+  return (
+    armed !== null &&
+    armed.index === index &&
+    armed.name === entry.name &&
+    armed.value === entry.value &&
+    armed.secret === entry.secret
+  )
+}
 function requestRemove(index: number, entry: GitBuildVariable) {
-  // A row holding a typed value needs a second click; an untouched row goes at once.
-  if (entry.value && confirmRemove.value !== index) {
-    confirmRemove.value = index
+  // A row holding a typed value — or a stored secret whose value is never sent
+  // back (undefined) — needs a second click; only a brand-new empty row goes at once.
+  // Arming records the entry snapshot, and any edit/add/other removal clears it,
+  // so the confirmation cannot move onto a different row.
+  if (entry.value !== '' && !isArmed(index, entry)) {
+    confirmRemove.value = {
+      index,
+      name: entry.name,
+      value: entry.value,
+      secret: entry.secret,
+    }
     return
   }
   confirmRemove.value = null
   entries.value = entries.value.filter((_, i) => i !== index)
+}
+function addRow() {
+  confirmRemove.value = null
+  entries.value = [...entries.value, { name: '', value: '', secret: false }]
 }
 </script>
 <template>
@@ -51,7 +79,7 @@ function requestRemove(index: number, entry: GitBuildVariable) {
         />
         Secret</label
       >
-      <template v-if="confirmRemove === i">
+      <template v-if="isArmed(i, v)">
         <UiButton
           size="sm"
           class="danger"
@@ -67,10 +95,7 @@ function requestRemove(index: number, entry: GitBuildVariable) {
       >
     </div>
     <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
-    <UiButton
-      size="sm"
-      :disabled="readonly || entries.length >= 64"
-      @click="entries = [...entries, { name: '', value: '', secret: false }]"
+    <UiButton size="sm" :disabled="readonly || entries.length >= 64" @click="addRow"
       ><UiIcon name="plus" :size="12" />Add build variable</UiButton
     >
   </div>

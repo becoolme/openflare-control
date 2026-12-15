@@ -23,6 +23,8 @@ const showPassword = ref(false)
 /** Raw sslrootcert to send — the current one, one from a pasted URL, or none. */
 const sslrootcertRaw = ref<string | null>(current?.sslrootcertRaw ?? null)
 const error = ref<string | null>(null)
+const pasteUrl = ref('')
+const pasteProblem = ref<string | null>(null)
 
 /** Snapshot of every field at open time; credentials start empty because the
  *  plane never returns them, so entering any counts as unsaved work. */
@@ -44,7 +46,8 @@ const dirty = computed(
     sslmode.value !== initial.sslmode ||
     sslrootcertRaw.value !== initial.sslrootcertRaw ||
     user.value !== '' ||
-    password.value !== ''
+    password.value !== '' ||
+    pasteUrl.value !== ''
 )
 function requestClose() {
   if (action.pending.value) return
@@ -55,8 +58,6 @@ function requestClose() {
   emit('close')
 }
 const sslmodeOptions = SSLMODE_OPTIONS
-const pasteUrl = ref('')
-const pasteProblem = ref<string | null>(null)
 /** Fill the fields from a pasted connection URL, then clear the paste box so
  *  the password does not linger in a plain-text input. */
 function fillFromUrl() {

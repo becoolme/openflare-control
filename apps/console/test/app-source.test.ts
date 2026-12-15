@@ -253,6 +253,14 @@ describe('app source settings', () => {
     // The first click only arms the confirmation; nothing is deleted yet.
     expect(gitApi.deleteBinding).not.toHaveBeenCalled()
     expect(w.text()).toContain('Disconnect acme/api (main)? Pushes will stop deploying.')
+    // Switching into Edit disarms it again.
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    expect(w.find('[data-source-disconnect-confirm]').exists()).toBe(false)
+    expect(gitApi.deleteBinding).not.toHaveBeenCalled()
+    await w.get('[data-source-disconnect]').trigger('click')
     await w.get('[data-source-disconnect-confirm]').trigger('click')
     await flushPromises()
 

@@ -84,6 +84,7 @@ const editingVar = ref<string | null>(null)
 const editVarValue = ref('')
 function startEditVar(v: { key: string; value: string }) {
   confirmVarRemove.value = null
+  confirmSecretRemove.value = null
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
@@ -146,6 +147,7 @@ const editingSecret = ref<string | null>(null)
 const editSecretValue = ref('')
 function startEditSecret(key: string) {
   confirmSecretRemove.value = null
+  confirmVarRemove.value = null
   editingVar.value = null
   editingSecret.value = key
   editSecretValue.value = ''

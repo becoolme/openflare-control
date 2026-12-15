@@ -289,6 +289,22 @@ describe('SecurityStepUp', () => {
     })
   })
 
+  it('clears an armed preset confirmation when the draft is saved instead', async () => {
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    await panel.get('select[data-test="step-up-mode-workers.delete"]').setValue('always')
+    await panel.get('[data-test="step-up-preset-strict"]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(true)
+    await panel.get('[data-test="step-up-save"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/auth/step-up/policy', {
+      method: 'PUT',
+      body: { actions: { 'workers.delete': 'always' } },
+    })
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+  })
+
   it('shows a cancelled confirmation as an error', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()

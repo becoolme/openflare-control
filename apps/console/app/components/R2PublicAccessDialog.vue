@@ -95,7 +95,7 @@ async function removeDomain(hostname: string) {
       <label>
         <input
           type="checkbox"
-          :checked="current.public_access"
+          :checked="current.public_access || confirmPublic"
           :disabled="busy || action.pending.value"
           @change="onPublicChange(($event.target as HTMLInputElement).checked)"
         />

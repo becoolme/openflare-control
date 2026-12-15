@@ -97,7 +97,10 @@ async function submitCreate() {
     return
   }
   const op = await runOp('WF_CREATE', { params })
-  if (op?.status === 'DONE') {
+  // Undefined means the pending guard blocked a duplicate submit (a real
+  // failure already surfaced its own toast) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
     const result = op.result as { instanceId?: string; id?: string }
     lastCreated.value = result?.instanceId ?? result?.id ?? null
     useToasts().ok(`instance created${lastCreated.value ? `: ${lastCreated.value}` : ''}`)
@@ -106,7 +109,7 @@ async function submitCreate() {
     await refreshInstances()
     instanceParams.value = '{}'
   } else {
-    useToasts().err(`create ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete (no cell?)'}`)
+    useToasts().err(`create ${op.status ?? 'failed'}: ${op.error ?? 'op did not complete (no cell?)'}`)
   }
 }
 
@@ -115,14 +118,17 @@ const inspectId = ref('')
 const inspecting = ref<{ id: string; body: string } | null>(null)
 async function submitInspect() {
   const id = inspectId.value.trim()
-  if (!id) return
+  if (!id || action.pending.value) return
   const op = await runOp('WF_GET', { instanceId: id })
   if (id !== inspectId.value.trim()) return
-  if (op?.status === 'DONE') {
+  // Undefined means the pending guard blocked a duplicate submit (a real
+  // failure already surfaced its own toast) — not an engine failure.
+  if (!op) return
+  if (op.status === 'DONE') {
     inspecting.value = { id, body: JSON.stringify(op.result, null, 2) }
     await refreshInstances()
   } else {
-    useToasts().err(`get ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete'}`)
+    useToasts().err(`get ${op.status ?? 'failed'}: ${op.error ?? 'op did not complete'}`)
   }
 }
 
@@ -188,7 +194,7 @@ async function confirmTerminate() {
     <section class="card" style="padding: 0">
       <div class="card-h"><span class="sec-t">Inspect an instance</span></div>
       <div class="card-b" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
-        <input v-model="inspectId" placeholder="instance id" aria-label="Instance id" class="mono" style="flex: 1 1 260px; max-width: 420px" @keydown.enter="submitInspect" />
+        <input v-model="inspectId" placeholder="instance id" aria-label="Instance id" class="mono" style="flex: 1 1 260px; max-width: 420px" :disabled="action.pending.value" @keydown.enter="submitInspect" />
         <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="submitInspect">{{ action.pending.value ? 'Working…' : 'Inspect' }}</UiButton>
         <div v-if="inspecting" class="card-h-acts">
           <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('pause')">Pause</UiButton>

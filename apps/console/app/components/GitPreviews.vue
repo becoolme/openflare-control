@@ -93,6 +93,15 @@ async function toggle(event: Event) {
   }
 }
 
+function invalidateSave() {
+  confirmSave.value = false
+  saved.value = false
+  tornDownCount.value = 0
+}
+async function reloadPreviews() {
+  invalidateSave()
+  await run(load)
+}
 async function save() {
   if (saveRisk.value && !confirmSave.value) {
     confirmSave.value = true
@@ -174,12 +183,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
     <form class="pnl-form" @submit.prevent="save"
       ><fieldset :disabled="pending || !settings" class="pv-fields">
         <label class="pv-check"
-          ><input
-            v-model="form.enabled"
-            type="checkbox"
-            name="enabled"
-            @change="confirmSave = false"
-          />
+          ><input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
           Build previews for pull requests to the production branch</label
         >
         <div class="control-row">
@@ -191,7 +195,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               min="1"
               max="90"
               name="ttl"
-              @change="confirmSave = false"
+              @input="invalidateSave"
           /></label>
           <label class="control-field"
             >Fork approval label
@@ -234,7 +238,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
           ></span
         >
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="run(load)">Reload</UiButton>
+          <UiButton size="sm" :disabled="pending" @click="reloadPreviews">Reload</UiButton>
           <UiButton variant="primary" type="submit" :disabled="pending || !settings"
             >Save preview settings</UiButton
           >

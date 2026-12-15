@@ -130,6 +130,7 @@ async function load() {
 }
 
 function edit() {
+  confirmDisconnect.value = false
   applyDraft(
     appGitDraftFrom(
       binding.value,

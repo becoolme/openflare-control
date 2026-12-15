@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Suspense, computed, defineComponent, h, onMounted, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GitBuildVariables from '~/components/GitBuildVariables.vue'
 import JsonVariableEditor from '~/components/JsonVariableEditor.vue'
@@ -9,7 +9,12 @@ import HyperdriveConnectionDialog from '~/components/HyperdriveConnectionDialog.
 import SecurityApiKeys from '~/components/SecurityApiKeys.vue'
 import SecuritySessions from '~/components/SecuritySessions.vue'
 import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
+import ApiKeysPage from '~/pages/api-keys.vue'
+import BackupsPage from '~/pages/backups.vue'
+import BrowserRunPage from '~/pages/browser-run.vue'
+import WorkflowPage from '~/pages/workflows/[name].vue'
 import IconButton from '~/components/ui/IconButton.vue'
+import Dialog from '~/components/ui/Dialog.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Banner from '~/components/ui/Banner.vue'
@@ -81,6 +86,60 @@ describe('destructive confirmations', () => {
     expect(wrapper.emitted('change')).toEqual([[{}]])
   })
 
+  it('GitBuildVariables keeps the confirmation on the armed row when an earlier row is removed', async () => {
+    const entries = ref([
+      { name: 'A', value: '', secret: false },
+      { name: 'B', value: 'x', secret: false },
+      { name: 'C', value: 'y', secret: false },
+    ])
+    const wrapper = mount(
+      defineComponent({
+        setup: () => () =>
+          h(GitBuildVariables, {
+            modelValue: entries.value,
+            'onUpdate:modelValue': (v: typeof entries.value) => (entries.value = v),
+          }),
+      }),
+      { global }
+    )
+    const rowFor = (name: string) =>
+      wrapper.findAll('.build-var').find((r) => r.get('input').element.value === name)!
+    const rowButton = (name: string, text: string) =>
+      rowFor(name)
+        .findAll('button')
+        .find((b) => b.text() === text)!
+    // Arm B, then remove the empty row A at once: the armed confirmation is
+    // cleared rather than sliding onto C (the next row at B's old index).
+    await rowButton('B', 'Remove').trigger('click')
+    await rowButton('A', 'Remove').trigger('click')
+    expect(entries.value.map((e) => e.name)).toEqual(['B', 'C'])
+    expect(
+      rowFor('B')
+        .findAll('button')
+        .some((b) => b.text() === 'Confirm remove')
+    ).toBe(false)
+    expect(
+      rowFor('C')
+        .findAll('button')
+        .some((b) => b.text() === 'Confirm remove')
+    ).toBe(false)
+    // Re-arming B and confirming deletes B, leaving C untouched.
+    await rowButton('B', 'Remove').trigger('click')
+    await rowButton('B', 'Confirm remove').trigger('click')
+    expect(entries.value.map((e) => e.name)).toEqual(['C'])
+  })
+
+  it('GitBuildVariables confirms before removing a stored secret row (value never sent back)', async () => {
+    const wrapper = mount(GitBuildVariables, {
+      props: { modelValue: [{ name: 'TOKEN', secret: true }] },
+      global,
+    })
+    await button(wrapper, 'Remove').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    await button(wrapper, 'Confirm remove').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[[]]])
+  })
+
   it('GitBuildVariables removes a valued row only after confirmation, an empty row at once', async () => {
     const wrapper = mount(GitBuildVariables, {
       props: {
@@ -150,6 +209,21 @@ describe('destructive confirmations', () => {
       method: 'DELETE',
       body: undefined,
     })
+    // The var branch is gated the same way.
+    api.mockClear()
+    const varRow = () => wrapper.findAll('tr').find((r) => r.text().includes('MODE'))!
+    const varButton = (text: string) =>
+      varRow()
+        .findAll('button')
+        .find((b) => b.text() === text)!
+    await varButton('Remove').trigger('click')
+    expect(api).not.toHaveBeenCalled()
+    await varButton('Confirm remove').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/x/vars/MODE', {
+      method: 'DELETE',
+      body: undefined,
+    })
   })
 
   it('MemberWorker guards reloading a dirty editor and confirms publishing', async () => {
@@ -169,6 +243,12 @@ describe('destructive confirmations', () => {
     })
     await button(wrapper, 'Open source editor').trigger('click')
     await flushPromises()
+    // Reloading a clean editor asks nothing and refetches at once.
+    const cleanFetches = api.mock.calls.length
+    await button(wrapper, 'Reload source').trigger('click')
+    await flushPromises()
+    expect(api.mock.calls.length).toBeGreaterThan(cleanFetches)
+    expect(wrapper.text()).not.toContain('discards your unsaved source edits')
     const source = wrapper.get('textarea')
     await source.setValue('export default { fetch() {} }')
     const fetches = api.mock.calls.length
@@ -380,6 +460,230 @@ describe('destructive confirmations', () => {
     await cancel.trigger('click')
     expect(wrapper.emitted('close')).toBeUndefined()
     resolveUpdate()
+    await flushPromises()
+  })
+
+  it('api-keys page revokes only from its confirmation dialog and cannot be cancelled mid-delete', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    const refresh = vi.fn(async () => undefined)
+    const key = {
+      id: 'k1',
+      label: 'ci-key',
+      scopes: ['workers:read'],
+      createdAt: '2026-01-01T00:00:00Z',
+      expiresAt: null,
+      revokedAt: null,
+      lastUsedAt: null,
+    }
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data: ref({ keys: [key] }),
+      pending: ref(false),
+      error: ref(null),
+      refresh,
+    }))
+    let resolveDelete!: (v: unknown) => void
+    api.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve
+        })
+    )
+    const wrapper = mount(ApiKeysPage, {
+      global: {
+        components: { ...global.components, UiDialog: Dialog },
+        stubs: { teleport: true },
+      },
+    })
+    await button(wrapper, 'Revoke').trigger('click')
+    expect(wrapper.text()).toContain("Revoke 'ci-key'?")
+    expect(api).not.toHaveBeenCalled()
+    await button(wrapper, 'Revoke key').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/api-keys/k1', { method: 'DELETE' })
+    // While the delete is in flight the dialog cannot be dismissed.
+    expect(button(wrapper, 'Cancel').attributes('disabled')).toBeDefined()
+    await wrapper.get('.dlg-backdrop').trigger('click')
+    expect(wrapper.text()).toContain("Revoke 'ci-key'?")
+    resolveDelete({})
+    await flushPromises()
+    expect(refresh).toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain("Revoke 'ci-key'?")
+  })
+
+  it('backups page removes a destination only from its confirmation dialog', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ query: { tab: 'destinations' } }))
+    vi.stubGlobal('useVisiblePolling', () => undefined)
+    vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+    vi.stubGlobal('stepUpDownload', vi.fn())
+    const refreshDests = vi.fn(async () => undefined)
+    vi.stubGlobal('useLazyAsyncData', (key: string) =>
+      key === 'backup-destinations'
+        ? {
+            data: ref({
+              destinations: [
+                {
+                  id: 'd1',
+                  name: 'offsite-1',
+                  endpoint: 'https://acct.example.com',
+                  bucket: 'bk',
+                  region: 'auto',
+                  prefix: 'nightly',
+                  enabled: true,
+                },
+              ],
+            }),
+            refresh: refreshDests,
+          }
+        : { data: ref({ backups: [] }), pending: ref(false), error: ref(null), refresh: vi.fn() }
+    )
+    api.mockResolvedValue({})
+    const wrapper = mount(BackupsPage, {
+      global: { components: global.components, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await button(wrapper, 'Remove').trigger('click')
+    expect(wrapper.text()).toContain("Remove 'offsite-1'?")
+    expect(api).not.toHaveBeenCalled()
+    await button(wrapper, 'Cancel').trigger('click')
+    expect(wrapper.text()).not.toContain("Remove 'offsite-1'?")
+    await button(wrapper, 'Remove').trigger('click')
+    await button(wrapper, 'Remove destination').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/backup-destinations/d1', { method: 'DELETE' })
+    expect(refreshDests).toHaveBeenCalled()
+  })
+
+  it('browser-run page removes a binding only from its confirmation dialog', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ query: {} }))
+    vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+    const setBinding = vi.fn(async () => ({}))
+    vi.stubGlobal('apiSetBrowserBinding', setBinding)
+    vi.stubGlobal('apiListBrowserRuns', async () => ({ runs: [] }))
+    const support = { status: 'unavailable', note: 'n/a' }
+    vi.stubGlobal('useAsyncData', async () => ({
+      data: ref({
+        capability: true,
+        capabilitiesKnown: true,
+        totals: { workers: 1, bindings: 1 },
+        engine: 'test',
+        runnerName: 'runner',
+        support: {
+          browserSessions: support,
+          quickActions: support,
+          runs: support,
+          liveSessions: support,
+        },
+        workers: [
+          {
+            workerId: 'team-1:shop',
+            name: 'shop',
+            teamId: 'team-1',
+            bindings: [{ name: 'BROWSER' }],
+            activeVersionId: 'v1234567890123456789',
+            hostnames: ['shop.example.com'],
+          },
+        ],
+      }),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    api.mockImplementation(async (path: string) =>
+      path.includes('/workers') ? { workers: [] } : {}
+    )
+    const wrapper = mount(
+      defineComponent({
+        setup: () => () => h(Suspense, null, { default: () => h(BrowserRunPage) }),
+      }),
+      { global: { components: global.components, stubs: { teleport: true } } }
+    )
+    await flushPromises()
+    await button(wrapper, 'Remove').trigger('click')
+    expect(wrapper.text()).toContain('Remove browser binding from shop?')
+    expect(setBinding).not.toHaveBeenCalled()
+    await button(wrapper, 'Remove binding').trigger('click')
+    await flushPromises()
+    expect(setBinding).toHaveBeenCalledWith('cell-1', 'team-1', 'shop', { action: 'remove' })
+  })
+
+  it('workflow page confirms terminate and stays quiet on a pending-blocked inspect', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ params: { name: 'order-flow' }, query: {} }))
+    const toastOk = vi.fn()
+    const toastErr = vi.fn()
+    vi.stubGlobal('useToasts', () => ({ ok: toastOk, err: toastErr }))
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data: ref({ instances: [] }),
+      refresh: vi.fn(async () => undefined),
+    }))
+    let resolveOp!: (v: unknown) => void
+    let opCalls = 0
+    const waitForOp = vi.fn(() => {
+      opCalls++
+      // Ops: 1 inspect, 2 terminate, 3 re-inspect, 4 pause (deferred), 5 re-inspect.
+      if (opCalls === 4)
+        return new Promise((resolve) => {
+          resolveOp = resolve
+        })
+      return Promise.resolve({
+        status: 'DONE',
+        result: { status: 'queued', instanceId: 'inst-1' },
+      })
+    })
+    vi.stubGlobal('waitForOp', waitForOp)
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path.endsWith('/services') && !options.method)
+        return {
+          workflows: [
+            {
+              workflowId: 'wf1',
+              workerId: 'team-1:shop',
+              name: 'order-flow',
+              className: 'OrderFlow',
+              teamId: 'team-1',
+            },
+          ],
+        }
+      if (options.method === 'POST') return { opId: 'op-1' }
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(WorkflowPage, {
+      global: { components: global.components, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper.get('input[aria-label="Instance id"]').setValue('inst-1')
+    await button(wrapper, 'Inspect').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pause')
+    // Terminate asks first; cancelling submits nothing.
+    await button(wrapper, 'Terminate').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Terminate instance inst-1?')
+    const actionOps = () =>
+      api.mock.calls.filter(
+        ([, o]) =>
+          (o as { method?: string; body?: { kind?: string } } | undefined)?.method === 'POST' &&
+          (o as { body?: { kind?: string } }).body?.kind === 'WF_ACTION'
+      )
+    expect(actionOps()).toHaveLength(0)
+    await button(wrapper, 'Cancel').trigger('click')
+    expect(actionOps()).toHaveLength(0)
+    // While a Pause op is in flight, Inspect is disabled and an Enter-key
+    // inspect cannot produce the misleading pending-guard failure toast.
+    await button(wrapper, 'Terminate').trigger('click')
+    await button(wrapper, 'Terminate instance').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(1)
+    toastErr.mockClear()
+    await button(wrapper, 'Pause').trigger('click')
+    await flushPromises()
+    expect(button(wrapper, 'Working…').attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="Instance id"]').trigger('keydown.enter')
+    await flushPromises()
+    expect(toastErr).not.toHaveBeenCalledWith(expect.stringContaining('op did not complete'))
+    resolveOp({ status: 'DONE', result: { status: 'paused', instanceId: 'inst-1' } })
     await flushPromises()
   })
 })

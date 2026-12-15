@@ -480,8 +480,12 @@ async function submitBulk() {
     bulkError.value = 'Base64-encoded entries are not supported here; use UTF-8 text values.'
     return
   }
+  if (!write && items.some((item) => typeof item !== 'string')) {
+    bulkError.value = 'Keys to delete must be a JSON array of key name strings.'
+    return
+  }
   if (!write && !confirmBulkDelete.value) {
-    bulkDeleteCount.value = items.length
+    bulkDeleteCount.value = new Set(items).size
     confirmBulkDelete.value = true
     return
   }

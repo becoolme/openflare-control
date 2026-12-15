@@ -100,7 +100,7 @@ function revokeOthers() {
       ></header
     >
     <div
-      v-if="confirmOthers"
+      v-if="confirmOthers && others > 0"
       class="pnl-note"
       role="alertdialog"
       aria-label="Confirm sign out other sessions"

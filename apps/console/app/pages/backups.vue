@@ -127,6 +127,9 @@ async function toggleDestination(dest: Destination) {
 }
 
 const removeTarget = ref<Destination | null>(null)
+function closeRemoveDestination() {
+  if (!action.pending.value) removeTarget.value = null
+}
 async function removeDestination(dest: Destination) {
   const done = await action.run(
     () =>
@@ -335,7 +338,7 @@ async function download(job: BackupJob) {
         No offsite destinations — backups exist only on this machine's backup volume.
       </p>
     </section>
-    <UiDialog :open="removeTarget" label="Remove destination" width="440px" alert @close="removeTarget = null">
+    <UiDialog :open="removeTarget" label="Remove destination" width="440px" alert @close="closeRemoveDestination">
       <template #title>Remove '{{ removeTarget?.name }}'?</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
@@ -343,7 +346,7 @@ async function download(job: BackupJob) {
           be read back to re-add it. This cannot be undone.
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="removeTarget = null">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveDestination">Cancel</UiButton>
           <UiButton
             variant="primary"
             style="background: var(--err)"
