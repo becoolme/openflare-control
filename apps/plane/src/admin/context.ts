@@ -405,6 +405,7 @@ export async function withAdvisoryLocks<T>(
             broken = new Error(`advisory lock ${value} was not held at unlock time`)
           }
         } catch (error) {
+          // ignore: a failed unlock marks the session broken; the client is then discarded via release(broken)
           broken = error as Error
         }
       }

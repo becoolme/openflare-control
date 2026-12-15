@@ -583,7 +583,7 @@ maybe('container upload intake e2e', () => {
               controller.enqueue(body.subarray(1))
               controller.close()
             } catch {
-              // A refused request never consumes its body.
+              // ignore: a refused request never consumes its body, so the stream may already be closed
             }
           }, 500)
         },
