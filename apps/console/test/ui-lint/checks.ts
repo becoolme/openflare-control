@@ -15,6 +15,9 @@
  *                 or a dialog scrolls sideways.
  *  - no-gap       two stacked "boxy" elements (controls, bordered cards,
  *                 filled boxes) touch or overlap vertically.
+ *  - table-cell   a <td>/<th> whose display was overridden (a flex utility
+ *                 class on the cell): it no longer stretches to the row, so
+ *                 its border and baseline drift from its neighbours.
  *  - label-gap    the label (or heading) of the next field sits flush under a
  *                 field or button, so stacked form rows read as one block.
  *  - theme        a control paints a color that is not one of the page's
@@ -35,6 +38,7 @@ export type UiLintRule =
   | 'scrollbar'
   | 'no-gap'
   | 'label-gap'
+  | 'table-cell'
   | 'theme'
   | 'contrast'
 
@@ -303,6 +307,20 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
           : `touches ${sel(best.el)} below it (gap ${Math.round(best.gap)}px)`
       push('no-gap', a.el, what)
     }
+  }
+
+  // ---- table-cell ------------------------------------------------------------
+  for (const el of all('td, th')) {
+    if (!visible(el)) continue
+    const tbl = el.closest('table')
+    if (!tbl || getComputedStyle(tbl).display !== 'table') continue
+    const d = getComputedStyle(el).display
+    if (d !== 'table-cell')
+      push(
+        'table-cell',
+        el,
+        `display: ${d} on a table cell; put layout classes on an inner element`
+      )
   }
 
   // ---- label-gap -------------------------------------------------------------

@@ -237,6 +237,8 @@ export type BackupableVolume = {
   containerName: string
   name: string
   sizeGb: number
+  usedBytes: number | null
+  usedBytesAt: string | null
   mountPath: string | null
   templateId: string | null
   deleted: boolean

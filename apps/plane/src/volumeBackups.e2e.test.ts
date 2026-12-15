@@ -536,6 +536,9 @@ maybe('container volume backups e2e', () => {
   })
 
   it('lists volumes with readiness, policies and deleted state', async () => {
+    await pool.query(
+      `update plane_container_volumes set used_bytes=1536, used_bytes_at='2026-01-02T03:04:05Z' where volume_id='vol_pg'`
+    )
     const res = await call('GET', '/api/v1/backups/volumes')
     expect(res.status).toBe(200)
     expect(res.body.data.readiness).toEqual({
@@ -551,6 +554,8 @@ maybe('container volume backups e2e', () => {
       policy: null,
       lastBackup: null,
       deleted: false,
+      usedBytes: 1536,
+      usedBytesAt: '2026-01-02T03:04:05.000Z',
     })
     const unencrypted = await call('GET', '/api/v1/backups/volumes', undefined, json, bare)
     expect(unencrypted.body.data.readiness.encryption).toBe(false)
