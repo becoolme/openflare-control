@@ -2057,6 +2057,17 @@ export async function reconcileInterruptedComposeDeploys(
     const lockKeys = [projectLockKey(team), key].sort()
     const client = await deps.pool.connect()
     let broken: Error | undefined
+    const inTransaction = async <T>(work: () => Promise<T>): Promise<T> => {
+      await client.query('begin')
+      try {
+        const result = await work()
+        await client.query('commit')
+        return result
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined)
+        throw error
+      }
+    }
     try {
       const held: string[] = []
       for (const lockKey of lockKeys) {
@@ -2090,25 +2101,27 @@ export async function reconcileInterruptedComposeDeploys(
           continue
         const status = s(current.status)
         if (status === 'deploying') {
-          await client.query(
-            `update plane_compose_deploy_intents
-                set status='interrupted', interrupted_at=now(), updated_at=now(),
-                    error='plane restart or lock loss interrupted the deploy loop'
-              where intent_id=$1 and status='deploying'`,
-            [intentId]
-          )
-          await insertAuditEvent(client, {
-            actorKind: 'system',
-            actorId: 'compose-deploy-recovery',
-            teamId: team,
-            action: 'compose.deploy.interrupted',
-            resourceKind: 'compose_deploy',
-            resourceId: intentId,
-            details: {
-              cell,
-              revision: s(candidate.revision),
-              plannedNames: (current.planned_names as string[] | null) ?? [],
-            },
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set status='interrupted', interrupted_at=now(), updated_at=now(),
+                      error='plane restart or lock loss interrupted the deploy loop'
+                where intent_id=$1 and status='deploying'`,
+              [intentId]
+            )
+            await insertAuditEvent(client, {
+              actorKind: 'system',
+              actorId: 'compose-deploy-recovery',
+              teamId: team,
+              action: 'compose.deploy.interrupted',
+              resourceKind: 'compose_deploy',
+              resourceId: intentId,
+              details: {
+                cell,
+                revision: s(candidate.revision),
+                plannedNames: (current.planned_names as string[] | null) ?? [],
+              },
+            })
           })
           result.interrupted += 1
           continue
@@ -2126,20 +2139,22 @@ export async function reconcileInterruptedComposeDeploys(
           [intentId]
         )
         if (live.length === 0) {
-          await client.query(
-            `update plane_compose_deploy_intents
-                set status='rolled_back', updated_at=now(), completed_at=now()
-              where intent_id=$1 and status in ('interrupted','failed')`,
-            [intentId]
-          )
-          await insertAuditEvent(client, {
-            actorKind: 'system',
-            actorId: 'compose-deploy-recovery',
-            teamId: team,
-            action: 'compose.deploy.rolled_back',
-            resourceKind: 'compose_deploy',
-            resourceId: intentId,
-            details: { cell, rollbackNames: [] },
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set status='rolled_back', updated_at=now(), completed_at=now()
+                where intent_id=$1 and status in ('interrupted','failed')`,
+              [intentId]
+            )
+            await insertAuditEvent(client, {
+              actorKind: 'system',
+              actorId: 'compose-deploy-recovery',
+              teamId: team,
+              action: 'compose.deploy.rolled_back',
+              resourceKind: 'compose_deploy',
+              resourceId: intentId,
+              details: { cell, rollbackNames: [] },
+            })
           })
           result.rolledBack += 1
           continue
@@ -2171,40 +2186,44 @@ export async function reconcileInterruptedComposeDeploys(
           // Back off another full grace window before retrying a rollback
           // that cannot currently delete a container (for example one still
           // bound by a worker), and report the same failure only once.
-          await client.query(
-            `update plane_compose_deploy_intents
-                set error=$2, interrupted_at=now(), updated_at=now()
-              where intent_id=$1`,
-            [intentId, message]
-          )
-          if (current.error !== message)
-            await insertAuditEvent(client, {
-              actorKind: 'system',
-              actorId: 'compose-deploy-recovery',
-              teamId: team,
-              action: 'compose.deploy.rollback',
-              resourceKind: 'compose_deploy',
-              resourceId: intentId,
-              outcome: 'failed',
-              details: { cell, failures: failures.map((failure) => failure.name) },
-            })
+          await inTransaction(async () => {
+            await client.query(
+              `update plane_compose_deploy_intents
+                  set error=$2, interrupted_at=now(), updated_at=now()
+                where intent_id=$1`,
+              [intentId, message]
+            )
+            if (current.error !== message)
+              await insertAuditEvent(client, {
+                actorKind: 'system',
+                actorId: 'compose-deploy-recovery',
+                teamId: team,
+                action: 'compose.deploy.rollback',
+                resourceKind: 'compose_deploy',
+                resourceId: intentId,
+                outcome: 'failed',
+                details: { cell, failures: failures.map((failure) => failure.name) },
+              })
+          })
           result.failed += 1
           continue
         }
-        await client.query(
-          `update plane_compose_deploy_intents
-              set status='rolled_back', updated_at=now(), completed_at=now()
-            where intent_id=$1 and status in ('interrupted','failed')`,
-          [intentId]
-        )
-        await insertAuditEvent(client, {
-          actorKind: 'system',
-          actorId: 'compose-deploy-recovery',
-          teamId: team,
-          action: 'compose.deploy.rolled_back',
-          resourceKind: 'compose_deploy',
-          resourceId: intentId,
-          details: { cell, rollbackNames },
+        await inTransaction(async () => {
+          await client.query(
+            `update plane_compose_deploy_intents
+                set status='rolled_back', updated_at=now(), completed_at=now()
+              where intent_id=$1 and status in ('interrupted','failed')`,
+            [intentId]
+          )
+          await insertAuditEvent(client, {
+            actorKind: 'system',
+            actorId: 'compose-deploy-recovery',
+            teamId: team,
+            action: 'compose.deploy.rolled_back',
+            resourceKind: 'compose_deploy',
+            resourceId: intentId,
+            details: { cell, rollbackNames },
+          })
         })
         result.rolledBack += 1
       } finally {
