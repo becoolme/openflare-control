@@ -1,5 +1,10 @@
 # Architecture
 
+> User-facing architecture overview (components, deploy flow, networks,
+> ports): https://docs.openflare.app/getting-started/architecture/
+> (source: `docs-site/` in this repo). This file keeps the internal
+> package-boundary, data-model, and failure-behaviour notes.
+
 ## Layers
 
 ```

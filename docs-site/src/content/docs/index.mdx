@@ -1,0 +1,39 @@
+---
+title: OpenFlare Documentation
+description: Run Cloudflare Workers-compatible applications on your own infrastructure with OpenFlare.
+template: splash
+hero:
+  tagline: Self-host a Cloudflare Workers-compatible platform — Workers, KV, D1, R2, Durable Objects and more — on infrastructure you control.
+  actions:
+    - text: Quickstart
+      link: /getting-started/quickstart/
+      icon: right-arrow
+    - text: Deploy with Docker
+      link: /docker/overview/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid stagger>
+  <Card title="Get started" icon="rocket">
+    Learn what OpenFlare is and how its pieces fit together, then bring up a
+    single-host install in minutes. Start with the [Introduction](/getting-started/introduction/).
+  </Card>
+  <Card title="Deploy with Docker" icon="seti:docker">
+    One-click installer with automatic HTTPS, or a hand-managed Compose
+    deployment. See the [Docker overview](/docker/overview/).
+  </Card>
+  <Card title="Build and run workers" icon="puzzle">
+    Deploy workers, configure bindings and use the console and management API.
+    See [Deploy a worker](/guides/deploy-a-worker/).
+  </Card>
+  <Card title="Operate in production" icon="setting">
+    Upgrades, backups, security and a go-live checklist. Start with the
+    [production checklist](/operations/production-checklist/).
+  </Card>
+</CardGrid>
+
+:::note[Kubernetes]
+A k3s deployment guide is [coming soon](/k3s/overview/). Docker is the supported deployment path today.
+:::
