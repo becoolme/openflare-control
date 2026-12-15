@@ -292,6 +292,15 @@ describe('cell telemetry metrics report validation', () => {
     }
   )
 
+  it('names an unrecognized top-level key instead of an empty suffix', async () => {
+    const res = await post({ ...baseReport(), stray: 1 })
+    expect(res.status).toBe(400)
+    expect(res.body).toMatchObject({
+      error: { message: 'Invalid cell report: unrecognized key(s) "stray"' },
+    })
+    expect(res.connect).not.toHaveBeenCalled()
+  })
+
   it('drops identities the authenticated cell does not own before storage', async () => {
     const sampledAtMs = Date.now()
     const cellId = `${CELL}-scoping`

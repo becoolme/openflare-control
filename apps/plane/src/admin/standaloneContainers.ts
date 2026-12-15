@@ -54,6 +54,7 @@ import {
   rows,
   s,
   validateCustomHostname,
+  validationIssueDetail,
   withAdvisoryLocks,
   workerId,
 } from './context.js'
@@ -443,8 +444,7 @@ function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown)
   const issue = result.error.issues[0]
   if (issue?.code === z.ZodIssueCode.custom)
     throw new OfControlError(400, `Invalid request: ${issue.message}`)
-  const path = issue?.path.join('.') || 'body'
-  throw new OfControlError(400, `Invalid request: ${path}`)
+  throw new OfControlError(400, `Invalid request: ${validationIssueDetail(issue)}`)
 }
 
 /**
@@ -3332,7 +3332,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       if (!parsed.success)
         throw new OfControlError(
           400,
-          `Invalid request: service '${service.key}': ${parsed.error.issues[0]?.path.join('.') ?? 'body'}`
+          `Invalid request: service '${service.key}': ${validationIssueDetail(parsed.error.issues[0])}`
         )
       return {
         name: service.expanded.body.name,
