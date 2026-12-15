@@ -210,6 +210,7 @@ const gitConnectionEditingId = ref<string | null>(null)
 const gitConnectionFormError = ref<string | null>(null)
 const gitConnectionFormActionError = ref<ActionErrorInfo | null>(null)
 const gitConnectionAction = useAction()
+const gitConnectionItemLoading = ref(false)
 const gitConnectionWebhookSecret = ref<string | null>(null)
 const gitConnectionWebhookSecretPath = ref<string | null>(null)
 const gitConnectionForm = reactive<GitConnectionDraft>({
@@ -255,6 +256,8 @@ function openGitConnectionAdd() {
 }
 
 async function openGitConnectionEdit(connection: GitConnectionInfo) {
+  if (gitConnectionItemLoading.value) return
+  gitConnectionItemLoading.value = true
   gitConnectionsActionError.value = null
   try {
     const fresh = await apiGitConnection(connection.connectionId)
@@ -270,6 +273,8 @@ async function openGitConnectionEdit(connection: GitConnectionInfo) {
         ? { message, code: error.code, status: error.status, errorId: error.errorId }
         : { message }
     toasts.err(message)
+  } finally {
+    gitConnectionItemLoading.value = false
   }
 }
 
@@ -1026,7 +1031,7 @@ onBeforeUnmount(() => {
       :loading="gitConnectionsLoading"
       :error="gitConnectionsDisplayError"
       :error-code="gitConnectionsActionError?.code ?? null"
-      :pending="gitConnectionAction.pending.value"
+      :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
       :dialog-open="gitConnectionDialogOpen"
       :editing="Boolean(gitConnectionEditingId)"
       :form-error="gitConnectionFormDisplayError"
