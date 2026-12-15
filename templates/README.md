@@ -49,7 +49,13 @@ and image references that stay on the declared upstream repository.
   may be unencrypted. MySQL prompts for the
   password. Redis, MongoDB and MariaDB define no public
   form at all, so they always report `public: null`; templates with an
-  ordinary `public` output are unaffected.
+  ordinary `public` output are unaffected. MySQL and MariaDB containers
+  created before their templates switched to a database-scoped application
+  user keep their previous accounts until redeployed; on redeploy the plane
+  installs the current template env and start command, and the start
+  command replaces any non-localhost root account with the application user
+  before serving traffic (see the comments in `mysql/template.yaml` and
+  `mariadb/template.yaml`).
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.
