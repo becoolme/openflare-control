@@ -1300,6 +1300,15 @@ describe('internal runtime polls', () => {
           })
           .logs.map((row) => row.seq)
       ).toEqual([4, 3, 2])
+      // A conflicting explicit kind parameter still applies on top.
+      expect(
+        f.store.query({
+          ...team,
+          kind: 'outcome',
+          limit: 10,
+          where: [{ key: 'kind', op: '=', value: 'internal' }],
+        }).logs
+      ).toEqual([])
     } finally {
       f.cleanup()
     }
@@ -1333,6 +1342,7 @@ describe('internal runtime polls', () => {
         'inv-poll-message',
         'inv-poll-waituntil',
       ])
+      expect(internalInvocations.invocations.every((row) => row.outcome === 'ok')).toBe(true)
       // A specific poll invocation is not an application invocation.
       expect(f.store.invocationRecords('inv-poll-waituntil', team)).toEqual([])
 
@@ -1486,6 +1496,8 @@ describe('internal runtime polls', () => {
     expect(tailMatches({}, legacyPoll)).toBe(false)
     expect(tailMatches({}, app)).toBe(true)
     expect(tailMatches({ kind: 'outcome' }, legacyPoll)).toBe(false)
+    expect(tailMatches({ kind: 'outcome', includeInternal: true }, legacyPoll)).toBe(true)
+    expect(tailMatches({ kind: 'outcome', includeInternal: true }, poll)).toBe(false)
     expect(tailMatches({ kind: 'outcome' }, app)).toBe(true)
     expect(tailMatches({ kind: 'internal' }, poll)).toBe(true)
     expect(tailMatches({ kind: 'internal' }, legacyPoll)).toBe(true)

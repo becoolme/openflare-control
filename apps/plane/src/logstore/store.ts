@@ -364,8 +364,12 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
     (clause) => clause.key === 'kind' && clause.op === '=' && clause.value === INTERNAL_LOG_KIND
   )
   const onlyInternal = q.kind === INTERNAL_LOG_KIND || whereKindInternal
-  if (onlyInternal) add(INTERNAL_POLL_SQL, [])
-  else {
+  if (onlyInternal) {
+    add(INTERNAL_POLL_SQL, [])
+    // A conflicting explicit kind still applies as its own filter; the
+    // predicate above only widens the internal arm to legacy rows.
+    if (q.kind && q.kind !== INTERNAL_LOG_KIND) add('kind = ?', [q.kind])
+  } else {
     if (q.kind) add('kind = ?', [q.kind])
     if (!q.includeInternal) add(`not ${INTERNAL_POLL_SQL}`, [])
   }

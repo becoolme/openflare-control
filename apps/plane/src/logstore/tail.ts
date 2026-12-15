@@ -33,7 +33,11 @@ export function tailMatches(filter: TailFilter, record: WrittenLogRecord): boole
   if (filter.kind === INTERNAL_LOG_KIND) {
     if (!internal) return false
   } else if (filter.kind) {
-    if (internal || filter.kind !== record.kind) return false
+    // Mirror the listing semantics: with includeInternal, a legacy poll
+    // row still stored as `kind: 'outcome'` matches its stored kind;
+    // without it, poll rows never stream under another kind's filter.
+    if (!filter.includeInternal && internal) return false
+    if (filter.kind !== record.kind) return false
   } else if (!filter.includeInternal && internal) {
     return false
   }
