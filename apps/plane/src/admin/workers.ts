@@ -50,10 +50,10 @@ import {
   versionBody,
   type VersionBody,
 } from './workerVersionSchemas.js'
-
-export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 import { assertNotSystemWorker } from './workerGuards.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
+
+export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 
 export {
   activateVersionInTransaction,
