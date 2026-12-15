@@ -2450,6 +2450,43 @@ maybe('standalone containers e2e', () => {
       },
     })
 
+    // Redeploying the legacy container moves its credential to the
+    // application-user secret name and installs the current template
+    // env/start command, which remediates the existing volume in place.
+    const migrated = await call('PATCH', `${base}/tpl-mariadb`, {})
+    expect(migrated.status).toBe(200)
+    const migratedContainer = migrated.body.data.container
+    expect(migratedContainer.secrets).toEqual(['MARIADB_PASSWORD'])
+    expect(migratedContainer.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MARIADB_DATABASE', value: 'app' },
+        { name: 'MARIADB_USER', value: 'app' },
+        { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
+      ])
+    )
+    expect(migratedContainer.spec.command?.[2]).toContain('.openflare-app-user')
+    expect(migratedContainer.template).toMatchObject({
+      passwordEnv: 'MARIADB_PASSWORD',
+      connection: {
+        internal: 'mysql://app:***@tpl-mariadb.internal:3306/app',
+        public: null,
+        cli: "mariadb -h tpl-mariadb.internal -P 3306 -u app -p'***' app",
+      },
+    })
+    expect(
+      (await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`)).status
+    ).toBe(404)
+    const migratedReveal = await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)
+    expect(migratedReveal.status).toBe(200)
+    expect(migratedReveal.body.data).toMatchObject({
+      name: 'MARIADB_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://app:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
+
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',
       template: { id: 'mongodb', major: '8' },

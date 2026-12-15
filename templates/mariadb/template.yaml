@@ -59,7 +59,13 @@ outputs:
 # Root is initialized with a random password and no non-localhost grant. The
 # network-facing credential is the database-scoped MARIADB_USER instead, so a
 # leaked application password does not become remote root access. The official
-# image applies these settings only while initializing an empty data volume.
+# image applies these settings only while initializing an empty data volume,
+# so the start command below also remediates a pre-existing volume on its
+# first start under this template: it starts the server once with networking
+# skipped, replaces any non-localhost root account with the application user,
+# rotates the local root password, and only then starts serving traffic.
+# A volume it cannot authenticate to as the local root account is refused
+# rather than served with its previous account layout.
 env:
   - name: MARIADB_DATABASE
     input: database
@@ -69,12 +75,90 @@ env:
     value: 'yes'
   - name: MARIADB_ROOT_HOST
     value: localhost
+command:
+  persistent:
+    - sh
+    - -c
+    - |
+      set -eu
+      datadir=/var/lib/mysql
+      marker="$datadir/.openflare-app-user"
+      socket=/var/run/mysqld/mysqld.sock
+      sql_escape() {
+        printf %s "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
+      }
+      if [ ! -f "$marker" ] && [ -d "$datadir/mysql" ]; then
+        app_user=${MARIADB_USER:-app}
+        root_password=${MARIADB_ROOT_PASSWORD:-${MARIADB_PASSWORD:-}}
+        app_password=${MARIADB_PASSWORD:-$root_password}
+        database=${MARIADB_DATABASE:-app}
+        case "$app_user" in
+          ''|*[!a-z_0-9]*) echo "MariaDB application user name is invalid; refusing to start" >&2; exit 1 ;;
+        esac
+        case "$database" in
+          ''|*[!a-z_0-9]*) echo "MariaDB database name is invalid; refusing to start" >&2; exit 1 ;;
+        esac
+        if [ -z "$root_password" ] || [ -z "$app_password" ]; then
+          echo "MariaDB credentials are unavailable to remediate the existing data volume; refusing to start" >&2
+          exit 1
+        fi
+        docker-entrypoint.sh mariadbd --skip-networking &
+        child=$!
+        trap 'kill "$child" 2>/dev/null || true' INT TERM
+        ready=0
+        attempt=0
+        while [ "$attempt" -lt 60 ]; do
+          if mariadb --socket="$socket" -uroot -p"$root_password" -N -e "SELECT 1" >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          kill -0 "$child" 2>/dev/null || break
+          attempt=$((attempt + 1))
+          sleep 2
+        done
+        if [ "$ready" != 1 ]; then
+          echo "Cannot authenticate as the local MariaDB root account to remediate the existing data volume; refusing to start" >&2
+          kill "$child" 2>/dev/null || true
+          wait "$child" 2>/dev/null || true
+          exit 1
+        fi
+        remote_root_hosts=$(mariadb --socket="$socket" -uroot -p"$root_password" -N -e "SELECT host FROM mysql.user WHERE user = 'root' AND host <> 'localhost'")
+        sql="CREATE USER IF NOT EXISTS '$(sql_escape "$app_user")'@'%' IDENTIFIED BY '$(sql_escape "$app_password")';"
+        sql="$sql ALTER USER '$(sql_escape "$app_user")'@'%' IDENTIFIED BY '$(sql_escape "$app_password")';"
+        sql="$sql GRANT ALL PRIVILEGES ON \`$database\`.* TO '$(sql_escape "$app_user")'@'%';"
+        for host in $remote_root_hosts; do
+          sql="$sql DROP USER IF EXISTS 'root'@'$(sql_escape "$host")';"
+        done
+        sql="$sql FLUSH PRIVILEGES;"
+        mariadb --socket="$socket" -uroot -p"$root_password" -e "$sql"
+        touch "$marker"
+        # Best effort after the marker is in place: a failed rotation leaves
+        # the local-only root account reachable only from inside the
+        # container, while a failed start would brick the database.
+        new_root_password=$(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        mariadb --socket="$socket" -uroot -p"$root_password" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$(sql_escape "$new_root_password")'" || true
+        trap - INT TERM
+        kill "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+      fi
+      if [ ! -f "$marker" ]; then
+        mkdir -p /docker-entrypoint-initdb.d
+        cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'
+      #!/bin/sh
+      touch /var/lib/mysql/.openflare-app-user
+      OPENFLARE_INIT
+        chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh
+      fi
+      exec docker-entrypoint.sh mariadbd
 volume:
   name: data
   mountPath: /var/lib/mysql
 smoke:
   health: mariadb-admin ping -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" --silent
-  check: mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "SELECT 1"
+  check: >-
+    test "$(mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -N -e "SELECT CURRENT_USER()")" = 'app@%' &&
+    mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" ${database} -e "CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke" >/dev/null &&
+    ! mariadb -h 127.0.0.1 -uroot -p"$MARIADB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1
   timeoutSecs: 180
 versions:
   - major: '11.8'

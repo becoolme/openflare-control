@@ -130,6 +130,7 @@ import {
   containerTemplate,
   createFromTemplateInput,
   expandTemplate,
+  mysqlFamilyCredentialMigration,
   templateCatalogEntry,
   templateConnection,
   templatePasswordEnv,
@@ -2981,13 +2982,53 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       currentSpec?.imageRef ?? currentSpec?.image,
       nextImage
     )
+    // A pre-hardening MySQL/MariaDB template container still carries the
+    // root secret under its legacy name and a data volume whose root account
+    // accepts logins from any host. Redeploying it moves the credential to
+    // the application-user name and installs the current template env/start
+    // command; the start command remediates the volume in place before
+    // serving traffic. The secret rename runs inside the redeploy
+    // transaction so the new spec never publishes without its credential.
+    let credentialMigration: string | null = null
     const mutation = await redeploy(
       c,
       cause,
-      (spec) => specFromPatch(spec, patch, image),
+      async (spec, client, row) => {
+        if (row.template_id != null) {
+          const secretNames = (await secretKeys(client, s(row.container_id))).map((x) => s(x.key))
+          const migration = mysqlFamilyCredentialMigration(s(row.template_id), spec, secretNames)
+          if (migration) {
+            const migrated = specFromPatch(
+              { ...spec, env: migration.env, command: migration.command },
+              patch,
+              image
+            )
+            // Only rename the credential when the patched spec still runs
+            // the remediating start command. A patch that replaces the
+            // command keeps the legacy credential name and rendering, so
+            // nothing is relabeled as application-scoped while the volume
+            // still holds its previous account layout.
+            const keepsRemediation = (migrated.command ?? []).some((part) =>
+              part.includes('.openflare-app-user')
+            )
+            if (keepsRemediation) {
+              await client.query(
+                'update plane_container_secrets set key=$3, updated_at=now() where container_id=$1 and key=$2',
+                [row.container_id, migration.legacySecret, migration.applicationSecret]
+              )
+              credentialMigration = migration.templateId
+              return migrated
+            }
+          }
+        }
+        return specFromPatch(spec, patch, image)
+      },
       {
         action,
-        detail: () => ({ fields: Object.keys(patch) }),
+        detail: () => ({
+          fields: Object.keys(patch),
+          ...(credentialMigration ? { templateCredentialMigration: credentialMigration } : {}),
+        }),
       },
       { preDeploy }
     )
