@@ -6,6 +6,7 @@ import {
   createFromTemplateInput,
   expandTemplate,
   generateTemplatePassword,
+  migrateTemplateSpec,
   resolveTemplateVersion,
   tagInMajor,
   templateCatalogEntry,
@@ -47,7 +48,10 @@ describe('container templates', () => {
       { name: 'POSTGRES_DB', value: 'app' },
     ])
     expect(body.command?.[2]).toContain('CREATE ROLE app LOGIN NOSUPERUSER')
+    expect(body.command?.[2]).toContain('ALTER ROLE app LOGIN NOSUPERUSER')
     expect(body.command?.[2]).toContain('ALTER ROLE postgres PASSWORD NULL')
+    expect(body.command?.[2]).toContain('unix_socket_directories')
+    expect(body.command?.[2]).not.toContain('refusing to start')
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'pg', startPeriodSecs: 30 })
     expect(body.instance).toBe('basic')
   })
@@ -311,7 +315,7 @@ describe('container templates', () => {
     })
   })
 
-  it('keeps legacy PostgreSQL containers on the postgres user in connection strings', () => {
+  it('renders the application user for legacy PostgreSQL containers', () => {
     const { body } = expand({
       name: 'db',
       template: { id: 'postgres', major: '18' },
@@ -322,16 +326,67 @@ describe('container templates', () => {
       ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('postgres', 'db', legacySpec, null)).toEqual({
-      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      internal: 'postgres://app:***@db.internal:5432/shop',
       public: null,
-      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+      cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     const endpoint = { address: '203.0.113.10', hostPort: 20003 }
     expect(templateConnection('postgres', 'db', legacySpec, endpoint, 'pw', true)).toEqual({
-      internal: 'postgres://postgres:pw@db.internal:5432/shop',
+      internal: 'postgres://app:pw@db.internal:5432/shop',
       public: null,
-      cli: 'psql "postgres://postgres:pw@db.internal:5432/shop"',
+      cli: 'psql "postgres://app:pw@db.internal:5432/shop"',
     })
+  })
+
+  it('migrates legacy PostgreSQL specs to the current template command', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    const current = specFromCreate(body, `docker.io/library/postgres${DIGEST}`)
+
+    // Created before the template carried a command at all.
+    const legacy = { ...current, command: undefined }
+    const migrated = migrateTemplateSpec('postgres', legacy)
+    expect(migrated.migrated).toBe(true)
+    expect(migrated.spec.command).toEqual(current.command)
+    expect(migrated.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'POSTGRES_USER', value: 'postgres' },
+        { name: 'POSTGRES_DB', value: 'shop' },
+      ])
+    )
+    expect(templateConnection('postgres', 'db', migrated.spec, null)?.internal).toBe(
+      'postgres://app:***@db.internal:5432/shop'
+    )
+    // Idempotent: the current command is left as-is.
+    expect(migrateTemplateSpec('postgres', migrated.spec)).toEqual({
+      spec: migrated.spec,
+      migrated: false,
+    })
+    expect(migrateTemplateSpec('postgres', current)).toEqual({ spec: current, migrated: false })
+
+    // An older template command (application role, but no TLS/migration)
+    // is replaced by the current one.
+    const older = {
+      ...current,
+      command: current.command!.map((part) => part.replace(/ \\\n\s*-c ssl=on[\s\S]*$/, '\n')),
+    }
+    const upgraded = migrateTemplateSpec('postgres', older)
+    expect(upgraded.migrated).toBe(true)
+    expect(upgraded.spec.command).toEqual(current.command)
+
+    // A command the owner replaced wholesale is not rewritten, and its
+    // connection string keeps naming the user that command actually
+    // serves. Other templates are never migrated by this path.
+    const custom = { ...current, command: ['postgres', '-c', 'shared_buffers=128MB'] }
+    expect(migrateTemplateSpec('postgres', custom)).toEqual({ spec: custom, migrated: false })
+    expect(templateConnection('postgres', 'db', custom, null)?.internal).toBe(
+      'postgres://postgres:***@db.internal:5432/shop'
+    )
+    expect(migrateTemplateSpec('mariadb', legacy).migrated).toBe(false)
+    expect(migrateTemplateSpec(null, legacy).migrated).toBe(false)
   })
 
   it('withholds the PostgreSQL public form from containers started without TLS', () => {

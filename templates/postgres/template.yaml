@@ -69,15 +69,7 @@ command:
     - -c
     - |
       set -eu
-      if [ -f "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/.openflare-application-role" ]; then
-        echo "PostgreSQL data is not hardened for the application role; refusing to start" >&2
-        exit 1
-      fi
-      # Self-signed server certificate so clients can require TLS. It lives
-      # on the data volume beside (not inside) PGDATA and is generated once.
-      # A new pair is written to .new files; the old certificate is dropped
-      # before the key moves, so an interrupted start leaves a missing file
-      # (regenerated next start), never a mismatched key and certificate.
+      # Self-signed cert beside PGDATA on the volume, generated once.
       tls_dir=/var/lib/postgresql/openflare-tls
       mkdir -p -m 700 "$tls_dir"
       if [ ! -s "$tls_dir/server.crt" ] || [ ! -s "$tls_dir/server.key" ]; then
@@ -88,9 +80,7 @@ command:
         mv "$tls_dir/server.key.new" "$tls_dir/server.key"
         mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
       fi
-      if [ "$(id -u)" = 0 ]; then
-        chown -R postgres:postgres "$tls_dir"
-      fi
+      if [ "$(id -u)" = 0 ]; then chown -R postgres:postgres "$tls_dir"; fi
       chmod 700 "$tls_dir"
       chmod 600 "$tls_dir/server.key"
       cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'
@@ -108,6 +98,55 @@ command:
       touch "$PGDATA/.openflare-application-role"
       OPENFLARE_INIT
       chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh
+      # Legacy volumes have no marker: migrate them once on a private
+      # socket (identity login, so an interrupted run resumes).
+      if [ -f "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/.openflare-application-role" ]; then
+        [ -n "${POSTGRES_PASSWORD:-}" ] || { echo "POSTGRES_PASSWORD required to migrate the application role" >&2; exit 1; }
+        run() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
+        db=${POSTGRES_DB:-app}
+        s=$(mktemp -d)
+        if [ "$(id -u)" = 0 ]; then chown postgres:postgres "$s"; fi
+        pid=
+        stop() { if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill -INT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; pid=; }
+        trap stop EXIT INT TERM
+        if [ "$(id -u)" = 0 ]; then
+          gosu postgres postgres -D "$PGDATA" -p 5432 -c listen_addresses='' -c ssl=off -c unix_socket_directories="$s" &
+        else
+          postgres -D "$PGDATA" -p 5432 -c listen_addresses='' -c ssl=off -c unix_socket_directories="$s" &
+        fi
+        pid=$!
+        n=0
+        until pg_isready -h "$s" -p 5432 -U postgres >/dev/null 2>&1; do
+          kill -0 "$pid" 2>/dev/null || { echo "migration server exited early" >&2; exit 1; }
+          n=$((n + 1))
+          if [ "$n" -gt 300 ]; then echo "migration server not ready" >&2; exit 1; fi
+          sleep 1
+        done
+        P="psql -h $s -p 5432 -U postgres -v ON_ERROR_STOP=1"
+        if [ "$(run $P -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'app'")" = '1' ]; then
+          run $P -d postgres -v app_password="$POSTGRES_PASSWORD" <<'SQL'
+      ALTER ROLE app LOGIN NOSUPERUSER PASSWORD :'app_password';
+      SQL
+        else
+          run $P -d postgres -v app_password="$POSTGRES_PASSWORD" <<'SQL'
+      CREATE ROLE app LOGIN NOSUPERUSER PASSWORD :'app_password';
+      SQL
+        fi
+        run $P -d postgres -v app_database="$db" <<'SQL'
+      ALTER DATABASE :"app_database" OWNER TO app;
+      SQL
+        run $P -d "$db" <<'SQL'
+      SELECT format('ALTER SCHEMA %I OWNER TO app', nspname) FROM pg_namespace WHERE nspowner = 'postgres'::regrole AND nspname !~ '^(pg_|information_schema)';
+      \gexec
+      SELECT format('ALTER %s %I.%I OWNER TO app', CASE WHEN c.relkind = 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relowner = 'postgres'::regrole AND c.relkind IN ('r', 'v', 'm', 'S', 'p', 'f') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e');
+      \gexec
+      SQL
+        run $P -d postgres -c "ALTER ROLE postgres PASSWORD NULL"
+        run touch "$PGDATA/.openflare-application-role"
+        stop
+        trap - EXIT INT TERM
+        rm -rf "$s"
+      fi
       exec docker-entrypoint.sh postgres \
         -c ssl=on \
         -c ssl_cert_file="$tls_dir/server.crt" \

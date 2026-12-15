@@ -404,6 +404,65 @@ function legacyMariaDbRootCredential(
   return !spec.env.some((entry) => entry.name === 'MARIADB_USER' && entry.value === 'app')
 }
 
+/**
+ * Whether a PostgreSQL spec still carries the template-generated start
+ * command (or, for containers created before the template had one, no
+ * command at all). A command the owner replaced wholesale is left alone:
+ * its shape no longer says anything about the roles in the data volume.
+ */
+function isPostgresTemplateCommand(command: readonly string[] | undefined): boolean {
+  if (!command?.length) return true
+  const text = command.join('\n')
+  return (
+    text.includes('.openflare-application-role') || text.includes('docker-entrypoint.sh postgres')
+  )
+}
+
+export interface TemplateSpecMigration {
+  readonly spec: ContainerSpec
+  readonly migrated: boolean
+}
+
+/**
+ * Bring a stored PostgreSQL template spec up to the current template
+ * command. Containers created before the application-role hardening carry
+ * either no command or an older template command; replacing it lets the
+ * entrypoint that ships with the current template migrate the existing
+ * data volume on the next start instead of leaving the container on the
+ * legacy setup forever. Specs with a replaced command and every other
+ * template are returned unchanged.
+ */
+export function migrateTemplateSpec(
+  templateId: string | null | undefined,
+  spec: ContainerSpec
+): TemplateSpecMigration {
+  const unchanged: TemplateSpecMigration = { spec, migrated: false }
+  if (templateId !== 'postgres') return unchanged
+  const template = containerTemplate('postgres')
+  const current = template?.command?.persistent
+  if (!template || !current || !isPostgresTemplateCommand(spec.command)) return unchanged
+  if (
+    spec.command?.length === current.length &&
+    spec.command.every((part, index) => part === current[index])
+  )
+    return unchanged
+  const database = template.inputs.database?.default ?? 'app'
+  const env = spec.env.filter(
+    (entry) => entry.name !== 'POSTGRES_USER' && entry.name !== 'POSTGRES_DB'
+  )
+  const declaredDatabase = spec.env.find((entry) => entry.name === 'POSTGRES_DB')?.value
+  const next: ContainerSpec = {
+    ...spec,
+    command: [...current],
+    env: [
+      ...env,
+      { name: 'POSTGRES_USER', value: 'postgres' },
+      { name: 'POSTGRES_DB', value: declaredDatabase || String(database) },
+    ],
+  }
+  return { spec: next, migrated: true }
+}
+
 function connectionUser(
   templateId: string,
   declaredUser: string,
@@ -413,7 +472,7 @@ function connectionUser(
   if (
     templateId === 'postgres' &&
     declaredUser === 'app' &&
-    !(spec.command ?? []).some((part) => part.includes('.openflare-application-role'))
+    !isPostgresTemplateCommand(spec.command)
   )
     return 'postgres'
   if (
