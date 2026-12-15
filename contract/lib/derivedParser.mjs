@@ -729,14 +729,18 @@ export function generateDerivedZodOperationCases(approved, cases, deferred, root
     )
       throw new Error(`dangling root union fixture: ${key}`)
   }
-  for (const [key, group] of Object.entries(EXACTLY_ONE_OF)) {
-    const part = key.slice(key.lastIndexOf(' ') + 1)
-    const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
-    if (!operation) continue
-    const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
-    if (!group.every((member) => paths.has(member)))
-      throw new Error(`dangling exactly-one-of group: ${key}`)
-  }
+  for (const [table, label] of [
+    [EXACTLY_ONE_OF, 'exactly-one-of'],
+    [AT_MOST_ONE_OF, 'at-most-one-of'],
+  ])
+    for (const [key, group] of Object.entries(table)) {
+      const part = key.slice(key.lastIndexOf(' ') + 1)
+      const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
+      if (!operation) throw new Error(`dangling ${label} group: ${key}`)
+      const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
+      if (!group.every((member) => paths.has(member)))
+        throw new Error(`dangling ${label} group: ${key}`)
+    }
   for (const operation of approved.operations ?? []) {
     operationInputCases(
       operation,

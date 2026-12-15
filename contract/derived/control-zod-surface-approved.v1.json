@@ -12386,7 +12386,7 @@
           "path": "workflows[].configEtag",
           "type": "string",
           "optional": false,
-          "nullable": true,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -21920,7 +21920,11 @@
           "type": "number",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "workflows[].created_at",
@@ -21931,7 +21935,7 @@
         },
         {
           "path": "workflows[].error_retention_ms",
-          "type": "number",
+          "type": "union",
           "optional": false,
           "nullable": true,
           "defaulted": false
@@ -21941,7 +21945,11 @@
           "type": "number",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "workflows[].name",
@@ -21959,7 +21967,7 @@
         },
         {
           "path": "workflows[].success_retention_ms",
-          "type": "number",
+          "type": "union",
           "optional": false,
           "nullable": true,
           "defaulted": false
@@ -21975,7 +21983,7 @@
           "path": "workflows[].unique_key",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {

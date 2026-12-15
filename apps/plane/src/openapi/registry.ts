@@ -4902,7 +4902,7 @@ export const contracts: Record<string, OperationContract> = {
         z.looseObject({
           workflowId: z.string(),
           bindingName: z.string().nullable(),
-          configEtag: z.string().nullable(),
+          configEtag: z.string(),
           limitsSteps: z.number().nullable(),
           serviceWorkerId: z.string().nullable(),
           workerId: z.string(),
@@ -5414,12 +5414,13 @@ export const contracts: Record<string, OperationContract> = {
           name: z.string(),
           class_name: z.string(),
           binding: z.string().nullable(),
-          unique_key: z.string(),
-          limits_steps: z.number().nullable(),
+          unique_key: z.string().nullable(),
+          limits_steps: z.number().int().nullable(),
           service_worker_id: z.string().nullable(),
-          success_retention_ms: z.number().nullable(),
-          error_retention_ms: z.number().nullable(),
-          concurrency_limit: z.number().nullable(),
+          // bigint columns arrive as decimal strings through the pg driver.
+          success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+          error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+          concurrency_limit: z.number().int().nullable(),
           created_at: z.string(),
         })
       ),
@@ -6145,7 +6146,10 @@ export const contracts: Record<string, OperationContract> = {
       'archives are a 409.',
     opaque: {
       contentType: 'application/octet-stream',
-      description: 'The backup archive bytes as an attachment.',
+      description:
+        'The backup archive bytes as an attachment. Encrypted (.age) archives are served as ' +
+        'application/octet-stream, plaintext archives as application/gzip; the octet-stream ' +
+        'entry here is the safe download default both share.',
     },
   },
   // --------------------------------------------------------- system reads

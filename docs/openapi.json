@@ -4544,7 +4544,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The backup archive bytes as an attachment.",
+            "description": "The backup archive bytes as an attachment. Encrypted (.age) archives are served as application/octet-stream, plaintext archives as application/gzip; the octet-stream entry here is the safe download default both share.",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -14930,10 +14930,7 @@
                                 ]
                               },
                               "configEtag": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
+                                "type": "string"
                               },
                               "limitsSteps": {
                                 "type": [
@@ -34077,12 +34074,21 @@
                                 ]
                               },
                               "unique_key": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "limits_steps": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "service_worker_id": {
@@ -34092,21 +34098,53 @@
                                 ]
                               },
                               "success_retention_ms": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "error_retention_ms": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "concurrency_limit": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "created_at": {
