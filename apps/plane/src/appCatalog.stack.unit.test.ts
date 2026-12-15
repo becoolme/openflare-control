@@ -19,13 +19,16 @@ import {
 
 // Deterministic randomness so expansion output can be compared byte for byte.
 // Hashing (createHash/createHmac) stays real; only the random sources are stubbed.
-const rng = vi.hoisted(() => ({ counter: 0 }))
+const rng = vi.hoisted(() => ({ counter: 0, randomIntRanges: [] as number[] }))
 vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
   const next = () => (rng.counter = (rng.counter * 1103515245 + 12345) % 2147483648) >>> 16
   return {
     ...real,
-    randomInt: (a: number, b?: number) => (b === undefined ? next() % a : a + (next() % (b - a))),
+    randomInt: (a: number, b?: number) => {
+      rng.randomIntRanges.push(b === undefined ? a : b - a)
+      return b === undefined ? next() % a : a + (next() % (b - a))
+    },
     randomBytes: (n: number) => Buffer.from(Array.from({ length: n }, () => next() % 256)),
     randomUUID: () => {
       const hex = Buffer.from(Array.from({ length: 16 }, () => next() % 256)).toString('hex')
@@ -35,6 +38,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 })
 beforeEach(() => {
   rng.counter = 42
+  rng.randomIntRanges = []
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-15T00:00:00Z'))
 })
@@ -167,6 +171,15 @@ describe('catalog stack bundles', () => {
       recipe.env.push({ name: 'LEAK', value: recipe.tokens.find((t: Json) => t.sensitive).token })
     }, plainFixture))
 
+  it('rejects a short sensitive password token length', () => {
+    expect(() =>
+      load(plainFixture, (b) => {
+        const recipe = b.templates.find((t: Json) => t.id === 'acme-notes').recipe
+        recipe.tokens.find((t: Json) => t.helper === 'password').length = 15
+      })
+    ).toThrow(/sensitive password tokens must be at least 16 characters/)
+  })
+
   it('still loads the bundled catalog', () => {
     process.env.OPENFLARE_APP_CATALOG_FILE = bundled
     resetCatalogCacheForTests()
@@ -179,6 +192,13 @@ describe('single-service expansion is unchanged', () => {
     `${portName}-${index}-of-${total}.apps.example.test`
   const expand = (raw: unknown) =>
     expandCatalogTemplate(createFromCatalogTemplateInput.parse(raw), { managedHostnameFor })
+
+  it('samples password characters from the exact lowercase alphanumeric alphabet', () => {
+    load(plainFixture)
+    const out = expand({ name: 'notes', template: { source: 'catalog', id: 'acme-notes' } })
+    expect(rng.randomIntRanges).toEqual(Array(16).fill(36))
+    expect(out.generatedSecrets[0]?.value).toMatch(/^[a-z0-9]{16}$/)
+  })
 
   it('bundled vaultwarden with an automatic domain', () => {
     process.env.OPENFLARE_APP_CATALOG_FILE = bundled
