@@ -4,6 +4,7 @@ import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
 
 const consoleApi = vi.fn()
+let failSourceLoads = false
 const apiDeploySource = vi.fn()
 const refresh = vi.fn()
 const detail = ref<unknown>(null)
@@ -40,6 +41,7 @@ function buttonContaining(wrapper: ReturnType<typeof mount>, text: string) {
 }
 
 beforeEach(() => {
+  failSourceLoads = false
   consoleApi.mockReset()
   apiDeploySource.mockReset()
   refresh.mockReset()
@@ -60,6 +62,7 @@ beforeEach(() => {
   }
   consoleApi.mockImplementation(async (path: string) => {
     if (path.includes('/versions/v-active/source')) {
+      if (failSourceLoads) throw new Error('source unavailable')
       return {
         mainModule: 'main.js',
         modules: [
@@ -146,6 +149,34 @@ describe('worker files page', () => {
     expect((wrapper.get('textarea.editor-stub').element as HTMLTextAreaElement).value).toContain(
       '"vcpuMicros": 250000'
     )
+  })
+
+  it('offers a retry that refetches the bundle after a load failure', async () => {
+    failSourceLoads = true
+    const wrapper = mount(FilesPage, {
+      global: {
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Could not load the version source.')
+    expect(wrapper.text()).toContain('source unavailable')
+    const retry = buttonContaining(wrapper, 'Retry')
+    expect(retry).toBeDefined()
+    failSourceLoads = false
+    await retry!.trigger('click')
+    await flushPromises()
+    const sourceCalls = consoleApi.mock.calls.filter(([path]) =>
+      String(path).includes('/versions/v-active/source')
+    )
+    expect(sourceCalls.length).toBe(2)
+    expect(wrapper.text()).not.toContain('Could not load the version source.')
+    expect(wrapper.text()).toContain('main.js')
   })
 
   it('saves source edits against baseVersionId and preserves module types', async () => {

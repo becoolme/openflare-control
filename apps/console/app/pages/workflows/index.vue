@@ -17,7 +17,12 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const workflows = computed(() => data.value?.workflows ?? [])
 const statsById = ref<Record<string, WorkflowStatsInfo>>({})
+/* Workflows whose stats request failed: their cells read "unavailable"
+ * (not still-loading) and the header totals note them as excluded. */
+const failedStats = ref<Record<string, boolean>>({})
+const statsLoading = ref(false)
 let statsSeq = 0
+const failedCount = computed(() => Object.keys(failedStats.value).length)
 const totalInstances = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + (s.instances ?? 0), 0)
 )
@@ -30,36 +35,42 @@ const totalOps = computed(() =>
 const totalPending = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + s.pendingOps, 0)
 )
-watch(
-  [activeCell, workflows],
-  async () => {
-    const seq = ++statsSeq
-    if (!activeCell.value) {
-      statsById.value = {}
-      return
-    }
-    const entries = await Promise.all(
-      workflows.value.slice(0, 100).map(async (w) => {
-        const [teamId, ...nameParts] = w.workerId.split(':')
-        const name = nameParts.join(':')
-        try {
-          const stats = await consoleApi<WorkflowStatsInfo>(
-            `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(name)}/workflows/${encodeURIComponent(w.name)}/stats`
-          )
-          return [w.workflowId, stats] as const
-        } catch {
-          return [w.workflowId, null] as const
-        }
-      })
-    )
-    if (seq !== statsSeq) return
-    statsById.value = Object.fromEntries(entries.filter(([, v]) => v)) as Record<
-      string,
-      WorkflowStatsInfo
-    >
-  },
-  { immediate: true }
-)
+async function loadStats() {
+  const seq = ++statsSeq
+  if (!activeCell.value) {
+    statsById.value = {}
+    failedStats.value = {}
+    statsLoading.value = false
+    return
+  }
+  statsLoading.value = true
+  failedStats.value = {}
+  const entries = await Promise.all(
+    workflows.value.slice(0, 100).map(async (w) => {
+      const [teamId, ...nameParts] = w.workerId.split(':')
+      const name = nameParts.join(':')
+      try {
+        const stats = await consoleApi<WorkflowStatsInfo>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(name)}/workflows/${encodeURIComponent(w.name)}/stats`
+        )
+        return [w.workflowId, stats] as const
+      } catch {
+        return [w.workflowId, null] as const
+      }
+    })
+  )
+  if (seq !== statsSeq) return
+  statsLoading.value = false
+  const ok: Record<string, WorkflowStatsInfo> = {}
+  const failed: Record<string, boolean> = {}
+  for (const [id, stats] of entries) {
+    if (stats) ok[id] = stats
+    else failed[id] = true
+  }
+  statsById.value = ok
+  failedStats.value = failed
+}
+watch([activeCell, workflows], () => void loadStats(), { immediate: true })
 
 /* real search */
 const query = ref('')
@@ -149,7 +160,7 @@ async function submitDelete() {
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Workflows"><template #value>{{ workflows.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instances"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> on disk</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instances"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> on disk<template v-if="failedCount"> · {{ failedCount }} unavailable, excluded</template></UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Ops" hint="all time"><template #value><UiNum :value="totalOps" /></template><UiMetricFoot><UiNum :value="totalPending" /> pending</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Per-state counters"><template #value>—</template><UiMetricFoot>the engine has no status index yet</UiMetricFoot></UiMetricCard>
     </div>
@@ -178,17 +189,18 @@ async function submitDelete() {
             <td><div class="nm"><NuxtLink :to="`/workflows/${encodeURIComponent(w.name)}?workerId=${encodeURIComponent(w.workerId)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workflowId }}</div></td>
             <td><span class="wk">{{ w.workerId }}</span></td>
             <td class="num muted">{{ w.className }}</td>
-            <td class="num" style="text-align: right">{{ statsById[w.workflowId]?.instances ?? '—' }}</td>
-            <td class="num dim" style="text-align: right"><UiNum :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
-            <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.ops ?? '—' }}</td>
-            <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.pendingOps ?? '—' }}</td>
-            <td class="num muted">{{ statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>
+            <td class="num" style="text-align: right">{{ failedStats[w.workflowId] ? 'unavailable' : (statsById[w.workflowId]?.instances ?? '—') }}</td>
+            <td class="num dim" style="text-align: right"><template v-if="failedStats[w.workflowId]">unavailable</template><UiNum v-else :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
+            <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? 'unavailable' : (statsById[w.workflowId]?.ops ?? '—') }}</td>
+            <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? 'unavailable' : (statsById[w.workflowId]?.pendingOps ?? '—') }}</td>
+            <td class="num muted">{{ failedStats[w.workflowId] ? 'unavailable' : (statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : 'waiting') }}</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, w)" /></td>
           </tr>
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
         <span>{{ filtered.length }} workflow{{ filtered.length === 1 ? '' : 's' }}</span>
+        <span v-if="failedCount" role="alert" style="color: var(--err)">{{ failedCount }} workflow{{ failedCount === 1 ? '' : 's' }} excluded from totals — stats unavailable<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="loadStats()">Retry</UiButton></span>
       </div>
     </section>
 

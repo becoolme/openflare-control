@@ -434,6 +434,65 @@ describe('standalone container deployments', () => {
     expect(refresh).toHaveBeenCalled()
   })
 
+  it('retries a failed rollback plan from inside the dialog', async () => {
+    const plan = {
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId: 'dep_1',
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation: 'The frozen image digest is available from the registry.',
+    }
+    const envDiff = { frozenWins: [], removedSince: [], addedSince: [] }
+    let failPlan = true
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+            },
+          ],
+        }
+      if (path === `${PATH}/rollback/dep_1/plan`) {
+        if (failPlan) throw new Error('plan temporarily unavailable')
+        return { plan, envDiff }
+      }
+      return {}
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    await w
+      .findAll('[data-deployment="dep_1"] button')
+      .find((b) => b.text() === 'Roll back')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('plan temporarily unavailable')
+    const retry = w.findAll('button').find((b) => b.text() === 'Retry')!
+    expect(retry).toBeDefined()
+    const planCalls = () =>
+      api.mock.calls.filter(([p]) => String(p) === `${PATH}/rollback/dep_1/plan`).length
+    expect(planCalls()).toBe(1)
+
+    failPlan = false
+    await retry.trigger('click')
+    await flushPromises()
+    expect(planCalls()).toBe(2)
+    expect(w.text()).not.toContain('plan temporarily unavailable')
+    expect(w.text()).toContain('frozen image digest is available')
+  })
+
   it('shows image and upload deployment status, source, build state and stage logs', async () => {
     current = planeContainer({ activeDeploymentId: 'dep_image' })
     const imageDeployment = {

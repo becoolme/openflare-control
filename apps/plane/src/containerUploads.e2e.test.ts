@@ -81,6 +81,8 @@ maybe('container upload intake e2e', () => {
   const team = `upl-a-${suffix}`
   const otherTeam = `upl-b-${suffix}`
   const quotaTeam = `upl-q-${suffix}`
+  const concurrentUploadTeam = `upl-cu-${suffix}`
+  const declaredUploadTeam = `upl-du-${suffix}`
   const concurrentBuildTeam = `upl-cb-${suffix}`
   const monthlyBuildTeam = `upl-mb-${suffix}`
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
@@ -231,6 +233,8 @@ maybe('container upload intake e2e', () => {
       [team, 'uploads-a'],
       [otherTeam, 'uploads-b'],
       [quotaTeam, 'uploads-q'],
+      [concurrentUploadTeam, 'uploads-cu'],
+      [declaredUploadTeam, 'uploads-du'],
       [concurrentBuildTeam, 'uploads-cb'],
       [monthlyBuildTeam, 'uploads-mb'],
     ]) {
@@ -559,6 +563,70 @@ maybe('container upload intake e2e', () => {
         })
       ).status
     ).toBe(200)
+  })
+
+  it('reserves upload quota before streaming so concurrent uploads cannot overrun it', async () => {
+    expect(await setBuildQuotas(concurrentUploadTeam, { uploadStorageBytes: 4096 })).toMatchObject({
+      uploadStorageBytes: 4096,
+    })
+    // Chunked bodies carry no declared length, so each stream reserves the
+    // whole remaining quota before it starts. Four concurrent 2 KiB streams
+    // fit pairwise under a 4 KiB quota, so without the reservation two rows
+    // commit instead of one. The winner streams slowly so its reservation is
+    // still held when the others reach the quota check.
+    const start = (body: Uint8Array) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(body.subarray(0, 1))
+          setTimeout(() => {
+            try {
+              controller.enqueue(body.subarray(1))
+              controller.close()
+            } catch {
+              // ignore: a refused request never consumes its body, so the stream may already be closed
+            }
+          }, 500)
+        },
+      })
+      return app.request(
+        `/api/v1/cells/${cell}/teams/${concurrentUploadTeam}/containers/concurrent/uploads`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/gzip' },
+          body: stream,
+          duplex: 'half',
+        } as RequestInit
+      )
+    }
+    const responses = await Promise.all(
+      ['one', 'two', 'three', 'four'].map(() => start(randomBytes(2048)))
+    )
+    expect(responses.map((res) => res.status).sort()).toEqual([201, 429, 429, 429])
+    for (const refused of responses.filter((res) => res.status === 429)) {
+      expect((await refused.json()).error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+    }
+    const stored = await pool.query(
+      `select count(*)::int as n, coalesce(sum(bytes),0)::bigint as bytes
+         from plane_container_uploads where team_id=$1`,
+      [concurrentUploadTeam]
+    )
+    expect(stored.rows[0].n).toBe(1)
+    expect(Number(stored.rows[0].bytes)).toBe(2048)
+  })
+
+  it('refuses a declared length above the remaining quota before reading the body', async () => {
+    const body = payload('declared')
+    expect(
+      await setBuildQuotas(declaredUploadTeam, { uploadStorageBytes: body.byteLength - 1 })
+    ).toMatchObject({ uploadStorageBytes: body.byteLength - 1 })
+    const refused = await upload('declared', body, {}, declaredUploadTeam)
+    expect(refused.status).toBe(429)
+    expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_container_uploads where team_id=$1',
+      [declaredUploadTeam]
+    )
+    expect(stored.rows[0].n).toBe(0)
   })
 
   it('round-trips the image storage quota as explicit, null default and zero disabled', async () => {

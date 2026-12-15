@@ -42,6 +42,7 @@ const installations = ref<GitSourceInstallation[]>([])
 const installationId = ref('')
 const installationsLoading = ref(false)
 const installationsError = ref<string | null>(null)
+const installationsPage = ref(1)
 const nextInstallationsPage = ref<number | null>(null)
 const selectedSource = ref<GitSource | null>(null)
 let installationSeq = 0
@@ -60,6 +61,7 @@ function detectionPreviewPath(id: string): string {
 
 async function loadInstallations(page: number) {
   if (!props.cell || !props.teamId) return
+  installationsPage.value = page
   const mine = ++installationSeq
   installationsLoading.value = true
   installationsError.value = null
@@ -391,7 +393,24 @@ async function submit() {
         role="alert"
         data-git-installations-error
       >
-        {{ installationsError }}
+        <div class="agi-detection-error">
+          <div>
+            <strong>Could not load GitHub installations.</strong>
+            <span>{{ installationsError }}</span>
+          </div>
+          <div>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              :disabled="installationsLoading"
+              data-git-installations-retry
+              @click="loadInstallations(installationsPage)"
+            >
+              Retry
+            </UiButton>
+          </div>
+        </div>
       </UiBanner>
       <p v-else-if="!installations.length" class="csf-hint" data-git-no-installations>
         No active GitHub installation is available to this team.

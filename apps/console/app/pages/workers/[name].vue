@@ -216,7 +216,12 @@ async function submitDelete() {
       <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>
       <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px">{{ t('worker.back') }}</NuxtLink>
     </div>
-    <div v-else-if="error" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
+    <div v-else-if="error" style="padding: 30px 0">
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.loadFailed') }}</h1>
+      <p role="alert" style="color: var(--err); font-size: 13.5px; margin: 0 0 12px">{{ error }}</p>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
+      <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px; margin-left: 12px">{{ t('worker.back') }}</NuxtLink>
+    </div>
 
     <template v-else-if="worker">
     <!-- Identity + tabs stay pinned under the top bar while the tab content scrolls. -->

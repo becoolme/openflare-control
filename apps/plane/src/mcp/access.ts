@@ -508,6 +508,7 @@ const OP_LOOKUP_SCOPES = new Set([
   'cells:read',
   'cells:write',
   'backups:write',
+  'vectorize:write',
 ])
 
 function apiKeyCanUse(operation: CatalogOperation, scopes: readonly string[]): boolean {
