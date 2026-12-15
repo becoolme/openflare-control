@@ -37,11 +37,18 @@ import {
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
-import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import {
+  addHostnameInput,
+  defaultHostnameInput,
+  workerEnvBatchInput,
+  workerEnvValueInput,
+} from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  containerEnvBatchInput,
+  containerSecretBatchInput,
   createContainerFromGitHubInput,
   createContainerFromUploadInput,
   exposePublicPortInput,
@@ -3178,6 +3185,13 @@ export const contracts: Record<string, OperationContract> = {
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
     }),
   },
+  [`PUT ${W}/vars`]: {
+    summary: 'Set plain-text variables in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
   [`PUT ${W}/vars/:key`]: {
     summary: 'Set a plain-text variable',
     body: workerEnvValueInput,
@@ -3191,6 +3205,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'List secret names',
     description: 'Secret values are write-only and never returned.',
     response: z.looseObject({ keys: z.array(z.string()) }),
+  },
+  [`PUT ${W}/secrets`]: {
+    summary: 'Set secrets in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`PUT ${W}/secrets/:key`]: {
     summary: 'Set a secret',
@@ -5044,6 +5065,20 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
     response: ContainerPostgresTlsCa,
+  },
+  [`PUT ${C}/:name/vars`]: {
+    summary: 'Set container environment variables in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid. Entries upsert by key; duplicate keys are rejected.',
+    body: containerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
+  [`PUT ${C}/:name/secrets`]: {
+    summary: 'Set container secrets in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid or platform-managed. Entries upsert by key (including the optional file mount); duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: containerSecretBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',

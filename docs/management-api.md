@@ -904,7 +904,9 @@ catalog mutation.
 | Method         | Path                                 | Purpose                                                                   |
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------- |
 | GET/PUT/DELETE | `.../vars[/{key}]`                   | plain vars (`{value}` on PUT)                                             |
+| PUT            | `.../vars`                           | batch-set plain vars from `{entries: [{key, value}]}`                     |
 | GET            | `.../secrets`                        | secret **names only**                                                     |
+| PUT            | `.../secrets`                        | batch-set secrets from `{entries: [{key, value}]}`                        |
 | PUT/DELETE     | `.../secrets/{key}`                  | set/remove a secret value                                                 |
 | POST           | `.../hostnames`                      | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
 | DELETE         | `.../hostnames/{hostname}`           | remove a hostname                                                         |
@@ -918,7 +920,7 @@ Standalone container custom domains are budgeted: a container may hold at most 3
 
 **A create with an HTTP port but no hostname is flagged.** A standalone container create that declares an `http` port but ends up with no hostname — no `autoDomain`, no `domains`, or a template that assigns none — succeeds with an ACTIVE deployment that no route reaches; the container is reachable only from its environment network. The create response (image, template, upload and GitHub sources alike) then carries `warnings: [{code: "container_no_hostname", message: "..."}]`, and a stack template create repeats the warning on each affected service. The warning is advisory: it never blocks or changes the create, and a container without an HTTP port is not warned about because it is internal by design. To fix an affected container without deleting it, attach a custom domain with `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains`; the platform-managed hostname is create-time only, so that path requires recreating the container with `autoDomain: true`.
 
-**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints; a string value submitted here is rejected with a message naming the text-variable endpoint (`PUT .../vars/{key}`). The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
 **Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
 
@@ -932,11 +934,17 @@ KiB of UTF-8. The budget is enforced both by the direct config endpoints and
 before version activation so many small writes cannot amplify the cell
 render-inputs payload.
 
-`PUT .../vars` updates the worker-level var table immediately. Activating a
-version replaces the whole worker var set with that version's `vars` (CF
-version semantics), so direct PUT writes are for bootstrap/pre-version edits;
-put versioned configuration in the version body. Env names must be unique
-across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
+`PUT .../vars/{key}` updates the worker-level var table immediately, and
+`PUT .../vars` / `PUT .../secrets` do the same for a whole batch: every entry
+(upserted by key, at most 128, no duplicate keys) is validated and applied in
+one transaction with a single publication, so bulk imports are all-or-nothing
+instead of one revision per key. Standalone containers expose the same batch
+shape (`PUT .../containers/{name}/vars|secrets`, secrets entries may carry
+`asFile`), applied as one redeploy. Activating a version replaces the whole
+worker var set with that version's `vars` (CF version semantics), so direct
+PUT writes are for bootstrap/pre-version edits; put versioned configuration
+in the version body. Env names must be unique across vars, secrets, bindings,
+`jsonVars`, and `versionMetadata`.
 
 Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 

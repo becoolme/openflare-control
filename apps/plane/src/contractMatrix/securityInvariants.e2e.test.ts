@@ -115,7 +115,9 @@ maybe('contract matrix security invariant generation pilot', () => {
         'DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}',
         'GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets',
         'GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars',
+        'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets',
         'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}',
+        'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars',
         'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}',
       ].sort()
     )
@@ -138,12 +140,20 @@ maybe('contract matrix security invariant generation pilot', () => {
     ).toBe(200)
 
     for (const route of scope.pilots.workerEnvDualTenant.routes) {
-      const writeBody = route.method === 'PUT' ? { value: 'attacker-write' } : undefined
+      const key = /\/secrets(\/|$)/.test(route.path) ? 'CANARY' : 'SHARED'
+      // Batch routes (no {key}) take an entries list; send a well-formed one
+      // so the scope check, not body validation, is what refuses it.
+      const batch = !route.path.includes('{key}')
+      const writeBody =
+        route.method !== 'PUT'
+          ? undefined
+          : batch
+            ? { entries: [{ key, value: 'attacker-write' }] }
+            : { value: 'attacker-write' }
       for (const [label, cell, team] of [
         ['cross-tenant', cellA, teamB],
         ['cross-cell', cellB, teamA],
       ] as const) {
-        const key = route.path.includes('/secrets/') ? 'CANARY' : 'SHARED'
         const response = await record(
           `${label}:${route.method}:${route.path}`,
           await call(route.method, instantiate(route, cell, team, key), writeBody)

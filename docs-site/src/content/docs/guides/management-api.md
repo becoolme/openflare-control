@@ -61,7 +61,7 @@ All paths are under `/api/v1`. `{w}` stands for `/cells/{cell}/teams/{team}/work
 | Teams and members | `GET/POST /members`, `POST /members/{login}/rotate`, `DELETE /members/{login}`, `PUT/DELETE /teams/{teamId}/members/{login}` |
 | Workers | `POST /cells/{cell}/workers`, `{w}`, `{w}/dependencies` |
 | Versions | `{w}/deploy`, `{w}/deploy-source`, `{w}/versions/{id}/activate`, `{w}/versions/{id}/source`, `{w}/deployment-state` |
-| Config | `{w}/vars/{key}`, `{w}/secrets/{key}`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |
+| Config | `{w}/vars[/{key}]`, `{w}/secrets[/{key}]`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |
 | Hostnames | `{w}/hostnames`, `{w}/hostnames/{hostname}/verify`, `{w}/default-hostname` |
 | API tokens | `{w}/api-tokens` |
 | Static assets | Upload routes for objects and manifests, per worker |
@@ -88,7 +88,7 @@ Some routes need the cell to advertise a capability and otherwise return `409` w
 
 ### Variables
 
-`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. `POST {w}/json-vars` takes `baseVersionId`, `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
+`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. For bulk imports, `PUT {w}/vars` and `PUT {w}/secrets` take `{entries: [{key, value}]}` (at most 128 entries, no duplicate keys) and apply the whole batch in one transaction with a single publication, or none when an entry is invalid or conflicts; standalone containers expose the same batch shape under their own paths. `POST {w}/json-vars` takes `baseVersionId`, `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. A string value submitted to `json-vars` is rejected with a message naming `PUT {w}/vars/{key}` as the endpoint for text values. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
 
 ### Usage and limits
 

@@ -384,14 +384,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
   ],
   secrets: [
-    ['workers.secret.set', 'high', 'Set a worker secret', [`PUT ${WORKER}/secrets/:key`]],
+    [
+      'workers.secret.set',
+      'high',
+      'Set a worker secret',
+      [`PUT ${WORKER}/secrets/:key`, `PUT ${WORKER}/secrets`],
+    ],
     [
       'workers.secret.delete',
       'medium',
       'Delete a worker secret',
       [`DELETE ${WORKER}/secrets/:key`],
     ],
-    ['containers.secret.set', 'high', 'Set a container secret', [`PUT ${CONTAINER}/secrets/:key`]],
+    [
+      'containers.secret.set',
+      'high',
+      'Set a container secret',
+      [`PUT ${CONTAINER}/secrets/:key`, `PUT ${CONTAINER}/secrets`],
+    ],
     [
       'containers.secret.delete',
       'medium',
@@ -709,7 +719,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
         `POST ${WORKER}/assets/objects`,
       ],
     ],
-    ['workers.var.set', 'low', 'Set a worker variable', [`PUT ${WORKER}/vars/:key`]],
+    [
+      'workers.var.set',
+      'low',
+      'Set a worker variable',
+      [`PUT ${WORKER}/vars/:key`, `PUT ${WORKER}/vars`],
+    ],
     ['workers.var.delete', 'low', 'Delete a worker variable', [`DELETE ${WORKER}/vars/:key`]],
     ['workers.json_vars.set', 'low', 'Set worker JSON variables', [`POST ${WORKER}/json-vars`]],
     [
@@ -943,7 +958,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Delete a sealed container build variable',
       [`DELETE ${CONTAINER}/build-environment/:variableName`],
     ],
-    ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
+    [
+      'containers.var.set',
+      'low',
+      'Set a container variable',
+      [`PUT ${CONTAINER}/vars/:key`, `PUT ${CONTAINER}/vars`],
+    ],
     [
       'containers.var.delete',
       'low',

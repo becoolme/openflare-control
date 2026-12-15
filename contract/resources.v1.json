@@ -256,7 +256,9 @@
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}"
       ],
       "bindings": [],
@@ -764,6 +766,7 @@
       "api": [
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}"
       ],
       "bindings": ["SECRET"],
@@ -930,6 +933,7 @@
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}"
       ],
       "bindings": ["VAR"],
@@ -1074,6 +1078,7 @@
       "d1-insights-typed": ["d1"],
       "d1-query-idempotency": ["d1"],
       "domains-tls-typed": ["domains-tls"],
+      "env-batch-writes": ["containers", "secrets", "vars"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",

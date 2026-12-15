@@ -1532,12 +1532,30 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
       "scopes": [
         "cellId",
         "teamId",
         "name",
         "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
@@ -1613,12 +1631,30 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
       "scopes": [
         "cellId",
         "teamId",
         "name",
         "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
@@ -1690,12 +1726,30 @@
         },
         {
           "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
+          ]
+        },
+        {
+          "method": "PUT",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
           "scopes": [
             "cellId",
             "teamId",
             "name",
             "key"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
           ]
         },
         {
