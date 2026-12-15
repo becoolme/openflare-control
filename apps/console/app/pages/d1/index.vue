@@ -164,7 +164,7 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('d1.filterPlaceholder')" :aria-label="t('d1.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ databases.length }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('d1.filteredCount', { filtered: filtered.length, total: databases.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('d1.table.database') }}</th><th>{{ t('d1.table.boundBy') }}</th><th style="text-align: right">{{ t('d1.table.size') }}</th><th style="text-align: right">{{ t('d1.table.tables') }}</th><th>{{ t('d1.table.migrations') }}</th><th>{{ t('d1.table.node') }}</th><th>{{ t('d1.table.rows') }}</th><th></th></tr></thead>
@@ -180,12 +180,12 @@ async function submitDelete() {
             <td><UiBadge :tone="(statsById[db.database_id]?.pendingMigrations ?? 0) > 0 ? 'warn' : 'neu'" dot>{{ t('d1.pending', { count: statsById[db.database_id]?.pendingMigrations ?? 0 }) }}</UiBadge></td>
             <td class="num muted">{{ db.cluster_id }}</td>
             <td class="num dim">{{ statsById[db.database_id]?.ops ?? '—' }} ops</td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, db)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, db)" /></td>
           </UiLinkRow>
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span>{{ filtered.length }} database{{ filtered.length === 1 ? '' : 's' }}</span>
+        <span>{{ t('d1.footerCount', { count: filtered.length }) }}</span>
       </div>
     </section>
 

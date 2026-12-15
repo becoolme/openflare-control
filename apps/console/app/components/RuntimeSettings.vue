@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 type Value = string | boolean | number
 interface Field {
   key: string
@@ -17,6 +19,7 @@ interface Group {
   revision: number
   fields: Field[]
 }
+const { t } = useI18n()
 const auth = useConsoleAuth()
 const admin = computed(
   () => auth.legacyBasicAuth.value === true || auth.principal.value?.kind === 'admin'
@@ -73,7 +76,7 @@ async function save() {
   const body = { group: group.id, revision: group.revision, changes: changes.value }
   const result = await action.run(
     () => consoleApi<{ groups: Group[] }>(path, { method: 'PUT', body }),
-    { success: 'Settings saved' }
+    { success: t('runtimeSettings.saved') }
   )
   if (result && admin.value) {
     groups.value = result.groups
@@ -85,11 +88,11 @@ async function save() {
 <template>
   <section v-if="admin" class="card runtime-settings">
     <div class="ch-h"
-      ><span class="t">System settings</span>
+      ><span class="t">{{ t('runtimeSettings.title') }}</span>
       <select
         v-if="selected"
         class="inp"
-        aria-label="Settings group"
+        :aria-label="t('runtimeSettings.groupAria')"
         :value="active"
         :disabled="action.pending.value || dirty"
         @change="select(($event.target as HTMLSelectElement).value)"
@@ -99,7 +102,9 @@ async function save() {
     </div>
     <div v-if="action.error.value" role="alert"
       >{{ action.error.value }}
-      <UiButton variant="secondary" size="sm" @click="load">Reload</UiButton></div
+      <UiButton variant="secondary" size="sm" @click="load">{{
+        t('runtimeSettings.reload')
+      }}</UiButton></div
     >
     <form v-if="selected" @submit.prevent="save">
       <fieldset :disabled="action.pending.value">
@@ -125,18 +130,18 @@ async function save() {
             class="inp"
             :type="f.kind"
             :disabled="f.kind === 'password' && clearing"
-            :placeholder="f.configured ? 'Saved · leave blank to keep' : ''"
+            :placeholder="f.configured ? t('runtimeSettings.savedPasswordPlaceholder') : ''"
             :autocomplete="f.kind === 'password' ? 'new-password' : 'off'"
           />
         </label>
         <label v-if="selected.fields.some((f) => f.kind === 'password' && f.configured)"
-          >Clear saved password<input v-model="clearing" type="checkbox"
+          >{{ t('runtimeSettings.clearSavedPassword') }}<input v-model="clearing" type="checkbox"
         /></label>
       </fieldset>
       <div v-if="dirty" class="actions">
         <label v-if="retentionChange"
-          ><input v-model="confirmRetention" type="checkbox" required /> Apply on next cleanup.
-          Shorter retention can delete data.</label
+          ><input v-model="confirmRetention" type="checkbox" required />
+          {{ t('runtimeSettings.retentionWarning') }}</label
         >
         <UiButton
           type="button"
@@ -144,11 +149,11 @@ async function save() {
           size="sm"
           :disabled="action.pending.value"
           @click="select(active)"
-          >Discard</UiButton
+          >{{ t('runtimeSettings.discard') }}</UiButton
         >
-        <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
-          >Save</UiButton
-        >
+        <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value">{{
+          t('runtimeSettings.save')
+        }}</UiButton>
       </div>
     </form>
   </section>

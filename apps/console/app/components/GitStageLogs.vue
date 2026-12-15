@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { formatBytes } from '~/utils/format'
 type Stage = { stage: string; attempt: number; bytes: number; truncated: boolean }
+const { t } = useI18n()
 const props = defineProps<
   | { job: GitDeploymentJobInfo; logsBase?: never; poll?: boolean }
   | { job?: never; logsBase: string; poll?: boolean }
@@ -105,44 +107,48 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <details class="card gsl" @toggle="toggle"
-    ><summary>Stage logs</summary>
+    ><summary>{{ t('gitStageLogs.title') }}</summary>
     <div v-if="opened" class="gsl-body"
       ><div class="pnl-form control-row"
         ><label class="control-field"
-          >Attempt and stage
+          >{{ t('gitStageLogs.attemptAndStage') }}
           <UiSelect
-            aria-label="Attempt and stage"
+            :aria-label="t('gitStageLogs.attemptAndStage')"
             :value="selected"
             @change="load(($event.target as HTMLSelectElement).value)"
           >
-            <option value="">Select stage</option
-            ><option
+            <option value="">{{ t('gitStageLogs.selectStage') }}</option><option
               v-for="s in stages"
               :key="s.attempt + '/' + s.stage"
               :value="s.attempt + '/' + s.stage"
-              >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
+              >{{ t('gitStageLogs.attemptLabel', { attempt: s.attempt }) }} · {{ s.stage }} ·
+              {{ formatBytes(s.bytes) }}</option
             ></UiSelect
           ></label
         >
         <UiButton size="sm" :disabled="pending" @click="load()"
-          ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('gitStageLogs.refreshStages') }}</UiButton
         ></div
       >
       <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
-      <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>
+      <p v-else-if="!stages.length" class="pnl-empty">{{ t('gitStageLogs.empty') }}</p>
       <div v-else-if="output" class="gsl-out"
-        ><p v-if="output.truncated" class="pnl-note">Output exceeded the capture limit.</p>
+        ><p v-if="output.truncated" class="pnl-note">{{ t('gitStageLogs.truncated') }}</p>
         <template v-if="output.stdout"
-          ><strong class="gsl-lbl">{{ operation ? 'Result' : 'stdout' }}</strong
+          ><strong class="gsl-lbl">{{
+            operation ? t('gitStageLogs.result') : t('gitStageLogs.stdout')
+          }}</strong
           ><pre>{{ output.stdout }}</pre>
         </template>
         <template v-if="output.stderr"
-          ><strong class="gsl-lbl">{{ operation ? 'Error' : 'stderr' }}</strong
+          ><strong class="gsl-lbl">{{
+            operation ? t('gitStageLogs.error') : t('gitStageLogs.stderr')
+          }}</strong
           ><pre>{{ output.stderr }}</pre>
         </template>
-        <p v-if="!output.truncated && !output.stdout && !output.stderr" class="pnl-note"
-          >No output</p
-        >
+        <p v-if="!output.truncated && !output.stdout && !output.stderr" class="pnl-note">{{
+          t('gitStageLogs.noOutput')
+        }}</p>
       </div>
     </div>
   </details>

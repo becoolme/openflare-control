@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import {
   CONTAINER_INSTANCE_TYPES,
   containerInstanceLabel,
@@ -14,6 +15,7 @@ const emit = defineEmits<{
   change: [containers: ContainerDeclaration[]]
   validity: [valid: boolean]
 }>()
+const { t } = useI18n()
 
 interface CustomDraft {
   vcpu: string
@@ -165,12 +167,12 @@ function editMaxInstances(index: number, event: Event) {
 const error = computed(() => {
   for (const [index, container] of props.containers.entries()) {
     if (!validMax(maxDraftFor(container, index)))
-      return `${container.className}: max instances must be an integer in 0..1024`
+      return t('workerContainerSettings.error.maxInstances', { className: container.className })
     if (
       modeFor(container, index) === 'custom' &&
       !parseCustom(customDraftFor(container, index)).valid
     )
-      return `${container.className}: custom instance values are outside the platform bounds`
+      return t('workerContainerSettings.error.customBounds', { className: container.className })
   }
   return ''
 })
@@ -179,7 +181,8 @@ const error = computed(() => {
 <template>
   <details class="fsec fsec-sub">
     <summary
-      >Containers<span class="fsec-n"> · {{ containers.length }}</span></summary
+      >{{ t('workerContainerSettings.title')
+      }}<span class="fsec-n"> · {{ containers.length }}</span></summary
     >
     <div class="fsec-b ct-list">
       <section
@@ -191,8 +194,8 @@ const error = computed(() => {
           <code>{{ container.className }}</code>
           <span class="ct-meta">{{
             container.schedulingPolicy === 'default'
-              ? 'default scheduling'
-              : 'durable object scheduling'
+              ? t('workerContainerSettings.defaultScheduling')
+              : t('workerContainerSettings.durableObjectScheduling')
           }}</span>
         </div>
         <div v-if="container.imageName" class="ct-meta ct-image">
@@ -204,22 +207,23 @@ const error = computed(() => {
         <template v-if="container.schedulingPolicy === 'default'">
           <div class="control-row ct-grid">
             <label class="control-field">
-              Instance type
+              {{ t('workerContainerSettings.instanceType') }}
               <UiSelect
                 :value="modeFor(container, index)"
                 @change="chooseInstanceType(index, ($event.target as HTMLSelectElement).value)"
               >
                 <option value="default"
-                  >default · {{ containerInstanceLabel(defaultInstance) }}</option
+                  >{{ t('workerContainerSettings.default') }} ·
+                  {{ containerInstanceLabel(defaultInstance) }}</option
                 >
                 <option v-for="preset in presets" :key="preset.id" :value="preset.id">{{
                   preset.label
                 }}</option>
-                <option value="custom">custom</option>
+                <option value="custom">{{ t('workerContainerSettings.custom') }}</option>
               </UiSelect>
             </label>
             <label class="control-field">
-              Max instances
+              {{ t('workerContainerSettings.maxInstances') }}
               <input
                 type="number"
                 min="0"
@@ -244,7 +248,7 @@ const error = computed(() => {
               />
             </label>
             <label class="control-field">
-              Memory (MiB)
+              {{ t('workerContainerSettings.memory') }}
               <input
                 type="number"
                 min="256"
@@ -255,7 +259,7 @@ const error = computed(() => {
               />
             </label>
             <label class="control-field">
-              Disk (MB)
+              {{ t('workerContainerSettings.disk') }}
               <input
                 type="number"
                 min="2000"
@@ -266,12 +270,9 @@ const error = computed(() => {
               />
             </label>
           </div>
-          <p class="ct-note">Resource changes apply when the next container instance starts.</p>
+          <p class="ct-note">{{ t('workerContainerSettings.resourceNote') }}</p>
         </template>
-        <p v-else class="ct-note"
-          >Durable-object scheduling uses named images; instance type and max instances are not part
-          of this declaration.</p
-        >
+        <p v-else class="ct-note">{{ t('workerContainerSettings.durableObjectNote') }}</p>
       </section>
       <p v-if="error" role="alert" class="ct-error">{{ error }}</p>
     </div>

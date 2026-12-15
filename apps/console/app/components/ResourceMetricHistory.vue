@@ -1,26 +1,39 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { formatBytes, formatCount, formatDuration } from '~/utils/format'
+
 const metrics = {
-  d1: {
-    sizeBytes: 'Size',
-    tableCount: 'Tables',
-    indexCount: 'Indexes',
-    pageCount: 'Pages',
-    pageSize: 'Page size',
-  },
-  queue: {
-    backlog: 'Backlog',
-    backlogBytes: 'Backlog size',
-    visible: 'Visible',
-    inFlight: 'In flight',
-    delayed: 'Delayed',
-    deadLetterDepth: 'Dead letters',
-    oldestMessageAgeMs: 'Oldest message age',
-  },
-  r2: { objects: 'Objects', sizeBytes: 'Size' },
-  do: { storageBytes: 'Storage', instances: 'Instances' },
-  workflow: { instances: 'Instances', storageBytes: 'Storage' },
-}
+  d1: ['sizeBytes', 'tableCount', 'indexCount', 'pageCount', 'pageSize'],
+  queue: [
+    'backlog',
+    'backlogBytes',
+    'visible',
+    'inFlight',
+    'delayed',
+    'deadLetterDepth',
+    'oldestMessageAgeMs',
+  ],
+  r2: ['objects', 'sizeBytes'],
+  do: ['storageBytes', 'instances'],
+  workflow: ['instances', 'storageBytes'],
+} as const
+const metricLabelKeys = {
+  sizeBytes: 'resourceHistory.metric.size',
+  tableCount: 'resourceHistory.metric.tables',
+  indexCount: 'resourceHistory.metric.indexes',
+  pageCount: 'resourceHistory.metric.pages',
+  pageSize: 'resourceHistory.metric.pageSize',
+  backlog: 'resourceHistory.metric.backlog',
+  backlogBytes: 'resourceHistory.metric.backlogSize',
+  visible: 'resourceHistory.metric.visible',
+  inFlight: 'resourceHistory.metric.inFlight',
+  delayed: 'resourceHistory.metric.delayed',
+  deadLetterDepth: 'resourceHistory.metric.deadLetters',
+  oldestMessageAgeMs: 'resourceHistory.metric.oldestMessageAge',
+  objects: 'resourceHistory.metric.objects',
+  storageBytes: 'resourceHistory.metric.storage',
+  instances: 'resourceHistory.metric.instances',
+} as const
 interface Point {
   startMs: number
   sampledAtMs: number | null
@@ -32,8 +45,13 @@ const props = defineProps<{
   path: string
   refreshKey?: string | null
 }>()
+const { t } = useI18n()
 const period = ref('24h')
-const options = computed(() => Object.entries(metrics[props.kind]))
+const options = computed(() =>
+  metrics[props.kind].map(
+    (key) => [key, t(metricLabelKeys[key as keyof typeof metricLabelKeys])] as const
+  )
+)
 const selected = ref(options.value[0]![0])
 const { data, status, error, refresh } = useLazyAsyncData(
   () => 'resource-history:' + props.path + ':' + period.value,
@@ -64,10 +82,10 @@ const tick = (ms: number) => {
 }
 const label = (p: Point) =>
   p.values === null
-    ? 'No sample'
+    ? t('resourceHistory.noSample')
     : value(p) === null
-      ? 'Unavailable'
-      : fmt(value(p)!) + (p.partial ? ' · partial' : '')
+      ? t('resourceHistory.unavailable')
+      : fmt(value(p)!) + (p.partial ? t('resourceHistory.partialSuffix') : '')
 
 /* ---- chart geometry: plain SVG, stretched horizontally (non-scaling strokes) ---- */
 const W = 600
@@ -138,31 +156,37 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
 </script>
 
 <template>
-  <section class="card pnl history" aria-label="Resource history">
+  <section class="card pnl history" :aria-label="t('resourceHistory.aria')">
     <header class="pnl-h">
-      <h3 class="pnl-t">Resource history</h3>
+      <h3 class="pnl-t">{{ t('resourceHistory.title') }}</h3>
       <div class="pnl-acts">
-        <UiSelect v-model="selected" aria-label="History metric">
+        <UiSelect v-model="selected" :aria-label="t('resourceHistory.metricAria')">
           <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
         </UiSelect>
-        <UiSelect v-model="period" aria-label="History period">
-          <option value="1h">Last hour</option><option value="24h">Last 24 hours</option
-          ><option value="7d">Last 7 days</option>
+        <UiSelect v-model="period" :aria-label="t('resourceHistory.periodAria')">
+          <option value="1h">{{ t('resourceHistory.period.1h') }}</option><option value="24h">{{
+            t('resourceHistory.period.24h')
+          }}</option
+          ><option value="7d">{{ t('resourceHistory.period.7d') }}</option>
         </UiSelect>
-        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
+          t('common.refresh')
+        }}</UiButton>
       </div>
     </header>
     <UiSkeleton
       v-if="!data && (status === 'pending' || status === 'idle')"
       :lines="3"
-      label="Loading history…"
+      :label="t('resourceHistory.loading')"
     />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
+    <p v-else-if="!latest" class="pnl-empty">{{ t('chart.noSamples') }}</p>
     <template v-else>
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
-        ><span class="rh-sub">Last sample · {{ utc(latest.sampledAtMs!) }} UTC</span></div
+        ><span class="rh-sub">{{
+          t('resourceHistory.lastSample', { time: utc(latest.sampledAtMs!) + ' UTC' })
+        }}</span></div
       >
       <div class="rh-chart">
         <div ref="plot" class="rh-plot" @pointermove="onMove" @pointerleave="hover = null">
@@ -171,7 +195,11 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
             preserveAspectRatio="none"
             class="rh-svg"
             role="img"
-            :aria-label="`${options.find(([k]) => k === selected)?.[1]} history`"
+            :aria-label="
+              t('resourceHistory.chartAria', {
+                metric: options.find(([k]) => k === selected)?.[1] ?? selected,
+              })
+            "
           >
             <line
               v-for="g in [0, 0.5, 1]"
@@ -234,11 +262,12 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
         >
       </div>
       <details class="rh-samples"
-        ><summary>Samples</summary>
+        ><summary>{{ t('resourceHistory.samples') }}</summary>
         <table class="tbl"
           ><thead
             ><tr
-              ><th>Interval start (UTC)</th><th>Observed (UTC)</th
+              ><th>{{ t('resourceHistory.intervalStart') }}</th
+              ><th>{{ t('resourceHistory.observed') }}</th
               ><th>{{ options.find(([key]) => key === selected)?.[1] }}</th></tr
             ></thead
           >

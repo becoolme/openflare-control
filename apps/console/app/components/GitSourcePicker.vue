@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
   installationId: string
@@ -11,6 +12,7 @@ const props = defineProps<{
   catalogBase?: string
 }>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
+const { t } = useI18n()
 const repositories = ref<GitCatalogRepository[]>([])
 const branches = ref<GitBranchTip[]>([])
 const repositoryId = ref(0)
@@ -127,9 +129,9 @@ onBeforeUnmount(() => {
   <div class="git-source">
     <div class="gsp-row">
       <label class="control-field"
-        >Authorized repository
-        <UiSelect v-model.number="repositoryId" aria-label="Authorized repository">
-          <option :value="0" disabled>Select repository</option>
+        >{{ t('gitSource.authorizedRepository') }}
+        <UiSelect v-model.number="repositoryId" :aria-label="t('gitSource.authorizedRepository')">
+          <option :value="0" disabled>{{ t('gitSource.selectRepository') }}</option>
           <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
             repo.name
           }}</option>
@@ -140,14 +142,14 @@ onBeforeUnmount(() => {
         size="sm"
         :disabled="loading || !installationId"
         @click="load('repositories', nextRepos)"
-        >Load repositories</UiButton
+        >{{ t('gitSource.loadRepositories') }}</UiButton
       >
     </div>
     <div v-if="repositoryId" class="gsp-row">
       <label class="control-field"
-        >Repository branch
-        <UiSelect v-model="branchName" aria-label="Repository branch">
-          <option value="" disabled>Select branch</option>
+        >{{ t('gitSource.repositoryBranch') }}
+        <UiSelect v-model="branchName" :aria-label="t('gitSource.repositoryBranch')">
+          <option value="" disabled>{{ t('gitSource.selectBranch') }}</option>
           <option v-for="branch in branches" :key="branch.name">{{ branch.name }}</option>
         </UiSelect>
       </label>
@@ -156,15 +158,17 @@ onBeforeUnmount(() => {
         size="sm"
         :disabled="loading"
         @click="load('branches', nextBranches)"
-        >Load branches</UiButton
+        >{{ t('gitSource.loadBranches') }}</UiButton
       >
     </div>
-    <span v-if="loading" class="gsp-note" role="status">Loading…</span>
+    <span v-if="loading" class="gsp-note" role="status">{{ t('common.loading') }}</span>
     <span v-else-if="error" class="gsp-err" role="alert">{{ error }}</span>
-    <span v-else-if="installationId && !repositories.length" class="gsp-note"
-      >No accessible repositories</span
-    >
-    <span v-else-if="repositoryId && !branches.length" class="gsp-note">No branches</span>
+    <span v-else-if="installationId && !repositories.length" class="gsp-note">{{
+      t('gitSource.noAccessibleRepositories')
+    }}</span>
+    <span v-else-if="repositoryId && !branches.length" class="gsp-note">{{
+      t('gitSource.noBranches')
+    }}</span>
   </div>
 </template>
 <style scoped>

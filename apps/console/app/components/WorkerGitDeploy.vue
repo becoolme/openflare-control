@@ -9,6 +9,7 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import { apiGitDeploymentJobs } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { formatGitTimestamp } from '~/utils/gitDeploy'
 
 const props = defineProps<{
@@ -36,6 +37,7 @@ const watchPaths = defineModel<string>('watchPaths', { default: '' })
 const installCommand = defineModel<string>('installCommand', { required: true })
 const buildCommand = defineModel<string>('buildCommand', { required: true })
 
+const { t } = useI18n()
 const emit = defineEmits<{
   edit: []
   cancel: []
@@ -71,8 +73,10 @@ const providerConnections = computed(() =>
 )
 const bindingProvider = computed<GitProviderId>(() => props.binding?.provider ?? 'github')
 const bindingIsForge = computed(() => bindingProvider.value !== 'github')
-const title = computed(
-  () => `${PROVIDER_NAMES[props.binding ? bindingProvider.value : provider.value]} deployments`
+const title = computed(() =>
+  t('workerGitDeploy.title', {
+    provider: PROVIDER_NAMES[props.binding ? bindingProvider.value : provider.value],
+  })
 )
 const bindingInstallation = computed(() =>
   props.installations.find(
@@ -228,7 +232,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       <UiBadge v-if="binding" :tone="binding.status === 'ACTIVE' ? 'ok' : 'neu'" dot>
         {{ binding.status }}
       </UiBadge>
-      <UiBadge v-else-if="canConnect" tone="neu" dot>NOT CONNECTED</UiBadge>
+      <UiBadge v-else-if="canConnect" tone="neu" dot>{{
+        t('workerGitDeploy.notConnected')
+      }}</UiBadge>
       <div style="flex: 1"></div>
       <UiButton
         v-if="binding?.status === 'ACTIVE' && Boolean(binding.latestCommitSha)"
@@ -237,10 +243,10 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         :disabled="pending || !canRedeploy"
         @click="emit('redeploy')"
       >
-        Redeploy
+        {{ t('workerGitDeploy.redeploy') }}
       </UiButton>
       <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="emit('edit')">
-        Edit
+        {{ t('jsonEditor.edit') }}
       </UiButton>
       <UiButton
         v-if="canConnect"
@@ -249,7 +255,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         data-test="git-connect"
         @click="emit('edit')"
       >
-        Connect repository
+        {{ t('workerGitDeploy.connectRepository') }}
       </UiButton>
       <UiButton
         v-if="binding?.status === 'ACTIVE'"
@@ -258,7 +264,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         :disabled="pending || !canDisconnect"
         @click="emit('disconnect')"
       >
-        Disconnect
+        {{ t('workerGitDeploy.disconnect') }}
       </UiButton>
       <UiButton
         v-if="binding?.status === 'DISABLED'"
@@ -267,12 +273,14 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         :disabled="pending"
         @click="emit('reconnect')"
       >
-        Connect
+        {{ t('workerGitDeploy.connect') }}
       </UiButton>
     </div>
 
     <div v-if="initiallyLoading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
-    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
+    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">{{
+      t('gitDeployments.notConfigured')
+    }}</div>
 
     <template v-else>
       <div
@@ -281,12 +289,14 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         style="padding: 10px 16px; border-bottom: 1px solid var(--b1); font-size: 12.5px"
       >
         {{
-          bindingIsForge ? 'Git connection is not active.' : 'GitHub installation is not active.'
+          bindingIsForge
+            ? t('workerGitDeploy.connectionInactive')
+            : t('workerGitDeploy.installationInactive')
         }}
       </div>
       <div v-if="binding && !editing" style="padding: 12px 16px; font-size: 13px">
         <div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); row-gap: 8px">
-          <span class="muted">Repository</span>
+          <span class="muted">{{ t('workerGitDeploy.repository') }}</span>
           <a
             v-if="repositoryUrl"
             class="mono"
@@ -298,7 +308,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           >
           <span v-else class="mono" style="word-break: break-all">{{ binding.repository }}</span>
           <template v-if="bindingIsForge">
-            <span class="muted">Connection</span>
+            <span class="muted">{{ t('workerGitDeploy.connection') }}</span>
             <span class="mono">{{
               bindingConnection
                 ? `${bindingConnection.displayName} · ${bindingConnection.baseUrl}`
@@ -306,37 +316,47 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             }}</span>
           </template>
           <template v-else>
-            <span class="muted">Installation</span>
+            <span class="muted">{{ t('workerGitDeploy.installation') }}</span>
             <span class="mono">{{
               bindingInstallation?.accountLogin ?? binding.installationId
             }}</span>
           </template>
-          <span class="muted">Branch</span><span class="mono">{{ binding.branch }}</span>
-          <span class="muted">Root directory</span
-          ><span class="mono">{{ binding.rootDirectory }}</span>
-          <span class="muted">Watch paths</span
-          ><span class="mono" style="word-break: break-all">{{
-            binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—'
+          <span class="muted">{{ t('workerGitDeploy.branch') }}</span><span class="mono">{{
+            binding.branch
           }}</span>
-          <span class="muted">Install command</span
-          ><span class="mono" style="word-break: break-all">{{
-            binding.installCommand ?? '—'
+          <span class="muted">{{ t('workerGitDeploy.rootDirectory') }}</span><span class="mono">{{
+            binding.rootDirectory
           }}</span>
-          <span class="muted">Build command</span
-          ><span class="mono" style="word-break: break-all">{{ binding.buildCommand ?? '—' }}</span>
-          <span class="muted">Updated</span><span>{{ formatGitTimestamp(binding.updatedAt) }}</span>
+          <span class="muted">{{ t('workerGitDeploy.watchPaths') }}</span><span
+            class="mono"
+            style="word-break: break-all"
+            >{{ binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—' }}</span
+          >
+          <span class="muted">{{ t('workerGitDeploy.installCommand') }}</span><span
+            class="mono"
+            style="word-break: break-all"
+            >{{ binding.installCommand ?? '—' }}</span
+          >
+          <span class="muted">{{ t('workerGitDeploy.buildCommand') }}</span><span
+            class="mono"
+            style="word-break: break-all"
+            >{{ binding.buildCommand ?? '—' }}</span
+          >
+          <span class="muted">{{ t('workerGitDeploy.updated') }}</span><span>{{
+            formatGitTimestamp(binding.updatedAt)
+          }}</span>
         </div>
       </div>
 
       <form
-        aria-label="Repository binding"
+        :aria-label="t('workerGitDeploy.bindingAria')"
         v-if="showForm"
         style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
         @submit.prevent="emit('save')"
       >
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
           <label v-if="availableProviders.length > 1" class="control-field">
-            <span class="muted">Provider</span>
+            <span class="muted">{{ t('workerGitDeploy.provider') }}</span>
             <UiSelect
               :model-value="provider"
               @update:model-value="selectProvider($event as GitProviderId)"
@@ -347,9 +367,11 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             </UiSelect>
           </label>
           <label v-if="provider !== 'github'" class="control-field">
-            <span class="muted">Connection</span>
+            <span class="muted">{{ t('workerGitDeploy.connection') }}</span>
             <UiSelect v-model="connectionId">
-              <option v-if="!connectionId" value="" disabled>Connection</option>
+              <option v-if="!connectionId" value="" disabled>{{
+                t('workerGitDeploy.connection')
+              }}</option>
               <option
                 v-for="connection in providerConnections"
                 :key="connection.connectionId"
@@ -360,9 +382,11 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             </UiSelect>
           </label>
           <label v-else class="control-field">
-            <span class="muted">Installation</span>
+            <span class="muted">{{ t('workerGitDeploy.installation') }}</span>
             <UiSelect v-model="installationId">
-              <option v-if="!installationId" value="" disabled>Installation</option>
+              <option v-if="!installationId" value="" disabled>{{
+                t('workerGitDeploy.installation')
+              }}</option>
               <option
                 v-for="installation in activeInstallations"
                 :key="installation.installationId"
@@ -373,7 +397,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             </UiSelect>
           </label>
           <label class="control-field">
-            <span class="muted">Repository</span>
+            <span class="muted">{{ t('workerGitDeploy.repository') }}</span>
             <input
               v-model="repository"
               :placeholder="provider === 'gitlab' ? 'group/project' : 'owner/repo'"
@@ -381,23 +405,23 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             />
           </label>
           <label class="control-field">
-            <span class="muted">Branch</span>
+            <span class="muted">{{ t('workerGitDeploy.branch') }}</span>
             <input v-model="branch" placeholder="main" class="mono" />
           </label>
           <label class="control-field">
-            <span class="muted">Root directory</span>
+            <span class="muted">{{ t('workerGitDeploy.rootDirectory') }}</span>
             <input v-model="rootDirectory" placeholder="." class="mono" />
           </label>
           <label class="control-field">
-            <span class="muted">Watch paths</span>
+            <span class="muted">{{ t('workerGitDeploy.watchPaths') }}</span>
             <input v-model="watchPaths" placeholder="packages/shared/**, docs/**" class="mono" />
           </label>
           <label class="control-field">
-            <span class="muted">Install command</span>
+            <span class="muted">{{ t('workerGitDeploy.installCommand') }}</span>
             <input v-model="installCommand" class="mono" />
           </label>
           <label class="control-field">
-            <span class="muted">Build command</span>
+            <span class="muted">{{ t('workerGitDeploy.buildCommand') }}</span>
             <input v-model="buildCommand" class="mono" />
           </label>
         </div>
@@ -406,20 +430,30 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           size="sm"
           style="align-self: flex-start; justify-self: start"
           @click="browsing = !browsing"
-          >{{ browsing ? 'Close repository list' : 'Browse repositories' }}</UiButton
+          >{{
+            browsing
+              ? t('workerGitDeploy.closeRepositoryList')
+              : t('workerGitDeploy.browseRepositories')
+          }}</UiButton
         >
-        <p v-if="changingSource && binding?.hasBuildEnvironment" class="muted"
-          >Changing the Git source clears its build variables and secrets for future builds.</p
-        >
+        <p v-if="changingSource && binding?.hasBuildEnvironment" class="muted">{{
+          t('workerGitDeploy.changeSourceWarning')
+        }}</p>
         <GitSourcePicker
           v-if="browsing && provider === 'github'"
           :installation-id="installationId"
           @select="pickSource"
         />
         <div class="pnl-form-acts">
-          <UiButton variant="secondary" size="sm" @click="emit('cancel')"> Cancel </UiButton>
+          <UiButton variant="secondary" size="sm" @click="emit('cancel')">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="pending">
-            {{ binding?.status === 'ACTIVE' ? 'Update' : 'Connect' }}
+            {{
+              binding?.status === 'ACTIVE'
+                ? t('workerGitDeploy.update')
+                : t('workerGitDeploy.connect')
+            }}
           </UiButton>
         </div>
       </form>
@@ -433,48 +467,52 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           v-if="installations.length === 0 && !(connections ?? []).length"
           style="display: flex; align-items: center; gap: 10px"
         >
-          <span>No installations</span>
-          <UiButton variant="secondary" size="sm" to="/settings#github">Add installation</UiButton>
+          <span>{{ t('workerGitDeploy.noInstallations') }}</span>
+          <UiButton variant="secondary" size="sm" to="/settings#github">{{
+            t('workerGitDeploy.addInstallation')
+          }}</UiButton>
         </div>
         <div
           v-else-if="availableProviders.length === 0"
           style="display: flex; align-items: center; gap: 10px"
         >
-          <span>No active installations</span>
+          <span>{{ t('workerGitDeploy.noActiveInstallations') }}</span>
           <UiButton variant="secondary" size="sm" to="/settings#github">
-            Manage installations
+            {{ t('workerGitDeploy.manageInstallations') }}
           </UiButton>
         </div>
-        <template v-else
-          >Connect a repository to build and deploy this worker on every push.</template
-        >
+        <template v-else>{{ t('workerGitDeploy.connectHelp') }}</template>
       </div>
 
       <div v-if="binding || latestJob" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
-        <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Latest deployment</div>
+        <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">{{
+          t('workerGitDeploy.latestDeployment')
+        }}</div>
         <GitDeploymentSummary :job="latestJob" :pending="pending" @cancel="emit('cancelJob')" />
         <GitDeploymentEvents v-if="latestJob" :key="latestJob.deploymentId" :job="latestJob" />
         <form
           v-if="latestJob"
           role="search"
-          aria-label="Build history"
+          :aria-label="t('workerGitDeploy.buildHistory')"
           class="history-filter control-row"
           @submit.prevent="readHistory()"
           ><label class="control-field"
-            >Commit
+            >{{ t('workerGitDeploy.commit') }}
             <input
               v-model.trim="commitDraft"
               pattern="[0-9a-fA-F]{4,40}"
-              placeholder="Commit SHA or prefix"
+              :placeholder="t('workerGitDeploy.commitPlaceholder')"
           /></label>
-          <UiButton size="sm" type="submit" :disabled="searching">Find builds</UiButton>
-          <UiButton v-if="history !== null" size="sm" type="button" @click="resetHistory()"
-            >Reset history</UiButton
-          >
+          <UiButton size="sm" type="submit" :disabled="searching">{{
+            t('workerGitDeploy.findBuilds')
+          }}</UiButton>
+          <UiButton v-if="history !== null" size="sm" type="button" @click="resetHistory()">{{
+            t('workerGitDeploy.resetHistory')
+          }}</UiButton>
         </form>
         <p v-if="historyError" role="alert">{{ historyError }}</p><p
           v-else-if="history && !history.length"
-          >No matching builds</p
+          >{{ t('workerGitDeploy.noMatchingBuilds') }}</p
         >
         <details v-for="job in visibleHistory" :key="job.deploymentId" class="history-job">
           <summary class="mono"
@@ -483,13 +521,16 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           >
           <GitDeploymentSummary :job="job" read-only />
           <GitDeploymentEvents :job="job" />
-          <div v-if="job.versionId || job.planeRevision" class="sm"
-            >Version {{ job.versionId ?? '—' }} · revision {{ job.planeRevision ?? '—' }}</div
-          >
+          <div v-if="job.versionId || job.planeRevision" class="sm">{{
+            t('workerGitDeploy.versionRevision', {
+              version: job.versionId ?? '—',
+              revision: job.planeRevision ?? '—',
+            })
+          }}</div>
         </details>
-        <UiButton v-if="olderCursor" size="sm" :disabled="searching" @click="readHistory(true)"
-          >Older builds</UiButton
-        >
+        <UiButton v-if="olderCursor" size="sm" :disabled="searching" @click="readHistory(true)">{{
+          t('workerGitDeploy.olderBuilds')
+        }}</UiButton>
       </div>
     </template>
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{
   path: string
   supported: boolean
@@ -6,6 +8,7 @@ const props = defineProps<{
   values: Record<string, unknown> | null
 }>()
 const emit = defineEmits<{ saved: [revision: number | null]; reload: [] }>()
+const { t } = useI18n()
 const base = ref(props.version)
 const draft = ref<Record<string, unknown>>(props.values ?? {})
 const updated = ref(false)
@@ -70,10 +73,10 @@ async function save(activate: boolean) {
 }
 </script>
 <template>
-  <section class="card pnl" aria-label="JSON variables">
+  <section class="card pnl" :aria-label="t('workerJson.title')">
     <header class="pnl-h"
-      ><h3 class="pnl-t">JSON variables</h3
-      ><span class="pnl-sub">Structured values bound to this Worker</span></header
+      ><h3 class="pnl-t">{{ t('workerJson.title') }}</h3
+      ><span class="pnl-sub">{{ t('workerJson.subtitle') }}</span></header
     >
     <template v-if="version">
       <JsonVariableEditor
@@ -83,31 +86,29 @@ async function save(activate: boolean) {
         @change="updateDraft"
         @editing="editing = $event"
       />
-      <p v-if="cannotActivate" class="pnl-note" role="status"
-        >This cell supports saving JSON variables as a candidate only.</p
-      >
+      <p v-if="cannotActivate" class="pnl-note" role="status">{{ t('worker.jsonCandidate') }}</p>
       <div v-if="updated" class="pnl-acts jv-actions">
-        <UiButton size="sm" :disabled="busy" @click="reset">Discard changes</UiButton>
-        <UiButton size="sm" :disabled="editing || busy || version !== base" @click="save(false)"
-          >Save version</UiButton
-        >
+        <UiButton size="sm" :disabled="busy" @click="reset">{{ t('workerJson.discard') }}</UiButton>
+        <UiButton size="sm" :disabled="editing || busy || version !== base" @click="save(false)">{{
+          t('worker.saveVersion')
+        }}</UiButton>
         <UiButton
           variant="primary"
           size="sm"
           :disabled="editing || busy || version !== base || cannotActivate"
           @click="save(true)"
-          >Deploy changes</UiButton
+          >{{ t('workerJson.deployChanges') }}</UiButton
         >
       </div>
       <p v-if="savedVersion" class="pnl-note" role="status"
-        >Saved version <code>{{ savedVersion }}</code></p
+        >{{ t('workerJson.savedVersion') }} <code>{{ savedVersion }}</code></p
       >
       <p v-if="error || version !== base" role="alert" class="jv-alert"
-        >{{ error || 'Active version changed.' }}
-        <UiButton size="sm" @click="reload">Reload variables</UiButton></p
+        >{{ error || t('workerJson.activeVersionChanged') }}
+        <UiButton size="sm" @click="reload">{{ t('workerJson.reload') }}</UiButton></p
       >
     </template>
-    <p v-else class="pnl-empty">Add JSON variables in the first deployment.</p>
+    <p v-else class="pnl-empty">{{ t('workerJson.empty') }}</p>
   </section>
 </template>
 <style scoped>

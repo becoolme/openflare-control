@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { formatGitTimestamp } from '~/utils/gitDeploy'
 interface JobEvent {
   eventId: number
@@ -28,6 +29,7 @@ interface JobCommitStatusSummary {
   failed: number
 }
 const props = defineProps<{ job: GitDeploymentJobInfo }>()
+const { t } = useI18n()
 const events = ref<JobEvent[]>([])
 const commitStatuses = ref<JobCommitStatus[]>([])
 const commitStatusSummary = ref<JobCommitStatusSummary | null>(null)
@@ -88,18 +90,22 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
 </script>
 <template>
   <details class="card gde" @toggle="toggle"
-    ><summary>Build events</summary>
+    ><summary>{{ t('gitDeployments.buildEvents') }}</summary>
     <div class="gde-body">
       <div class="pnl-h"
         ><div class="pnl-acts"
           ><UiButton size="sm" :disabled="busy" @click="load"
-            ><UiIcon name="redo" :size="12" />Refresh events</UiButton
+            ><UiIcon name="redo" :size="12" />{{ t('gitDeployments.refreshEvents') }}</UiButton
           ></div
         ></div
       >
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="busy && !events.length" role="status">Loading events…</p>
-      <p v-else-if="!busy && !events.length" class="pnl-empty">No events recorded</p>
+      <p v-else-if="busy && !events.length" role="status">{{
+        t('gitDeployments.loadingEvents')
+      }}</p>
+      <p v-else-if="!busy && !events.length" class="pnl-empty">{{
+        t('gitDeployments.noEvents')
+      }}</p>
       <ol class="gde-list"
         ><li v-for="event in events" :key="event.eventId"
           ><time class="gde-time" :datetime="event.createdAt">{{
@@ -112,14 +118,18 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
       >
       <div v-if="commitStatusSummary && commitStatusSummary.total" class="gde-statuses">
         <div class="muted" style="font-size: 12px">
-          Commit statuses · {{ commitStatusSummary.delivered }} delivered ·
-          {{ commitStatusSummary.pending + commitStatusSummary.sending }} queued
+          {{
+            t('gitDeployments.commitStatusSummary', {
+              delivered: commitStatusSummary.delivered,
+              queued: commitStatusSummary.pending + commitStatusSummary.sending,
+            })
+          }}
           <span
             v-if="commitStatusSummary.failed"
             style="color: var(--err); font-weight: 600"
             role="alert"
           >
-            · {{ commitStatusSummary.failed }} failed</span
+            · {{ t('gitDeployments.failedCount', { count: commitStatusSummary.failed }) }}</span
           >
         </div>
         <ul class="gde-status-list">
@@ -134,7 +144,13 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
             <code>{{ status.context }}</code>
             <span>{{ status.state }} · {{ status.description }}</span>
             <span v-if="status.attempts" class="pnl-sub"
-              >· attempt {{ status.attempts }}/{{ status.maxAttempts }}</span
+              >·
+              {{
+                t('gitDeployments.attemptCount', {
+                  attempt: status.attempts,
+                  max: status.maxAttempts,
+                })
+              }}</span
             >
             <span v-if="status.lastError" style="color: var(--err)">
               · {{ status.lastError }}

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { MetricAlert } from '../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
 
 /**
  * Firing metric alerts, polled every 60s. Any error (a 403 for a non-admin
  * API key included) leaves the banner hidden: it is advisory, never a blocker.
  */
+const { t } = useI18n()
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
@@ -45,22 +47,26 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
         @click="open = !open"
       >
         <UiIcon name="warn" :size="15" class="mab-ic" />
-        <b class="mab-count"
-          >{{ alerts.length }} firing {{ alerts.length === 1 ? 'alert' : 'alerts' }}</b
-        >
+        <b class="mab-count">{{
+          alerts.length === 1
+            ? t('metricAlerts.firingOne', { count: alerts.length })
+            : t('metricAlerts.firingMany', { count: alerts.length })
+        }}</b>
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
-      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">View alerts</NuxtLink>
+      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">{{
+        t('metricAlerts.viewAlerts')
+      }}</NuxtLink>
     </div>
     <ul v-if="open" class="mab-list" data-alert-list>
       <li v-for="a in alerts" :key="`${a.rule}:${a.subject}`" data-alert-item>
         <span class="mab-rule">{{ alertRuleLabel(a) }}</span>
         <span class="mono mab-subj">{{ a.subject }}</span>
         <span v-if="alertValue(a)" class="mono mab-meta">{{ alertValue(a) }}</span>
-        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()"
-          >since {{ sinceLabel(a.startedAt) }}</span
-        >
+        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()">{{
+          t('metricAlerts.since', { time: sinceLabel(a.startedAt) })
+        }}</span>
       </li>
     </ul>
   </div>

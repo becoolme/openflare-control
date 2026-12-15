@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{
   cell: string
   team: string
   name: string
   role: 'viewer' | 'deployer'
 }>()
+const { t } = useI18n()
 const cellPath = '/api/v1/cells/' + encodeURIComponent(props.cell)
 const base =
   cellPath +
@@ -58,8 +61,7 @@ async function edit() {
     modules.value = src.modules
     main.value = file.value = src.mainModule
   } catch (e) {
-    failure.value =
-      'Could not load the source — try opening the source editor again. If it keeps failing, check the worker’s cell is reachable, then escalate with the detail below.'
+    failure.value = t('memberWorker.sourceLoadFailed')
     failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
@@ -77,11 +79,10 @@ async function deploy() {
       activate: true,
       publish: true,
     })
-    result.value = 'Published revision ' + response.revision
+    result.value = t('memberWorker.publishedRevision', { revision: String(response.revision) })
     modules.value = []
   } catch (e) {
-    failure.value =
-      'Publish failed — your edits are kept. Fix the error and publish again, or re-open the source editor to reload the active version.'
+    failure.value = t('memberWorker.publishFailed')
     failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
@@ -89,34 +90,37 @@ async function deploy() {
 }
 </script>
 <template>
-  <section class="card pnl" aria-label="Worker activity">
+  <section class="card pnl" :aria-label="t('memberWorker.activityAria')">
     <div class="pnl-h">
       <div class="pnl-hd">
-        <h2 class="pnl-t">Recent activity</h2>
+        <h2 class="pnl-t">{{ t('memberWorker.recentActivity') }}</h2>
         <p v-if="data" class="pnl-sub"
-          ><UiNum :value="data.metrics.requests" /> requests ·
-          <UiNum :value="data.metrics.errors" /> errors · last
-          {{ data.metrics.windowMs / 60000 }} min</p
+          ><UiNum :value="data.metrics.requests" /> {{ t('memberWorker.requests') }} ·
+          <UiNum :value="data.metrics.errors" /> {{ t('memberWorker.errors') }} ·
+          {{ t('memberWorker.lastMinutes', { minutes: data.metrics.windowMs / 60000 }) }}</p
         >
       </div>
       <div class="pnl-acts"
         ><UiButton size="sm" :disabled="pending" @click="refresh()"
-          ><UiIcon name="redo" :size="12" /> Refresh activity</UiButton
+          ><UiIcon name="redo" :size="12" /> {{ t('memberWorker.refreshActivity') }}</UiButton
         ></div
       >
     </div>
     <UiBanner v-if="error" tone="err" icon="warn" role="alert">
-      <span>Could not load activity — try Refresh. </span>
+      <span>{{ t('memberWorker.activityLoadFailed') }} </span>
       <details>
-        <summary>Details</summary>
+        <summary>{{ t('common.details') }}</summary>
         {{ error.message }}
       </details>
     </UiBanner>
     <template v-else-if="data"
-      ><p v-if="!data.logs.length" class="pnl-empty">No log entries</p>
+      ><p v-if="!data.logs.length" class="pnl-empty">{{ t('memberWorker.noLogs') }}</p>
       <table v-else class="tbl"
         ><thead
-          ><tr><th style="width: 200px">Time</th><th>Message</th></tr></thead
+          ><tr
+            ><th style="width: 200px">{{ t('common.time') }}</th
+            ><th>{{ t('common.message') }}</th></tr
+          ></thead
         ><tbody
           ><tr v-for="entry in data.logs" :key="entry.id"
             ><td class="mono">{{ new Date(entry.tsMs).toLocaleString() }}</td
@@ -126,24 +130,25 @@ async function deploy() {
       ></template
     >
   </section>
-  <section v-if="role === 'deployer'" class="card pnl" aria-label="Worker source">
+  <section v-if="role === 'deployer'" class="card pnl" :aria-label="t('memberWorker.sourceAria')">
     <div class="pnl-h">
-      <h2 class="pnl-t">Source</h2>
+      <h2 class="pnl-t">{{ t('memberWorker.source') }}</h2>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
-          >Open source editor</UiButton
-        ></div
+        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()">{{
+          t('memberWorker.openEditor')
+        }}</UiButton></div
       >
     </div>
     <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
       ><label class="control-field"
-        >Module
+        >{{ t('memberWorker.module') }}
         <UiSelect v-model="file"
           ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
         ></label
       >
       <label v-if="active && 'text' in active" class="control-field"
-        >Source <textarea v-model="active.text" rows="12" spellcheck="false" />
+        >{{ t('memberWorker.source') }}
+        <textarea v-model="active.text" rows="12" spellcheck="false" />
       </label>
       <WorkerModules
         v-model="modules"
@@ -152,14 +157,16 @@ async function deploy() {
         v-model:loading="uploading"
       />
       <div class="pnl-form-acts"
-        ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
+        ><UiButton variant="primary" @click="deploy()">{{
+          t('memberWorker.publish')
+        }}</UiButton></div
       ></fieldset
     >
-    <p v-else class="pnl-empty">Open the source editor to load the active modules.</p>
+    <p v-else class="pnl-empty">{{ t('memberWorker.editorEmpty') }}</p>
     <UiBanner v-if="failure" tone="err" icon="warn" role="alert">
       <span>{{ failure }} </span>
       <details v-if="failureDetail">
-        <summary>Details</summary>
+        <summary>{{ t('common.details') }}</summary>
         {{ failureDetail }}
       </details>
     </UiBanner>

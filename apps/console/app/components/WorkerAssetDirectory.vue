@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { previewAssetRoute } from '~/utils/assetRoute'
+
 const props = defineProps<{
   cell: string
   team: string
@@ -7,6 +9,7 @@ const props = defineProps<{
   config: Record<string, unknown>
   busy: boolean
 }>()
+const { t } = useI18n()
 const entries = ref<{ file: File; path: string }[]>([])
 interface Manifest {
   schemaVersion: number
@@ -127,6 +130,16 @@ const rules = computed(() => ruleText.value.split(/\r?\n/).filter((rule) => rule
 const preview = computed(() =>
   previewAssetRoute(routing.value, rules.value, method.value, previewPath.value, basePath.value)
 )
+function previewText(value: string) {
+  if (value === 'Worker') return t('workerAssets.preview.worker')
+  if (value === 'Check asset manifest') return t('workerAssets.preview.checkManifest')
+  if (value === 'Enter a path beginning with /') return t('workerAssets.preview.enterPath')
+  if (value.startsWith('Assets · '))
+    return t('workerAssets.preview.assetsRule', { rule: value.slice('Assets · '.length) })
+  if (value.startsWith('Worker · '))
+    return t('workerAssets.preview.workerRule', { rule: value.slice('Worker · '.length) })
+  return value
+}
 function selectDirectory(event: Event) {
   error.value = ''
   completed.value = 0
@@ -144,10 +157,10 @@ function selectDirectory(event: Event) {
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   entries.value = selected
   name.value = assetBinding.value?.name ?? 'ASSETS'
-  if (!selected.length) error.value = 'Choose a directory containing public files'
-  else if (selected.length > 8192) error.value = 'Maximum 8,192 files'
+  if (!selected.length) error.value = t('workerAssets.error.chooseDirectory')
+  else if (selected.length > 8192) error.value = t('workerAssets.error.maxFiles')
   else if (selected.some(({ file }) => file.size > 8 * 1024 * 1024))
-    error.value = 'Maximum 8 MiB per file'
+    error.value = t('workerAssets.error.maxFileSize')
 }
 function clear() {
   entries.value = []
@@ -175,18 +188,17 @@ async function prepare() {
   }
   const bindingName = name.value.trim()
   if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(bindingName))
-    throw new Error('Invalid asset binding name')
+    throw new Error(t('workerAssets.error.invalidBindingName'))
   const bindings = props.config.bindings ?? []
-  if (!Array.isArray(bindings)) throw new Error('Invalid binding definitions')
+  if (!Array.isArray(bindings)) throw new Error(t('workerAssets.error.invalidBindingDefinitions'))
   if (assetBinding.value && !manifest.value)
-    throw new Error(manifestError.value || 'Loading asset manifest')
+    throw new Error(manifestError.value || t('workerAssets.error.loadingManifest'))
   const others = bindings.filter(
     (binding) => binding?.type !== 'ASSETS' || binding.name !== target.value
   )
   if (others.some((b) => b.type === 'ASSETS') && routeSettings.assetsRouting !== null)
-    throw new Error('Choose binding-only routing for multiple asset bindings')
-  if (others.some((b) => b.name === bindingName))
-    throw new Error('Asset binding name already in use')
+    throw new Error(t('workerAssets.error.multipleBindings'))
+  if (others.some((b) => b.name === bindingName)) throw new Error(t('workerAssets.error.nameInUse'))
   const files = entries.value.length ? [] : [...(manifest.value?.files ?? [])]
   completed.value = 0
   for (const { file, path } of entries.value) {
@@ -219,41 +231,44 @@ defineExpose({ prepare })
 </script>
 <template>
   <details class="fsec">
-    <summary>Static assets</summary>
+    <summary>{{ t('workerAssets.title') }}</summary>
     <fieldset :disabled="busy" class="fsec-b asset-fields control-row">
       <label v-if="assetBindings.length" class="control-field"
-        >Asset binding
-        <UiSelect v-model="target" aria-label="Asset binding"
+        >{{ t('workerAssets.assetBinding') }}
+        <UiSelect v-model="target" :aria-label="t('workerAssets.assetBinding')"
           ><option v-for="b in assetBindings" :key="b.name" :value="b.name">{{ b.name }}</option
-          ><option value="">New binding</option></UiSelect
+          ><option value="">{{ t('workerAssets.newBinding') }}</option></UiSelect
         >
       </label>
       <p v-if="manifestError" role="alert" class="asset-wide"
-        >{{ manifestError }} <UiButton size="sm" @click="reload++">Retry</UiButton></p
+        >{{ manifestError }}
+        <UiButton size="sm" @click="reload++">{{ t('common.retry') }}</UiButton></p
       >
       <label class="control-field"
-        >Public directory
+        >{{ t('workerAssets.publicDirectory') }}
         <input :key="inputKey" type="file" webkitdirectory multiple @change="selectDirectory"
       /></label>
       <p v-if="error" role="alert" class="asset-wide">{{ error }}</p>
       <template v-if="entries.length">
         <details class="asset-wide"
-          ><summary>{{ entries.length }} files</summary>
+          ><summary>{{ t('workerAssets.filesCount', { count: entries.length }) }}</summary>
           <ul class="asset-files"
             ><li v-for="entry in entries" :key="entry.path">{{ entry.path }}</li></ul
           >
         </details>
-        <label class="control-field">Binding name <input v-model="name" /></label>
+        <label class="control-field"
+          >{{ t('workerAssets.bindingName') }} <input v-model="name"
+        /></label>
       </template>
       <template v-if="entries.length || manifest">
         <details v-if="manifest && !entries.length" class="asset-wide"
-          ><summary>{{ manifest.files.length }} files</summary
+          ><summary>{{ t('workerAssets.filesCount', { count: manifest.files.length }) }}</summary
           ><ul class="asset-files"
             ><li v-for="f in manifest.files" :key="f.path">{{ f.path }}</li></ul
           ></details
         >
         <label class="control-field"
-          >HTML paths
+          >{{ t('workerAssets.htmlPaths') }}
           <UiSelect v-model="html"
             ><option
               v-for="v in [
@@ -268,38 +283,38 @@ defineExpose({ prepare })
           ></label
         >
         <label class="control-field"
-          >Missing path
+          >{{ t('workerAssets.missingPath') }}
           <UiSelect v-model="fallback"
             ><option v-for="v in ['none', '404-page', 'single-page-application']" :key="v">{{
               v
             }}</option></UiSelect
           ></label
         >
-        <p v-if="busy" role="status" class="pnl-note asset-wide"
-          >{{ completed }} / {{ entries.length }} files uploaded</p
-        >
+        <p v-if="busy" role="status" class="pnl-note asset-wide">{{
+          t('workerAssets.uploadedCount', { completed, total: entries.length })
+        }}</p>
       </template>
       <template v-if="entries.length || assetBinding">
         <label class="control-field"
-          >Routing
+          >{{ t('workerAssets.routing') }}
           <UiSelect v-model="routing">
-            <option value="BINDING_ONLY">Binding only</option>
-            <option value="ASSETS_FIRST">Assets first</option>
-            <option value="WORKER_FIRST">Worker first</option>
+            <option value="BINDING_ONLY">{{ t('workerAssets.bindingOnly') }}</option>
+            <option value="ASSETS_FIRST">{{ t('workerAssets.assetsFirst') }}</option>
+            <option value="WORKER_FIRST">{{ t('workerAssets.workerFirst') }}</option>
           </UiSelect>
         </label>
         <label v-if="routing !== 'BINDING_ONLY'" class="control-field"
-          >Asset base path <input v-model="basePath" placeholder="/docs/" required
+          >{{ t('workerAssets.basePath') }} <input v-model="basePath" placeholder="/docs/" required
         /></label>
         <label v-if="routing === 'ASSETS_FIRST'" class="control-field asset-wide"
-          >Worker-first paths
+          >{{ t('workerAssets.workerFirstPaths') }}
           <textarea v-model="ruleText" rows="3" placeholder="/api/*&#10;!/api/static/*" />
         </label>
         <details class="asset-wide asset-preview"
-          ><summary>Preview path rules</summary
+          ><summary>{{ t('workerAssets.previewRules') }}</summary
           ><div class="control-row">
             <label class="control-field"
-              >Method
+              >{{ t('workerAssets.method') }}
               <UiSelect v-model="method"
                 ><option
                   v-for="v in ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']"
@@ -309,15 +324,17 @@ defineExpose({ prepare })
               ></label
             >
             <label class="control-field"
-              >Request path <input v-model="previewPath" maxlength="2048"
+              >{{ t('workerAssets.requestPath') }} <input v-model="previewPath" maxlength="2048"
             /></label>
-            <output class="asset-decision mono" aria-label="Routing decision">{{
-              preview
+            <output class="asset-decision mono" :aria-label="t('workerAssets.routingDecision')">{{
+              previewText(preview)
             }}</output></div
           >
         </details>
       </template>
-      <UiButton v-if="error || entries.length" size="sm" @click="clear">Clear selection</UiButton>
+      <UiButton v-if="error || entries.length" size="sm" @click="clear">{{
+        t('workerAssets.clearSelection')
+      }}</UiButton>
     </fieldset>
   </details>
 </template>

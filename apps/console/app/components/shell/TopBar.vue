@@ -19,9 +19,7 @@ async function signOut() {
   signingOut.value = true
   try {
     if (!(await auth.signOut())) {
-      toasts.err(
-        'Sign-out failed: the session is still active. Check the connection and try again.'
-      )
+      toasts.err(t('topbar.signOutFailed'))
     }
   } finally {
     signingOut.value = false

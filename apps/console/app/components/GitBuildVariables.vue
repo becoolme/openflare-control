@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
+const { t } = useI18n()
 const entries = defineModel<GitBuildVariable[]>({ required: true })
 function set(index: number, patch: Partial<GitBuildVariable>) {
   entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
@@ -12,7 +15,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
       <input
         :value="v.name"
         class="mono"
-        aria-label="Build variable name"
+        :aria-label="t('gitBuild.variableNameAria')"
         placeholder="NAME"
         required
         :disabled="readonly"
@@ -21,8 +24,8 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
       />
       <textarea
         :value="v.value"
-        aria-label="Build variable value"
-        :placeholder="v.value === undefined ? 'Stored secret' : 'Value'"
+        :aria-label="t('gitBuild.variableValueAria')"
+        :placeholder="v.value === undefined ? t('gitBuild.storedSecret') : t('gitBuild.value')"
         :class="{ masked: v.secret }"
         :disabled="readonly"
         rows="1"
@@ -34,26 +37,26 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         ><input
           type="checkbox"
           :checked="v.secret"
-          aria-label="Build secret"
+          :aria-label="t('gitBuild.secretAria')"
           :disabled="readonly || v.value === undefined"
           @change="set(i, { secret: ($event.target as HTMLInputElement).checked })"
         />
-        Secret</label
+        {{ t('gitBuild.secret') }}</label
       >
       <UiButton
         size="sm"
         class="danger"
         :disabled="readonly"
         @click="entries = entries.filter((_, index) => index !== i)"
-        >Remove</UiButton
+        >{{ t('jsonEditor.remove') }}</UiButton
       >
     </div>
-    <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
+    <p v-if="!entries.length" class="pnl-empty bv-empty">{{ t('gitBuild.empty') }}</p>
     <UiButton
       size="sm"
       :disabled="readonly || entries.length >= 64"
       @click="entries = [...entries, { name: '', value: '', secret: false }]"
-      ><UiIcon name="plus" :size="12" />Add build variable</UiButton
+      ><UiIcon name="plus" :size="12" />{{ t('gitBuild.addVariable') }}</UiButton
     >
   </div>
 </template>

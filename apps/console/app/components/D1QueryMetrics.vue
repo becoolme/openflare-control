@@ -8,6 +8,7 @@
  * unknown, and a quantile beyond the last finite bucket renders as
  * unavailable rather than an understated guess.
  */
+import { useI18n } from '~/composables/useI18n'
 import { formatCount, formatDuration } from '~/utils/format'
 
 interface QuerySlot {
@@ -25,6 +26,7 @@ interface QuerySlot {
   largestBoundMs: number | null
 }
 
+const { t } = useI18n()
 const props = defineProps<{
   /** stats path of the database (`…/d1/databases/:id/stats`) */
   path: string
@@ -72,12 +74,12 @@ const seriesOf = (pick: (p: QuerySlot) => number | null, label: string) => ({
   points: points.value.map((p) => ({ t: p.startMs, v: pick(p) })),
 })
 const queries = computed(() => [
-  seriesOf((p) => p.reads, 'reads'),
-  seriesOf((p) => p.writes, 'writes'),
+  seriesOf((p) => p.reads, t('d1Metrics.series.reads')),
+  seriesOf((p) => p.writes, t('d1Metrics.series.writes')),
 ])
 const rows = computed(() => [
-  seriesOf((p) => p.rowsRead, 'rows read'),
-  seriesOf((p) => p.rowsWritten, 'rows written'),
+  seriesOf((p) => p.rowsRead, t('d1Metrics.series.rowsRead')),
+  seriesOf((p) => p.rowsWritten, t('d1Metrics.series.rowsWritten')),
 ])
 const latency = computed(() => [seriesOf((p) => p.p50Ms, 'p50'), seriesOf((p) => p.p99Ms, 'p99')])
 const intervalLabel = computed(() => {
@@ -87,74 +89,74 @@ const intervalLabel = computed(() => {
 </script>
 
 <template>
-  <div class="dq" aria-label="Query metrics">
+  <div class="dq" :aria-label="t('d1Metrics.aria')">
     <section class="card pnl">
       <header class="pnl-h">
-        <h3 class="pnl-t">Queries</h3>
+        <h3 class="pnl-t">{{ t('d1Metrics.title') }}</h3>
         <div class="pnl-acts">
-          <UiSelect v-model="period" aria-label="Query metrics period">
-            <option value="1h">Last hour</option><option value="24h">Last 24 hours</option
-            ><option value="7d">Last 7 days</option>
+          <UiSelect v-model="period" :aria-label="t('d1Metrics.period')">
+            <option value="1h">{{ t('doUsage.period.1h') }}</option>
+            <option value="24h">{{ t('doUsage.period.24h') }}</option>
+            <option value="7d">{{ t('doUsage.period.7d') }}</option>
           </UiSelect>
-          <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
+          <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
+            t('common.refresh')
+          }}</UiButton>
         </div>
       </header>
       <UiSkeleton
         v-if="!data && (status === 'pending' || status === 'idle')"
         :lines="3"
-        label="Loading query metrics…"
+        :label="t('d1Metrics.loading')"
       />
       <p v-else-if="error" role="alert">{{ error.message }}</p>
       <p v-else-if="sampled.length === 0" class="pnl-empty">
-        No query counters in this period — the runtime reports them every collection interval once
-        it is new enough to count queries.
+        {{ t('d1Metrics.empty') }}
       </p>
       <template v-else>
         <div class="dq-sum">
           <span
-            ><b class="mono">{{ formatCount(totals.reads) }}</b> reads</span
+            ><b class="mono">{{ formatCount(totals.reads) }}</b> {{ t('d1Metrics.reads') }}</span
           >
           <span
-            ><b class="mono">{{ formatCount(totals.writes) }}</b> writes</span
+            ><b class="mono">{{ formatCount(totals.writes) }}</b> {{ t('d1Metrics.writes') }}</span
           >
           <span
-            ><b class="mono">{{ formatCount(totals.rowsRead) }}</b> rows read</span
+            ><b class="mono">{{ formatCount(totals.rowsRead) }}</b>
+            {{ t('d1Metrics.rowsRead') }}</span
           >
           <span
-            ><b class="mono">{{ formatCount(totals.rowsWritten) }}</b> rows written</span
+            ><b class="mono">{{ formatCount(totals.rowsWritten) }}</b>
+            {{ t('d1Metrics.rowsWritten') }}</span
           >
           <span :style="totals.errors ? 'color: var(--err)' : ''"
-            ><b class="mono">{{ formatCount(totals.errors) }}</b> errors<template
-              v-if="errorBreakdown.length"
-            >
+            ><b class="mono">{{ formatCount(totals.errors) }}</b> {{ t('d1Metrics.errors')
+            }}<template v-if="errorBreakdown.length">
               ({{
                 errorBreakdown.map(([cls, n]) => `${formatCount(n)} ${cls}`).join(', ')
               }})</template
             ></span
           >
         </div>
-        <p class="dq-note">
-          counts are statements executed per {{ intervalLabel }} interval; latency is the bucket
-          upper bound of completed statements
-        </p>
+        <p class="dq-note">{{ t('d1Metrics.note', { interval: intervalLabel }) }}</p>
       </template>
     </section>
     <template v-if="sampled.length">
       <MetricChart
         data-chart="queries"
-        title="Queries per interval"
+        :title="t('d1Metrics.chart.queries')"
         :series="queries"
         :format="formatCount"
       />
       <MetricChart
         data-chart="rows"
-        title="Rows per interval"
+        :title="t('d1Metrics.chart.rows')"
         :series="rows"
         :format="formatCount"
       />
       <MetricChart
         data-chart="latency"
-        title="Query latency"
+        :title="t('d1Metrics.chart.latency')"
         :series="latency"
         :format="formatDuration"
       />

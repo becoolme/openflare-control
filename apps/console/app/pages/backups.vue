@@ -97,7 +97,7 @@ async function addDestination() {
         method: 'POST',
         body: JSON.stringify({ ...destForm }),
       }),
-    { success: 'destination added — the next backup will upload there' }
+    { success: t('backups.destinationAdded') }
   )
   if (done !== undefined) {
     Object.assign(destForm, {
@@ -121,7 +121,7 @@ async function toggleDestination(dest: Destination) {
         method: 'PATCH',
         body: JSON.stringify({ enabled: !dest.enabled }),
       }),
-    { success: dest.enabled ? 'destination disabled' : 'destination enabled' }
+    { success: dest.enabled ? t('backups.destinationDisabled') : t('backups.destinationEnabled') }
   )
   await refreshDests()
 }
@@ -132,7 +132,7 @@ async function removeDestination(dest: Destination) {
       consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
         method: 'DELETE',
       }),
-    { success: `destination '${dest.name}' removed` }
+    { success: t('backups.destinationRemoved', { name: dest.name }) }
   )
   await refreshDests()
 }
@@ -163,7 +163,7 @@ async function triggerBackup() {
   const done = await action.run(
     () =>
       consoleApi('/api/v1/backups', { method: 'POST', body: JSON.stringify({ kind: 'manual' }) }),
-    { success: 'backup job enqueued' }
+    { success: t('backups.jobEnqueued') }
   )
   if (done !== undefined) await refresh()
   else triggerError.value = action.error.value
@@ -194,24 +194,19 @@ async function download(job: BackupJob) {
   <div class="wrap pg-backups" style="display: flex; flex-direction: column; gap: 20px">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('backups.infrastructure') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('backups.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           <template v-if="tab === 'system'">
-            Control-plane restore points: the postgres database, worker bundle/asset stores, and the
-            installer state (secrets and configuration). Scheduled with retention pruning; an
-            automatic snapshot also precedes every console-driven update. Restore with
+            {{ t('backups.systemIntroBefore') }}
             <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
-            and the artifact digest below.
+            {{ t('backups.systemIntroAfter') }}
           </template>
           <template v-else-if="tab === 'destinations'">
-            S3-compatible buckets that hold offsite copies. System backups upload to every enabled
-            destination; app volume backups need one to upload to.
+            {{ t('backups.destinationsIntro') }}
           </template>
           <template v-else>
-            Application data: container volumes archived on their cell, encrypted with age and
-            uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then
-            apply explicitly, with script
+            {{ t('backups.appsIntroBefore') }}
             <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
           </template>
         </p>
@@ -222,7 +217,7 @@ async function download(job: BackupJob) {
         :disabled="action.pending.value"
         @click="triggerBackup"
       >
-        Back up now
+        {{ t('backups.backUpNow') }}
       </UiButton>
     </div>
     <UiTabs
@@ -240,21 +235,20 @@ async function download(job: BackupJob) {
     <section class="card pnl">
       <header class="pnl-h">
         <div class="pnl-hd">
-          <h2 class="pnl-t">Offsite destinations</h2>
+          <h2 class="pnl-t">{{ t('backups.offsiteDestinations') }}</h2>
           <p class="pnl-sub">
-            Secret keys are stored encrypted and
-            write-only — they never come back through this API.
+            {{ t('backups.secretKeysHint') }}
           </p>
         </div>
         <div v-if="!showDestForm" class="pnl-acts">
           <UiButton variant="secondary" size="sm" @click="showDestForm = true">
-            <UiIcon name="plus" :size="12" />Add destination
+            <UiIcon name="plus" :size="12" />{{ t('backups.addDestination') }}
           </UiButton>
         </div>
       </header>
 
       <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
-        <label class="control-field span-all">Endpoint
+        <label class="control-field span-all">{{ t('backups.endpoint') }}
           <input
             v-model="destForm.endpoint"
             class="inp mono"
@@ -262,16 +256,16 @@ async function download(job: BackupJob) {
             placeholder="https://<account>.r2.cloudflarestorage.com"
           >
         </label>
-        <label class="control-field">Name
+        <label class="control-field">{{ t('workerContainerClass.name') }}
           <input v-model="destForm.name" class="inp" required placeholder="offsite-r2">
         </label>
-        <label class="control-field">Bucket
+        <label class="control-field">{{ t('backups.bucket') }}
           <input v-model="destForm.bucket" class="inp mono" required>
         </label>
-        <label class="control-field">Access key
+        <label class="control-field">{{ t('backups.accessKey') }}
           <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off">
         </label>
-        <label class="control-field">Secret key
+        <label class="control-field">{{ t('backups.secretKey') }}
           <input
             v-model="destForm.secretKey"
             class="inp"
@@ -280,17 +274,17 @@ async function download(job: BackupJob) {
             autocomplete="new-password"
           >
         </label>
-        <label class="control-field">Region
+        <label class="control-field">{{ t('backups.region') }}
           <input v-model="destForm.region" class="inp mono" placeholder="auto">
         </label>
-        <label class="control-field">Key prefix
+        <label class="control-field">{{ t('backups.keyPrefix') }}
           <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups">
         </label>
         <div class="pnl-form-acts span-all">
           <span v-if="destError" role="alert">{{ destError }}</span>
-          <UiButton size="sm" @click="showDestForm = false">Cancel</UiButton>
+          <UiButton size="sm" @click="showDestForm = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value"
-            >Add destination</UiButton
+            >{{ t('backups.addDestination') }}</UiButton
           >
         </div>
       </form>
@@ -298,7 +292,10 @@ async function download(job: BackupJob) {
       <table v-if="destinations.length > 0" class="tbl">
         <thead>
           <tr
-            ><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Status</th
+            ><th>{{ t('workerContainerClass.name') }}</th
+            ><th>{{ t('backups.endpoint') }}</th
+            ><th>{{ t('backups.bucket') }}</th
+            ><th>{{ t('common.status') }}</th
             ><th style="text-align: right"></th
           ></tr>
         </thead>
@@ -313,22 +310,22 @@ async function download(job: BackupJob) {
               <button
                 type="button"
                 class="st-toggle"
-                :title="dest.enabled ? 'Disable destination' : 'Enable destination'"
+                :title="dest.enabled ? t('backups.disableDestination') : t('backups.enableDestination')"
                 @click="toggleDestination(dest)"
               >
                 <span class="st" :class="dest.enabled ? 'ok' : ''"
-                  ><i></i>{{ dest.enabled ? 'enabled' : 'disabled' }}</span
+                  ><i></i>{{ dest.enabled ? t('backups.enabled') : t('backups.disabled') }}</span
                 >
               </button>
             </td>
             <td style="text-align: right">
-              <UiButton size="sm" class="danger" @click="removeDestination(dest)">Remove</UiButton>
+              <UiButton size="sm" class="danger" @click="removeDestination(dest)">{{ t('jsonEditor.remove') }}</UiButton>
             </td>
           </tr>
         </tbody>
       </table>
       <p v-else-if="!showDestForm" class="pnl-empty">
-        No offsite destinations — backups exist only on this machine's backup volume.
+        {{ t('backups.noDestinations') }}
       </p>
     </section>
     </template>
@@ -343,15 +340,15 @@ async function download(job: BackupJob) {
       style="padding: 14px 18px; border-color: var(--err)"
     >
       <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
-        Backups are not encrypted
+        {{ t('backups.notEncryptedTitle') }}
       </div>
       <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
-        Each archive contains <span class="mono">PLANE_SECRETS_KEY</span>, the signing secret and
-        every stored credential, so anyone who reads a backup file or its offsite bucket can
-        decrypt all secrets. Generate a key pair offline with
-        <span class="mono">age-keygen</span>, set the public key as
-        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
-        this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
+        {{ t('backups.plaintextWarningBefore') }} <span class="mono">PLANE_SECRETS_KEY</span
+        >{{ t('backups.plaintextWarningMiddle') }} <span class="mono">age-keygen</span
+        >{{ t('backups.plaintextWarningRecipient') }}
+        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
+        {{ t('backups.plaintextWarningAfter') }} <span class="mono">scripts/restore.sh --identity</span>
+        {{ t('backups.plaintextWarningEnd') }}
       </p>
     </section>
     <section
@@ -361,11 +358,7 @@ async function download(job: BackupJob) {
       style="padding: 12px 18px; border-color: var(--warn)"
     >
       <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
-        New backups are encrypted, but {{ retainedUnencrypted }} older
-        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
-        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
-        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
-        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
+        {{ t(retainedUnencrypted === 1 ? 'backups.retainedPlaintextOne' : 'backups.retainedPlaintextMany', { count: retainedUnencrypted }) }}
       </p>
     </section>
 
@@ -374,11 +367,11 @@ async function download(job: BackupJob) {
       <table class="tbl">
         <thead>
           <tr>
-            <th>Created</th>
-            <th>Kind</th>
-            <th>Status</th>
-            <th>Size</th>
-            <th>Error</th>
+            <th>{{ t('workerContainerClass.created') }}</th>
+            <th>{{ t('ops.kind') }}</th>
+            <th>{{ t('common.status') }}</th>
+            <th>{{ t('backups.size') }}</th>
+            <th>{{ t('ops.error') }}</th>
             <th style="text-align: right"></th>
           </tr>
         </thead>
@@ -389,7 +382,7 @@ async function download(job: BackupJob) {
           </tr>
           <tr v-else-if="backups.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">
-              No backups yet. The first scheduled backup runs shortly after installation.
+              {{ t('backups.empty') }}
             </td>
           </tr>
           <tr v-for="job in backups" v-else :key="job.id">
@@ -412,21 +405,21 @@ async function download(job: BackupJob) {
                 v-if="job.artifactFile"
                 class="sm"
                 :style="{ color: job.encrypted ? 'var(--ok)' : 'var(--err)' }"
-                :title="job.encrypted ? 'age-encrypted archive' : 'plaintext archive'"
+                :title="job.encrypted ? t('backups.ageEncryptedArchive') : t('backups.plaintextArchive')"
               >
-                {{ job.encrypted ? 'encrypted' : 'not encrypted' }}
+                {{ job.encrypted ? t('backups.encrypted') : t('backups.notEncrypted') }}
               </div>
               <div
                 v-if="job.artifactSha256"
                 class="sm mono"
                 style="display: flex; align-items: center; gap: 3px"
-                :title="`restore sha256: ${job.artifactSha256}`"
+                :title="t('backups.restoreSha', { sha: job.artifactSha256 })"
               >
                 <span>sha256 {{ job.artifactSha256.slice(0, 12) }}…</span>
                 <UiIconButton
                   icon="copy"
                   :size="11"
-                  label="Copy artifact sha256"
+                  :label="t('backups.copyArtifactSha')"
                   @click="copyArtifactSha(job)"
                 />
               </div>
@@ -440,7 +433,7 @@ async function download(job: BackupJob) {
                   <span :style="{ color: u.status === 'done' ? 'var(--ok)' : 'var(--err)' }">
                     {{ u.status === 'done' ? '↑' : '✕' }} {{ u.name }}
                   </span>
-                  <span v-if="u.error" class="muted" :title="u.error"> — upload failed</span>
+                  <span v-if="u.error" class="muted" :title="u.error"> — {{ t('backups.uploadFailed') }}</span>
                 </div>
               </template>
             </td>
@@ -449,7 +442,7 @@ async function download(job: BackupJob) {
                 v-if="job.status === 'done' && job.artifactFile"
                 size="sm"
                 @click="download(job)"
-                ><UiIcon name="download" :size="12" />Download</UiButton
+                ><UiIcon name="download" :size="12" />{{ t('backups.download') }}</UiButton
               >
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>

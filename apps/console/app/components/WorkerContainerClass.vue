@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import {
   containerInstanceLabel,
   splitContainerImage,
@@ -10,6 +11,7 @@ import {
  *  version, the backing Durable Object class and the declaration history.
  *  Rendered by the worker's Containers tab. */
 const props = defineProps<{ cell: string; className: string; workerId: string }>()
+const { t } = useI18n()
 
 interface Declaration {
   className: string
@@ -64,13 +66,15 @@ const c = computed(() => detail.value?.container ?? null)
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 const imageSummary = (d: Declaration | null) => {
-  if (!d) return 'not declared'
+  if (!d) return t('workerContainerClass.notDeclared')
   if (d.image) {
     const { name, digest } = splitContainerImage(d.image)
     return digest ? `${name} · sha256:${digest}…` : name
   }
-  return `${d.namedImages.length} named image${d.namedImages.length === 1 ? '' : 's'}`
+  return t('workerContainerClass.namedImageCount', { count: d.namedImages.length })
 }
+const instanceLabel = (instance: ContainerInstanceType | null) =>
+  instance ? containerInstanceLabel(instance) : t('workerContainerClass.default')
 </script>
 
 <template>
@@ -87,7 +91,8 @@ const imageSummary = (d: Declaration | null) => {
           >{{ className }}</h2
         >
         <p v-if="c" class="muted" style="margin: 4px 0 0; font-size: 13px">
-          Declared with <code>[[containers]]</code> on active version
+          {{ t('workerContainerClass.declaredWith') }} <code>[[containers]]</code>
+          {{ t('workerContainerClass.onActiveVersion') }}
           <span class="mono">{{ c.versionId }}</span>.
         </p>
       </div>
@@ -95,11 +100,11 @@ const imageSummary = (d: Declaration | null) => {
         v-if="c"
         :to="`/durable-objects/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`"
         variant="secondary"
-        >Durable Object</UiButton
+        >{{ t('workerContainerClass.durableObject') }}</UiButton
       >
     </div>
 
-    <UiSkeletonPage v-if="pending && !data" label="Loading container…" />
+    <UiSkeletonPage v-if="pending && !data" :label="t('workerContainerClass.loading')" />
     <section
       v-else-if="error"
       class="card"
@@ -113,82 +118,98 @@ const imageSummary = (d: Declaration | null) => {
       "
       role="alert"
     >
-      <span>Could not load this container class — try again.</span>
+      <span>{{ t('workerContainerClass.loadFailed') }}</span>
       <span class="dim">{{ error.message }}</span>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()"
-        >Retry</UiButton
-      >
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{
+        t('common.retry')
+      }}</UiButton>
     </section>
     <section v-else-if="missing" class="card" style="padding: 16px 18px" role="status" data-problem>
-      <div style="font-weight: 600">Container not found</div>
+      <div style="font-weight: 600">{{ t('workerContainerClass.notFound') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px"
-        >The active version of this worker no longer declares
-        <span class="mono">{{ className }}</span> as a container.</p
+        >{{ t('workerContainerClass.noLongerDeclares') }} <span class="mono">{{ className }}</span>
+        {{ t('workerContainerClass.asContainer') }}</p
       >
     </section>
 
     <template v-else-if="c && detail">
       <div class="ctr-metrics">
-        <UiMetricCard label="Instance type"
+        <UiMetricCard :label="t('workerContainerClass.instanceType')"
           ><template #value style="font-size: 15px">{{
             c.schedulingPolicy === 'durable_object'
-              ? 'per object'
-              : containerInstanceLabel(c.instance)
+              ? t('workerContainerClass.perObject')
+              : instanceLabel(c.instance)
           }}</template
           ><UiMetricFoot>{{
-            c.instance ? 'declared size' : 'runtime default'
+            c.instance
+              ? t('workerContainerClass.declaredSize')
+              : t('workerContainerClass.runtimeDefault')
           }}</UiMetricFoot></UiMetricCard
         >
-        <UiMetricCard label="Max instances"
+        <UiMetricCard :label="t('workerContainerClass.maxInstances')"
           ><template #value>{{ c.maxInstances ?? '—' }}</template
           ><UiMetricFoot>{{
-            c.maxInstances == null ? 'no ceiling declared' : 'concurrency ceiling'
+            c.maxInstances == null
+              ? t('workerContainerClass.noCeiling')
+              : t('workerContainerClass.concurrencyCeiling')
           }}</UiMetricFoot></UiMetricCard
         >
-        <UiMetricCard label="Running instances"
+        <UiMetricCard :label="t('workerContainerClass.runningInstances')"
           ><template #value>{{ c.instances ?? '—' }}</template
           ><UiMetricFoot>{{
-            c.instances == null ? 'not reported yet' : 'reported by the runtime'
+            c.instances == null
+              ? t('workerContainerClass.notReported')
+              : t('workerContainerClass.reportedByRuntime')
           }}</UiMetricFoot></UiMetricCard
         >
-        <UiMetricCard label="Activated"
+        <UiMetricCard :label="t('workerContainerClass.activated')"
           ><template #value style="font-size: 15px">{{
             when(c.activatedVersionCreatedAt)
           }}</template
-          ><UiMetricFoot>active version created</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{
+            t('workerContainerClass.activeVersionCreated')
+          }}</UiMetricFoot></UiMetricCard
         >
       </div>
 
-      <section class="card" style="padding: 16px 18px" aria-label="Declaration">
-        <h3 style="margin: 0 0 10px">Declaration</h3>
+      <section
+        class="card"
+        style="padding: 16px 18px"
+        :aria-label="t('workerContainerClass.declaration')"
+      >
+        <h3 style="margin: 0 0 10px">{{ t('workerContainerClass.declaration') }}</h3>
         <dl class="ctr-dl">
-          <dt>Scheduling</dt>
+          <dt>{{ t('workerContainerClass.scheduling') }}</dt>
           <dd
             ><UiBadge tone="neu">{{
               c.schedulingPolicy === 'durable_object'
-                ? 'durable_object · image chosen per object'
-                : 'default'
+                ? t('workerContainerClass.perObjectScheduling')
+                : t('workerContainerClass.default')
             }}</UiBadge></dd
           >
-          <dt>Durable Object class</dt>
+          <dt>{{ t('workerContainerClass.durableObjectClass') }}</dt>
           <dd class="mono"
             >{{ detail.durableObjectClass.className }}
             <span class="dim"
               >·
               {{
                 detail.durableObjectClass.enableSql === false
-                  ? 'KV storage'
+                  ? t('workerContainerClass.kvStorage')
                   : detail.durableObjectClass.enableSql
-                    ? 'SQLite storage'
-                    : 'storage unknown'
+                    ? t('workerContainerClass.sqliteStorage')
+                    : t('workerContainerClass.storageUnknown')
               }}</span
             ></dd
           >
           <template v-if="c.image">
-            <dt>Image</dt>
+            <dt>{{ t('workerContainerClass.image') }}</dt>
             <dd class="mono" style="overflow-wrap: anywhere" data-image>{{ c.image }}</dd>
-            <dt>Registry credential</dt>
-            <dd>{{ c.registryCredential ? 'configured' : 'none (public image)' }}</dd>
+            <dt>{{ t('workerContainerClass.registryCredential') }}</dt>
+            <dd>{{
+              c.registryCredential
+                ? t('workerContainerClass.configured')
+                : t('workerContainerClass.noCredential')
+            }}</dd>
           </template>
         </dl>
       </section>
@@ -197,28 +218,40 @@ const imageSummary = (d: Declaration | null) => {
         v-if="c.namedImages.length"
         class="card"
         style="padding: 0"
-        aria-label="Named images"
+        :aria-label="t('workerContainerClass.namedImages')"
       >
         <div style="padding: 12px 14px; border-bottom: 1px solid var(--b1)"
-          ><span class="gl">Named images</span></div
+          ><span class="gl">{{ t('workerContainerClass.namedImages') }}</span></div
         >
         <div class="ctr-table-wrap">
           <table class="tbl">
             <thead
-              ><tr><th>Name</th><th>Image</th><th>Registry credential</th></tr></thead
+              ><tr
+                ><th>{{ t('workerContainerClass.name') }}</th
+                ><th>{{ t('workerContainerClass.image') }}</th
+                ><th>{{ t('workerContainerClass.registryCredential') }}</th></tr
+              ></thead
             >
             <tbody>
               <tr v-for="i in c.namedImages" :key="i.name" :data-named-image="i.name">
                 <td class="mono">{{ i.name }}</td>
                 <td class="mono" style="overflow-wrap: anywhere">{{ i.image }}</td>
-                <td>{{ i.registryCredential ? 'configured' : 'none' }}</td>
+                <td>{{
+                  i.registryCredential
+                    ? t('workerContainerClass.configured')
+                    : t('workerContainerClass.none')
+                }}</td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="card" style="padding: 0" aria-label="Version history">
+      <section
+        class="card"
+        style="padding: 0"
+        :aria-label="t('workerContainerClass.versionHistory')"
+      >
         <div
           style="
             display: flex;
@@ -228,17 +261,24 @@ const imageSummary = (d: Declaration | null) => {
             border-bottom: 1px solid var(--b1);
           "
         >
-          <span class="gl">Version history</span>
-          <span class="hint"
-            >latest {{ detail.history.length }} versions of {{ c.workerName }}</span
-          >
+          <span class="gl">{{ t('workerContainerClass.versionHistory') }}</span>
+          <span class="hint">{{
+            t('workerContainerClass.latestVersions', {
+              count: detail.history.length,
+              worker: c.workerName,
+            })
+          }}</span>
         </div>
         <div class="ctr-table-wrap">
           <table class="tbl">
             <thead
               ><tr
-                ><th>Version</th><th>Status</th><th>Created</th><th>Image</th><th>Instance type</th
-                ><th style="text-align: right">Max</th></tr
+                ><th>{{ t('workerContainerClass.version') }}</th
+                ><th>{{ t('common.status') }}</th
+                ><th>{{ t('workerContainerClass.created') }}</th
+                ><th>{{ t('workerContainerClass.image') }}</th
+                ><th>{{ t('workerContainerClass.instanceType') }}</th
+                ><th style="text-align: right">{{ t('workerContainerClass.max') }}</th></tr
               ></thead
             >
             <tbody>
@@ -246,7 +286,7 @@ const imageSummary = (d: Declaration | null) => {
                 <td class="mono">{{ v.versionId }}</td>
                 <td
                   ><UiBadge :tone="v.active ? 'ok' : 'neu'">{{
-                    v.active ? 'active' : v.status.toLowerCase()
+                    v.active ? t('workerContainerClass.active') : v.status.toLowerCase()
                   }}</UiBadge></td
                 >
                 <td class="dim">{{ when(v.createdAt) }}</td>
@@ -256,8 +296,8 @@ const imageSummary = (d: Declaration | null) => {
                 <td>{{
                   v.container
                     ? v.container.schedulingPolicy === 'durable_object'
-                      ? 'per object'
-                      : containerInstanceLabel(v.container.instance)
+                      ? t('workerContainerClass.perObject')
+                      : instanceLabel(v.container.instance)
                     : '—'
                 }}</td>
                 <td class="num" style="text-align: right">{{

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
@@ -34,6 +36,29 @@ describe('console locale catalogs', () => {
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
     }
+  })
+
+  it('resolves every literal catalog key used in app source', () => {
+    const appRoot = join(process.cwd(), 'app')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (/\.(vue|ts)$/.test(entry.name) && !path.includes(join('app', 'locales')))
+          files.push(path)
+      }
+    }
+    walk(appRoot)
+    const missing = new Set<string>()
+    for (const file of files) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)) {
+        const key = match[1]!
+        // Dynamic keys are concatenated from a literal prefix ending in a dot.
+        if (!key.endsWith('.') && !(key in en)) missing.add(`${key} (${file})`)
+      }
+    }
+    expect([...missing]).toEqual([])
   })
 
   it('resolves every navigation label and group heading', () => {

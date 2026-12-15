@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
+
 const props = defineProps<{ path: string; team: string }>()
+const { t } = useI18n()
 const emit = defineEmits<{ loaded: [etag: string, referenced: boolean] }>()
 interface WorkerReference {
   workerId: string
@@ -27,21 +30,28 @@ async function openWorker(ref: WorkerReference) {
 }
 </script>
 <template>
-  <section class="sr-box" aria-label="Worker references">
+  <section class="sr-box" :aria-label="t('secretReferences.aria')">
     <header class="pnl-h"
-      ><h4 class="pnl-t">Worker references</h4>
+      ><h4 class="pnl-t">{{ t('secretReferences.title') }}</h4>
       <div class="pnl-acts"
         ><UiButton size="sm" :loading="status === 'pending'" @click="refresh()"
-          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         ></div
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
     <UiSkeleton v-if="!data && status === 'pending'" :lines="2" />
-    <p v-else-if="data && !data.workers?.length" class="pnl-empty">No version references</p>
+    <p v-else-if="data && !data.workers?.length" class="pnl-empty">{{
+      t('secretReferences.empty')
+    }}</p>
     <table v-else-if="data" class="tbl">
       <thead
-        ><tr><th>Worker</th><th>Cell</th><th>Reference</th><th>Versions</th></tr></thead
+        ><tr
+          ><th>{{ t('secretReferences.worker') }}</th
+          ><th>{{ t('common.cell') }}</th
+          ><th>{{ t('secretReferences.reference') }}</th
+          ><th>{{ t('secretReferences.versions') }}</th></tr
+        ></thead
       >
       <tbody
         ><tr v-for="w in data.workers" :key="w.workerId">
@@ -52,9 +62,9 @@ async function openWorker(ref: WorkerReference) {
             ><UiBadge :tone="w.selected ? (w.status === 'ACTIVE' ? 'ok' : 'warn') : 'neu'">{{
               w.selected
                 ? w.status === 'ACTIVE'
-                  ? 'Selected version'
-                  : 'Selected · ' + w.status
-                : 'Saved versions only'
+                  ? t('secretReferences.selectedVersion')
+                  : t('secretReferences.selectedStatus', { status: w.status })
+                : t('secretReferences.savedOnly')
             }}</UiBadge></td
           >
           <td>{{ w.versionCount }}</td>

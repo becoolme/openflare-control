@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import {
   formatGitTimestamp,
   gitDeploymentBuildLogTail,
@@ -12,6 +13,7 @@ import {
   shortCommitSha,
 } from '~/utils/gitDeploy'
 
+const { t } = useI18n()
 const props = defineProps<{
   job: GitDeploymentJobInfo | null
   unavailable?: boolean
@@ -39,19 +41,25 @@ const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props
 // never alter the rendered copy.
 const buildLogTailLabel = computed(() =>
   buildLogTail.value?.outputTruncated
-    ? 'Build output tail · partial · truncated'
-    : 'Build output tail · partial'
+    ? t('gitDeployments.buildOutputTailTruncated')
+    : t('gitDeployments.buildOutputTail')
 )
 </script>
 
 <template>
   <div v-if="error" role="alert" style="color: var(--err); font-size: 12.5px">{{ error }}</div>
-  <div v-else-if="unavailable" class="muted" style="font-size: 13px">Not configured</div>
-  <div v-else-if="!job" class="muted" style="font-size: 13px">No deployments</div>
+  <div v-else-if="unavailable" class="muted" style="font-size: 13px">
+    {{ t('gitDeployments.notConfigured') }}
+  </div>
+  <div v-else-if="!job" class="muted" style="font-size: 13px">{{
+    t('gitDeployments.noDeployments')
+  }}</div>
   <div v-else style="display: flex; flex-direction: column; gap: 8px">
     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px">
       <UiBadge :tone="gitDeploymentTone(job.status)" dot>{{ job.status }}</UiBadge>
-      <UiBadge v-if="cancelRequested" tone="warn" dot>cancel requested</UiBadge>
+      <UiBadge v-if="cancelRequested" tone="warn" dot>{{
+        t('gitDeployments.cancelRequested')
+      }}</UiBadge>
       <span class="mono" :title="job.commitSha">{{ shortCommitSha(job.commitSha) }}</span>
       <span class="mono dim">{{ job.repository }} · {{ job.branch }}</span>
       <span class="muted sm">{{ formatGitTimestamp(gitDeploymentStatusTime(job)) }}</span>
@@ -63,7 +71,7 @@ const buildLogTailLabel = computed(() =>
         :disabled="pending"
         @click="emit('cancel')"
       >
-        Cancel
+        {{ t('common.cancel') }}
       </UiButton>
     </div>
     <div
@@ -81,15 +89,15 @@ const buildLogTailLabel = computed(() =>
       "
     >
       <div>
-        <div class="muted">Created</div>
+        <div class="muted">{{ t('common.created') }}</div>
         <div>{{ formatGitTimestamp(job.createdAt) }}</div>
       </div>
       <div>
-        <div class="muted">Started</div>
+        <div class="muted">{{ t('gitDeployments.started') }}</div>
         <div>{{ formatGitTimestamp(job.claimedAt) }}</div>
       </div>
       <div>
-        <div class="muted">Finished</div>
+        <div class="muted">{{ t('gitDeployments.finished') }}</div>
         <div>{{ formatGitTimestamp(job.finishedAt) }}</div>
       </div>
     </div>
@@ -98,15 +106,15 @@ const buildLogTailLabel = computed(() =>
         {{ buildLogTailLabel }}
       </div>
       <div v-if="buildLogTail.omitted === 'too-large'" class="muted" style="font-size: 12.5px">
-        Output omitted
+        {{ t('gitDeployments.outputOmitted') }}
       </div>
       <template v-else>
         <div v-if="buildLogTail.stdout">
-          <div class="muted" style="font-size: 12px">stdout</div>
+          <div class="muted" style="font-size: 12px">{{ t('gitDeployments.stdout') }}</div>
           <pre class="build-log-tail">{{ buildLogTail.stdout }}</pre>
         </div>
         <div v-if="buildLogTail.stderr">
-          <div class="muted" style="font-size: 12px">stderr</div>
+          <div class="muted" style="font-size: 12px">{{ t('gitDeployments.stderr') }}</div>
           <pre class="build-log-tail">{{ buildLogTail.stderr }}</pre>
         </div>
         <div
@@ -114,7 +122,7 @@ const buildLogTailLabel = computed(() =>
           class="muted"
           style="font-size: 12.5px"
         >
-          No output
+          {{ t('gitDeployments.noOutput') }}
         </div>
       </template>
     </div>

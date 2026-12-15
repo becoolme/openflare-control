@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+
 const emit = defineEmits<{ saved: [] }>()
+const { t } = useI18n()
 const props = defineProps<{ cell: string; team: string; worker: string }>()
 const variables = ref<GitBuildVariable[]>([])
 const revision = ref('')
@@ -61,8 +64,8 @@ function toggle(event: Event) {
 <template>
   <details class="card build-settings" @toggle="toggle">
     <summary
-      ><span>Git build variables and secrets</span
-      ><span class="pnl-sub">Injected into new builds only</span></summary
+      ><span>{{ t('gitBuild.settingsTitle') }}</span
+      ><span class="pnl-sub">{{ t('gitBuild.settingsSubtitle') }}</span></summary
     >
     <form class="gbs-form" @submit.prevent="request(true)">
       <fieldset class="gbs-fields" :disabled="pending || !revision"
@@ -73,13 +76,15 @@ function toggle(event: Event) {
           v-else-if="saved"
           class="pnl-note"
           role="status"
-          >Saved for new builds</span
+          >{{ t('gitBuild.savedForNewBuilds') }}</span
         >
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="request()">Reload</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="pending || !revision"
-            >Save build settings</UiButton
-          >
+          <UiButton size="sm" :disabled="pending" @click="request()">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="pending || !revision">{{
+            t('gitBuild.saveSettings')
+          }}</UiButton>
         </div>
       </div>
     </form>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 /** Member API keys (`ofp_`): the member's self-service automation credentials.
  * Creation goes through the normal console API helper, so a required fresh
  * second-factor confirmation opens the shared step-up dialog automatically. */
@@ -28,6 +30,7 @@ interface TeamInfo {
   role: 'viewer' | 'deployer'
 }
 
+const { t } = useI18n()
 const RESOURCE_SCOPES = [
   'workers',
   'teams',
@@ -130,7 +133,7 @@ function createKey() {
     createdToken.value = created.key.token
     label.value = ''
     password.value = ''
-    note.value = 'API key created. Copy it now; it will not be shown again.'
+    note.value = t('apiKeys.created')
     await reload()
   })
 }
@@ -139,51 +142,52 @@ function revokeKey(key: MemberApiKey) {
     await consoleApi(`/api/v1/auth/member-api-keys/${encodeURIComponent(key.id)}`, {
       method: 'DELETE',
     })
-    note.value = `Revoked ${key.label}.`
+    note.value = t('apiKeys.revoked', { label: key.label })
     await reload()
   })
 }
 async function copyToken() {
   await navigator.clipboard.writeText(createdToken.value)
-  note.value = 'API key copied.'
+  note.value = t('apiKeys.copied')
 }
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 const scopeText = (key: MemberApiKey) =>
-  key.scopes.includes('*') ? 'All resource scopes' : key.scopes.join(', ')
+  key.scopes.includes('*') ? t('apiKeys.allResourceScopes') : key.scopes.join(', ')
 const teamText = (key: MemberApiKey) =>
-  key.teams === null ? 'All my teams' : key.teams.join(', ') || 'No teams'
+  key.teams === null ? t('apiKeys.allMyTeams') : key.teams.join(', ') || t('apiKeys.noTeams')
 </script>
 
 <template>
   <section class="card pnl" data-test="security-api-keys">
     <header class="pnl-h"
-      ><h3 class="pnl-t">API keys</h3
-      ><span class="pnl-sub"
-        >Personal credentials for automation, limited to your current membership</span
-      ></header
+      ><h3 class="pnl-t">{{ t('apiKeys.title') }}</h3
+      ><span class="pnl-sub">{{ t('apiKeys.subtitle') }}</span></header
     >
     <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
     <template v-else>
-      <UiBanner v-if="policy && !policy.enabled" tone="warn" icon="warn"
-        >Member API keys are disabled by the operator policy.</UiBanner
-      >
+      <UiBanner v-if="policy && !policy.enabled" tone="warn" icon="warn">{{
+        t('apiKeys.disabled')
+      }}</UiBanner>
       <div v-if="createdToken" class="created-key" data-test="created-member-api-key">
         <div class="pnl-note"
-          ><strong>Copy this key now.</strong> It is shown once and only its hash is stored.</div
+          ><strong>{{ t('apiKeys.copyNow') }}</strong> {{ t('apiKeys.shownOnce') }}</div
         >
         <div class="created-key-row"
           ><code class="mono">{{ createdToken }}</code
-          ><UiButton size="sm" @click="copyToken">Copy</UiButton
-          ><UiButton size="sm" @click="createdToken = ''">Hide</UiButton></div
+          ><UiButton size="sm" @click="copyToken">{{ t('apiKeys.copy') }}</UiButton
+          ><UiButton size="sm" @click="createdToken = ''">{{
+            t('hyperdriveConnection.hide')
+          }}</UiButton></div
         >
       </div>
 
       <form class="pnl-form key-form" data-test="member-api-key-create" @submit.prevent="createKey">
         <div class="control-row">
           <label class="control-field"
-            >Label<input
+            >{{ t('apiKeys.label')
+            }}<input
               v-model="label"
               class="inp"
               name="member-api-key-label"
@@ -192,7 +196,8 @@ const teamText = (key: MemberApiKey) =>
               required
           /></label>
           <label class="control-field"
-            >Expires in days<input
+            >{{ t('apiKeys.expiresInDays')
+            }}<input
               v-model.number="expiryDays"
               class="inp"
               name="member-api-key-expiry-days"
@@ -203,7 +208,8 @@ const teamText = (key: MemberApiKey) =>
           /></label>
         </div>
         <label v-if="requiresPassword" class="control-field"
-          >Current member credential<input
+          >{{ t('apiKeys.currentCredential')
+          }}<input
             v-model="password"
             class="inp mono"
             name="member-api-key-password"
@@ -214,7 +220,8 @@ const teamText = (key: MemberApiKey) =>
         /></label>
         <div class="key-limits">
           <label class="check"
-            ><input v-model="restrictTeams" type="checkbox" /> Restrict teams</label
+            ><input v-model="restrictTeams" type="checkbox" />
+            {{ t('apiKeys.restrictTeams') }}</label
           >
           <div v-if="restrictTeams" class="checks">
             <label v-for="team in teams" :key="team.teamId" class="check"
@@ -227,7 +234,8 @@ const teamText = (key: MemberApiKey) =>
             >
           </div>
           <label class="check"
-            ><input v-model="restrictScopes" type="checkbox" /> Restrict scopes</label
+            ><input v-model="restrictScopes" type="checkbox" />
+            {{ t('apiKeys.restrictScopes') }}</label
           >
           <div v-if="restrictScopes" class="checks scope-checks">
             <template v-for="resource in RESOURCE_SCOPES" :key="resource">
@@ -260,12 +268,14 @@ const teamText = (key: MemberApiKey) =>
             type="submit"
             data-test="member-api-key-submit"
             :disabled="!canCreate"
-            >Create API key</UiButton
+            >{{ t('apiKeys.create') }}</UiButton
           >
-          <span class="pnl-note" v-if="policy"
-            >At most {{ policy.maxKeysPerMember }} active keys; expiry at most
-            {{ policy.maxExpiryDays }} days.</span
-          >
+          <span class="pnl-note" v-if="policy">{{
+            t('apiKeys.policyLimits', {
+              maxKeys: policy.maxKeysPerMember,
+              maxDays: policy.maxExpiryDays,
+            })
+          }}</span>
         </div>
       </form>
 
@@ -273,12 +283,22 @@ const teamText = (key: MemberApiKey) =>
         <table class="tbl" style="width: 100%; min-width: 720px">
           <thead
             ><tr
-              ><th>Label</th><th>Key</th><th>Teams</th><th>Scopes</th><th>Expires</th
-              ><th>Last used</th><th></th></tr
+              ><th>{{ t('apiKeys.label') }}</th
+              ><th>{{ t('apiKeys.key') }}</th
+              ><th>{{ t('apiKeys.teams') }}</th
+              ><th>{{ t('apiKeys.scopes') }}</th
+              ><th>{{ t('apiKeys.expires') }}</th
+              ><th>{{ t('apiKeys.lastUsed') }}</th
+              ><th></th></tr
           ></thead>
           <tbody>
             <tr v-for="key in keys" :key="key.id" :data-member-api-key="key.id">
-              <td>{{ key.label }} <UiBadge v-if="key.revokedAt" tone="warn">revoked</UiBadge></td>
+              <td
+                >{{ key.label }}
+                <UiBadge v-if="key.revokedAt" tone="warn">{{
+                  t('apiKeys.revokedBadge')
+                }}</UiBadge></td
+              >
               <td class="mono">{{ key.prefix }}…</td>
               <td>{{ teamText(key) }}</td>
               <td>{{ scopeText(key) }}</td>
@@ -291,17 +311,15 @@ const teamText = (key: MemberApiKey) =>
                   data-test="revoke-member-api-key"
                   :disabled="busy"
                   @click="revokeKey(key)"
-                  >Revoke</UiButton
+                  >{{ t('apiKeys.revoke') }}</UiButton
                 ></td
               >
             </tr>
           </tbody>
         </table>
       </div>
-      <p v-else class="pnl-note">No member API keys yet.</p>
-      <p class="pnl-note"
-        >A key can only use teams and permissions you currently have. Removing you from a team or
-        changing your role applies to existing keys immediately.</p
+      <p v-else class="pnl-note">{{ t('apiKeys.empty') }}</p>
+      <p class="pnl-note">{{ t('apiKeys.permissionsHint') }}</p>
       >
     </template>
   </section>

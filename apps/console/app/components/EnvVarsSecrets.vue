@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { formatEnvFile, parseEnvFile } from '~/utils/envFile'
+import { useI18n } from '~/composables/useI18n'
+import { formatEnvFile, parseEnvFile, type EnvFileError } from '~/utils/envFile'
 /**
  * Vars + secrets editor shared by Workers and standalone containers. Both
  * expose `PUT/DELETE <path>/vars/:key` and `<path>/secrets/:key` with a
@@ -16,9 +17,11 @@ const props = withDefaults(
     fileSecretKeys?: string[]
     varsHint?: string
   }>(),
-  { fileSecrets: false, fileSecretKeys: () => [], varsHint: 'runtime — per-request env binding' }
+  { fileSecrets: false, fileSecretKeys: () => [], varsHint: undefined }
 )
 const emit = defineEmits<{ changed: [] }>()
+const { t } = useI18n()
+const varsHintText = computed(() => props.varsHint ?? t('envVars.defaultHint'))
 const { activeCell } = useCellSelection()
 const action = useAction()
 const toasts = useToasts()
@@ -52,7 +55,7 @@ const newVarValue = ref('')
 async function addVar() {
   const key = newVarKey.value.trim()
   if (!validKey(key)) {
-    toasts.err('Var keys start with a letter or underscore; letters, digits, underscores.')
+    toasts.err(t('envVars.error.varKey'))
     return
   }
   const done = await action.run(
@@ -60,7 +63,7 @@ async function addVar() {
       writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
         value: newVarValue.value,
       }),
-    { success: `var ${key} saved` }
+    { success: t('envVars.varSaved', { key }) }
   )
   if (done !== undefined) {
     newVarKey.value = ''
@@ -71,7 +74,7 @@ async function addVar() {
 async function removeVar(key: string) {
   const done = await action.run(
     () => writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'DELETE'),
-    { success: `var ${key} removed` }
+    { success: t('envVars.varRemoved', { key }) }
   )
   if (done !== undefined) emit('changed')
 }
@@ -90,7 +93,7 @@ async function saveVar(key: string) {
       writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
         value: editVarValue.value,
       }),
-    { success: `var ${key} updated` }
+    { success: t('envVars.varUpdated', { key }) }
   )
   if (done !== undefined) {
     editingVar.value = null
@@ -105,11 +108,11 @@ const newSecretAsFile = ref(false)
 async function addSecret() {
   const key = newSecretKey.value.trim()
   if (!validKey(key)) {
-    toasts.err('Secret keys start with a letter or underscore; letters, digits, underscores.')
+    toasts.err(t('envVars.error.secretKey'))
     return
   }
   if (!newSecretValue.value) {
-    toasts.err('Secret value is empty.')
+    toasts.err(t('envVars.error.secretEmpty'))
     return
   }
   const body =
@@ -118,7 +121,7 @@ async function addSecret() {
       : { value: newSecretValue.value }
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'PUT', body),
-    { success: `secret ${key} saved` }
+    { success: t('envVars.secretSaved', { key }) }
   )
   if (done !== undefined) {
     newSecretKey.value = ''
@@ -130,7 +133,7 @@ async function addSecret() {
 async function removeSecret(key: string) {
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'DELETE'),
-    { success: `secret ${key} removed` }
+    { success: t('envVars.secretRemoved', { key }) }
   )
   if (done !== undefined) emit('changed')
 }
@@ -146,7 +149,7 @@ function startEditSecret(key: string) {
 }
 async function saveSecret(key: string) {
   if (!editSecretValue.value) {
-    toasts.err('Secret value is empty.')
+    toasts.err(t('envVars.error.secretEmpty'))
     return
   }
   const body =
@@ -155,7 +158,7 @@ async function saveSecret(key: string) {
       : { value: editSecretValue.value }
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'PUT', body),
-    { success: `secret ${key} updated` }
+    { success: t('envVars.secretUpdated', { key }) }
   )
   if (done !== undefined) {
     editingSecret.value = null
@@ -178,6 +181,16 @@ function openPaste(target: 'vars' | 'secrets') {
 }
 
 const parsedFile = computed(() => parseEnvFile(pasteText.value))
+const pasteTargetLabel = computed(() =>
+  pasteTarget.value === 'vars' ? t('envVars.targetVars') : t('envVars.targetSecrets')
+)
+function pasteErrorText(error: EnvFileError) {
+  if (error.kind === 'invalidAssignment')
+    return t('envVars.error.invalidAssignment', { line: error.line })
+  if (error.kind === 'invalidQuotedValue')
+    return t('envVars.error.invalidQuotedValue', { line: error.line, key: error.key ?? '' })
+  return t('envVars.error.duplicateKey', { line: error.line, key: error.key ?? '' })
+}
 async function applyPaste() {
   pasteError.value = null
   const { entries, errors } = parsedFile.value
@@ -196,14 +209,18 @@ async function applyPaste() {
     if (done === undefined) failed.push(entry.key)
   }
   if (failed.length) {
-    pasteError.value = `Failed: ${failed.join(', ')}`
+    pasteError.value = t('envVars.error.saveFailed', { keys: failed.join(', ') })
     pasteText.value = formatEnvFile(entries.filter((entry) => failed.includes(entry.key)))
     emit('changed')
     return
   }
   pasteOpen.value = false
   pasteText.value = ''
-  toasts.ok(`${entries.length} ${kind === 'vars' ? 'vars' : 'secrets'} saved`)
+  toasts.ok(
+    t(kind === 'vars' ? 'envVars.varsSavedCount' : 'envVars.secretsSavedCount', {
+      count: entries.length,
+    })
+  )
   emit('changed')
 }
 
@@ -211,7 +228,7 @@ async function applyPaste() {
 async function copyEnv() {
   const text = formatEnvFile(props.vars)
   if (!text) {
-    toasts.err('No vars to copy.')
+    toasts.err(t('envVars.noVarsToCopy'))
     return
   }
   await copy(text)
@@ -222,15 +239,15 @@ async function copyEnv() {
   <ConfigPublication v-if="publication" v-bind="publication" />
   <section class="card" style="padding: 0">
     <div class="card-h">
-      <span class="sec-t">Environment variables</span>
+      <span class="sec-t">{{ t('envVars.title') }}</span>
       <span class="mono dim" style="font-size: 12px">{{ vars.length }}</span>
-      <span class="muted" style="font-size: 12px">{{ varsHint }}</span>
+      <span class="muted" style="font-size: 12px">{{ varsHintText }}</span>
       <div class="card-h-acts">
         <UiButton variant="secondary" size="sm" :disabled="vars.length === 0" @click="copyEnv"
-          ><UiIcon name="copy" :size="12" />Copy as .env</UiButton
+          ><UiIcon name="copy" :size="12" />{{ t('envVars.copyAsEnv') }}</UiButton
         >
         <UiButton variant="secondary" size="sm" @click="openPaste('vars')"
-          ><UiIcon name="upload" :size="12" />Paste .env</UiButton
+          ><UiIcon name="upload" :size="12" />{{ t('envVars.pasteEnv') }}</UiButton
         >
       </div>
     </div>
@@ -242,7 +259,7 @@ async function copyEnv() {
             <input
               v-model="editVarValue"
               class="mono kv-edit"
-              :aria-label="`New value for ${v.key}`"
+              :aria-label="t('envVars.newValueFor', { key: v.key })"
               autofocus
               @keydown.enter.prevent="saveVar(v.key)"
               @keydown.esc.prevent="editingVar = null"
@@ -256,24 +273,40 @@ async function copyEnv() {
                 size="sm"
                 :disabled="action.pending.value"
                 @click="saveVar(v.key)"
-                >Save</UiButton
+                >{{ t('runtimeSettings.save') }}</UiButton
               >
-              <UiButton variant="secondary" size="sm" @click="editingVar = null">Cancel</UiButton>
+              <UiButton variant="secondary" size="sm" @click="editingVar = null">{{
+                t('common.cancel')
+              }}</UiButton>
             </template>
             <template v-else>
-              <UiButton variant="secondary" size="sm" @click="startEditVar(v)">Edit</UiButton>
-              <UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton>
+              <UiButton variant="secondary" size="sm" @click="startEditVar(v)">{{
+                t('jsonEditor.edit')
+              }}</UiButton>
+              <UiButton variant="secondary" size="sm" @click="removeVar(v.key)">{{
+                t('jsonEditor.remove')
+              }}</UiButton>
             </template>
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-else class="pnl-empty" style="padding: 14px 16px">No vars yet.</p>
+    <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noVars') }}</p>
     <form class="kv-add" @submit.prevent="addVar">
-      <input v-model="newVarKey" class="mono" placeholder="KEY" aria-label="Variable name" />
-      <input v-model="newVarValue" class="mono" placeholder="value" aria-label="Variable value" />
+      <input
+        v-model="newVarKey"
+        class="mono"
+        placeholder="KEY"
+        :aria-label="t('envVars.variableName')"
+      />
+      <input
+        v-model="newVarValue"
+        class="mono"
+        :placeholder="t('envVars.valuePlaceholder')"
+        :aria-label="t('envVars.variableValue')"
+      />
       <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
-        ><UiIcon name="plus" :size="12" />Add var</UiButton
+        ><UiIcon name="plus" :size="12" />{{ t('envVars.addVar') }}</UiButton
       >
     </form>
   </section>
@@ -282,11 +315,12 @@ async function copyEnv() {
 
   <section class="card" style="padding: 0">
     <div class="card-h">
-      <span class="sec-t">Secrets</span>
+      <span class="sec-t">{{ t('envVars.secretsTitle') }}</span>
       <span class="mono dim" style="font-size: 12px">{{ secretKeys.length }}</span>
-      <span class="muted" style="font-size: 12px">write-only — values are never readable back</span>
+      <span class="muted" style="font-size: 12px">{{ t('envVars.secretsHint') }}</span>
       <UiButton class="card-h-acts" variant="secondary" size="sm" @click="openPaste('secrets')"
-        ><UiIcon name="upload" :size="12" />Paste .env</UiButton
+        ><UiIcon name="upload" :size="12" />{{ t('envVars.pasteEnv') }}</UiButton
+      >
       >
     </div>
     <table v-if="secretKeys.length" class="tbl">
@@ -298,8 +332,8 @@ async function copyEnv() {
               v-model="editSecretValue"
               type="password"
               class="mono kv-edit"
-              placeholder="new secret value"
-              :aria-label="`New value for secret ${k}`"
+              :placeholder="t('envVars.newSecretValue')"
+              :aria-label="t('envVars.newValueForSecret', { key: k })"
               autocomplete="new-password"
               autofocus
               @keydown.enter.prevent="saveSecret(k)"
@@ -307,8 +341,11 @@ async function copyEnv() {
             />
           </td>
           <td v-else class="mono sm dim"
-            >••••••••<span v-if="fileSecretKeys.includes(k)" class="muted" style="margin-left: 10px"
-              >file · /run/secrets/{{ k }}</span
+            >••••••••<span
+              v-if="fileSecretKeys.includes(k)"
+              class="muted"
+              style="margin-left: 10px"
+              >{{ t('envVars.fileMountedAt', { key: k }) }}</span
             ></td
           >
           <td class="kv-acts">
@@ -318,44 +355,58 @@ async function copyEnv() {
                 size="sm"
                 :disabled="action.pending.value"
                 @click="saveSecret(k)"
-                >Save</UiButton
+                >{{ t('runtimeSettings.save') }}</UiButton
               >
-              <UiButton variant="secondary" size="sm" @click="editingSecret = null"
-                >Cancel</UiButton
-              >
+              <UiButton variant="secondary" size="sm" @click="editingSecret = null">{{
+                t('common.cancel')
+              }}</UiButton>
             </template>
             <template v-else>
-              <UiButton variant="secondary" size="sm" @click="startEditSecret(k)">Replace</UiButton>
-              <UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton>
+              <UiButton variant="secondary" size="sm" @click="startEditSecret(k)">{{
+                t('envVars.replace')
+              }}</UiButton>
+              <UiButton variant="secondary" size="sm" @click="removeSecret(k)">{{
+                t('jsonEditor.remove')
+              }}</UiButton>
             </template>
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-else class="pnl-empty" style="padding: 14px 16px">No secrets yet.</p>
+    <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noSecrets') }}</p>
     <form class="kv-add" @submit.prevent="addSecret">
-      <input v-model="newSecretKey" class="mono" placeholder="KEY" aria-label="Secret name" />
+      <input
+        v-model="newSecretKey"
+        class="mono"
+        placeholder="KEY"
+        :aria-label="t('envVars.secretName')"
+      />
       <input
         v-model="newSecretValue"
         type="password"
         class="mono"
-        placeholder="secret value"
-        aria-label="Secret value"
+        :placeholder="t('envVars.secretValuePlaceholder')"
+        :aria-label="t('envVars.secretValue')"
         autocomplete="new-password"
       />
       <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
-        ><UiIcon name="plus" :size="12" />Add secret</UiButton
+        ><UiIcon name="plus" :size="12" />{{ t('envVars.addSecret') }}</UiButton
       >
       <label v-if="fileSecrets" class="chk-inline muted kv-file"
-        ><input v-model="newSecretAsFile" type="checkbox" aria-label="Mount as file" /> Mount as
-        file at /run/secrets/{{ newSecretKey.trim() || 'KEY' }}</label
+        ><input v-model="newSecretAsFile" type="checkbox" :aria-label="t('envVars.mountAsFile')" />
+        {{ t('envVars.mountAsFileAt', { key: newSecretKey.trim() || 'KEY' }) }}</label
       >
     </form>
   </section>
 
   <!-- .env bulk paste dialog -->
-  <UiDialog :open="pasteOpen" label="Paste .env" width="520px" @close="pasteOpen = false">
-    <template #title>Paste .env into {{ pasteTarget }}</template>
+  <UiDialog
+    :open="pasteOpen"
+    :label="t('envVars.pasteEnv')"
+    width="520px"
+    @close="pasteOpen = false"
+  >
+    <template #title>{{ t('envVars.pasteInto', { target: pasteTargetLabel }) }}</template>
     <div class="dlg-body">
       <textarea
         v-model="pasteText"
@@ -364,25 +415,27 @@ async function copyEnv() {
         class="mono"
         placeholder="KEY=value&#10;OTHER=some value&#10;# comments and blank lines are ignored"
       />
-      <p class="dlg-hint">{{ parsedFile.entries.length }} valid entries detected</p>
+      <p class="dlg-hint">{{
+        t('envVars.validEntriesDetected', { count: parsedFile.entries.length })
+      }}</p>
       <p
         v-if="parsedFile.errors.length"
         role="alert"
         style="color: var(--err); font-size: 12.5px"
-        >{{ parsedFile.errors.join('; ') }}</p
+        >{{ parsedFile.errors.map(pasteErrorText).join('; ') }}</p
       >
       <p v-if="pasteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
         pasteError
       }}</p>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
+        <UiButton variant="secondary" @click="pasteOpen = false">{{ t('common.cancel') }}</UiButton>
         <UiButton
           variant="primary"
           :disabled="
             action.pending.value || !parsedFile.entries.length || parsedFile.errors.length > 0
           "
           @click="applyPaste"
-          >{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton
+          >{{ action.pending.value ? t('common.saving') : t('envVars.saveEntries') }}</UiButton
         >
       </div>
     </div>

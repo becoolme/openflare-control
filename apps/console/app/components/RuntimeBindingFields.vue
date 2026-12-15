@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{ kind: string }>()
+const { t } = useI18n()
 const dataset = ref('')
 const namespace = ref('')
 const limit = ref('100')
@@ -25,31 +28,31 @@ function binding(name: string): Record<string, unknown> {
         try {
           value = JSON.parse(serviceProps.value)
         } catch {
-          throw new Error('Service props must be a JSON object')
+          throw new Error(t('bindingFields.error.servicePropsJson'))
         }
         if (!value || typeof value !== 'object' || Array.isArray(value))
-          throw new Error('Service props must be a JSON object')
+          throw new Error(t('bindingFields.error.servicePropsJson'))
         result.props = JSON.stringify(value)
       }
       return result
     }
     case 'RATELIMIT': {
       if (!/^[0-9]{1,32}$/.test(namespace.value))
-        throw new Error('Enter a numeric namespace ID (1–32 digits)')
+        throw new Error(t('bindingFields.error.numericNamespace'))
       if (!Number.isInteger(+limit.value) || +limit.value < 1 || +limit.value > 1_000_000)
-        throw new Error('Limit must be between 1 and 1,000,000')
+        throw new Error(t('bindingFields.error.limitRange'))
       return { resourceId: namespace.value + ':' + Number(limit.value) + ':' + period.value }
     }
     case 'ANALYTICS_ENGINE':
       if (!/^[A-Za-z0-9_]{1,256}$/.test(dataset.value))
-        throw new Error('Enter a dataset name using letters, digits or underscores')
+        throw new Error(t('bindingFields.error.datasetName'))
       return { resourceId: dataset.value }
     case 'SEND_EMAIL': {
       const to = addresses(recipients.value)
       if (delivery.value === 'fixed' && !recipient.value.trim())
-        throw new Error('Enter a destination address')
+        throw new Error(t('bindingFields.error.destinationRequired'))
       if (delivery.value === 'list' && !to.length)
-        throw new Error('Enter at least one allowed destination')
+        throw new Error(t('bindingFields.error.destinationsRequired'))
       const from = addresses(senders.value)
       return {
         resourceId: name,
@@ -75,43 +78,55 @@ defineExpose({ binding })
 <template>
   <template v-if="kind === 'RATELIMIT'">
     <label class="control-field"
-      >Namespace ID <input v-model.trim="namespace" maxlength="32" inputmode="numeric"
+      >{{ t('bindingFields.namespaceId') }}
+      <input v-model.trim="namespace" maxlength="32" inputmode="numeric"
     /></label>
     <label class="control-field"
-      >Limit <input v-model="limit" type="number" min="1" max="1000000"
+      >{{ t('bindingFields.limit') }} <input v-model="limit" type="number" min="1" max="1000000"
     /></label>
     <label class="control-field"
-      >Period
-      <UiSelect v-model="period" aria-label="Period"
-        ><option value="10">10 seconds</option><option value="60">60 seconds</option></UiSelect
+      >{{ t('bindingFields.period') }}
+      <UiSelect v-model="period" :aria-label="t('bindingFields.period')"
+        ><option value="10">{{ t('bindingFields.periodSeconds', { seconds: 10 }) }}</option
+        ><option value="60">{{
+          t('bindingFields.periodSeconds', { seconds: 60 })
+        }}</option></UiSelect
       ></label
     >
   </template>
   <label v-else-if="kind === 'ANALYTICS_ENGINE'" class="control-field"
-    >Dataset <input v-model.trim="dataset" maxlength="256"
+    >{{ t('bindingFields.dataset') }} <input v-model.trim="dataset" maxlength="256"
   /></label>
   <template v-else-if="kind === 'SERVICE'">
     <label class="control-field"
-      >Entrypoint <input v-model.trim="entrypoint" maxlength="64" placeholder="default"
+      >{{ t('bindingFields.entrypoint') }}
+      <input
+        v-model.trim="entrypoint"
+        maxlength="64"
+        :placeholder="t('bindingFields.entrypointPlaceholder')"
     /></label>
     <label class="control-field"
-      >Service props <textarea v-model="serviceProps" rows="2" placeholder="{}" />
+      >{{ t('bindingFields.serviceProps') }}
+      <textarea v-model="serviceProps" rows="2" placeholder="{}" />
     </label>
   </template>
   <template v-else-if="kind === 'SEND_EMAIL'">
     <label class="control-field"
-      >Destinations
-      <UiSelect v-model="delivery"
-        ><option value="any">Any permitted address</option><option value="fixed">One address</option
-        ><option value="list">Allowlist</option></UiSelect
+      >{{ t('bindingFields.destinations') }}
+      <UiSelect v-model="delivery" :aria-label="t('bindingFields.destinations')"
+        ><option value="any">{{ t('bindingFields.destinationAny') }}</option
+        ><option value="fixed">{{ t('bindingFields.destinationFixed') }}</option
+        ><option value="list">{{ t('bindingFields.destinationList') }}</option></UiSelect
       ></label
     >
     <label v-if="delivery === 'fixed'" class="control-field"
-      >Destination address <input v-model="recipient" type="email"
+      >{{ t('bindingFields.destinationAddress') }} <input v-model="recipient" type="email"
     /></label>
     <label v-if="delivery === 'list'" class="control-field"
-      >Allowed destinations <textarea v-model="recipients" rows="2" />
+      >{{ t('bindingFields.allowedDestinations') }} <textarea v-model="recipients" rows="2" />
     </label>
-    <label class="control-field">Allowed senders <textarea v-model="senders" rows="2" /></label>
+    <label class="control-field"
+      >{{ t('bindingFields.allowedSenders') }} <textarea v-model="senders" rows="2" />
+    </label>
   </template>
 </template>
