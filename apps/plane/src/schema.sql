@@ -3090,9 +3090,12 @@ begin
      or (old.state = 'awaiting-cutover' and new.state = 'cutover')
      -- Endpoint-plan invalidation happens before the point-of-no-return
      -- placement commit. It may return cutover to awaiting confirmation only
-     -- when the same update clears the stale confirmation digest.
+     -- before source retention is armed and only when the same update clears
+     -- the stale confirmation digest.
      or (old.state = 'cutover' and new.state = 'awaiting-cutover'
-         and old.confirmation_digest is not null and new.confirmation_digest is null)
+         and old.confirmation_digest is not null and new.confirmation_digest is null
+         and old.source_cleanup_state = 'pending' and new.source_cleanup_state = 'pending'
+         and old.source_retain_until is null and new.source_retain_until is null)
      or (old.state = 'cutover' and new.state = 'done')
      or (old.state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
          and new.state = 'rolling-back')

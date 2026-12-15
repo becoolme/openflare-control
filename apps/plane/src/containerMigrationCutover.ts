@@ -270,7 +270,8 @@ async function refreshEndpointPlanForReconfirmation(
             error_message=$3,
             conflict=$4::jsonb,
             updated_at=now()
-      where migration_id=$1 and state='cutover' and confirmation_digest=$5`,
+      where migration_id=$1 and state='cutover' and confirmation_digest=$5
+        and source_cleanup_state='pending' and source_retain_until is null`,
     [
       migration.migrationId,
       JSON.stringify(publicTcpPlan),

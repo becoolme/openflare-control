@@ -540,6 +540,12 @@ async function planMigrationPublicTcp(
       where cluster_id=$1 and (released_at is null or reusable_after > now())`,
     [input.targetCellId]
   )
+  if (!input.targetPoolRange)
+    throw new OfControlError(
+      409,
+      'Target cell lacks capability: standaloneContainersPublicTcp',
+      'public_tcp_unsupported'
+    )
   const allocations = allocateMigrationPublicPorts({
     poolRange: input.targetPoolRange,
     busyHostPorts: busy.map((row) => Number(row.host_port)),
@@ -549,9 +555,7 @@ async function planMigrationPublicTcp(
     throw new OfControlError(
       409,
       'The target cell cannot place every public TCP exposure of this container',
-      input.targetPoolRange
-        ? 'OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED'
-        : 'OF_CONTAINER_MIGRATION_PUBLIC_TCP_UNAVAILABLE'
+      'OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED'
     )
   return buildMigrationPublicTcpPlan({
     sourceAddress: input.sourceAddress,

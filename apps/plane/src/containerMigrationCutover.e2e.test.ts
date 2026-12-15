@@ -953,6 +953,18 @@ maybe('container migration cutover/rollback e2e', () => {
         [fixture.containerId, source]
       )
       expect(sourcePort.rows[0].released_at).toBeNull()
+      const volumePlacement = await pool.query(
+        `select cluster_id from plane_container_volumes
+          where container_id=$1 and deleted_at is null`,
+        [fixture.containerId]
+      )
+      expect(volumePlacement.rows).toEqual([{ cluster_id: source }])
+      const prematureTargetPorts = await pool.query(
+        `select count(*)::int as n from plane_container_public_ports
+          where container_id=$1 and cluster_id=$2 and released_at is null`,
+        [fixture.containerId, targetCellId]
+      )
+      expect(prematureTargetPorts.rows[0].n).toBe(0)
 
       const invalidated = await call(
         'GET',

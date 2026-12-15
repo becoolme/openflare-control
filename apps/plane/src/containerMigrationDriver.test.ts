@@ -194,7 +194,7 @@ function newLedger(): ExecutorLedger {
 }
 
 describe('container migration state machine', () => {
-  it('accepts exactly the forward path and pre-cutover rollback edges', () => {
+  it('accepts exactly the unconditional forward path and pre-cutover rollback edges', () => {
     const path = [
       'planned',
       'quiescing',

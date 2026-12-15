@@ -678,6 +678,13 @@ defines cutover as a bounded endpoint handoff, not connection preservation:
    cutover confirmation must include an explicit acknowledgement of the exact old→new
    endpoint diff. Silent endpoint changes are forbidden.
 
+The current pre-enable implementation does not yet persist target reservations. It uses the
+smaller safety interlock described above: the reviewed plan carries the expected target
+host-port mapping, and the cutover transaction recomputes that mapping under the target
+allocation lock before ownership changes. A mismatch refreshes the plan and requires a new
+confirmation. Reservation rows with expiry remain the preferred hardening before the full
+migration capability is enabled.
+
 If the cell capability address is an operator-controlled DNS name, an operator can keep a
 stable logical endpoint by repointing that name during the migration runbook. The plane does
 not own that DNS change and must not claim to have completed it. The cutover UI/API should
