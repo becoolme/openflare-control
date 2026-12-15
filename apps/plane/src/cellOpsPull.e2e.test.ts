@@ -145,6 +145,30 @@ maybe('cell-ops pull page contract e2e', () => {
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
   })
 
+  it('applies the same limit contract to the d1-ops pull', async () => {
+    const cell = await freshCell('d1limit')
+    for (let i = 0; i < 70; i++) {
+      await pool.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
+         values ($1,$2,$3,'EXECUTE','{}'::jsonb)`,
+        [`pull-d1-op-${suffix}-${i}`, cell, `db-${i}`]
+      )
+    }
+    const pullD1 = async (query = '') => {
+      const res = await app.request(`/api/internal/clusters/${cell}/of/d1-ops${query}`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      const body = (await res.json()) as { data?: { ops?: unknown[] } }
+      return { status: res.status, ops: body.data?.ops ?? [] }
+    }
+    expect((await pullD1('?limit=1')).ops).toHaveLength(1)
+    expect((await pullD1('?limit=64')).ops).toHaveLength(64)
+    expect((await pullD1()).ops).toHaveLength(64)
+    expect((await pullD1('?limit=100000')).ops).toHaveLength(70)
+    expect((await pullD1('?limit=0')).status).toBe(400)
+    expect((await pullD1('?limit=abc')).status).toBe(400)
+  })
+
   it('preserves per-resource order across pulls while a resource head waits', async () => {
     const cell = await freshCell('order')
     const headId = await insertOp(cell, 'KV_PUT', 'ns-order')

@@ -115,11 +115,12 @@ export function parseCellOpsPullLimit(raw: string | null | undefined): number {
  * How many pending ops (metadata only, never payloads) one pull scans per
  * bucket before selecting a page. The scan bounds the work a pull does over
  * a large backlog and is the agreed visibility window: an undelivered op
- * inside a scan window is picked fairly on the next pull (below), and an op
- * beyond the window enters it after at most
- * `ceil(scan / first-claim quota)` pulls, because every pull claims a full
- * first-claim quota out of the window (claimed ops leave the
- * never-delivered bucket even when the cell defers them).
+ * inside a scan window is picked fairly on the next pull (below). An op
+ * beyond the window reaches it as the window advances — every pull claims
+ * a full first-claim quota out of the window, and claimed ops leave the
+ * never-delivered bucket even when the cell defers them, so the window
+ * keeps moving through the backlog instead of refilling with the same
+ * waiting ops.
  */
 function cellOpsPullScanLimit(limit: number): number {
   return Math.min(1024, Math.max(256, limit * 8))

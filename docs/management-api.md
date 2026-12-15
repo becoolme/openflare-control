@@ -1559,9 +1559,9 @@ by op kind and resource, while re-checks of
 already-delivered ops rotate least-recently delivered first into the
 remaining slots, so a page of still-waiting ops (a running volume archive,
 a deferred executor, an unacked outcome) cannot hide new work for unrelated
-resources. Per-resource order is preserved: within a page, a later op for a
-resource is only offered after every earlier still-pending op for that
-resource is also in the page. A cell may re-pull in-flight ops; dedup is the
+resources. Per-resource order is preserved: the picker never places a later
+op for a resource ahead of an earlier pending op for that resource in the
+same page. A cell may re-pull in-flight ops; dedup is the
 cell's id/seq contract, unchanged from the runtime side.
 
 ## E2E coverage
