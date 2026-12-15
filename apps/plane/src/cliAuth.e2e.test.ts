@@ -59,9 +59,9 @@ maybe('cli browser login e2e', () => {
     })
   })
 
-  const verifier = 'v'.repeat(50)
+  const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
-  const verifier2 = 'u'.repeat(50)
+  const verifier2 = randomBytes(32).toString('base64url')
   const challenge2 = createHash('sha256').update(verifier2).digest('base64url')
   const anon = { 'content-type': 'application/json' }
 
@@ -317,6 +317,12 @@ maybe('cli browser login e2e', () => {
       label: `rotate ${randomBytes(4).toString('hex')}`,
     })
     expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const {
+      rows: [storedGrant],
+    } = await pool.query(
+      'select approver_fingerprint from plane_cli_auth_codes where challenge=$1',
+      [rotatedChallenge]
+    )
     await pool.query('update plane_cli_auth_codes set approver_fingerprint=$1 where challenge=$2', [
       '0'.repeat(64),
       rotatedChallenge,
@@ -328,6 +334,19 @@ maybe('cli browser login e2e', () => {
       anon
     )
     expect(mismatch.status).toBe(400)
+    // A revoked approval burns the code: restoring the grant afterwards does
+    // not make the same code redeemable again.
+    await pool.query('update plane_cli_auth_codes set approver_fingerprint=$1 where challenge=$2', [
+      storedGrant.approver_fingerprint,
+      rotatedChallenge,
+    ])
+    const retry = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier: rotated },
+      anon
+    )
+    expect(retry.status, JSON.stringify(retry.body)).toBe(400)
 
     // Rows approved before approver tracking existed carry nulls: the
     // operator reruns `of login` instead of inheriting untracked approvals.
@@ -346,6 +365,58 @@ maybe('cli browser login e2e', () => {
       anon
     )
     expect(legacy.status).toBe(400)
+  })
+
+  it('rolls back code consumption when minting the API key fails', async () => {
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const label = `tx-failure ${randomBytes(4).toString('hex')}`
+    const approved = await call('POST', '/api/v1/cli-auth/approve', { challenge, label })
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+
+    // Force the key INSERT itself to fail once. The regression being pinned is
+    // not merely wrong-input handling: the code has already been consumed when
+    // this transient database error occurs, and the surrounding transaction
+    // must roll that consumption back.
+    await pool.query(`
+      create or replace function plane_cli_auth_test_fail_key_insert()
+      returns trigger language plpgsql as $$
+      begin
+        raise exception 'forced cli auth key insert failure';
+      end
+      $$`)
+    await pool.query('drop trigger if exists plane_cli_auth_test_fail_key_insert on plane_api_keys')
+    await pool.query(`
+      create trigger plane_cli_auth_test_fail_key_insert
+      before insert on plane_api_keys
+      for each row when (new.label = '${label}')
+      execute function plane_cli_auth_test_fail_key_insert()`)
+    try {
+      const failed = await call(
+        'POST',
+        '/api/v1/cli-auth/exchange',
+        { code: approved.body.data.code, verifier },
+        anon
+      )
+      expect(failed.status).toBe(500)
+    } finally {
+      await pool.query(
+        'drop trigger if exists plane_cli_auth_test_fail_key_insert on plane_api_keys'
+      )
+      await pool.query('drop function if exists plane_cli_auth_test_fail_key_insert()')
+    }
+
+    const stored = await pool.query('select used_at from plane_cli_auth_codes where challenge=$1', [
+      challenge,
+    ])
+    expect(stored.rows[0].used_at).toBeNull()
+    const retry = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier },
+      anon
+    )
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
   })
 
   it('a scoped key cannot approve logins', async () => {
