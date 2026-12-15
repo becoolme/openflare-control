@@ -179,17 +179,18 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const id = workerId(team, name)
     const [worker] = await rows(
       deps,
-      'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
+      'select active_version_id,status from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
+    const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
     const versions = await deps.store.listVersions(id, {
       limit: 100,
       alwaysIncludeVersionId: activeVersionId,
     })
     return c.json({
-      data: { versions: versions.map((version) => workerVersionWire(version, activeVersionId)) },
+      data: { versions: versions.map((version) => workerVersionWire(version, servingVersionId)) },
     })
   })
 

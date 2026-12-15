@@ -27559,7 +27559,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name",
         "summary": "Get a worker with its versions and configuration",
-        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.",
+        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.",
         "tags": [
           "cells",
           "teams",
@@ -36163,7 +36163,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
         "summary": "List worker versions",
-        "description": "Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.",
+        "description": "Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.",
         "tags": [
           "cells",
           "teams",

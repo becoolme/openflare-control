@@ -992,6 +992,20 @@ maybe('version-scoped fields', () => {
     const serving = detail.body.data.versions.find((v: any) => v.versionId === active.versionId)
     expect(serving).toMatchObject({ isActive: true, rowId: active.id })
     expect(detail.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
+
+    const workerPath = `${base}/teams/${team}/workers/${name}`
+    expect((await call('PATCH', workerPath, { status: 'SUSPENDED' })).status).toBe(200)
+    const suspended = await call('GET', workerPath)
+    expect(suspended.body.data.worker.status).toBe('SUSPENDED')
+    expect(suspended.body.data.versions.some((v: any) => v.isActive === true)).toBe(false)
+    const suspendedList = await call('GET', workerPath + '/versions')
+    expect(suspendedList.body.data.versions.some((v: any) => v.isActive === true)).toBe(false)
+
+    expect((await call('PATCH', workerPath, { status: 'ACTIVE' })).status).toBe(200)
+    const restored = await call('GET', workerPath)
+    expect(
+      restored.body.data.versions.find((v: any) => v.versionId === active.versionId)?.isActive
+    ).toBe(true)
   })
 
   it('refuses typed variables the runtime JSON parser cannot read at every intake path', async () => {

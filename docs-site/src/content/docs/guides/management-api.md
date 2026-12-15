@@ -86,7 +86,7 @@ Some routes need the cell to advertise a capability and otherwise return `409` w
 
 `deploy` and `deploy-source` accept version fields such as `bundleSha256`, `bundleBytes`, `mainModule`, `modules`, `compatibilityDate`, `compatibilityFlags`, `crons`, `quotas`, `vars`, `bindings`, `queueConsumers`, `tailConsumers`, `streamingTailConsumers`, `versionMetadata`, `observability`, `cache`, `exportedClassNames`, `durableObjectClasses`, `assetsRouting` and `assetsRunWorkerFirst`. Errors you may see include `OF_BUNDLE_NOT_UPLOADED` and `OF_BUNDLE_SIZE_MISMATCH` (`409`), `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` and `COMPAT_FLAG_CONFLICT`. `GET /worker-compatibility` returns the pinned runtime's `workerdVersion`, `maxDate`, `maxFlags`, `flags` and `conflicts`.
 
-Version rows distinguish the user-visible `versionId` from the immutable `rowId` UUID (`id` remains as a legacy alias of `rowId`). Worker detail and version-list responses mark the selected row with `isActive`; activation accepts either identifier and always returns the canonical `versionId`.
+Version rows distinguish the user-visible `versionId` from the immutable `rowId` UUID (`id` remains as a legacy alias of `rowId`). Worker detail and version-list responses mark the serving row with `isActive` (false while the worker itself is suspended or deleted); activation accepts either identifier and always returns the canonical `versionId`.
 
 ### Variables
 

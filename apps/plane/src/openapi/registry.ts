@@ -747,7 +747,9 @@ export const WorkerVersion = named(
 export const WorkerVersionState = named(
   'WorkerVersionState',
   WorkerVersion.extend({
-    isActive: z.boolean().describe('True only on the version currently selected by the worker.'),
+    isActive: z
+      .boolean()
+      .describe('True only when this version is selected and the worker itself is ACTIVE.'),
   }),
   'A Worker version as returned by worker detail and version-list reads, including the serving-state marker.'
 )
@@ -2940,7 +2942,7 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
     description:
-      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.',
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
     response: z.looseObject({
       worker: Worker,
       versions: z.array(WorkerVersionState),
@@ -3023,7 +3025,7 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
     description:
-      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.',
+      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
     response: z.looseObject({ versions: z.array(WorkerVersionState) }),
   },
   [`POST ${W}/versions`]: {

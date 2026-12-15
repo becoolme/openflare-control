@@ -586,7 +586,9 @@ Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row
 identifier (`id` remains as a legacy alias of `rowId`). Worker detail and
 version-list responses also carry `isActive` on every row, so clients do not
-need to compare `versionId` with `activeVersionId` to find the selected row.
+need to compare `versionId` with `activeVersionId` to find the serving row.
+`isActive` is false while the worker itself is suspended or deleted, even when
+`activeVersionId` still records the selected version.
 The activate path accepts either `versionId` or `rowId` and always returns the
 canonical `versionId`; `baseVersionId` on `deploy-source` and `json-vars`
 accepts either form as well.
