@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { APP_BUILD_STRATEGY_VERSION } from 'openflare-app-build'
@@ -248,7 +248,9 @@ test('a completion the plane rejects is a terminal failure, never a silent succe
 
 test('an untyped cache-slot failure logs a safe internal module location', async () => {
   const secret = 'cache-slot-test-secret-0123456789abcdef'
-  const cacheRoot = await mkdtemp(join(tmpdir(), 'ofbr-cache-error-'))
+  const cacheRootParent = await mkdtemp(join(tmpdir(), 'ofbr-cache-error-'))
+  const cacheRoot = join(cacheRootParent, secret)
+  await writeFile(cacheRoot, 'not a directory')
   const slots = new BuildCacheSlotManager({ cacheRoot })
   const owner = {
     teamId: 'team-a',
@@ -274,9 +276,6 @@ test('an untyped cache-slot failure logs a safe internal module location', async
           builder: { buildkitVersion: 'moby/buildkit:test', frontend: 'dockerfile.v0' },
           secretGeneration: 'none',
         },
-        startWorker: async () => {
-          throw new Error(`worker reuse failed with ${secret}`)
-        },
       })
       throw new Error('cache acquisition unexpectedly succeeded')
     },
@@ -292,6 +291,9 @@ test('an untyped cache-slot failure logs a safe internal module location', async
     assert.ok(line)
     assert.match(line, /RUNNER_INTERNAL_ERROR: unexpected runner error/)
     assert.match(line, /type=Error/)
+    assert.match(line, /code=EEXIST/)
+    assert.match(line, /errno=-?\d+/)
+    assert.match(line, /syscall=mkdir/)
     assert.match(line, /cacheSlots\.mjs:\d+/)
     assert.equal(line.includes(secret), false)
     assert.equal(line.includes('runner.test.mjs'), false)
@@ -300,7 +302,7 @@ test('an untyped cache-slot failure logs a safe internal module location', async
     assert.equal(JSON.stringify(plane.failures).includes(secret), false)
   } finally {
     await slots.close().catch(() => {})
-    await rm(cacheRoot, { recursive: true, force: true })
+    await rm(cacheRootParent, { recursive: true, force: true })
   }
 })
 

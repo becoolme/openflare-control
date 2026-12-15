@@ -306,7 +306,9 @@ export class BuildRunnerService {
       const failureReported = identity
         ? await this.reportFailure(identity.buildId, identity.attempt, failure)
         : false
-      this.logger.error(`image build claim rejected: ${failure.errorCode}: ${failure.errorMessage}`)
+      this.logger.error(
+        `image build claim rejected: ${failure.errorCode}: ${failure.errorMessage}${this.untypedErrorDiagnosticSuffix(error)}`
+      )
       return {
         claimed: true,
         outcome: 'failed',
