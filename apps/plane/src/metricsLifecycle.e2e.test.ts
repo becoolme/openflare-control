@@ -214,7 +214,7 @@ maybe('metrics lifecycle purge e2e', () => {
     error.mockRestore()
   })
 
-  it('clamps the latency series to the team creation time', async () => {
+  it('clamps the latency series and worker metrics aggregate to the team creation time', async () => {
     const team = `lc-${suffix}`
     const createdAt = new Date(Date.now() - 10 * MIN)
     await createTeam(team, createdAt)
@@ -223,6 +223,11 @@ maybe('metrics lifecycle purge e2e', () => {
     const afterTeam = Date.now() - 2 * MIN
     writeSeries(team, 'api', beforeTeam)
     writeSeries(team, 'api', afterTeam)
+    // A cell report inside the clamped window, so the aggregate route reads
+    // the runtime store instead of the log fallback.
+    metrics.write('cell', [
+      { metric: 'wakes_ok', kind: 'counter', labels: { cell }, ts: afterTeam, value: 1 },
+    ])
 
     const res = await call(
       'GET',
@@ -237,5 +242,11 @@ maybe('metrics lifecycle purge e2e', () => {
     expect(fresh).toMatchObject({ count: 7, meanMs: 100, p50Ms: 100 })
     const staleSlot = Math.floor(beforeTeam / MIN) * MIN
     expect(points.find((p: any) => p.startMs === staleSlot)?.count).toBeNull()
+
+    // The aggregate route reads the same worker bucket; it clamps too, so
+    // the pre-creation incarnation contributes nothing there either.
+    const agg = await call('GET', `${base}/teams/${team}/workers/api/metrics?windowMs=3600000`)
+    expect(agg.status).toBe(200)
+    expect(agg.body.data).toMatchObject({ requests: 9, durationCount: 7 })
   })
 })

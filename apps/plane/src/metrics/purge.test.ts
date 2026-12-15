@@ -78,6 +78,23 @@ describe('metrics lifecycle purges', () => {
     expect(has('resource', 'instances', { id: 'alive:api/MyClass' })).toBe(true)
   })
 
+  it('attempts every bucket even when one purge fails, then rethrows', () => {
+    const original = store.deleteSeries.bind(store)
+    store.deleteSeries = (bucket, match) => {
+      if (bucket === 'tenant') throw new Error('tenant db locked')
+      return original(bucket, match)
+    }
+    try {
+      expect(() => purgeTeamMetrics(store, 'dead')).toThrow('tenant db locked')
+    } finally {
+      store.deleteSeries = original
+    }
+    // The tenant failure did not skip the worker and resource sweeps.
+    expect(has('tenant', 'cpu_seconds', { tenant_id: 'dead' })).toBe(true)
+    expect(has('worker', 'requests', { worker_id: 'dead:api' })).toBe(false)
+    expect(has('resource', 'instances', { id: 'dead:api/MyClass' })).toBe(false)
+  })
+
   it('skips unregistered buckets instead of throwing', () => {
     const bare = new MetricsStore(mkdtempSync(join(tmpdir(), 'metrics-purge-bare-')), {
       now: () => NOW,
