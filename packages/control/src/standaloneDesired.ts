@@ -168,7 +168,9 @@ export function validContainerHealthCheckPath(value: unknown): value is string {
   return true
 }
 
-function parseIpv4(addr: string): bigint | null {
+/** Parse a dotted-quad IPv4 literal with the runtime grammar: decimal only,
+ * no leading zeros. Returns the address bits, or null when malformed. */
+export function parseIpv4(addr: string): bigint | null {
   const parts = addr.split('.')
   if (parts.length !== 4) return null
   let out = 0n
@@ -182,7 +184,9 @@ function parseIpv4(addr: string): bigint | null {
   return out
 }
 
-function parseIpv6(addr: string): bigint | null {
+/** Parse an IPv6 literal with the runtime socket grammar: no zone identifier,
+ * strict embedded IPv4 octets. Returns the address bits, or null when malformed. */
+export function parseIpv6(addr: string): bigint | null {
   if (addr.includes('%') || isIP(addr) !== 6) return null
   let text = addr
   let tail: bigint | null = null
