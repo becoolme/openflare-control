@@ -312,66 +312,86 @@ installer_lock_contention_or_die() {
 }
 
 # Reclaim a lock already classified stale (or a foreign pid-reuse artifact)
-# without the check-then-delete race an unconditional rm would leave: the
-# rename is atomic, so exactly one contender moves the classified file, and
-# the mover deletes only the file it moved after verifying it still names the
-# classified pid. A contender delayed between classification and removal —
-# while a peer reclaimed, re-acquired, and put its own pid at the lockpath —
-# instead moves the peer's fresh lock, sees a different pid, and links it
-# straight back; the fresh lock is never the delayed contender's to delete.
-# The retry loop in the caller then re-reads the restored holder and fails
-# closed on its live pid.
+# without the check-then-delete race an unconditional rm would leave. A
+# reclaimer first takes a short-lived guard (`$lockpath.reclaim`, claimed by
+# the same atomic hard-link publish as the lock itself), then re-reads the
+# lock and deletes it in place only if it still names the classified pid.
+# Holding the guard closes every window: no peer can remove the lockpath
+# without the guard (the dead or foreign holder never releases it), and no
+# peer can create it while it still exists. The lock is never moved aside,
+# so a live peer's lock is never vacated — a contender delayed between
+# classification and reclaim re-reads the peer's pid, leaves the lock where
+# it is, and the caller's retry loop fails closed on that live holder.
+installer_release_lock_reclaim_guard() {
+  local guard=${INSTALLER_LOCK_RECLAIM_GUARD:-}
+  [[ -n $guard ]] || return 0
+  if [[ -f $guard && ! -L $guard ]] && [[ $(cat "$guard" 2>/dev/null || printf '') == "$$" ]]; then
+    rm -f -- "$guard" 2>/dev/null || true
+  fi
+  INSTALLER_LOCK_RECLAIM_GUARD=''
+}
+
 installer_reclaim_stale_lock() {
   local lockpath=$1 holder_pid=$2
-  local stale_path="$lockpath.stale.$$.1" serial=1 moved_pid=''
-  while [[ -e $stale_path || -L $stale_path ]]; do
-    serial=$((serial + 1))
-    stale_path="$lockpath.stale.$$.${serial}"
-  done
+  local guard="$lockpath.reclaim"
+  local guard_staging="$guard.$$.tmp"
+  local guard_pid='' current_pid=''
 
-  if ! mv -- "$lockpath" "$stale_path" 2>/dev/null; then
-    # A peer reclaimed first (or the lock vanished); the retry loop re-reads
-    # whatever lock state exists now.
-    log_verbose "install lock at $lockpath changed while reclaiming it; retrying acquisition"
+  if [[ ! -d $guard ]] && printf '%s\n' "$$" >"$guard_staging" 2>/dev/null && ln -- "$guard_staging" "$guard" 2>/dev/null; then
+    rm -f -- "$guard_staging" 2>/dev/null || true
+    INSTALLER_LOCK_RECLAIM_GUARD=$guard
+  else
+    rm -f -- "$guard_staging" 2>/dev/null || true
+    guard_pid=$(cat "$guard" 2>/dev/null || printf '')
+    if [[ $guard_pid =~ ^[0-9]+$ ]] && kill -0 "$guard_pid" 2>/dev/null; then
+      # A peer is mid-reclaim; the retry loop re-reads whatever it leaves.
+      log_verbose "install lock at $lockpath is being reclaimed by pid $guard_pid; retrying acquisition"
+      return 0
+    fi
+    if [[ ! -e $guard && ! -L $guard ]]; then
+      log_verbose "install lock reclaim guard at $guard was released while reclaiming; retrying acquisition"
+      return 0
+    fi
+    # The guard is only held for the few operations below, and installer
+    # cleanup releases it on every exit path, so a guard naming a dead pid
+    # means a reclaimer was killed outright. Removing it automatically would
+    # need a guard of its own; fail closed and let the operator verify.
+    die_input 'E_INSTALL_LOCK' "stale-lock reclaim guard $guard was left by an interrupted installer (pid ${guard_pid:-unknown}); verify no installer is running, then remove $guard and retry"
+  fi
+
+  if [[ -d $lockpath ]]; then
+    current_pid=$(cat "$lockpath/pid" 2>/dev/null || printf '')
+  elif [[ -e $lockpath || -L $lockpath ]]; then
+    current_pid=$(cat "$lockpath" 2>/dev/null || printf '')
+  else
+    installer_release_lock_reclaim_guard
+    log_verbose "install lock at $lockpath vanished while reclaiming it; retrying acquisition"
     return 0
   fi
 
-  if [[ -d $stale_path ]]; then
-    moved_pid=$(cat "$stale_path/pid" 2>/dev/null || printf '')
-  else
-    moved_pid=$(cat "$stale_path" 2>/dev/null || printf '')
+  if [[ $current_pid != "$holder_pid" ]]; then
+    # A peer reclaimed and re-acquired before this contender got the guard.
+    # Its lock is live and stays exactly where it is.
+    installer_release_lock_reclaim_guard
+    log_verbose "install lock at $lockpath was re-acquired by pid ${current_pid:-unknown} while reclaiming it; retrying acquisition"
+    return 0
   fi
 
-  if [[ $moved_pid != "$holder_pid" ]]; then
-    # We moved a lock that is not the classified stale one: a peer already
-    # reclaimed and re-acquired it. Put that lock back without overwriting
-    # anything that appeared in the meantime — the hard link fails rather
-    # than replacing an existing lockpath.
-    if [[ -d $stale_path ]]; then
-      if [[ ! -e $lockpath && ! -L $lockpath ]] && mv -- "$stale_path" "$lockpath" 2>/dev/null; then
-        log_verbose "install lock at $lockpath was re-acquired by a peer while reclaiming it; restored the peer lock and retrying acquisition"
-        return 0
-      fi
-    elif ln -- "$stale_path" "$lockpath" 2>/dev/null; then
-      rm -f -- "$stale_path" 2>/dev/null || true
-      log_verbose "install lock at $lockpath was re-acquired by a peer while reclaiming it; restored the peer lock and retrying acquisition"
-      return 0
-    fi
-    die_input 'E_INSTALL_LOCK' "stale-lock reclaim at $lockpath raced with a new lock holder and the displaced lock could not be restored automatically; it is preserved at $stale_path — verify no installer is running, then restore or remove it manually"
-  fi
-
-  # The moved lock is the classified stale one; delete only the moved path.
-  # The legacy layout is emptied file-by-file and rmdir'd, never recursed.
-  if [[ -d $stale_path ]]; then
-    rm -f -- "$stale_path/pid" 2>/dev/null || true
-    rmdir -- "$stale_path" 2>/dev/null || {
-      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove $stale_path manually after verifying no installer is running"
+  # Still the classified stale lock; delete it in place. The legacy layout is
+  # emptied file-by-file and rmdir'd, never recursed.
+  if [[ -d $lockpath ]]; then
+    rm -f -- "$lockpath/pid" 2>/dev/null || true
+    rmdir -- "$lockpath" 2>/dev/null || {
+      installer_release_lock_reclaim_guard
+      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
     }
   else
-    rm -f -- "$stale_path" 2>/dev/null || {
-      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove $stale_path manually after verifying no installer is running"
+    rm -f -- "$lockpath" 2>/dev/null || {
+      installer_release_lock_reclaim_guard
+      die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
     }
   fi
+  installer_release_lock_reclaim_guard
 }
 
 installer_acquire_install_lock() {

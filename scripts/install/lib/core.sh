@@ -79,6 +79,11 @@ installer_cleanup() {
   # The install lock is released here rather than through its own EXIT trap
   # because a second trap assignment would clobber this one; both cleanups
   # must run on every exit path.
+  # A reclaim interrupted mid-way must not leave its guard behind to block
+  # every later run; release it (only if it still names this process) first.
+  if [[ -n ${INSTALLER_LOCK_RECLAIM_GUARD:-} ]] && declare -F installer_release_lock_reclaim_guard >/dev/null; then
+    installer_release_lock_reclaim_guard
+  fi
   if [[ -n ${INSTALLER_LOCK_DIR:-} && -e ${INSTALLER_LOCK_DIR:-} ]]; then
     # Remove the lock only when it still names this process: if a peer has
     # reclaimed and re-acquired the path since, deleting it would release a

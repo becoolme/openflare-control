@@ -6955,25 +6955,64 @@ test_install_lock_concurrency_and_stale_reclaim() {
   rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
   rmdir -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
 
-  # Delayed-contender reclaim: the helper moves whatever is at the lockpath
-  # atomically and deletes only the classified stale file. When a peer has
-  # already re-acquired (a different pid now at the path), the peer's lock
-  # is restored byte-for-byte instead of being deleted.
-  printf '%s\n' '424242' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
-  installer_reclaim_stale_lock "$OPENFLARE_CONFIG_ROOT/.install.lock" '999999'
-  assert_eq 424242 "$(cat "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'peer lock restored after raced reclaim' || return 1
-  if compgen -G "$OPENFLARE_CONFIG_ROOT/.install.lock.stale.*" >/dev/null; then
-    test_fail 'raced reclaim left a stale lock file behind'
+  # Delayed-contender reclaim: under the reclaim guard the helper re-reads
+  # the lock and deletes it only if it still names the classified pid. When a
+  # peer has already re-acquired (a different pid now at the path), the
+  # peer's lock is left in place — same inode, never moved aside, so the
+  # lockpath is never vacated for a third contender to claim.
+  local lockfile="$OPENFLARE_CONFIG_ROOT/.install.lock" inode_before inode_after
+  printf '%s\n' '424242' >"$lockfile"
+  inode_before=$(ls -i "$lockfile" | awk '{print $1}')
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  inode_after=$(ls -i "$lockfile" | awk '{print $1}')
+  assert_eq 424242 "$(cat "$lockfile")" 'peer lock kept after raced reclaim' || return 1
+  assert_eq "$inode_before" "$inode_after" 'peer lock never moved during raced reclaim' || return 1
+  if compgen -G "$lockfile.stale.*" >/dev/null || [[ -e $lockfile.reclaim ]]; then
+    test_fail 'raced reclaim left a stale lock or reclaim guard behind'
     return 1
   fi
-  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  rm -f -- "$lockfile"
 
-  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
-  printf '%s\n' '424242' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
-  installer_reclaim_stale_lock "$OPENFLARE_CONFIG_ROOT/.install.lock" '999999'
-  assert_eq 424242 "$(cat "$OPENFLARE_CONFIG_ROOT/.install.lock/pid")" 'legacy peer lock restored after raced reclaim' || return 1
-  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
-  rmdir -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  mkdir -p "$lockfile"
+  printf '%s\n' '424242' >"$lockfile/pid"
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  assert_eq 424242 "$(cat "$lockfile/pid")" 'legacy peer lock kept after raced reclaim' || return 1
+  [[ ! -e $lockfile.reclaim ]] || { test_fail 'legacy raced reclaim left its guard behind'; return 1; }
+  rm -f -- "$lockfile/pid"
+  rmdir -- "$lockfile"
+
+  # A reclaim guard held by a live peer means that peer is mid-reclaim: this
+  # contender leaves both the lock and the guard alone and lets the caller's
+  # retry loop re-read the outcome.
+  printf '%s\n' '999999' >"$lockfile"
+  printf '%s\n' "$$" >"$lockfile.reclaim"
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  assert_eq 999999 "$(cat "$lockfile")" 'lock untouched while a live peer holds the reclaim guard' || return 1
+  assert_eq "$$" "$(cat "$lockfile.reclaim")" 'live peer reclaim guard untouched' || return 1
+  rm -f -- "$lockfile.reclaim"
+
+  # A guard naming a dead pid is an interrupted reclaim: fail closed, keep
+  # the lock and the guard for the operator to verify.
+  printf '%s\n' '999999' >"$lockfile.reclaim"
+  expect_failure_with 'reclaim guard' installer_reclaim_stale_lock "$lockfile" '999999' || return 1
+  assert_eq 999999 "$(cat "$lockfile")" 'lock kept behind an interrupted reclaim guard' || return 1
+  [[ -f $lockfile.reclaim ]] || { test_fail 'interrupted reclaim guard was removed automatically'; return 1; }
+  rm -f -- "$lockfile.reclaim" "$lockfile"
+
+  # Cleanup releases a reclaim guard this process still holds (an exit
+  # mid-reclaim), but never a guard that names another pid.
+  local saved_guard_tmpdir=$INSTALLER_TMPDIR
+  printf '%s\n' "$$" >"$lockfile.reclaim"
+  INSTALLER_LOCK_RECLAIM_GUARD="$lockfile.reclaim"
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  [[ ! -e $lockfile.reclaim ]] || { INSTALLER_TMPDIR=$saved_guard_tmpdir; test_fail 'installer_cleanup kept its own reclaim guard'; return 1; }
+  printf '%s\n' '424242' >"$lockfile.reclaim"
+  INSTALLER_LOCK_RECLAIM_GUARD="$lockfile.reclaim"
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_guard_tmpdir
+  assert_eq 424242 "$(cat "$lockfile.reclaim")" 'installer_cleanup kept a reclaim guard naming another pid' || return 1
+  rm -f -- "$lockfile.reclaim"
 }
 
 
@@ -6985,22 +7024,28 @@ test_install_lock_reclaim_delayed_contender() {
 
   local race_dir="$TEST_TMP/lock-race"
   mkdir -p "$race_dir"
-  local real_mv
-  real_mv=$(command -v mv) || {
-    test_fail 'mv not found for lock race fixture'
+  local real_ln
+  real_ln=$(command -v ln) || {
+    test_fail 'ln not found for lock race fixture'
     return 1
   }
-  # The delayed contender's mv pauses after stale classification but before
-  # the rename executes, widening the exact window the old unconditional
-  # rm -f raced in. It signals through a marker file so the winner starts
-  # deterministically inside that window instead of racing to it.
-  cat >"$race_dir/mv" <<EOF_RACE_MV
+  # The delayed contender pauses after stale classification, just before it
+  # claims the reclaim guard — the exact window the old unconditional rm -f
+  # raced in. Only the guard link is delayed; the lock link itself is not.
+  # It signals through a marker file so the winner starts deterministically
+  # inside that window instead of racing to it.
+  cat >"$race_dir/ln" <<EOF_RACE_LN
 #!/bin/sh
-: >"$race_dir/mv-entered"
-sleep 2
-exec "$real_mv" "\$@"
-EOF_RACE_MV
-  chmod 755 "$race_dir/mv"
+for last; do :; done
+case \$last in
+  *.install.lock.reclaim)
+    : >"$race_dir/ln-entered"
+    sleep 2
+    ;;
+esac
+exec "$real_ln" "\$@"
+EOF_RACE_LN
+  chmod 755 "$race_dir/ln"
 
   local racer='
     INSTALLER_ROOT=$1
@@ -7013,19 +7058,19 @@ EOF_RACE_MV
     printf "%s\n" "$$" >"$3"
     sleep "$4"
   '
-  rm -f -- "$race_dir/mv-entered" "$race_dir/loser.result" "$race_dir/winner.result"
+  rm -f -- "$race_dir/ln-entered" "$race_dir/loser.result" "$race_dir/winner.result"
   ( PATH="$race_dir:$PATH" bash -c "$racer" _ "$INSTALLER_ROOT" "$OPENFLARE_CONFIG_ROOT" "$race_dir/loser.result" 0 ) \
     >"$race_dir/loser.out" 2>"$race_dir/loser.err" &
   local loser_pid=$!
   local waited=0
-  while [[ ! -f $race_dir/mv-entered && $waited -lt 100 ]]; do
+  while [[ ! -f $race_dir/ln-entered && $waited -lt 100 ]]; do
     sleep 0.1
     waited=$((waited + 1))
   done
-  if [[ ! -f $race_dir/mv-entered ]]; then
+  if [[ ! -f $race_dir/ln-entered ]]; then
     kill "$loser_pid" 2>/dev/null || true
     wait "$loser_pid" 2>/dev/null || true
-    test_fail 'delayed contender never reached the reclaim rename'
+    test_fail 'delayed contender never reached the reclaim guard'
     return 1
   fi
   ( bash -c "$racer" _ "$INSTALLER_ROOT" "$OPENFLARE_CONFIG_ROOT" "$race_dir/winner.result" 5 ) \
@@ -7052,8 +7097,8 @@ EOF_RACE_MV
     test_fail "delayed contender failed for an unexpected reason: $(cat "$race_dir/loser.err")"
     return 1
   }
-  if compgen -G "$OPENFLARE_CONFIG_ROOT/.install.lock.stale.*" >/dev/null; then
-    test_fail 'lock race left a displaced stale lock file behind'
+  if compgen -G "$OPENFLARE_CONFIG_ROOT/.install.lock.stale.*" >/dev/null || [[ -e $OPENFLARE_CONFIG_ROOT/.install.lock.reclaim ]]; then
+    test_fail 'lock race left a displaced lock or reclaim guard behind'
     return 1
   fi
 }
