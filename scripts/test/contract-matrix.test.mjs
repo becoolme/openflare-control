@@ -9,6 +9,7 @@ import {
   loadDefinitions,
   renderPlan,
   sha256,
+  stripMatrixDigests,
   verifyPairwiseCoverage,
 } from '../../contract/lib/matrix.mjs'
 import { generateDerivedZodOperationCases } from '../../contract/lib/derivedParser.mjs'
@@ -230,17 +231,14 @@ test('definition loading fails closed when definitions are absent or inconsisten
   }
 })
 
-test('definition mutations change the deterministic digest', () => {
+test('definition mutations change the deterministic digests', () => {
   const matrix = generateMatrix(root)
-  const mutated = JSON.parse(
-    JSON.stringify(matrix.definitions.find((definition) => definition.id === 'queue-delay'))
-  )
-  mutated.domains['queue.delay-seconds'].max = 86399
-  assert.notEqual(
-    JSON.stringify(mutated),
-    JSON.stringify(matrix.definitions.find((definition) => definition.id === 'queue-delay'))
-  )
-  assert.notEqual(matrix.definitionsDigest, '')
+  const mutated = structuredClone(stripMatrixDigests(matrix))
+  mutated.definitions.find((definition) => definition.id === 'queue-delay').domains[
+    'queue.delay-seconds'
+  ].max = 86399
+  assert.notEqual(sha256(mutated), matrix.planDigest)
+  assert.notEqual(sha256(mutated.definitions), matrix.definitionsDigest)
 })
 
 test('report validation never converts missing or skipped required cases into passes', () => {
