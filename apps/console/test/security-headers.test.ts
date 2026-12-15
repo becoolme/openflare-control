@@ -22,6 +22,7 @@ let consoleProc: ChildProcess
 let plane: Server
 let publicDir = ''
 let consolePort = 0
+const planeRequests: Array<{ url?: string; authorization?: string; cookie?: string }> = []
 
 beforeAll(async () => {
   publicDir = await mkdtemp(join(tmpdir(), 'openflare-console-headers-'))
@@ -29,7 +30,12 @@ beforeAll(async () => {
   await mkdir(join(publicDir, '_nuxt'))
   await writeFile(join(publicDir, '_nuxt', 'entry.js'), 'console.log("console")')
 
-  plane = createServer((_req, res) => {
+  plane = createServer((req, res) => {
+    planeRequests.push({
+      url: req.url,
+      authorization: req.headers.authorization,
+      cookie: req.headers.cookie,
+    })
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
   })
   await new Promise<void>((resolve) => plane.listen(0, '127.0.0.1', resolve))
@@ -85,6 +91,63 @@ describe('console browser security headers', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toContain('text/html')
     expect(await assertSecurityHeaders(response)).toContain('<title>console</title>')
+  })
+
+  it('uses no-referrer on account-link pages', async () => {
+    const invite = 'ofi_' + 'a'.repeat(64)
+    const reset = 'ofr_' + 'b'.repeat(64)
+    for (const path of [`/invite/${invite}`, `/reset-password/${reset}`]) {
+      const response = await fetch(`http://127.0.0.1:${consolePort}${path}`)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(response.headers.get('x-frame-options')).toBe('DENY')
+      expect(response.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+      await response.text()
+    }
+  })
+
+  it('uses no-referrer when a malformed account-link path redirects to sign-in', async () => {
+    const invite = 'ofi_' + 'a'.repeat(64)
+    const response = await fetch(`http://127.0.0.1:${consolePort}/invite/${invite}/extra`, {
+      redirect: 'manual',
+    })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe('/sign-in')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    await response.text()
+  })
+
+  it('proxies exact public account-link routes without a session or caller credentials', async () => {
+    planeRequests.length = 0
+    const response = await fetch(`http://127.0.0.1:${consolePort}/api/v1/invites/inspect`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-openflare-console-request': '1',
+        authorization: 'Bearer attacker-supplied',
+        cookie: 'of_session=ofs_' + 'a'.repeat(64),
+      },
+      body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
+    })
+    expect(response.status).toBe(200)
+    await response.text()
+    expect(planeRequests).toHaveLength(1)
+    expect(planeRequests[0]?.url).toBe('/api/v1/invites/inspect')
+    expect(planeRequests[0]?.authorization).toBeUndefined()
+    expect(planeRequests[0]?.cookie).toBeUndefined()
+  })
+
+  it('does not proxy public account-link mutations without the console request header', async () => {
+    planeRequests.length = 0
+    const response = await fetch(`http://127.0.0.1:${consolePort}/api/v1/invites/inspect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
+    })
+    expect(response.status).toBe(403)
+    await response.text()
+    expect(planeRequests).toHaveLength(0)
   })
 
   it('sets them on static assets', async () => {

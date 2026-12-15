@@ -22,6 +22,7 @@ import {
   type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
+import { AccountLinkError, postConsoleJson } from '~/utils/accountLinks'
 
 definePageMeta({ layout: false })
 
@@ -45,6 +46,12 @@ const passkeyBlockedText = computed(() =>
   passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
 )
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
+const passwordResetNotice = computed(() => route.query.passwordReset === '1')
+const resetOpen = ref(false)
+const resetEmail = ref('')
+const resetPending = ref(false)
+const resetDone = ref<'email' | 'manual' | null>(null)
+const resetError = ref<string | null>(null)
 
 interface SignInData {
   principal?: ConsolePrincipal
@@ -88,6 +95,43 @@ onMounted(async () => {
   }
   checking.value = false
 })
+
+function toggleReset() {
+  resetOpen.value = !resetOpen.value
+  resetError.value = null
+  if (!resetOpen.value) return
+  resetDone.value = null
+}
+
+function resetFailure(error: unknown) {
+  if (error instanceof AccountLinkError && error.status === 429) {
+    return error.retryAfter
+      ? t('signIn.error.tooManySeconds', { seconds: error.retryAfter })
+      : t('signIn.error.tooMany')
+  }
+  if (error instanceof AccountLinkError && error.status === 0)
+    return t('signIn.error.consoleUnreachable')
+  return t('signIn.reset.error')
+}
+
+async function requestReset() {
+  if (resetPending.value) return
+  resetPending.value = true
+  resetError.value = null
+  resetDone.value = null
+  try {
+    const result = await postConsoleJson<{ accepted?: boolean; emailDelivery?: boolean }>(
+      '/api/v1/auth/password-reset',
+      { email: resetEmail.value.trim() }
+    )
+    if (result.accepted) resetDone.value = result.emailDelivery ? 'email' : 'manual'
+    else resetError.value = t('signIn.reset.error')
+  } catch (error) {
+    resetError.value = resetFailure(error)
+  } finally {
+    resetPending.value = false
+  }
+}
 
 function describe(status: number, code: string | undefined, retryAfter: string | null) {
   if (status === 429) {
@@ -254,6 +298,9 @@ async function startOver(): Promise<boolean> {
           step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>
       </div>
+      <p v-if="passwordResetNotice" class="signin-reset-note" role="status">
+        {{ t('signIn.reset.completed') }}
+      </p>
       <form
         v-if="step === 'second'"
         class="signin-form"
@@ -345,6 +392,30 @@ async function startOver(): Promise<boolean> {
           pending ? t('signIn.signingIn') : t('signIn.signIn')
         }}</UiButton>
       </form>
+      <div v-if="step === 'password'" class="signin-reset">
+        <button type="button" class="signin-link" data-test="forgot-password" @click="toggleReset">
+          {{ t('signIn.reset.forgot') }}
+        </button>
+        <form v-if="resetOpen" class="signin-reset-form" @submit.prevent="requestReset">
+          <label class="control-field"
+            >{{ t('signIn.reset.email') }}<input
+              v-model.trim="resetEmail"
+              name="reset-email"
+              type="email"
+              class="inp"
+              autocomplete="email"
+              required
+              maxlength="254"
+          /></label>
+          <p v-if="resetDone" class="signin-reset-note" role="status">
+            {{ resetDone === 'email' ? t('signIn.reset.doneEmail') : t('signIn.reset.doneManual') }}
+          </p>
+          <p v-if="resetError" role="alert" class="signin-error">{{ resetError }}</p>
+          <UiButton variant="primary" type="submit" :disabled="resetPending">{{
+            resetPending ? t('signIn.reset.sending') : t('signIn.reset.send')
+          }}</UiButton>
+        </form>
+      </div>
       <p v-if="step === 'password'" class="muted signin-hint">
         {{ t('signIn.adminHint') }}
       </p>
@@ -402,6 +473,25 @@ async function startOver(): Promise<boolean> {
 }
 .signin-hint {
   margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.signin-reset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.signin-reset-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 2px;
+}
+.signin-reset-note {
+  margin: 0;
+  color: var(--ok);
   font-size: 12.5px;
   line-height: 1.5;
 }

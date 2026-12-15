@@ -43,6 +43,10 @@ let loading: Promise<void> | null = null
 export { safeNext }
 
 export function signInHref(next: string): string {
+  // Never copy an account-link bearer token into a second URL, even when an
+  // API failure asks for a session while such a page is open.
+  const path = next.split('?')[0] ?? ''
+  if (/^\/(?:invite|reset-password)(?:\/|$)/i.test(path)) return '/sign-in'
   const target = safeNext(next)
   return target === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(target)}`
 }

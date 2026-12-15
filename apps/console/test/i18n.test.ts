@@ -155,6 +155,9 @@ const LOCALIZED_SOURCES = [
   'app/pages/r2/index.vue',
   'app/pages/settings.vue',
   'app/pages/sign-in.vue',
+  'app/pages/invite/[token].vue',
+  'app/pages/reset-password/[token].vue',
+  'app/pages/users.vue',
   'app/pages/workers/[name].vue',
   'app/pages/workers/[name]/analytics.vue',
   'app/pages/workers/[name]/bindings.vue',
@@ -168,6 +171,8 @@ const LOCALIZED_SOURCES = [
   'app/components/WorkerHostnames.vue',
   'app/components/HyperdriveConnectionDialog.vue',
   'app/utils/passkeys.ts',
+  'app/utils/accountLinks.ts',
+  'app/composables/useCopy.ts',
   'app/utils/hostnames.ts',
   'app/utils/bindingSize.ts',
 ]
@@ -248,6 +253,10 @@ describe('localized page sources', () => {
         ],
       ],
       ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['invite.platformRole', ['admin', 'member']],
+      ['invite.teamRole', ['deployer', 'viewer']],
+      ['users.roles', ['owner', 'admin', 'member']],
+      ['users.teamRoles', ['viewer', 'deployer']],
       [
         'worker.hostnames.tls.hint',
         [

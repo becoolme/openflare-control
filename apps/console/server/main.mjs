@@ -39,11 +39,14 @@ import {
   SIGN_OUT_PATH,
   ROTATING_PATHS,
   VERIFY_PATH,
+  accountLinkBearerPath,
+  accountLinkPage,
   canonicalPath,
   clearSessionCookies,
   clientIp,
   cookieMode,
   memberPage,
+  publicAccountApi,
   publicStatic,
   readSessionToken,
   readSmallBody,
@@ -354,6 +357,10 @@ async function serveUpdate(req, res, update, sessionToken) {
 }
 
 function serveSpa(req, res, url) {
+  // Account-link URLs are bearer secrets. The page must never pass them on
+  // as a Referer — neither to the plane nor to any third-party asset.
+  const pathname = new URL(url, 'http://console.local').pathname
+  if (accountLinkPage(pathname)) res.setHeader('referrer-policy', 'no-referrer')
   const file = safePath(url)
   if (file && sendFile(req, res, file)) return
   // SPA fallback (Nuxt generate emits 200.html for client routes).
@@ -672,6 +679,15 @@ async function handleSessionRequest(req, res, url) {
   const update = updateTarget(url, method)
   const target = update ? null : proxyTarget(url)
   if (update || target) {
+    // The account-link redemption routes are public on the plane. Pass only
+    // those exact routes through without a session, and strip any caller-
+    // supplied credential rather than lending one to an unauthenticated call.
+    if (target && publicAccountApi(method, canonical)) {
+      if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+      delete req.headers.authorization
+      delete req.headers.cookie
+      return scopedProxy(req, res, target)
+    }
     if (!token) return sessionRequired(res)
     if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
     if (update) {
@@ -717,6 +733,10 @@ async function handleSessionRequest(req, res, url) {
       .writeHead(302, {
         location,
         'cache-control': 'no-store',
+        // A malformed account-link path is not the public route, but it can
+        // still embed the bearer token. Do not let the redirect hand it to
+        // the sign-in navigation as a Referer.
+        ...(accountLinkBearerPath(path) ? { 'referrer-policy': 'no-referrer' } : {}),
         ...(cookies ? { 'set-cookie': cookies } : {}),
       })
       .end()

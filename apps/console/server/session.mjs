@@ -183,8 +183,13 @@ export function canonicalPath(pathname) {
   return (collapsed.length > 1 ? collapsed.replace(/\/$/, '') : collapsed).toLowerCase()
 }
 
-/** Where a signed-out browser navigation goes. */
+/** Where a signed-out browser navigation goes. Account-link-shaped paths
+ *  never become a `next` target, even when extra segments keep them from
+ *  being the public redemption route: copying the bearer secret into a
+ *  second URL would worsen the very leak the no-referrer page policy avoids. */
 export function signInLocation(url) {
+  const path = String(url).split('?')[0]
+  if (accountLinkBearerPath(path)) return '/sign-in'
   const next = safeNext(url)
   return next === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(next)}`
 }
@@ -194,12 +199,44 @@ export function memberPage(path) {
   return path === '/workspace' || path === '/workspace/'
 }
 
-/** Requests that need no session: the sign-in page itself and the static
- *  build (the SPA bundle carries no data; every API call is authorized). */
+/** Any path in the account-link namespace. Unlike the exact client route,
+ *  this also catches malformed extra segments: they can still embed a bearer
+ *  token, so redirects and `next` targets must not pass them on. */
+export function accountLinkBearerPath(path) {
+  return /^\/(?:invite|reset-password)(?:\/|$)/i.test(path)
+}
+
+/** Single-use account-link pages. Malformed tokens must render the public
+ *  invalid-link page too, not bounce through a sign-in URL that copies them,
+ *  so the bypass is the one-segment client route rather than the token regex.
+ *  Those paths can still be bearer secrets, so they also get a stricter
+ *  Referrer-Policy than the rest of the console. */
+export function accountLinkPage(path) {
+  return /^\/(?:invite|reset-password)\/[^/?#]+\/?$/.test(path)
+}
+
+/** Public plane routes the account-link pages call before a session exists.
+ *  They are exact method/path pairs, mirroring admin/accountLinks.ts.
+ *  Every other management API route keeps requiring a session. */
+export const PUBLIC_ACCOUNT_API_ROUTES = new Set([
+  'POST /api/v1/invites/inspect',
+  'POST /api/v1/invites/accept',
+  'POST /api/v1/auth/password-reset',
+  'POST /api/v1/auth/password-reset/complete',
+])
+
+export function publicAccountApi(method, canonicalPath) {
+  return PUBLIC_ACCOUNT_API_ROUTES.has(`${method} ${canonicalPath}`)
+}
+
+/** Requests that need no session: the sign-in and account-link pages plus
+ *  the static build (the SPA bundle carries no data; every API call is
+ *  authorized). */
 export function publicStatic(path) {
   return (
     path === '/sign-in' ||
     path === '/sign-in/' ||
+    accountLinkPage(path) ||
     path.startsWith('/_nuxt/') ||
     path === '/favicon.ico' ||
     path === '/favicon.svg' ||

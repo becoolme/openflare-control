@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  accountLinkPage,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -8,6 +9,7 @@ import {
   isLoopbackHost,
   memberPage,
   parseCookies,
+  publicAccountApi,
   publicStatic,
   readSessionToken,
   safeNext,
@@ -199,5 +201,35 @@ describe('redirect targets', () => {
     expect(publicStatic('/_nuxt/entry.js')).toBe(true)
     expect(publicStatic('/settings')).toBe(false)
     expect(publicStatic('/api/v1/cells')).toBe(false)
+  })
+
+  it('recognizes account-link pages and public API routes', () => {
+    const invite = 'ofi_' + 'c'.repeat(64)
+    const reset = 'ofr_' + 'd'.repeat(64)
+    expect(accountLinkPage(`/invite/${invite}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}/`)).toBe(true)
+    expect(accountLinkPage(`/reset-password/${reset}`)).toBe(true)
+    expect(accountLinkPage(`/invite/${invite.toUpperCase()}`)).toBe(true)
+    expect(accountLinkPage('/invite/ofi_short')).toBe(true)
+    expect(accountLinkPage(`/invite/${invite}/extra`)).toBe(false)
+    expect(publicStatic(`/invite/${invite}`)).toBe(true)
+    expect(publicStatic(`/reset-password/${reset}`)).toBe(true)
+
+    expect(publicAccountApi('POST', '/api/v1/invites/inspect')).toBe(true)
+    expect(publicAccountApi('POST', '/api/v1/invites/accept')).toBe(true)
+    expect(publicAccountApi('POST', '/api/v1/auth/password-reset')).toBe(true)
+    expect(publicAccountApi('POST', '/api/v1/auth/password-reset/complete')).toBe(true)
+    expect(publicAccountApi('GET', '/api/v1/invites/inspect')).toBe(false)
+    expect(publicAccountApi('POST', '/api/v1/auth/sign-in')).toBe(false)
+    expect(publicAccountApi('POST', '/api/v1/invites/accept/extra')).toBe(false)
+  })
+
+  it('never copies an account-link path into a sign-in next target', () => {
+    const invite = 'ofi_' + 'e'.repeat(64)
+    expect(signInLocation(`/invite/${invite}/extra`)).toBe('/sign-in')
+    expect(signInLocation(`/reset-password/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/invite/${invite}`)).toBe('/sign-in')
+    expect(signInHref(`/reset-password/${invite}/extra?x=1`)).toBe('/sign-in')
+    expect(signInLocation('/settings')).toBe('/sign-in?next=%2Fsettings')
   })
 })
