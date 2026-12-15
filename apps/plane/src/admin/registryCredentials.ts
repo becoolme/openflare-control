@@ -120,7 +120,7 @@ const USED_BY = `coalesce((
  * a build deployment legitimately names the hidden pull credential even though
  * the member-facing API never lists, edits or deletes it. */
 export async function loadRegistryCredential(
-  deps: AdminDeps,
+  deps: Pick<AdminDeps, 'secrets'>,
   db: Db,
   team: string,
   ref: string
@@ -182,6 +182,24 @@ export async function assertContainerCredentialScopes(
       assertCredentialScope(named.image, await load(named.credentialRef))
     }
   }
+}
+
+/** Re-prove a retained container spec's registry credential against the
+ * live credential row. Paths that re-run or re-sign an already-admitted
+ * spec (rollback, retained-image patches, starting a stopped container)
+ * never pass the admission-time image resolution, so the credential may
+ * have narrowed or been deleted since the spec was admitted. Unknown or
+ * foreign refs and out-of-scope images raise the same 422s admission
+ * raises; a spec without a credential ref needs no recheck. */
+export async function assertSpecCredentialScope(
+  deps: Pick<AdminDeps, 'secrets'>,
+  db: Db,
+  team: string,
+  spec: { image?: string; imageRef?: string; imageCredentialRef?: string } | null | undefined
+): Promise<void> {
+  if (!spec || typeof spec.imageCredentialRef !== 'string' || !spec.imageCredentialRef) return
+  const credential = await loadRegistryCredential(deps, db, team, spec.imageCredentialRef)
+  assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
 }
 
 export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {

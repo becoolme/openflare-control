@@ -6,6 +6,7 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
+import { useI18n } from '~/composables/useI18n'
 import {
   canonicalHostname,
   domainConnectApplyUrl,
@@ -157,11 +158,47 @@ describe('WorkerHostnames', () => {
     for (const b of buttons) expect(b.attributes('disabled')).toBeDefined()
   })
 
-  it('shows the inline error inside the section and hides it when clear', () => {
+  it('labels the hostname input and connects the inline error to it', () => {
     const conflicted = setup({ error: 'Hostname already claimed' })
+    const input = conflicted.get('input[aria-label="Hostname to attach"]')
     const alert = conflicted.get('[role="alert"]')
     expect(alert.text()).toBe('Hostname already claimed')
-    expect(setup().find('[role="alert"]').exists()).toBe(false)
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(alert.attributes('id'))
+
+    const clear = setup()
+    expect(clear.find('[role="alert"]').exists()).toBe(false)
+    expect(
+      clear.get('input[aria-label="Hostname to attach"]').attributes('aria-describedby')
+    ).toBeUndefined()
+  })
+
+  it('renders a per-hostname error inside that hostname row only', () => {
+    const w = setup({ errors: { 'api.example.com': 'DNS TXT record not found yet' } })
+    const starred = w.get('[data-host-error="api.example.com"]')
+    expect(starred.text()).toContain('DNS TXT record not found yet')
+    const groups = w.findAll('tbody.tbl-grp')
+    expect(groups[0]!.text()).not.toContain('DNS TXT record not found yet')
+    expect(groups[1]!.text()).toContain('DNS TXT record not found yet')
+    expect(w.find('[data-host-error="demo.example.com"]').exists()).toBe(false)
+  })
+
+  it('renders the default hostname error once whether or not it is also listed', () => {
+    const listed = setup({
+      defaultHostname: 'demo.example.com',
+      errors: { 'demo.example.com': 'routing switch failed' },
+    })
+    expect(listed.findAll('[data-host-error="demo.example.com"]')).toHaveLength(1)
+
+    const unlisted = setup({
+      hostnames: [{ hostname: 'api.example.com', status: 'PENDING', kind: 'CUSTOM' }],
+      defaultHostname: 'demo.example.com',
+      errors: { 'demo.example.com': 'routing switch failed' },
+    })
+    expect(unlisted.findAll('[data-host-error="demo.example.com"]')).toHaveLength(1)
+    expect(unlisted.get('[data-host-error="demo.example.com"]').text()).toContain(
+      'routing switch failed'
+    )
   })
 })
 
@@ -183,6 +220,12 @@ describe('custom hostname DNS table', () => {
     expect(cells[0]).toContain('tok-123')
     expect(cells[1]).toContain('CNAME')
     expect(cells[1]).toContain('demo.example.com')
+    expect(wrapper.findAll('.dns-copy').map((button) => button.attributes('aria-label'))).toEqual([
+      'Copy TXT record name for api.example.com',
+      'Copy TXT record value for api.example.com',
+      'Copy CNAME record name for api.example.com',
+      'Copy CNAME record target for api.example.com',
+    ])
     expect(wrapper.text()).toContain('Awaiting DNS')
     const buttons = wrapper.findAll('.dns-actions button').map((b) => b.text())
     expect(buttons).toEqual(['Verify DNS', 'Refresh challenge'])
@@ -206,6 +249,19 @@ describe('custom hostname DNS table', () => {
       'Refresh challenge',
     ])
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(true)
+  })
+
+  it('renders the DNS panel in zh-CN when that locale is selected', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const wrapper = setup({ hostnames: [pending], defaultHostname: 'demo.example.com' })
+      expect(wrapper.text()).toContain('\u9a8c\u8bc1 DNS')
+      expect(wrapper.text()).toContain('\u7b49\u5f85 DNS')
+      expect(wrapper.text()).not.toContain('Verify DNS')
+      expect(wrapper.text()).not.toContain('Awaiting DNS')
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('flags an expired challenge', () => {
@@ -486,6 +542,29 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     const check = w.findAll('button').find((b) => b.text() === 'Check TLS')!
     await check.trigger('click')
     expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
+  })
+
+  it('renders the TLS hint and check age in zh-CN when that locale is selected', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = setup({
+        hostnames: [
+          {
+            ...verified,
+            tlsStatus: 'PENDING',
+            tlsErrorKind: 'dns',
+            tlsError: 'NXDOMAIN',
+            tlsCheckedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          },
+        ],
+      })
+      expect(w.text()).toContain('\u6b63\u5728\u7b49\u5f85 DNS')
+      expect(w.text()).toContain('5\u5206\u949f\u524d')
+      expect(w.text()).not.toContain('Waiting for DNS')
+      expect(w.text()).not.toContain('5m ago')
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('renders failure detail and the remediation hint', () => {

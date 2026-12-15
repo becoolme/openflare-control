@@ -6,7 +6,9 @@ import {
   nextRunAt,
   parseAgeRecipients,
   partSizeFor,
+  resolveRecordedDestination,
   volumeObjectKey,
+  type LoadedDestination,
 } from './volumeBackups.js'
 import {
   expectedMultipartEtag,
@@ -129,6 +131,73 @@ describe('mappers', () => {
   })
 })
 
+describe('resolveRecordedDestination', () => {
+  const live: LoadedDestination = {
+    id: 'd1',
+    name: 'primary',
+    enabled: true,
+    dest: {
+      endpoint: 'https://s3.example',
+      bucket: 'new-bucket',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      region: 'auto',
+      prefix: 'new-prefix',
+    },
+  }
+  const row = (snapshot: Record<string, unknown>) => ({
+    destination_id: 'd1',
+    object_key: 'old-prefix/k',
+    ...snapshot,
+  })
+
+  it('deletes from the recorded bucket when only the bucket changed at the same endpoint', () => {
+    const resolved = resolveRecordedDestination(
+      row({
+        destination_endpoint: 'https://s3.example/',
+        destination_bucket: 'old-bucket',
+        destination_region: 'eu-west-1',
+      }),
+      live
+    )
+    expect(resolved).toEqual({
+      kind: 'recorded-bucket',
+      dest: { ...live.dest, bucket: 'old-bucket', region: 'eu-west-1' },
+    })
+  })
+
+  it('flags the copy orphaned when the endpoint changed', () => {
+    const resolved = resolveRecordedDestination(
+      row({
+        destination_endpoint: 'https://old-s3.example',
+        destination_bucket: 'old-bucket',
+        destination_region: 'auto',
+      }),
+      live
+    )
+    expect(resolved).toEqual({
+      kind: 'orphaned',
+      snapshot: {
+        endpoint: 'https://old-s3.example',
+        bucket: 'old-bucket',
+        region: 'auto',
+      },
+    })
+  })
+
+  it('flags a bucket-only snapshot with no endpoint to confirm against', () => {
+    const resolved = resolveRecordedDestination(row({ destination_bucket: 'old-bucket' }), live)
+    expect(resolved.kind).toBe('orphaned')
+  })
+
+  it('keeps the legacy live-row behaviour without a snapshot and reports a missing row', () => {
+    expect(resolveRecordedDestination(row({}), live)).toEqual({ kind: 'current', dest: live.dest })
+    expect(resolveRecordedDestination(row({ destination_bucket: 'old-bucket' }), null).kind).toBe(
+      'missing'
+    )
+  })
+})
+
 describe('volumeBackupDoneRef', () => {
   const ok = { bytes: 10, sha256: 'a'.repeat(64), stoppedContainer: true, durationMs: 5 }
   it('accepts a complete result', () => {
@@ -162,10 +231,15 @@ describe('verifyCompletedObject', () => {
     { n: 1, etag: `"${md5('part-one')}"` },
     { n: 2, etag: `"${md5('part-two')}"` },
   ]
+  // SHA-256 of the part-concatenated content the md5 Parts stand for.
+  const BODY_SHA = createHash('sha256').update('part-onepart-two').digest('hex')
+  const bodyDigest = { sha256: BODY_SHA, bytes: 16 }
   const s3 = (
-    head: () => Promise<{ contentLength: number; etag: string | null; encrypted: boolean }>
+    head: () => Promise<{ contentLength: number; etag: string | null; encrypted: boolean }>,
+    digest: () => Promise<{ sha256: string; bytes: number }> = async () => bodyDigest
   ) => ({
     headObject: vi.fn(head),
+    getObjectSha256: vi.fn(digest),
     deleteObject: vi.fn(async () => undefined),
   })
   const rejection = (promise: Promise<unknown>) =>
@@ -182,7 +256,8 @@ describe('verifyCompletedObject', () => {
       etag: expectedMultipartEtag(md5Parts),
       encrypted: false,
     }))
-    await verifyCompletedObject(dest, 'k', { bytes: 16, parts: md5Parts }, fake)
+    await verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
+    expect(fake.getObjectSha256).toHaveBeenCalledWith(dest, 'k', 16)
     expect(fake.deleteObject).not.toHaveBeenCalled()
   })
 
@@ -195,7 +270,9 @@ describe('verifyCompletedObject', () => {
     ]
     expect(expectedMultipartEtag(parts)).toBeNull()
     const fake = s3(async () => ({ contentLength: 16, etag: '"opaque-etag-2"', encrypted: false }))
-    await verifyCompletedObject(dest, 'k', { bytes: 16, parts }, fake)
+    await verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts }, fake)
+    // The ETag proof is skipped here, but the stored bytes are still hashed.
+    expect(fake.getObjectSha256).toHaveBeenCalledWith(dest, 'k', 16)
     expect(fake.deleteObject).not.toHaveBeenCalled()
   })
 
@@ -206,7 +283,8 @@ describe('verifyCompletedObject', () => {
       { contentLength: 16, etag: null, encrypted: false },
     ]) {
       const fake = s3(async () => head)
-      await verifyCompletedObject(dest, 'k', { bytes: 16, parts: md5Parts }, fake)
+      await verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
+      expect(fake.getObjectSha256).toHaveBeenCalledWith(dest, 'k', 16)
       expect(fake.deleteObject).not.toHaveBeenCalled()
     }
   })
@@ -214,9 +292,10 @@ describe('verifyCompletedObject', () => {
   it('still rejects and deletes on a size mismatch even without an ETag proof', async () => {
     const fake = s3(async () => ({ contentLength: 3, etag: null, encrypted: true }))
     const error = await rejection(
-      verifyCompletedObject(dest, 'k', { bytes: 16, parts: md5Parts }, fake)
+      verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
     )
     expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_SIZE' })
+    expect(fake.getObjectSha256).not.toHaveBeenCalled()
     expect(fake.deleteObject).toHaveBeenCalledWith(dest, 'k')
   })
 
@@ -227,10 +306,76 @@ describe('verifyCompletedObject', () => {
       encrypted: false,
     }))
     const error = await rejection(
-      verifyCompletedObject(dest, 'k', { bytes: 16, parts: md5Parts }, fake)
+      verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
     )
     expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_ETAG_MISMATCH' })
+    expect(fake.getObjectSha256).not.toHaveBeenCalled()
     expect(fake.deleteObject).toHaveBeenCalledWith(dest, 'k')
+  })
+
+  it('rejects same-size content whose streamed digest differs from the declaration', async () => {
+    // Size and the md5 composite both agree with the listed parts; only the
+    // stored bytes reveal that the content is not the declared archive.
+    const wrongSha = createHash('sha256').update('part-onepart-TWO').digest('hex')
+    const fake = s3(
+      async () => ({
+        contentLength: 16,
+        etag: expectedMultipartEtag(md5Parts),
+        encrypted: false,
+      }),
+      async () => ({ sha256: wrongSha, bytes: 16 })
+    )
+    const error = await rejection(
+      verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
+    )
+    expect(error).toMatchObject({
+      status: 502,
+      errorCode: 'OF_VOLUME_BACKUP_SHA256_MISMATCH',
+    })
+    expect(fake.getObjectSha256).toHaveBeenCalledWith(dest, 'k', 16)
+    expect(fake.deleteObject).toHaveBeenCalledWith(dest, 'k')
+  })
+
+  it('rejects when the streamed byte count differs from the declared size', async () => {
+    const fake = s3(
+      async () => ({
+        contentLength: 16,
+        etag: expectedMultipartEtag(md5Parts),
+        encrypted: false,
+      }),
+      async () => ({ sha256: BODY_SHA, bytes: 15 })
+    )
+    const error = await rejection(
+      verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
+    )
+    expect(error).toMatchObject({
+      status: 502,
+      errorCode: 'OF_VOLUME_BACKUP_SHA256_MISMATCH',
+    })
+    expect(fake.deleteObject).toHaveBeenCalledWith(dest, 'k')
+  })
+
+  it('maps a transient GET failure to the retryable S3 error and keeps the object', async () => {
+    for (const failure of [
+      new S3RequestError('S3 GetObject failed: HTTP 503', 503),
+      new S3RequestError('S3 GET failed: The operation was aborted due to timeout', 0),
+    ]) {
+      const fake = s3(
+        async () => ({
+          contentLength: 16,
+          etag: expectedMultipartEtag(md5Parts),
+          encrypted: false,
+        }),
+        async () => {
+          throw failure
+        }
+      )
+      const error = await rejection(
+        verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
+      )
+      expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_S3' })
+      expect(fake.deleteObject).not.toHaveBeenCalled()
+    }
   })
 
   it('maps a transient HEAD failure to the retryable S3 error and keeps the object', async () => {
@@ -242,9 +387,10 @@ describe('verifyCompletedObject', () => {
         throw failure
       })
       const error = await rejection(
-        verifyCompletedObject(dest, 'k', { bytes: 16, parts: md5Parts }, fake)
+        verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
       )
       expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_S3' })
+      expect(fake.getObjectSha256).not.toHaveBeenCalled()
       expect(fake.deleteObject).not.toHaveBeenCalled()
     }
   })

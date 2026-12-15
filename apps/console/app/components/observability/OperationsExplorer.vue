@@ -84,6 +84,7 @@ const operations = ref<OperationRow[]>([])
 const nextCursor = ref<string | null>(null)
 const pending = ref(false)
 const error = ref('')
+const errorContext = ref<'refresh' | 'older' | null>(null)
 const loadedOlder = ref(false)
 
 let requestSeq = 0
@@ -91,7 +92,6 @@ let requestSeq = 0
 async function load() {
   const seq = ++requestSeq
   pending.value = true
-  error.value = ''
   try {
     const p = new URLSearchParams(params.value)
     p.set('limit', '100')
@@ -102,8 +102,13 @@ async function load() {
     operations.value = data.operations
     nextCursor.value = data.nextCursor
     loadedOlder.value = false
+    error.value = ''
+    errorContext.value = null
   } catch (e) {
-    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) {
+      error.value = e instanceof Error ? e.message : String(e)
+      errorContext.value = 'refresh'
+    }
   } finally {
     if (seq === requestSeq) pending.value = false
   }
@@ -124,11 +129,28 @@ async function loadMore() {
     operations.value = [...operations.value, ...data.operations]
     nextCursor.value = data.nextCursor
     loadedOlder.value = true
+    error.value = ''
+    errorContext.value = null
   } catch (e) {
-    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) {
+      error.value = e instanceof Error ? e.message : String(e)
+      errorContext.value = 'older'
+    }
   } finally {
     if (seq === requestSeq) pending.value = false
   }
+}
+
+const errorBannerText = computed(() =>
+  errorContext.value === 'older'
+    ? "Couldn't load older operations — showing the results already loaded. Press Load older to retry."
+    : operations.value.length
+      ? "Couldn't refresh operations — showing last loaded results. Press Refresh to retry."
+      : "Couldn't load operations."
+)
+async function retryLoad() {
+  if (errorContext.value === 'older') await loadMore()
+  else await load()
 }
 
 async function applyFilters() {
@@ -206,7 +228,7 @@ const resourceText = (row: OperationRow) =>
 <template>
   <div style="display: flex; flex-direction: column; gap: 14px">
     <div style="display: flex; justify-content: flex-end">
-      <UiButton variant="secondary" size="sm" @click="load"
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
         ><UiIcon name="redo" :size="12" />Refresh</UiButton
       >
     </div>
@@ -247,7 +269,7 @@ const resourceText = (row: OperationRow) =>
       <input v-model="form.cell" placeholder="Cell id" aria-label="Cell id" />
       <input v-model="form.since" type="datetime-local" aria-label="Since" />
       <input v-model="form.until" type="datetime-local" aria-label="Until" />
-      <UiButton type="submit" size="sm">Apply</UiButton>
+      <UiButton type="submit" size="sm" :disabled="pending">Apply</UiButton>
     </form>
 
     <section class="card" style="padding: 0; min-width: 0">
@@ -266,8 +288,48 @@ const resourceText = (row: OperationRow) =>
           >Payload values and SQL text are never shown.</span
         >
       </div>
-      <div v-if="error" style="padding: 14px; color: var(--err)" role="alert">{{ error }}</div>
-      <div v-else style="overflow: auto; max-height: 680px">
+      <div
+        v-if="error && operations.length"
+        role="alert"
+        style="
+          padding: 10px 14px;
+          border-bottom: 1px solid var(--b1);
+          color: var(--err);
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          align-items: center;
+          font-size: 12.5px;
+        "
+      >
+        <span>{{ errorBannerText }}</span>
+        <UiButton variant="secondary" size="sm" :disabled="pending" @click="retryLoad"
+          >Retry</UiButton
+        >
+      </div>
+      <div
+        v-if="error && !operations.length"
+        style="
+          padding: 14px;
+          color: var(--err);
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          align-items: center;
+        "
+        role="alert"
+      >
+        <span>{{ errorBannerText }}</span>
+        <span class="dim">{{ error }}</span>
+        <UiButton variant="secondary" size="sm" :disabled="pending" @click="retryLoad"
+          >Retry</UiButton
+        >
+      </div>
+      <div
+        v-if="!error || operations.length"
+        style="overflow: auto; max-height: 680px"
+        :aria-busy="pending || undefined"
+      >
         <table class="tbl" style="width: 100%; min-width: 1060px">
           <thead>
             <tr>
@@ -328,7 +390,12 @@ const resourceText = (row: OperationRow) =>
                 >{{ row.error || '—' }}</td
               >
             </tr>
-            <tr v-if="!pending && !operations.length">
+            <tr v-if="pending && !operations.length">
+              <td colspan="8" class="muted" style="padding: 18px">
+                <span role="status">Loading operations…</span>
+              </td>
+            </tr>
+            <tr v-else-if="!pending && !operations.length">
               <td colspan="8" class="muted" style="padding: 18px">
                 <div
                   style="

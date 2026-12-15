@@ -49,7 +49,7 @@ function onLiveChange(event: Event) {
 </script>
 
 <template>
-  <section class="card" style="padding: 0">
+  <section class="card" style="padding: 0" :aria-busy="loading || undefined">
     <div
       style="
         display: flex;
@@ -64,7 +64,7 @@ function onLiveChange(event: Event) {
         t('logs.rows', { count: logs.length })
       }}</span>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="emit('refresh')"
+      <UiButton variant="secondary" size="sm" :disabled="loading" @click="emit('refresh')"
         ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
       >
     </div>
@@ -112,11 +112,29 @@ function onLiveChange(event: Event) {
             @change="onLiveChange"
           />{{ t('logs.live') }}</label
         >
-        <UiButton type="submit" variant="primary" size="sm">{{ t('common.apply') }}</UiButton>
+        <UiButton type="submit" variant="primary" size="sm" :disabled="loading">{{
+          t('common.apply')
+        }}</UiButton>
       </div>
     </form>
-    <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">
-      {{ fetchError }}
+    <div
+      v-if="fetchError"
+      role="alert"
+      style="
+        padding: 16px;
+        color: var(--err);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      "
+    >
+      <span
+        >{{ fetchError }}<template v-if="logs.length"> {{ t('logs.stale') }}</template></span
+      >
+      <UiButton variant="secondary" size="sm" :disabled="loading" @click="emit('refresh')">{{
+        t('logs.retry')
+      }}</UiButton>
     </div>
     <div v-if="loading && !logs.length" style="padding: 16px">
       <UiSkeleton :lines="6" :label="t('logs.loading')" />
@@ -135,7 +153,7 @@ function onLiveChange(event: Event) {
         </UiButton>
       </template>
     </div>
-    <table v-else-if="logs.length" class="tbl">
+    <table v-else-if="logs.length" class="tbl" :data-logs-stale="fetchError ? '' : undefined">
       <thead>
         <tr><slot name="columns" /></tr>
       </thead>
@@ -146,7 +164,7 @@ function onLiveChange(event: Event) {
       </tbody>
     </table>
     <div v-if="historical || nextCursor" class="log-pager">
-      <UiButton v-if="historical" size="sm" @click="emit('latest')">{{
+      <UiButton v-if="historical" size="sm" :disabled="loading" @click="emit('latest')">{{
         t('logs.latest')
       }}</UiButton>
       <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="emit('older')">{{

@@ -42,9 +42,19 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 在 Backups 页手动删除一条备份同样传播：plane 把 job 行标记为删除墓碑（操作面即刻不可见、不可下载），backup-runner 在下一次保留扫描时消费墓碑——删除本地工件与 `.sha256` 旁文件、删除各异地目的地上的副本，然后才丢弃墓碑行。runner 离线期间墓碑保留，传播在 runner 恢复后补做；plane 永不回答时什么都不删。无工件的失败任务没有可传播的内容，立即硬删除。
 
-## 本地执行超时（部署配置）
+异地删除按**上传时记录的对象键与目标（endpoint/bucket）**执行，而不是按目的地当前配置重算：前缀改了，旧副本仍按记录的键删除；同一 endpoint 下只改了 bucket，副本仍从记录的旧 bucket 删除。目的地被删除、被禁用，或其 endpoint 被改指后，旧副本无法再通过该目的地行管理：runner 在保留扫描时会明确告警（记录的 bucket、endpoint 与对象键），卷备份则在审计中记录 `backup.volume.orphaned_copy` 事件——这些副本不会被静默删除，必须由 operator 手动清空对应的旧 bucket。未配置 age 加密时这些归档是明文，包含全部控制面凭据。
 
-`pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。确实需要更长时间的超大型安装可以在 `.env` 中调大；修改后必须通过 Compose 重新创建 `backup-runner` 容器才生效，普通 `restart` 不会刷新容器环境变量。
+## 本地执行超时与取消（部署配置）
+
+`pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。
+
+连接与锁等待另有独立的快速失败预算，因为这两类卡住绝不等于「数据量大所以慢」：`OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS` 默认 30,000 ms（30 秒，允许范围 1 秒到 10 分钟，换算成秒传给 libpq 的 `PGCONNECT_TIMEOUT`），`OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS` 默认 300,000 ms（5 分钟，允许范围 1 秒到 24 小时，传给 pg_dump 的 `--lock-wait-timeout`）。连不上通常是网络故障，锁等待超时说明另一个事务持有 schema 锁；两者都应该尽快报错，而不是耗尽整个转储预算。
+
+整条本地备份流水线（从 pg_dump 开始到工件校验发布，不含之后的异地上传）还有一个总预算 `OPENFLARE_BACKUP_JOB_TIMEOUT_MS`，默认 28,800,000 ms（8 小时，允许范围 1 分钟到 7 天）。默认值按各阶段默认预算之和（1 小时转储 + 6 小时打包）再加余量选取，所以在默认配置下它永远不会截断健康的备份；它兜底的是自身没有预算的阶段（校验和、发布），同时也是运维者可以下调的总闸门。调大某个阶段预算超过这个总预算时，必须同步调大它。
+
+无论是超时还是 plane 确认回收租约（心跳返回 404，意味着 completion 必定被拒），runner 都会取消整条本地流水线：先 SIGTERM，宽限期内不退出的子进程再 SIGKILL，等子进程退出得到确认之后才删除暂存文件。失败原因会附带「最后一次流水线进度距今多少毫秒」——这个进度时钟只统计字节级的真实进展，与心跳时间严格分离：挂死的任务心跳完全正常，只有进度时钟能说明工作何时停止。
+
+确实需要更长时间的超大型安装可以在 `.env` 中调大；修改后必须通过 Compose 重新创建 `backup-runner` 容器才生效，普通 `restart` 不会刷新容器环境变量。
 
 ## 异地副本（可选，数据库动态配置）
 
@@ -104,7 +114,7 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
 
 校验值和归档存放在同一位置，因此 sidecar 防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；恢复授权依赖从 console/API 独立获取的 `artifactSha256`（灾备前应离线保存），机密性依赖 age 加密（AEAD）。
 
-解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。成员表同时有上限，避免以 root 解包时被成员数量或解压膨胀耗尽磁盘：默认最多 100,000 个归档或解包文件系统项、单成员 64 GiB、展开后总计 256 GiB，并且按成员负载和每文件系统项开销估算后，解包文件系统必须至少保留 1 GiB 可用空间。确实更大的控制面备份可用 `OPENFLARE_RESTORE_MAX_MEMBERS`、`OPENFLARE_RESTORE_MAX_MEMBER_BYTES`、`OPENFLARE_RESTORE_MAX_TOTAL_BYTES`、`OPENFLARE_RESTORE_MIN_FREE_BYTES` 显式调整（旧名 `RESTORE_ARCHIVE_MAX_MEMBERS` / `RESTORE_ARCHIVE_MAX_BYTES` 仍作为成员数与总字节数的别名生效）。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
+解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。成员表同时有上限，避免以 root 解包时被成员数量或解压膨胀耗尽磁盘：默认最多 100,000 个原始归档成员表项或解包文件系统项、单成员 64 GiB、展开后总计 256 GiB，并且按成员负载和每文件系统项开销估算后，解包文件系统必须至少保留 1 GiB 可用空间。校验本身限制在 1 GiB 内存内，默认最长 1,800 秒（校验要解压整个归档；备份更大或磁盘较慢时可用 `OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS` 调高，上限 86,400 秒），成员名和规范化路径最长 1,024 字符，规范化路径最深 64 层，每个 pax/GNU long-name 元数据头最大 1 MiB。sparse 成员表示会在解析其可变长度稀疏映射前被拒绝。确实更大的控制面备份可用 `OPENFLARE_RESTORE_MAX_MEMBERS`、`OPENFLARE_RESTORE_MAX_MEMBER_BYTES`、`OPENFLARE_RESTORE_MAX_TOTAL_BYTES`、`OPENFLARE_RESTORE_MIN_FREE_BYTES` 显式调整（旧名 `RESTORE_ARCHIVE_MAX_MEMBERS` / `RESTORE_ARCHIVE_MAX_BYTES` 仍作为成员数与总字节数的别名生效）；成员数、单成员字节数和总字节数分别有 1,000,000、1 TiB、4 TiB 的硬上限，超过上限会失败关闭而不是变相取消资源约束；`OPENFLARE_RESTORE_MIN_FREE_BYTES` 限制在有符号 64 位整数范围内。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
 
 恢复流程不会执行归档里的 `state/docker-compose.yml`；该文件即使存在也会被忽略并从暂存区删除。Compose 输入始终来自运行 restore.sh 的完整 release checkout 中的 `docker-compose.all-in-one.yml`（以及 `.env` 选择的 containers/standalone overlay），归档只提供状态与秘密材料。
 
@@ -129,7 +139,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 独立容器（standalone containers）的数据卷按卷备份，与系统备份分开管理：console Backups →「Apps」。
 
-**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
+**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值，且 plane 流式读取对象计算 SHA-256 并与申报摘要比对），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
 
 **前提**（通用项缺失时页面会给出横幅并禁用操作；停止状态的附加要求在执行时由 plane 强制）：
 

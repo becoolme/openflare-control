@@ -59,7 +59,11 @@ import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import { observeR2StatsOnce } from './r2Observation.js'
-import { jobRunPoints, startTableGrowthSampler } from './metrics/growth.js'
+import {
+  jobRunPoints,
+  MIN_TABLE_GROWTH_INTERVAL_MS,
+  startTableGrowthSampler,
+} from './metrics/growth.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -78,6 +82,7 @@ import {
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
 import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+import { SETUP_TOKEN_MIN_LENGTH } from './admin/setup.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
@@ -390,6 +395,21 @@ if (consolePassword && consolePassword.length < 16) {
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
 }
+// First-run setup (admin/setup.ts): a new installation gets a one-time setup
+// token instead of a console password. Whoever holds it sets the owner's
+// password; setup then closes for good.
+const setupToken = envSecret('OF_SETUP_TOKEN') || undefined
+if (setupToken && setupToken.length < SETUP_TOKEN_MIN_LENGTH) {
+  throw new Error(`OF_SETUP_TOKEN must be at least ${SETUP_TOKEN_MIN_LENGTH} characters`)
+}
+if (setupToken && setupToken === adminToken) {
+  throw new Error('OF_SETUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+}
+if (setupToken && consolePassword) {
+  console.warn(
+    '[plane] OF_SETUP_TOKEN is ignored: CONSOLE_AUTH_PASSWORD is set, so the owner signs in with it'
+  )
+}
 // Passkeys (WebAuthn) are bound to the console's public origin; its host is
 // the RP ID. Unset: passkeys are unavailable. Set but unusable: refuse to
 // start rather than run with a silently disabled factor.
@@ -560,6 +580,17 @@ await importLegacyGitHubApp(pool, {
   secrets,
   log: (message) => console.log(message),
 })
+// The legacy webhook fallback is useless without the App id it authenticates.
+// Keep an unreadable optional id from crash-looping the plane; the delivery
+// path fails closed instead.
+let githubAppId: string | undefined
+try {
+  githubAppId = envSecret('GITHUB_APP_ID')
+} catch {
+  console.log(
+    '[openflare-plane] GITHUB_APP_ID is unreadable; legacy GitHub webhook fallback disabled'
+  )
+}
 const certificateTakeoverDays = parseCertificateTakeoverDays()
 // Domain Connect stays disabled unless a signing key is configured; a partial
 // configuration fails at boot rather than emitting URLs providers reject.
@@ -719,6 +750,7 @@ const app = createApp({
   bundleStore,
   adminToken,
   consolePassword,
+  setupToken,
   consoleSessions,
   consolePublicOrigin,
   gitRunnerToken,
@@ -748,6 +780,7 @@ const app = createApp({
   // envSecret(); when neither file nor env exists the fixed webhook path stays
   // disabled instead of failing closed for non-gitdeploy installations.
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
+  githubAppId,
   backupToken: backupToken || undefined,
   backupDir,
   backupAgeRecipients,
@@ -880,6 +913,11 @@ const hostSampler =
 // relation bytes are exact. A bounded table allowlist keeps label cardinality
 // tied to this code rather than to the catalog.
 const tableGrowthMs = intEnv('PLANE_TABLE_GROWTH_MS', 300_000, 0, 86_400_000)
+if (tableGrowthMs > 0 && tableGrowthMs < MIN_TABLE_GROWTH_INTERVAL_MS) {
+  throw new Error(
+    `PLANE_TABLE_GROWTH_MS must be 0 (disabled) or at least ${MIN_TABLE_GROWTH_INTERVAL_MS}`
+  )
+}
 const tableGrowthSampler =
   tableGrowthMs > 0
     ? startTableGrowthSampler(pool, metrics, {
@@ -1006,7 +1044,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing })
+        const report = await sweepPreviews({ pool, signing, metrics })
         if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {

@@ -193,13 +193,15 @@ jobs:
       - run: pnpm check:templates
       # Management API compatibility against the PR base's committed spec.
       # Intentional breaks are shipped with the `api-breaking` label.
+      # Compare against the merge commit's first parent (the base the checked-out
+      # tree was built from), not the base branch tip: main can move between the
+      # event and this step, and routes added there would read as removals.
       - name: OpenAPI breaking-change check
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'api-breaking')
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}"
-          node scripts/openapi-diff.mjs --base-ref FETCH_HEAD
+          base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          git fetch --no-tags --depth=1 origin "${base}"
+          node scripts/openapi-diff.mjs --base-ref "${base}"
       - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-runner-core test
       - run: pnpm --filter openflare-updater test

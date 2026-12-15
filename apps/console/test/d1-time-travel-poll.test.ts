@@ -29,8 +29,13 @@ beforeEach(() => {
   vi.stubGlobal('useRoute', () => ({ path: '/d1/db-1', query: {} }))
 })
 
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
+
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
   vi.unstubAllGlobals()
 })
 
@@ -67,6 +72,26 @@ describe('D1TimeTravel gate polling', () => {
     expect(api).toHaveBeenCalledTimes(2)
     expect(resolvers.length).toBe(0)
     resolvers = []
+  })
+
+  it('pauses gate polling while hidden and refreshes on return', async () => {
+    const api = vi.fn(() => Promise.resolve(pendingOpsBody()))
+    vi.stubGlobal('consoleApi', api)
+
+    mount(D1TimeTravel, { props: { cell: 'cell-1', db } })
+    await flushPromises()
+    const initial = api.mock.calls.length
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(10_000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(initial)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(initial + 1)
   })
 
   it('keeps polling while mounted and gated', async () => {

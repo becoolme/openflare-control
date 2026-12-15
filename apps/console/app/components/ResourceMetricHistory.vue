@@ -157,7 +157,10 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
       :lines="3"
       label="Loading history…"
     />
-    <p v-else-if="error" role="alert">{{ error.message }}</p>
+    <p v-else-if="error && !latest" role="alert"
+      >{{ error.message }}
+      <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
+    >
     <div v-else-if="!latest" class="pnl-empty rh-empty">
       <span>No samples in this period.</span>
       <template v-if="period !== '7d'">
@@ -166,6 +169,11 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
       </template>
     </div>
     <template v-else>
+      <p v-if="error" role="alert"
+        >Couldn't refresh history — showing the last loaded chart.
+        {{ error.message }}
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
+      >
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
         ><span class="rh-sub">Last sample · {{ utc(latest.sampledAtMs!) }} UTC</span></div

@@ -267,7 +267,11 @@ creating a D1 export and minting its download URL are the
 `d1.database.export` and `d1.database.export.download` step-up actions
 (sensitive reads, Recommended `grace`). The signed artifact download URL
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
-control is on minting it.
+control is on minting it. Minting a preview share link is likewise a
+sensitive read (`workers.git.preview.link` and
+`containers.git.preview.link`, Recommended `grace`): the POST only reads,
+but for `TOKEN` previews its answer decrypts the persistent preview access
+token into the share URL, like `containers.secret.reveal`.
 
 Secret-returning notification routes are protected in both scopes. Creating
 a channel returns a generated generic-webhook signing secret once and
@@ -426,16 +430,18 @@ log redaction are part of the isolation boundary.
 
 ## Holes closed by this inventory
 
-| #   | Hole                                                                                                                                                                                                                                                                                                                                              | Fix                                                                                                                                                 |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account.                                                                                                                                          | Scope is derived from the matched route template; parameter positions are opaque.                                                                   |
-| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                                                                                                                                                            | `members` is a master-only segment.                                                                                                                 |
-| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                                                                                                                                                                        | `render-inputs` is a master-only segment.                                                                                                           |
-| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                                                                                                                                                          | Entries are checked against the append-only worker placement history (see below).                                                                   |
-| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                                                                                                           | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days.                     |
-| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                                                                                                     | `secrets-store` is a master-only segment, re-checked in each handler.                                                                               |
-| 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it.                                                                                  | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.                                 |
-| 8   | `k2` was absent from the API-key resource list, so K2 stream management inherited the broad `cells` path scope: a `cells:read` key could list every team's streams on a cell, and a `cells:write` key could create a stream for an arbitrary team or delete/purge another team's stream (the async `DROP` op likewise needed only `cells:write`). | `k2` is an API-key resource, so reads need `k2:read` and mutations need `k2:write`; the `DROP` op with payload kind `k2` now also needs `k2:write`. |
+| #   | Hole                                                                                                                                                                                                                                                                                                                                                     | Fix                                                                                                                                                                                                                                        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account.                                                                                                                                                 | Scope is derived from the matched route template; parameter positions are opaque.                                                                                                                                                          |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                                                                                                                                                                   | `members` is a master-only segment.                                                                                                                                                                                                        |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                                                                                                                                                                               | `render-inputs` is a master-only segment.                                                                                                                                                                                                  |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                                                                                                                                                                 | Entries are checked against the append-only worker placement history (see below).                                                                                                                                                          |
+| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                                                                                                                  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days.                                                                                                            |
+| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                                                                                                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                                                                                                                                      |
+| 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it.                                                                                         | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.                                                                                                                        |
+| 8   | `k2` was absent from the API-key resource list, so K2 stream management inherited the broad `cells` path scope: a `cells:read` key could list every team's streams on a cell, and a `cells:write` key could create a stream for an arbitrary team or delete/purge another team's stream (the async `DROP` op likewise needed only `cells:write`).        | `k2` is an API-key resource, so reads need `k2:read` and mutations need `k2:write`; the `DROP` op with payload kind `k2` now also needs `k2:write`.                                                                                        |
+| 9   | `vectorize` was absent from the API-key resource list, so Vectorize index management inherited the broad `cells` path scope: a `cells:read` key could list every team's indexes on a cell, and a `cells:write` key could create an index for an arbitrary team or purge another team's index storage. Its `STORAGE_PURGE` op was likewise `cells:write`. | `vectorize` is an API-key resource, so reads need `vectorize:read` and mutations — including the purge op and its polling — need `vectorize:write`.                                                                                        |
+| 10  | `flagship` was absent from the API-key resource list, so team flagship apps inherited the containing `teams` scope: a `teams:read`/`teams:write` key could list, overwrite or delete another team's feature-flag configuration consumed by that team's Workers.                                                                                          | `flagship` is an API-key resource, so reads need `flagship:read` and mutations need `flagship:write`. Unlike `secrets-store`, flagship configuration is not secret material, so it stays reachable by scoped keys rather than master-only. |
 
 ## Cell meter ownership
 
@@ -468,7 +474,9 @@ team quota `previewsMax` is set through master-only `PATCH /api/v1/teams/:teamId
 - `link` returns a share URL carrying the preview access token. Only its
   SHA-256 is stored in plain form and published to the edge route index; the
   token itself is sealed with the secrets cipher and never appears in a
-  preview DTO.
+  preview DTO. The route is the `workers.git.preview.link` step-up action
+  (sensitive reads, Recommended `grace`), so a session whose second-factor
+  grace has expired must confirm again before any token is decrypted.
 - Preview Workers (`pr-<n>--<worker>`) are excluded from worker listings and
   refuse `PATCH`/`DELETE` through the worker routes (`403 OF_PREVIEW_MANAGED`);
   the `pr-<n>--` prefix is reserved at Worker creation and in custom
@@ -493,7 +501,10 @@ reads, and a `deployer` writes only when the team sets
 `target_type='app'` git binding; another team's container, a worker-only
 binding and an unbound container all answer `404 OF_GIT_BINDING_NOT_FOUND`.
 
-The response never contains preview secret values. The `environment` array is
+Minting a link is the `containers.git.preview.link` step-up action
+(sensitive reads, Recommended `grace`), matching the Worker preview link:
+for `TOKEN` previews the share URL carries the decrypted preview access
+token. The response never contains preview secret values. The `environment` array is
 the sealed preview-only variable set; secret entries are reduced to
 `{ "name", "secret": true }`, and the server reuses the existing
 write-only build-environment draft so an omitted secret value keeps the stored
@@ -526,10 +537,12 @@ rule to one installation and refuses another team's claimed installation
 with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
 inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
-applies the same rule before any GitHub call, so a first app import can
-preview an installation the picker offered before the create claims it; it
-otherwise runs the operator detection preview's no-clone logic (see Git
-detection preview below) and returns the same result shape.
+is deliberately stricter because it reads repository content metadata and
+detector inputs: the team must already bind the installation. An installation
+the team does not bind is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED`
+before any GitHub call, whether it is unclaimed or claimed only by another
+team; the preview otherwise runs the operator detection preview's no-clone
+logic (see Git detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
@@ -543,10 +556,11 @@ Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
 tokens and read/non-container keys get 403; a deployer without the team
 flag gets 403 and with it lists only usable installations; a
 `containers:write` key is admitted and claim-filtered; the detection preview
-admits a deployer on an unclaimed installation and refuses another team's
-claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
-no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
-(the preview's claim rule, with no GitHub call for a foreign installation).
+admits a deployer only on an installation the team binds and refuses
+unclaimed and foreign-claimed installations), `gitCatalog.test.ts` (claim
+filter, pagination, secret stripping, and no runner call for a foreign
+installation) and `gitDetectionPreview.test.ts` (the preview's binding rule,
+with no GitHub call for an unclaimed or foreign installation).
 
 ## Standalone app GitHub source settings
 

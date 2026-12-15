@@ -28,6 +28,36 @@ test('collects secret values from lowercase and mixed-case keys', () => {
   assert.equal(values.includes('1'), false)
 })
 
+test('collects access-key and other key-shaped values, not only classic secret names', () => {
+  const file = envFileWith([
+    'OF_R2_ACCESS_KEY=r2-access-key-fixture',
+    'OF_R2_BINDING_ACCESS_KEY=r2-binding-access-fixture',
+    'of_r2_access_key=lowercase-access-fixture',
+    'accessKey=camel-access-fixture',
+    'APP_KEY=app-key-fixture',
+    'COMPOSE_PROFILES=tls,update',
+    'KEYSTONE_REGION=us-fixture',
+  ])
+  const values = envSecretValues(file)
+  assert.ok(values.includes('r2-access-key-fixture'))
+  assert.ok(values.includes('r2-binding-access-fixture'))
+  assert.ok(values.includes('lowercase-access-fixture'))
+  assert.ok(values.includes('camel-access-fixture'))
+  assert.ok(values.includes('app-key-fixture'))
+  assert.equal(values.includes('tls,update'), false)
+  assert.equal(values.includes('us-fixture'), false)
+
+  const redact = createEnvSecretRedactor(file)
+  const out = redact(
+    'interpolated failure: r2-access-key-fixture r2-binding-access-fixture app-key-fixture tls,update'
+  )
+  assert.equal(out.includes('r2-access-key-fixture'), false)
+  assert.equal(out.includes('r2-binding-access-fixture'), false)
+  assert.equal(out.includes('app-key-fixture'), false)
+  assert.ok(out.includes('tls,update'))
+  assert.match(out, /\[redacted\]/)
+})
+
 test('strips inline comments and outer whitespace from unquoted values', () => {
   const file = envFileWith([
     'APP_TOKEN=secret-one # inline comment',

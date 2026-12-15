@@ -167,6 +167,29 @@ describe('workerLatencySeries', () => {
     expect(workerLatencySeries(store, CELL, WORKER, 24 * H, H)).toEqual(expected(list, 24 * H, H))
   })
 
+  it('clamps the read to notBeforeMs so an earlier incarnation is invisible', () => {
+    const list = [
+      report(NOW - 30 * MIN, [pod('p1', { [WORKER]: stable(10) })]),
+      report(NOW - 5 * MIN, [pod('p1', { [WORKER]: stable(10) })]),
+    ]
+    for (const r of list) ingestCellReport(store, r)
+    const notBefore = NOW - 10 * MIN
+    const actual = workerLatencySeries(store, CELL, WORKER, H, MIN, notBefore)
+    // The full window grid is preserved; pre-creation slots read empty and
+    // no returned point is sampled before the clamp.
+    expect(actual.windowMs).toBe(H)
+    expect(actual.sinceMs).toBe(NOW - H)
+    for (const p of actual.points) {
+      if (p.sampledAtMs !== null) expect(p.sampledAtMs).toBeGreaterThanOrEqual(notBefore)
+    }
+    const earlySlot = Math.floor((NOW - 30 * MIN) / MIN) * MIN
+    expect(actual.points.find((p) => p.startMs === earlySlot)?.count).toBeNull()
+    expect(actual.points.find((p) => p.sampledAtMs === NOW - 5 * MIN)?.count).toBe(10)
+    // A clamp past the window end reads empty instead of throwing.
+    const future = workerLatencySeries(store, CELL, WORKER, H, MIN, NOW + MIN)
+    expect(future.points.every((p) => p.count === null)).toBe(true)
+  })
+
   it('returns finite quantiles or null when bounds change inside a slot', () => {
     const list = [
       report(NOW - 20 * MIN, [pod('p1', { [WORKER]: stable(10) })]),

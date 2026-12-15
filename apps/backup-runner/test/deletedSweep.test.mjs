@@ -35,7 +35,7 @@ async function fixture(files) {
  * `({ api, names, recorded, log })` contract, not a permissive stub.
  */
 function harness({ feed, failDelete = false, failDestinations = false, failS3 = false } = {}) {
-  const calls = { deletes: [], s3: [] }
+  const calls = { deletes: [], s3: [], logs: [] }
   const api = async (method, path) => {
     if (method === 'GET' && path === '/api/internal/backup/jobs/deleted') return { deleted: feed }
     if (method === 'GET' && path === '/api/internal/backup/destinations') {
@@ -56,12 +56,15 @@ function harness({ feed, failDelete = false, failDestinations = false, failS3 = 
         calls.s3.push({ by: 'name', object: `${target.prefix}/${name}` })
         if (failS3) throw new Error('s3 503')
       },
-      deleteKeyImpl: async (_target, key) => {
-        calls.s3.push({ by: 'key', object: key })
+      deleteKeyImpl: async (target, key) => {
+        calls.s3.push({ by: 'key', object: key, bucket: target.bucket, endpoint: target.endpoint })
         if (failS3) throw new Error('s3 503')
       },
     })
-  const logger = { error() {}, warn() {} }
+  const logger = {
+    error: (m) => calls.logs.push(m),
+    warn: (m) => calls.logs.push(m),
+  }
   return { calls, api, pruneOffsite: prune, logger }
 }
 
@@ -102,6 +105,43 @@ test('a tombstoned backup loses its artifact, sidecar, recorded offsite copies a
       [`new-prefix/${ARTIFACT}`, `new-prefix/${ARTIFACT}.sha256`]
     )
     assert.deepEqual(h.calls.deletes, ['/api/internal/backup/jobs/job-1'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a tombstone whose destination changed endpoint flags the copy instead of deleting in the new bucket', async () => {
+  const dir = await fixture([ARTIFACT])
+  const h = harness({
+    feed: [
+      {
+        id: 'job-repointed',
+        artifactFile: ARTIFACT,
+        uploads: [
+          {
+            destinationId: 'd1',
+            name: 'primary',
+            status: 'done',
+            key: RECORDED_KEY,
+            endpoint: 'https://old-s3.example',
+            bucket: 'old-bucket',
+            region: 'auto',
+          },
+        ],
+      },
+    ],
+  })
+  try {
+    await sweep(dir, h)
+    assert.deepEqual(
+      h.calls.s3.filter((c) => c.by === 'key'),
+      []
+    )
+    assert.ok(
+      h.calls.logs.some((m) => m.includes('old-bucket')),
+      JSON.stringify(h.calls.logs)
+    )
+    assert.deepEqual(h.calls.deletes, ['/api/internal/backup/jobs/job-repointed'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

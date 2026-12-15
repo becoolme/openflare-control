@@ -117,6 +117,8 @@ reset_tracked_input_marks() {
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT \
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS \
+    OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS \
+    OPENFLARE_BACKUP_JOB_TIMEOUT_MS \
     OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
@@ -191,6 +193,9 @@ set_valid_inputs() {
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -439,6 +444,35 @@ test_validation_and_normalization() {
   assert_eq 21600000 "$OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS" 'archive timeout normalized' || return 1
 
   set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=999
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be between 1000 and 600000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=600001
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be between 1000 and 600000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=abc
+  expect_failure_with 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS must be an integer number of milliseconds' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=59999
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be between 60000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=604800001
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be between 60000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=045000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=0600000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=028800000
+  validate_input_configuration
+  assert_eq 45000 "$OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS" 'backup connect timeout normalized' || return 1
+  assert_eq 600000 "$OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS" 'backup lock timeout normalized' || return 1
+  assert_eq 28800000 "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" 'backup job timeout normalized' || return 1
+
+  set_valid_inputs
   OF_PORT=18080
   WORKERS_DNS_PORT=15354
   validate_input_configuration
@@ -550,7 +584,16 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/empty-webhook-secret"
   expect_failure_with 'webhook secret must not be empty' validate_input_configuration || return 1
 
+  dd if=/dev/null of="$TEST_TMP/gitdeploy-input/oversized-webhook-secret" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/oversized-webhook-secret"
+  expect_failure_with 'GitHub webhook secret exceeds the 1 MiB installer limit' validate_input_configuration || return 1
+
+  dd if=/dev/null of="$TEST_TMP/gitdeploy-input/oversized-app.pem" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/oversized-app.pem"
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  expect_failure_with 'GitHub App private key exceeds the 1 MiB installer limit' validate_input_configuration || return 1
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/app.pem"
+
   OPENFLARE_GIT_VERIFY_PROBE=disabled
   expect_failure_with 'OPENFLARE_GIT_VERIFY_PROBE must be public or off' validate_input_configuration || return 1
 
@@ -1910,6 +1953,9 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -1978,6 +2024,21 @@ test_env_rendering() {
   expect_failure_with 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS must be 1000..86400000' render_env_content || return 1
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
+
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000' || return 1
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=601000
+  expect_failure_with 'OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be 1000..600000' render_env_content || return 1
+  OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=30000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=59999
+  expect_failure_with 'OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be 60000..604800000' render_env_content || return 1
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=300000
+  OPENFLARE_BACKUP_JOB_TIMEOUT_MS=28800000
 }
 
 test_backup_age_recipients() {
@@ -2195,9 +2256,113 @@ test_atomic_writes() {
   fsync_directory "$TEST_TMP" >/dev/null 2>&1 || {
     test_fail 'real directory fsync helper failed'; return 1; }
 
+  # The bounded variant used for operator-supplied PEM/secret copies accepts
+  # the exact boundary but never publishes an oversize prefix.
+  printf 'abcd' >"$TEST_TMP/atomic/bounded-exact"
+  atomic_copy_file_bounded "$TEST_TMP/atomic/bounded-exact" "$TEST_TMP/atomic/bounded-exact-copy" 0600 4
+  cmp -s "$TEST_TMP/atomic/bounded-exact" "$TEST_TMP/atomic/bounded-exact-copy" || {
+    test_fail 'exact-size bounded copy content differs'; return 1; }
+  printf 'abcde' >"$TEST_TMP/atomic/bounded-oversize"
+  expect_failure_with '4-byte copy limit'     atomic_copy_file_bounded "$TEST_TMP/atomic/bounded-oversize" "$TEST_TMP/atomic/bounded-oversize-copy" 0600 4 || return 1
+  [[ ! -e $TEST_TMP/atomic/bounded-oversize-copy ]] || {
+    test_fail 'oversize bounded copy published a truncated prefix'; return 1; }
+  (
+    cd "$TEST_TMP/atomic" || exit 1
+    printf 'z' >./-dash-source
+    atomic_copy_file_bounded '-dash-source' "$TEST_TMP/atomic/dash-copy" 0600 1
+  ) || {
+    test_fail 'bounded copy rejected a dash-leading relative source path'; return 1; }
+  assert_eq z "$(cat "$TEST_TMP/atomic/dash-copy")" 'dash-leading bounded copy content' || return 1
+
   local symlink_target="$TEST_TMP/atomic/link"
   ln -s "$target" "$symlink_target"
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
+}
+
+test_stale_atomic_and_clone_temps_are_swept_under_lock() {
+  test_begin 'stale atomic temps and clone staging are swept only under the install lock'
+  INSTALLER_DRY_RUN=0
+  local dir="$TEST_TMP/sweep"
+  mkdir -p "$dir"
+  printf '%s\n' "$$" >"$TEST_TMP/sweep.lock"
+  INSTALLER_LOCK_DIR="$TEST_TMP/sweep.lock"
+
+  # A killed run's atomic-write temp (a full secret-bearing copy beside the
+  # target) is swept by the next locked write to the same target. Symlinks,
+  # directories, and other targets' temps are never touched.
+  printf 'stale-secret' >"$dir/.config.env.tmp.abc123"
+  printf 'victim' >"$dir/victim"
+  ln -s "$dir/victim" "$dir/.config.env.tmp.link12"
+  mkdir -p "$dir/.config.env.tmp.dir123"
+  printf 'other' >"$dir/.other.tmp.abc123"
+  atomic_write_text "$dir/config.env" 0600 'fresh'
+  assert_eq fresh "$(cat "$dir/config.env")" 'atomic write content after sweep' || return 1
+  [[ ! -e $dir/.config.env.tmp.abc123 ]] || {
+    test_fail 'stale atomic temp survived a locked write'
+    return 1
+  }
+  [[ -L $dir/.config.env.tmp.link12 && $(cat "$dir/victim") == victim ]] || {
+    test_fail 'sweep followed or removed a symlink temp'
+    return 1
+  }
+  [[ -d $dir/.config.env.tmp.dir123 ]] || {
+    test_fail 'sweep removed a directory temp'
+    return 1
+  }
+  [[ -f $dir/.other.tmp.abc123 ]] || {
+    test_fail 'sweep removed a temp belonging to another target'
+    return 1
+  }
+
+  # The bounded-copy primitive sweeps its own target temps the same way.
+  printf 'copy-source' >"$dir/copy-source"
+  printf 'stale-copy' >"$dir/.copy.tmp.abc123"
+  atomic_copy_file "$dir/copy-source" "$dir/copy" 0600
+  [[ ! -e $dir/.copy.tmp.abc123 ]] || {
+    test_fail 'stale bounded-copy temp survived a locked copy'
+    return 1
+  }
+  assert_eq copy-source "$(cat "$dir/copy")" 'bounded copy content after sweep' || return 1
+
+  # Without the lock a matching temp may belong to a live peer, so a
+  # lockless caller sweeps nothing.
+  printf 'peer-temp' >"$dir/.config.env.tmp.def456"
+  INSTALLER_LOCK_DIR=''
+  atomic_write_text "$dir/config.env" 0600 'fresher'
+  [[ -f $dir/.config.env.tmp.def456 ]] || {
+    test_fail 'lockless write swept a possible peer temp'
+    return 1
+  }
+
+  # Clone staging from a killed clone is swept before the next clone under
+  # the lock; symlinks and plain files with a matching name are preserved.
+  local parent="$TEST_TMP/sweep-parent"
+  mkdir -p "$parent/.openflare.clone.abc123/inner" "$parent/clone-target"
+  printf 'partial' >"$parent/.openflare.clone.abc123/inner/file"
+  ln -s "$parent/clone-target" "$parent/.openflare.clone.link1"
+  printf 'file' >"$parent/.openflare.clone.file1"
+  INSTALLER_LOCK_DIR="$TEST_TMP/sweep.lock"
+  release_sweep_stale_clone_staging "$parent" 'openflare'
+  [[ ! -e $parent/.openflare.clone.abc123 ]] || {
+    test_fail 'stale clone staging survived the locked sweep'
+    return 1
+  }
+  [[ -L $parent/.openflare.clone.link1 && -d $parent/clone-target ]] || {
+    test_fail 'clone sweep removed a symlink staging entry'
+    return 1
+  }
+  [[ -f $parent/.openflare.clone.file1 ]] || {
+    test_fail 'clone sweep removed a plain file'
+    return 1
+  }
+  mkdir -p "$parent/.openflare.clone.def456"
+  INSTALLER_LOCK_DIR=''
+  release_sweep_stale_clone_staging "$parent" 'openflare'
+  [[ -d $parent/.openflare.clone.def456 ]] || {
+    test_fail 'lockless clone sweep removed staging a peer may own'
+    return 1
+  }
+  INSTALLER_LOCK_DIR=''
 }
 
 test_redaction_strips_terminal_controls() {
@@ -2410,6 +2575,9 @@ OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2k
 OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=7200000
 OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=43200000
+OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=45000
+OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=600000
+OPENFLARE_BACKUP_JOB_TIMEOUT_MS=7200000
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2433,6 +2601,9 @@ EOF
   assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 7200000 "$OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS" 'stored pg_dump timeout' || return 1
   assert_eq 43200000 "$OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS" 'stored archive timeout' || return 1
+  assert_eq 45000 "$OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS" 'stored backup connect timeout' || return 1
+  assert_eq 600000 "$OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS" 'stored backup lock timeout' || return 1
+  assert_eq 7200000 "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" 'stored backup job timeout' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
@@ -2446,6 +2617,7 @@ EOF
 }
 
 run_mocked_release_guard_configure_flow() {
+  installation_foreign_stack_guard_or_die() { :; }
   preflight_platform_gate() {
     [[ -z ${RELEASE_GUARD_PREFLIGHT_MARKER:-} ]] || : >"$RELEASE_GUARD_PREFLIGHT_MARKER"
   }
@@ -2688,6 +2860,7 @@ EOF
 }
 
 run_mocked_legacy_configure_migration() {
+  installation_foreign_stack_guard_or_die() { :; }
   preflight_platform_gate() {
     if [[ -n ${LEGACY_TEST_MUTATION_MARKER:-} ]]; then
       : >"$LEGACY_TEST_MUTATION_MARKER"
@@ -2981,6 +3154,16 @@ test_gitdeploy_env_and_secret_files() {
   cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
     test_fail 'GitHub webhook secret copy content differs'; return 1; }
 
+  # Input validation is not the only bounded use point: a file replaced after
+  # validation but before publication is validated again and the copy itself
+  # is byte-capped, so the managed target keeps the last good secret.
+  cp "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid"
+  dd if=/dev/null of="$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  expect_failure_with 'GitHub webhook secret input exceeds the 1 MiB installer limit' write_github_secret_files || return 1
+  cmp -s "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$webhook_copy" || {
+    test_fail 'oversized post-validation input replaced the managed webhook secret'; return 1; }
+  mv "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+
   local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
   assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
   local runner_token_value
@@ -3145,6 +3328,10 @@ test_acme_ca_pem_fail_closed() {
   printf 'not a pem at all\n' >"$TEST_TMP/garbage.pem"
   OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/garbage.pem"
   expect_failure_with 'no PEM certificate block' validate_input_configuration || return 1
+
+  dd if=/dev/null of="$TEST_TMP/oversized-ca.pem" bs=1 count=1 seek=33554433 >/dev/null 2>&1
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/oversized-ca.pem"
+  expect_failure_with 'OPENFLARE_ACME_CA_CERTIFICATES exceeds the 32 MiB installer limit' validate_input_configuration || return 1
 
   cat >"$TEST_TMP/corrupt.pem" <<'EOF'
 -----BEGIN CERTIFICATE-----
@@ -3622,6 +3809,7 @@ test_integration_gap_fails_closed() {
 }
 
 run_mocked_full_dry_run() {
+  installation_foreign_stack_guard_or_die() { :; }
   preflight_platform_gate() { :; }
   preflight_all() { :; }
   postgres_volume_recovery_guard_or_die() { :; }
@@ -3810,6 +3998,47 @@ test_github_webhook_route_rendering_and_disable_cleanup() {
   OPENFLARE_ENABLE_GIT_DEPLOY=0
   render_traefik_configuration
   [[ ! -e $route_file ]] || { test_fail 'disabled webhook route was not removed'; return 1; }
+  set_valid_inputs
+}
+
+test_github_webhook_validation_failure_does_not_partially_publish_traefik() {
+  test_begin 'invalid webhook renders fail before static or dynamic Traefik config is published'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/github-webhook-atomicity-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths github-webhook-atomicity
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+
+  local release="$TEST_TMP/github-webhook-atomicity-release"
+  local template_dir="$release/deploy/docker/all-in-one/traefik"
+  mkdir -p "$template_dir"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/traefik.template.yml" "$template_dir/traefik.template.yml"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/edge-routes.template.yml" "$template_dir/edge-routes.template.yml"
+  printf 'broken webhook render\n' >"$template_dir/github-webhook.template.yml"
+  OPENFLARE_INSTALL_DIR=$release
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+
+  printf 'previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'previous webhook config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+
+  expect_failure_with 'exact POST webhook path' render_traefik_configuration || return 1
+  assert_eq 'previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished after webhook validation failure' || return 1
+  assert_eq 'previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished after webhook validation failure' || return 1
+  assert_eq 'previous webhook config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml")" 'webhook config remains unchanged after webhook validation failure' || return 1
+
+  # The missing-template failure mode from the reliability report has the
+  # same ordering contract: nothing in the three-file set may be published.
+  rm -f -- "$template_dir/github-webhook.template.yml"
+  printf 'second previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'second previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'second previous webhook config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+  expect_failure_with 'github-webhook.template.yml' render_traefik_configuration || return 1
+  assert_eq 'second previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished when the webhook template is missing' || return 1
+  assert_eq 'second previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished when the webhook template is missing' || return 1
+  assert_eq 'second previous webhook config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml")" 'webhook config remains unchanged when the webhook template is missing' || return 1
   set_valid_inputs
 }
 
@@ -4789,6 +5018,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
   : >"$order"
   if ! (
     assert_full_install_integrations() { :; }
+    installation_foreign_stack_guard_or_die() { :; }
     preflight_platform_gate() { :; }
     preflight_all() { :; }
     installer_updater_exclusion_check() { :; }
@@ -5684,6 +5914,82 @@ test_release_checkout_normalizes_permissions() {
     test_fail 'release module still contains a recursive chmod'
     return 1
   fi
+}
+
+test_git_network_operations_are_bounded_and_noninteractive() {
+  test_begin 'release git network operations are noninteractive, stall-bounded, and wall-clock-bounded'
+  local rc=0
+  ( trap - EXIT; installer_exec_with_timeout 1 sh -c 'sleep 5' ) >/dev/null 2>&1 || rc=$?
+  assert_eq 124 "$rc" 'timeout helper returns the conventional timeout status' || return 1
+
+  # A BusyBox-shaped timeout applet must not be trusted for the 124 contract:
+  # if it is used here it exits 143 immediately, while the Python fallback is
+  # expected to enforce the one-second deadline itself and return 124.
+  if command_exists python3; then
+    local timeout_python_bin="$TEST_TMP/timeout-python-bin"
+    mkdir -p "$timeout_python_bin"
+    ln -s "$(command -v python3)" "$timeout_python_bin/python3"
+    ln -s "$(command -v sh)" "$timeout_python_bin/sh"
+    cat >"$timeout_python_bin/timeout" <<'EOF_BUSYBOX_TIMEOUT'
+#!/bin/sh
+if [ "${1:-}" = '--version' ]; then
+  echo 'timeout: unrecognized option: version'
+  exit 1
+fi
+exit 143
+EOF_BUSYBOX_TIMEOUT
+    chmod 755 "$timeout_python_bin/timeout"
+    rc=0
+    (
+      trap - EXIT
+      PATH=$timeout_python_bin installer_exec_with_timeout 1 sh -c 'while :; do :; done'
+    ) >/dev/null 2>&1 || rc=$?
+    assert_eq 124 "$rc" 'non-GNU timeout applets are bypassed for a bounded interpreter fallback' || return 1
+  fi
+
+  local fakebin="$TEST_TMP/fake-git-bin"
+  local git_log="$TEST_TMP/fake-git.log"
+  mkdir -p "$fakebin"
+  cat >"$fakebin/git" <<'EOF_FAKE_GIT'
+#!/bin/sh
+{
+  printf 'terminal=%s\n' "${GIT_TERMINAL_PROMPT-unset}"
+  printf 'gitaskpass=%s\n' "${GIT_ASKPASS-unset}"
+  printf 'sshaskpass=%s\n' "${SSH_ASKPASS-unset}"
+  printf 'ssh=%s\n' "${GIT_SSH_COMMAND-unset}"
+  printf 'args='
+  for arg in "$@"; do
+    printf '<%s>' "$arg"
+  done
+  printf '\n'
+} >>"${FAKE_GIT_LOG:?}"
+EOF_FAKE_GIT
+  chmod 755 "$fakebin/git"
+  (
+    export PATH="$fakebin:$PATH"
+    export FAKE_GIT_LOG=$git_log
+    release_git_network_exec -C /tmp fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
+  ) >/dev/null 2>&1 || {
+    test_fail 'fake bounded git invocation failed'
+    return 1
+  }
+  grep -Fqx 'terminal=0' "$git_log" || {
+    test_fail 'git credential prompting was not disabled'; return 1; }
+  grep -Fqx 'gitaskpass=' "$git_log" || {
+    test_fail 'Git askpass prompting was not disabled'; return 1; }
+  grep -Fqx 'sshaskpass=' "$git_log" || {
+    test_fail 'SSH askpass prompting was not disabled'; return 1; }
+  grep -Fqx 'ssh=ssh -o BatchMode=yes' "$git_log" || {
+    test_fail 'SSH batch mode was not enabled for git network operations'; return 1; }
+  grep -Fq 'args=<-c><credential.interactive=false><-c><http.lowSpeedLimit=1><-c><http.lowSpeedTime=30><-C></tmp><fetch>' "$git_log" || {
+    test_fail "git noninteractive credential or low-speed stall bounds missing from invocation: $(cat "$git_log")"; return 1; }
+
+  grep -Fq 'release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" fetch' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'release fetch does not use the bounded network wrapper'; return 1; }
+  grep -Fq 'release_git_network_exec clone --no-checkout' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'release clone does not use the bounded network wrapper'; return 1; }
+  grep -Fq 'release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" checkout --detach' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'partial-clone checkout backfill does not use the bounded network wrapper'; return 1; }
 }
 
 test_exact_release_checkout() {
@@ -6623,8 +6929,286 @@ test_install_lock_concurrency_and_stale_reclaim() {
   installer_acquire_install_lock
   rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
   INSTALLER_LOCK_DIR=''
+
+  # Cleanup releases only a lock that still names this process; a lock a
+  # peer has since claimed at the same path is left exactly where it is.
+  local saved_lock_tmpdir=$INSTALLER_TMPDIR
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_lock_tmpdir
+  INSTALLER_LOCK_DIR=''
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'installer_cleanup deleted a lock naming another pid'
+    return 1
+  }
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_lock_tmpdir
+  INSTALLER_LOCK_DIR=''
+  assert_eq 999999 "$(cat "$OPENFLARE_CONFIG_ROOT/.install.lock/pid")" 'installer_cleanup kept a legacy lock naming another pid' || return 1
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  rmdir -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  # Delayed-contender reclaim: under the reclaim guard the helper re-reads
+  # the lock and deletes it only if it still names the classified pid. When a
+  # peer has already re-acquired (a different pid now at the path), the
+  # peer's lock is left in place — same inode, never moved aside, so the
+  # lockpath is never vacated for a third contender to claim.
+  local lockfile="$OPENFLARE_CONFIG_ROOT/.install.lock" inode_before inode_after
+  printf '%s\n' '424242' >"$lockfile"
+  inode_before=$(ls -i "$lockfile" | awk '{print $1}')
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  inode_after=$(ls -i "$lockfile" | awk '{print $1}')
+  assert_eq 424242 "$(cat "$lockfile")" 'peer lock kept after raced reclaim' || return 1
+  assert_eq "$inode_before" "$inode_after" 'peer lock never moved during raced reclaim' || return 1
+  if compgen -G "$lockfile.stale.*" >/dev/null || [[ -e $lockfile.reclaim ]]; then
+    test_fail 'raced reclaim left a stale lock or reclaim guard behind'
+    return 1
+  fi
+  rm -f -- "$lockfile"
+
+  mkdir -p "$lockfile"
+  printf '%s\n' '424242' >"$lockfile/pid"
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  assert_eq 424242 "$(cat "$lockfile/pid")" 'legacy peer lock kept after raced reclaim' || return 1
+  [[ ! -e $lockfile.reclaim ]] || { test_fail 'legacy raced reclaim left its guard behind'; return 1; }
+  rm -f -- "$lockfile/pid"
+  rmdir -- "$lockfile"
+
+  # A reclaim guard held by a live peer means that peer is mid-reclaim: this
+  # contender leaves both the lock and the guard alone and lets the caller's
+  # retry loop re-read the outcome.
+  printf '%s\n' '999999' >"$lockfile"
+  printf '%s\n' "$$" >"$lockfile.reclaim"
+  installer_reclaim_stale_lock "$lockfile" '999999'
+  assert_eq 999999 "$(cat "$lockfile")" 'lock untouched while a live peer holds the reclaim guard' || return 1
+  assert_eq "$$" "$(cat "$lockfile.reclaim")" 'live peer reclaim guard untouched' || return 1
+  rm -f -- "$lockfile.reclaim"
+
+  # A guard naming a dead pid is an interrupted reclaim: fail closed, keep
+  # the lock and the guard for the operator to verify.
+  printf '%s\n' '999999' >"$lockfile.reclaim"
+  expect_failure_with 'reclaim guard' installer_reclaim_stale_lock "$lockfile" '999999' || return 1
+  assert_eq 999999 "$(cat "$lockfile")" 'lock kept behind an interrupted reclaim guard' || return 1
+  [[ -f $lockfile.reclaim ]] || { test_fail 'interrupted reclaim guard was removed automatically'; return 1; }
+  rm -f -- "$lockfile.reclaim" "$lockfile"
+
+  # Cleanup releases a reclaim guard this process still holds (an exit
+  # mid-reclaim), but never a guard that names another pid.
+  local saved_guard_tmpdir=$INSTALLER_TMPDIR
+  printf '%s\n' "$$" >"$lockfile.reclaim"
+  INSTALLER_LOCK_RECLAIM_GUARD="$lockfile.reclaim"
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  [[ ! -e $lockfile.reclaim ]] || { INSTALLER_TMPDIR=$saved_guard_tmpdir; test_fail 'installer_cleanup kept its own reclaim guard'; return 1; }
+  printf '%s\n' '424242' >"$lockfile.reclaim"
+  INSTALLER_LOCK_RECLAIM_GUARD="$lockfile.reclaim"
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_guard_tmpdir
+  assert_eq 424242 "$(cat "$lockfile.reclaim")" 'installer_cleanup kept a reclaim guard naming another pid' || return 1
+  rm -f -- "$lockfile.reclaim"
 }
 
+
+test_install_lock_reclaim_delayed_contender() {
+  test_begin 'a contender delayed during stale reclaim cannot delete the winner lock'
+  use_isolated_install_paths lockrace
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  local race_dir="$TEST_TMP/lock-race"
+  mkdir -p "$race_dir"
+  local real_ln
+  real_ln=$(command -v ln) || {
+    test_fail 'ln not found for lock race fixture'
+    return 1
+  }
+  # The delayed contender pauses after stale classification, just before it
+  # claims the reclaim guard — the exact window the old unconditional rm -f
+  # raced in. Only the guard link is delayed; the lock link itself is not.
+  # It signals through a marker file so the winner starts deterministically
+  # inside that window instead of racing to it.
+  cat >"$race_dir/ln" <<EOF_RACE_LN
+#!/bin/sh
+for last; do :; done
+case \$last in
+  *.install.lock.reclaim)
+    : >"$race_dir/ln-entered"
+    sleep 2
+    ;;
+esac
+exec "$real_ln" "\$@"
+EOF_RACE_LN
+  chmod 755 "$race_dir/ln"
+
+  local racer='
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    installer_init_core
+    OPENFLARE_CONFIG_ROOT=$2
+    installer_acquire_install_lock
+    printf "%s\n" "$$" >"$3"
+    sleep "$4"
+  '
+  rm -f -- "$race_dir/ln-entered" "$race_dir/loser.result" "$race_dir/winner.result"
+  ( PATH="$race_dir:$PATH" bash -c "$racer" _ "$INSTALLER_ROOT" "$OPENFLARE_CONFIG_ROOT" "$race_dir/loser.result" 0 ) \
+    >"$race_dir/loser.out" 2>"$race_dir/loser.err" &
+  local loser_pid=$!
+  local waited=0
+  while [[ ! -f $race_dir/ln-entered && $waited -lt 100 ]]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  if [[ ! -f $race_dir/ln-entered ]]; then
+    kill "$loser_pid" 2>/dev/null || true
+    wait "$loser_pid" 2>/dev/null || true
+    test_fail 'delayed contender never reached the reclaim guard'
+    return 1
+  fi
+  ( bash -c "$racer" _ "$INSTALLER_ROOT" "$OPENFLARE_CONFIG_ROOT" "$race_dir/winner.result" 5 ) \
+    >"$race_dir/winner.out" 2>"$race_dir/winner.err" &
+  local winner_pid=$!
+  local loser_rc=0 winner_rc=0
+  wait "$loser_pid" || loser_rc=$?
+  wait "$winner_pid" || winner_rc=$?
+
+  assert_eq 0 "$winner_rc" "winning contender acquired the lock cleanly: $(cat "$race_dir/winner.err")" || return 1
+  [[ -f $race_dir/winner.result ]] || {
+    test_fail 'winning contender did not record its lock acquisition'
+    return 1
+  }
+  if ((loser_rc == 0)); then
+    test_fail 'delayed contender also acquired the lock; both installers would now mutate concurrently'
+    return 1
+  fi
+  [[ ! -f $race_dir/loser.result ]] || {
+    test_fail 'delayed contender recorded a lock acquisition'
+    return 1
+  }
+  grep -Fq 'E_INSTALL_LOCK' "$race_dir/loser.err" || {
+    test_fail "delayed contender failed for an unexpected reason: $(cat "$race_dir/loser.err")"
+    return 1
+  }
+  if compgen -G "$OPENFLARE_CONFIG_ROOT/.install.lock.stale.*" >/dev/null || [[ -e $OPENFLARE_CONFIG_ROOT/.install.lock.reclaim ]]; then
+    test_fail 'lock race left a displaced lock or reclaim guard behind'
+    return 1
+  fi
+}
+
+test_s_client_probes_are_time_bounded() {
+  test_begin 'openssl s_client probes are wall-clock bounded and fail closed'
+  local fakebin="$TEST_TMP/fake-openssl-bin"
+  mkdir -p "$fakebin"
+  local rc=0 start elapsed
+
+  # Fast path first: a responsive peer still succeeds through the wrapper,
+  # and the local-file x509 parse stays unbounded-but-instant.
+  cat >"$fakebin/openssl" <<'EOF_OPENSSL_FAST'
+#!/bin/sh
+printf 'fake-openssl-cert\n'
+exit 0
+EOF_OPENSSL_FAST
+  chmod 755 "$fakebin/openssl"
+  (
+    trap - EXIT
+    export PATH="$fakebin:$PATH"
+    EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS=5
+    edge_openssl s_client -connect 127.0.0.1:443 -servername example.com </dev/null \
+      >"$TEST_TMP/sclient-fast.scan" 2>"$TEST_TMP/sclient-fast.err" || exit 1
+    edge_openssl x509 -noout -enddate <"$TEST_TMP/sclient-fast.scan" >/dev/null || exit 1
+  ) || {
+    test_fail 'bounded edge_openssl broke the responsive-peer path'
+    return 1
+  }
+
+  # Hung peer: the listener accepts TCP (the fake openssl is already past
+  # connect) but never answers. Every s_client surface must cut it with the
+  # one-second deadline instead of waiting out the fake's 15s sleep.
+  cat >"$fakebin/openssl" <<'EOF_OPENSSL_HUNG'
+#!/bin/sh
+if [ "${1:-}" = s_client ]; then
+  sleep 15
+fi
+exit 0
+EOF_OPENSSL_HUNG
+  chmod 755 "$fakebin/openssl"
+  export PATH="$fakebin:$PATH"
+  EDGE_OPENSSL_S_CLIENT_TIMEOUT_SECONDS=1
+
+  start=$(date +%s); rc=0
+  edge_openssl s_client -connect 127.0.0.1:443 -servername example.com \
+    </dev/null >"$TEST_TMP/sclient-hung.scan" 2>"$TEST_TMP/sclient-hung.err" || rc=$?
+  elapsed=$(( $(date +%s) - start ))
+  assert_eq 124 "$rc" 'hung s_client returns the timeout status' || return 1
+  ((elapsed <= 5)) || {
+    test_fail "hung s_client took ${elapsed}s; the deadline is not enforced"
+    return 1
+  }
+  grep -Fq 'timed out after 1 seconds' "$TEST_TMP/sclient-hung.err" || {
+    test_fail 'hung s_client produced no timeout note on stderr'
+    return 1
+  }
+
+  installer_prepare_tls_ca_bundle_or_die() { :; }
+  INSTALLER_ACME_OPENSSL_CA_ARGS=()
+  start=$(date +%s); rc=0
+  edge_certificate_inspect example.com || rc=$?
+  elapsed=$(( $(date +%s) - start ))
+  assert_eq 1 "$rc" 'edge certificate inspect fails closed on a hung handshake' || return 1
+  ((elapsed <= 5)) || {
+    test_fail "edge certificate inspect took ${elapsed}s on a hung handshake"
+    return 1
+  }
+  [[ $EDGE_CERT_OUTPUT == *'timed out after 1 seconds'* ]] || {
+    test_fail "edge certificate failure did not report the timeout: $EDGE_CERT_OUTPUT"
+    return 1
+  }
+
+  DOCTOR_CONSOLE_HOST=console.example.com
+  DOCTOR_API_HOST=''
+  DOCTOR_WEBHOOK_HOST=''
+  DOCTOR_WORKER_BASE=example.com
+  DOCTOR_FAIL=0
+  start=$(date +%s)
+  doctor_check_tls >"$TEST_TMP/doctor-hung.out" 2>&1
+  elapsed=$(( $(date +%s) - start ))
+  ((elapsed <= 8)) || {
+    test_fail "doctor TLS check took ${elapsed}s on a hung handshake; later checks would never run"
+    return 1
+  }
+  assert_eq 2 "$DOCTOR_FAIL" 'doctor reports FAIL for both hung TLS hosts' || return 1
+  grep -Fq 'FAIL  tls' "$TEST_TMP/doctor-hung.out" || {
+    test_fail "doctor hung-handshake output lacks the FAIL tls line: $(cat "$TEST_TMP/doctor-hung.out")"
+    return 1
+  }
+  grep -Fq 'timed out after 1 seconds' "$TEST_TMP/doctor-hung.out" || {
+    test_fail "doctor FAIL line does not explain the timeout: $(cat "$TEST_TMP/doctor-hung.out")"
+    return 1
+  }
+
+  OFCTL_CERT_PROBE_TIMEOUT_SECONDS=1
+  start=$(date +%s); rc=0
+  local cert_out
+  cert_out=$(ofctl_certificate_not_after example.com 2>/dev/null) || rc=$?
+  elapsed=$(( $(date +%s) - start ))
+  assert_eq 1 "$rc" 'ofctl certificate probe fails closed on a hung handshake' || return 1
+  [[ -z $cert_out ]] || {
+    test_fail "ofctl certificate probe returned data for a hung handshake: $cert_out"
+    return 1
+  }
+  ((elapsed <= 5)) || {
+    test_fail "ofctl certificate probe took ${elapsed}s on a hung handshake"
+    return 1
+  }
+}
 
 test_release_image_digest_enforcement() {
   test_begin 'release digest evidence is complete, exact, enforced after pull, and all RepoDigests are recorded'
@@ -7188,6 +7772,7 @@ doctor_test_run() {
         case $1 in
           -o) out=$2; shift ;;
           -I) head=1 ;;
+          --resolve) printf 'resolve %s\n' "$2" >>"$DOCTOR_TEST_CALLS"; shift ;;
           *) url=$1 ;;
         esac
         shift
@@ -7209,7 +7794,10 @@ doctor_test_run() {
     edge_openssl() {
       local IFS=' '
       case $1 in
-        s_client) printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' ;;
+        s_client)
+          printf 'openssl %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
+          printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'
+          ;;
         x509)
           case "$*" in
             *-enddate*) printf 'notAfter=Feb 20 12:00:00 2027 GMT\n' ;;
@@ -7434,6 +8022,81 @@ test_doctor_failures_exit_nonzero() {
   doctor_test_assert_no_secrets || return 1
 }
 
+test_doctor_containers_overlay_retires_plane_loopback() {
+  test_begin 'doctor does not require the plane-loopback the Containers overlay retires, and its hints carry the overlays'
+
+  # Base topology: a missing plane-loopback is still a failure, and the hint
+  # recreates it from the base file only.
+  doctor_test_fixture doctor-base-loopback
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "missing plane-loopback without the overlay fails ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  containers +plane-loopback: container does not exist' || return 1
+  if grep -Fq 'containers.yml' "$DOCTOR_TEST_OUT"; then
+    test_fail "base-topology hint names an overlay: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # Containers overlay: plane-loopback is retired, so its absence passes.
+  doctor_test_fixture doctor-containers-loopback
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "retired plane-loopback must not fail doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  if grep -Fq 'plane-loopback' "$DOCTOR_TEST_OUT"; then
+    test_fail "overlay doctor still mentions plane-loopback: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # A genuinely missing service gets a recreate hint with every overlay, and
+  # a stalled cell points at cell-controller only.
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\ncell-router|oa-cell-router-1|running|Up 2 hours (healthy)'/}
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":43,"ackStatus":"PENDING","issuedAt":"2026-12-05T11:00:00.000Z"}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing cell-router fails doctor' || return 1
+  doctor_test_expect_line '^FAIL  containers +cell-router: container does not exist' || return 1
+  doctor_test_expect_line "-f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml up -d cell-router" || return 1
+  doctor_test_expect_line 'the cell cannot pull from the plane: check the cell-controller container and its logs' || return 1
+  if grep -Fq 'plane-loopback' "$DOCTOR_TEST_OUT"; then
+    test_fail "overlay doctor hints mention plane-loopback: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+test_doctor_probes_the_traefik_bind_address() {
+  test_begin 'doctor probes TLS and the edge on the OF_TLS_BIND address Traefik publishes, loopback otherwise'
+
+  doctor_test_fixture doctor-edge-loopback
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "default bind doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  grep -Fq 'openssl s_client -connect 127.0.0.1:443 -servername console.example.com' "$DOCTOR_TEST_CALLS" || {
+    test_fail "default bind TLS probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  grep -Fq 'resolve openflare-doctor-probe.example.com:443:127.0.0.1' "$DOCTOR_TEST_CALLS" || {
+    test_fail "default bind edge probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+
+  doctor_test_fixture doctor-edge-bind
+  printf 'OF_TLS_BIND=203.0.113.10\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "pinned bind doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  grep -Fq 'openssl s_client -connect 203.0.113.10:443 -servername console.example.com' "$DOCTOR_TEST_CALLS" || {
+    test_fail "pinned bind TLS probe did not use OF_TLS_BIND: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  grep -Fq 'resolve openflare-doctor-probe.example.com:443:203.0.113.10' "$DOCTOR_TEST_CALLS" || {
+    test_fail "pinned bind edge probe did not use OF_TLS_BIND: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+  if grep -Fq '127.0.0.1:443' "$DOCTOR_TEST_CALLS"; then
+    test_fail "pinned bind still probes loopback: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-edge-wildcard
+  printf 'OF_TLS_BIND=0.0.0.0\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  grep -Fq 'openssl s_client -connect 127.0.0.1:443 ' "$DOCTOR_TEST_CALLS" || {
+    test_fail "wildcard bind TLS probe did not use loopback: $(cat "$DOCTOR_TEST_CALLS")"; return 1; }
+}
+
 test_doctor_standalone_trust_reporting() {
   test_begin 'doctor reports standalone trust mode, sandbox and quota enforcement'
   doctor_test_fixture doctor-trust
@@ -7593,6 +8256,31 @@ EOF_FAKE_COSIGN
     return 1
   }
 
+  # The acquisition smoke check is bounded too. This timeout double returns
+  # the conventional status immediately, so the test exercises classification
+  # rather than waiting for either real deadline.
+  mkdir -p "$work/timeout-bin"
+  cat >"$work/timeout-bin/timeout" <<'EOF_TIMEOUT_DOUBLE'
+#!/bin/sh
+if [ "${1:-}" = '--version' ]; then
+  echo 'timeout (GNU coreutils) 9.5'
+  exit 0
+fi
+exit 124
+EOF_TIMEOUT_DOUBLE
+  chmod 755 "$work/timeout-bin/timeout"
+  sigstore_acquire_with_timeout_double() {
+    PATH="$work/timeout-bin:$PATH" sigstore_acquire_cosign_or_die
+  }
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'smoke check within 30 seconds'     sigstore_acquire_with_timeout_double || return 1
+  unset -f sigstore_acquire_with_timeout_double
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  sigstore_acquire_cosign_or_die || {
+    test_fail 'pin-correct pre-staged cosign was rejected after the smoke timeout case'
+    return 1
+  }
+
   # positive verification passes and logs the exact identity
   printf 'clean evidence\n' >"$work/clean.txt"
   sigstore_verify_blob_or_die "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence' || {
@@ -7610,6 +8298,41 @@ EOF_FAKE_COSIGN
   printf 'TRUSTFAIL\n' >"$work/trustfail.txt"
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   expect_failure_with 'E_RELEASE_SIGNATURE_VERIFY'     sigstore_verify_blob_or_die "$work/trustfail.txt" "$work/bundle.json" v9.9.9 'test evidence' || return 1
+
+  # A stalled verifier is classified as a verification timeout, not as an
+  # identity/content rejection or an indefinite installer hang. The timeout
+  # double sits behind the same installer_exec_with_timeout seam and returns
+  # the conventional GNU-timeout status immediately.
+  sigstore_verify_with_timeout_double() {
+    PATH="$work/timeout-bin:$PATH" sigstore_verify_blob_or_die \
+      "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence'
+  }
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  sigstore_acquire_cosign_or_die || {
+    test_fail 'pin-correct pre-staged cosign was rejected before timeout classification'
+    return 1
+  }
+  expect_failure_with 'sigstore verification timed out after 120 seconds' \
+    sigstore_verify_with_timeout_double || return 1
+  unset -f sigstore_verify_with_timeout_double
+
+  # When no bounded executor exists at all, the verifier must fail closed with
+  # that precise reason rather than a misleading cosign execution failure.
+  mkdir -p "$work/restricted-bin"
+  local restricted_tool restricted_path
+  for restricted_tool in sed head cat tail tr; do
+    restricted_path=$(command -v "$restricted_tool") || {
+      test_fail "test host lacks $restricted_tool for the restricted-PATH fixture"; return 1; }
+    ln -s "$restricted_path" "$work/restricted-bin/$restricted_tool"
+  done
+  sigstore_verify_without_bounded_executor() {
+    PATH="$work/restricted-bin" sigstore_verify_blob_or_die \
+      "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence'
+  }
+  expect_failure_with 'unable to bound sigstore verification' \
+    sigstore_verify_without_bounded_executor || return 1
+  unset -f sigstore_verify_without_bounded_executor
+
   # a missing bundle never reaches cosign at all
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   expect_failure_with 'E_RELEASE_SIGNATURE_ASSET'     sigstore_verify_blob_or_die "$work/clean.txt" "$work/absent-bundle.json" v9.9.9 'test evidence' || return 1
@@ -8161,6 +8884,122 @@ test_ofctl_foreign_stack_guard() {
     OPENFLARE_ENV_FILE="$root/config/.env"
     installation_foreign_stack_guard_or_die
   )
+
+  # A failed docker ps (daemon restarting or unreachable) is not an empty
+  # project: the guard must fail closed with E_DOCKER instead of reporting
+  # "no foreign containers", which is the window that let a later compose
+  # run recreate a foreign project against its existing volumes. This holds
+  # with no env file present — exactly the foreign-stack scenario.
+  local noenv_root="$TEST_TMP/ofctl-foreign-noenv"
+  mkdir -p "$noenv_root/config"
+  chmod 700 "$noenv_root/config"
+  expect_failure_with 'E_DOCKER' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_controlled_docker() { return 1; }
+      command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+      OPENFLARE_CONFIG_ROOT=$2/config
+      OPENFLARE_ENV_FILE=$2/config/.env
+      installation_foreign_stack_guard_or_die
+    ' _ "$INSTALLER_ROOT" "$noenv_root"
+  [[ ! -e $noenv_root/config/.env ]] || {
+    test_fail 'docker-failure guard case unexpectedly had an env file'
+    return 1
+  }
+}
+
+test_ofctl_embedded_fetch_requests_are_time_bounded() {
+  test_begin 'embedded ofctl plane/updater fetch requests carry an abort deadline'
+  local plane_script updater_script
+  plane_script=$(ofctl_plane_request_script)
+  updater_script=$(ofctl_updater_request_script)
+  [[ $plane_script == *'signal: AbortSignal.timeout(30000)'* ]] || {
+    test_fail 'plane request script has no fetch timeout'
+    return 1
+  }
+  [[ $updater_script == *'signal: AbortSignal.timeout(30000)'* ]] || {
+    test_fail 'updater request script has no fetch timeout'
+    return 1
+  }
+
+  # Behavioral check where the tools exist: a loopback listener that accepts
+  # and never answers — or answers headers and then stalls the body — must
+  # abort the request instead of hanging. The shipped
+  # 30s deadline is shortened to 1s in the copied script under test so the
+  # suite stays fast; the static assertions above pin the production value.
+  # A port that is already occupied in the test environment skips only the
+  # behavioral half for that service.
+  if ! command_exists node; then
+    log_verbose 'node unavailable; behavioral fetch deadline check skipped'
+    return 0
+  fi
+  if ! command_exists python3; then
+    log_verbose 'python3 unavailable; behavioral fetch deadline check skipped'
+    return 0
+  fi
+  local holder="$TEST_TMP/fetch-holder.py"
+  cat >"$holder" <<'EOF_FETCH_HOLDER'
+import socket, sys, time
+port = int(sys.argv[1])
+ready = sys.argv[2]
+mode = sys.argv[3] if len(sys.argv) > 3 else "hang"
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", port))
+server.listen(4)
+with open(ready, "w") as fh:
+    fh.write("ready\n")
+conn, _addr = server.accept()
+if mode == "partial":
+    # Headers plus a partial body, then silence: fetch resolves but the
+    # response-body read must still be cut by the same deadline.
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+time.sleep(20)
+EOF_FETCH_HOLDER
+  printf 'test-token\n' >"$TEST_TMP/fetch-token"
+
+  local spec name port env_name mode ready server_pid waited script rc start elapsed
+  for spec in \
+    'plane 8787 PLANE_ADMIN_TOKEN_FILE hang' \
+    'plane-partial 8787 PLANE_ADMIN_TOKEN_FILE partial' \
+    'updater 8790 OPENFLARE_UPDATER_TOKEN_FILE hang' \
+    'updater-partial 8790 OPENFLARE_UPDATER_TOKEN_FILE partial'; do
+    IFS=' ' read -r name port env_name mode <<<"$spec"
+    case $name in
+      plane*) script=$(ofctl_plane_request_script) ;;
+      *) script=$(ofctl_updater_request_script) ;;
+    esac
+    script=$(printf '%s' "$script" | sed 's/AbortSignal.timeout(30000)/AbortSignal.timeout(1000)/')
+    ready="$TEST_TMP/fetch-ready.$name"
+    rm -f -- "$ready"
+    python3 "$holder" "$port" "$ready" "$mode" 2>"$TEST_TMP/fetch-holder.$name.err" &
+    server_pid=$!
+    waited=0
+    while [[ ! -f $ready && $waited -lt 30 ]] && kill -0 "$server_pid" 2>/dev/null; do
+      sleep 0.1
+      waited=$((waited + 1))
+    done
+    if [[ ! -f $ready ]]; then
+      kill "$server_pid" 2>/dev/null || true
+      wait "$server_pid" 2>/dev/null || true
+      log_verbose "loopback port $port unavailable; behavioral fetch check for $name skipped"
+      continue
+    fi
+    start=$(date +%s); rc=0
+    env "$env_name=$TEST_TMP/fetch-token" node -e "$script" GET /test '' \
+      >"$TEST_TMP/fetch.$name.out" 2>"$TEST_TMP/fetch.$name.err" || rc=$?
+    elapsed=$(( $(date +%s) - start ))
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+    assert_eq 2 "$rc" "$name fetch exits 2 when the peer never answers" || return 1
+    ((elapsed <= 8)) || {
+      test_fail "$name fetch took ${elapsed}s against a hung peer; the deadline is not enforced"
+      return 1
+    }
+  done
 }
 
 test_ofctl_uninstall_dry_run_keeps_data() {
@@ -8341,6 +9180,7 @@ test_ofctl_install_pull_failure_leaves_stack_untouched() {
     use_isolated_install_paths ofctl-pull-failure
     PULL_CALLS=$calls
     assert_full_install_integrations() { :; }
+    installation_foreign_stack_guard_or_die() { :; }
     preflight_platform_gate() { :; }
     preflight_all() { :; }
     installer_updater_exclusion_check() { :; }
@@ -8813,6 +9653,17 @@ test_ofctl_config_get_and_set() {
   )
   assert_eq '--reconfigure|43200000' "$(cat "$captured")" \
     'config set accepts the backup archive timeout key' || return 1
+
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s' "$*" "$OPENFLARE_BACKUP_JOB_TIMEOUT_MS" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BACKUP_JOB_TIMEOUT_MS 7200000 \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|7200000' "$(cat "$captured")" \
+    'config set accepts the backup job timeout key' || return 1
 
   if grep -q 'new.example.com' "$root/config/.env"; then
     test_fail 'config set bypassed the reconfigure path and wrote the env file itself'
@@ -9769,6 +10620,7 @@ INSTALLER_TESTS=(
   test_restore_never_sources_archive_env
   test_restore_verifies_archive_checksum
   test_atomic_writes
+  test_stale_atomic_and_clone_temps_are_swept_under_lock
   test_redaction_strips_terminal_controls
   test_dotenv_secret_preservation
   test_release_generated_secrets_from_manifest
@@ -9813,6 +10665,7 @@ INSTALLER_TESTS=(
   test_full_dry_run_enumerates_integration_gaps
   test_traefik_renderer_fixture_parity
   test_github_webhook_route_rendering_and_disable_cleanup
+  test_github_webhook_validation_failure_does_not_partially_publish_traefik
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
@@ -9839,6 +10692,8 @@ INSTALLER_TESTS=(
   test_plane_api_listener_identity_fails_closed
   test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
+  test_install_lock_reclaim_delayed_contender
+  test_s_client_probes_are_time_bounded
   test_updater_exclusion_active_interrupted_and_unknown
   test_repair_updater
   test_doctor_cli_parsing
@@ -9846,6 +10701,8 @@ INSTALLER_TESTS=(
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
   test_doctor_failures_exit_nonzero
+  test_doctor_containers_overlay_retires_plane_loopback
+  test_doctor_probes_the_traefik_bind_address
   test_doctor_standalone_trust_reporting
   test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
@@ -9854,6 +10711,7 @@ INSTALLER_TESTS=(
   test_public_ip_consensus_detection
   test_installer_forces_deterministic_locale
   test_release_checkout_normalizes_permissions
+  test_git_network_operations_are_bounded_and_noninteractive
   test_exact_release_checkout
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard
@@ -9867,6 +10725,7 @@ INSTALLER_TESTS=(
   test_ofctl_status_json_and_shim
   test_ofctl_release_alignment_guard
   test_ofctl_foreign_stack_guard
+  test_ofctl_embedded_fetch_requests_are_time_bounded
   test_ofctl_uninstall_dry_run_keeps_data
   test_ofctl_uninstall_reinstall_adopts_existing_state
   test_ofctl_install_pull_failure_leaves_stack_untouched

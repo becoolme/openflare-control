@@ -24,11 +24,17 @@ import type {
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
 
+export interface CellPublicTcpCapability {
+  address: string
+  portRange: [number, number]
+}
+
 export interface CellInfo {
   cellId: string
   clusterId: string
   revision: number
-  capabilities?: Record<string, boolean> | null
+  /** Mostly boolean feature bits; public TCP is the one structured capability. */
+  capabilities?: Record<string, boolean | CellPublicTcpCapability> | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
@@ -1386,6 +1392,16 @@ export function apiCreateD1(cell: string, teamId: string, name: string) {
     method: 'POST',
     body: { teamId, name },
   })
+}
+
+export function apiRenameD1(cell: string, databaseId: string, name: string) {
+  return consoleApi<{ database: D1DatabaseInfo }>(
+    `/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}`,
+    {
+      method: 'PATCH',
+      body: { name },
+    }
+  )
 }
 
 export function apiDeleteD1(cell: string, databaseId: string) {

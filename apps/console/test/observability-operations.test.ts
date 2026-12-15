@@ -179,6 +179,29 @@ describe('observability operations explorer', () => {
     }
   })
 
+  it('shows a loading row and busy Refresh and Apply controls while a load is in flight', async () => {
+    let resolveLoad: ((value: unknown) => void) | undefined
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve
+        })
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('Loading operations…')
+    expect(wrapper.text()).not.toContain('No management operations match')
+    const refresh = wrapper.findAll('button').find((b) => b.text() === 'Refresh')!
+    const apply = wrapper.findAll('button').find((b) => b.text() === 'Apply')!
+    expect(refresh.attributes('disabled')).toBeDefined()
+    expect(apply.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[aria-busy="true"]').exists()).toBe(true)
+    resolveLoad?.({ operations: [], nextCursor: null, hasMore: false })
+    await flush()
+    expect(wrapper.text()).not.toContain('Loading operations…')
+    expect(wrapper.text()).toContain('No management operations match these filters.')
+  })
+
   it('uses cursor pagination when loading older operations', async () => {
     api
       .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })
@@ -195,5 +218,50 @@ describe('observability operations explorer', () => {
     await flush()
     expect(String(api.mock.calls[1]?.[0] ?? '')).toContain('before=123%3Aop-1')
     expect(wrapper.text()).toContain('older')
+  })
+
+  it('keeps loaded rows visible behind a refresh banner when a later load fails', async () => {
+    api
+      .mockResolvedValueOnce({ operations: [row()], nextCursor: null, hasMore: false })
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({
+        operations: [row({ id: 'op-2', target: { key: 'fresh-key' } })],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('customer:42')
+
+    const refresh = wrapper.findAll('button').find((button) => button.text().includes('Refresh'))!
+    await refresh.trigger('click')
+    await flush()
+
+    // Rows stay mounted; the failure is a banner with a next step, not a raw-only page.
+    expect(wrapper.text()).toContain('customer:42')
+    expect(wrapper.text()).toContain("Couldn't refresh operations")
+    expect(wrapper.text()).toContain('Press Refresh to retry.')
+    expect(wrapper.text()).not.toContain('network down')
+
+    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry')!
+    await retry.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('fresh-key')
+    expect(wrapper.text()).not.toContain("Couldn't refresh operations")
+  })
+
+  it('shows a full error with a retry when the first load fails', async () => {
+    api
+      .mockRejectedValueOnce(new Error('plane unavailable'))
+      .mockResolvedValueOnce({ operations: [row()], nextCursor: null, hasMore: false })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain("Couldn't load operations.")
+    expect(wrapper.text()).toContain('plane unavailable')
+
+    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry')!
+    await retry.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('customer:42')
   })
 })

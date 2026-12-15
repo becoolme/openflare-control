@@ -402,6 +402,7 @@ async function copyIngress(w: WorkerInfo) {
       ),
     { silent: true }
   )
+  if (detail === undefined) return
   const host = canonicalHostname(detail?.hostnames ?? [])?.hostname
   if (!host) {
     useToasts().err(t('workers.noHostname', { name: w.name }))

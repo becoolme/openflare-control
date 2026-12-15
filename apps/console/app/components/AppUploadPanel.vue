@@ -211,6 +211,9 @@ function reset() {
   portEdited.value = false
   uploadProgress.value = null
   submitError.value = null
+  pollError.value = null
+  pollFailures = 0
+  lastPollOkAt.value = null
 }
 
 async function onItems(items: DataTransferItemLike[]) {
@@ -289,8 +292,12 @@ interface UploadResult {
 const result = ref<UploadResult | null>(null)
 const TERMINAL = new Set(['ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED'])
 const terminal = computed(() => !!result.value && TERMINAL.has(result.value.status))
+const pollError = ref<string | null>(null)
+const pollRefreshing = ref(false)
+const lastPollOkAt = ref<number | null>(null)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollAttempts = 0
+let pollFailures = 0
 let disposed = false
 
 function stopPolling() {
@@ -300,35 +307,87 @@ function stopPolling() {
   }
 }
 
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+
 function schedulePoll() {
   stopPolling()
-  if (disposed || !result.value || terminal.value || pollAttempts++ > 240) return
+  if (disposed || !result.value || terminal.value || pollError.value || isHidden()) return
+  if (pollAttempts++ > 240) {
+    pollError.value = 'Stopped checking the build status after repeated polls.'
+    return
+  }
   pollTimer = setTimeout(() => {
     pollTimer = null
-    void pollStatus()
-      .catch(() => undefined)
-      .then(() => schedulePoll())
+    void pollStatus().then(() => schedulePoll())
   }, 2500)
 }
 
-async function pollStatus() {
+/** One status read. A failure is recorded (and stops automatic polling) so
+ *  the panel can say the shown status is stale instead of freezing on
+ *  BUILDING with no sign anything is wrong. Returns whether it succeeded. */
+async function pollStatus(): Promise<boolean> {
   const current = result.value
-  if (!current) return
-  const res = await consoleApi<{ deployments: StandaloneDeployment[] }>(
-    `${standaloneApiPath(props.cell, props.teamId, current.name)}/deployments`
-  )
-  const found = (res.deployments ?? []).find((d) => d.deploymentId === current.deploymentId)
-  if (!found || disposed) return
-  result.value = {
-    ...current,
-    status: found.status ?? current.status,
-    error: found.error ?? null,
+  if (!current) return false
+  try {
+    const res = await consoleApi<{ deployments: StandaloneDeployment[] }>(
+      `${standaloneApiPath(props.cell, props.teamId, current.name)}/deployments`
+    )
+    const found = (res.deployments ?? []).find((d) => d.deploymentId === current.deploymentId)
+    if (disposed) return false
+    if (!found) throw new Error('the deployment is not in the deployments list yet')
+    result.value = {
+      ...current,
+      status: found.status ?? current.status,
+      error: found.error ?? null,
+    }
+    pollError.value = null
+    pollFailures = 0
+    lastPollOkAt.value = Date.now()
+    return true
+  } catch (error) {
+    if (disposed) return false
+    pollFailures++
+    pollError.value =
+      `Could not refresh the build status (${error instanceof Error ? error.message : String(error)}).` +
+      ' Showing the last known status.' +
+      (pollFailures > 1 ? ` (${pollFailures} consecutive failures)` : '')
+    return false
   }
 }
+
+async function refreshStatusManually() {
+  if (pollRefreshing.value || disposed) return
+  pollRefreshing.value = true
+  try {
+    if (await pollStatus()) {
+      // A successful manual check re-arms automatic polling, including
+      // after the attempt cap stopped it.
+      pollAttempts = 0
+      schedulePoll()
+    }
+  } finally {
+    pollRefreshing.value = false
+  }
+}
+
+// Pause polling while the tab is hidden; resume (with a fresh check) when it
+// becomes visible again, unless a poll failure already stopped automatic
+// polling for the operator to retry manually.
+function onUploadVisibilityChange() {
+  if (isHidden()) {
+    stopPolling()
+    return
+  }
+  if (!disposed && result.value && !terminal.value && !pollError.value) void refreshStatusManually()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onUploadVisibilityChange)
 
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onUploadVisibilityChange)
 })
 
 function uploadErrorMessage(error: unknown): string {
@@ -395,6 +454,9 @@ async function submit() {
   submitError.value = null
   uploadProgress.value = 0
   pollAttempts = 0
+  pollFailures = 0
+  pollError.value = null
+  lastPollOkAt.value = null
   const containerPath = standaloneApiPath(props.cell, props.teamId)
   const appPath = standaloneApiPath(props.cell, props.teamId, name)
   try {
@@ -651,8 +713,32 @@ const secretLabel = computed(
         <template v-else-if="result.status === 'FAILED'"
           >The build failed; the stage logs below keep the output.</template
         >
+        <template v-else-if="pollError">This status may be out of date.</template>
         <template v-else>The status and stage logs update as the build runs.</template>
       </p>
+      <UiBanner
+        v-if="pollError && !terminal"
+        tone="warn"
+        icon="warn"
+        role="alert"
+        data-upload-poll-error
+      >
+        <span>
+          {{ pollError }}
+          <span v-if="lastPollOkAt" class="muted"
+            >Last successful check {{ new Date(lastPollOkAt).toLocaleTimeString() }}.</span
+          >
+        </span>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="pollRefreshing"
+          data-upload-refresh-status
+          @click="refreshStatusManually"
+        >
+          {{ pollRefreshing ? 'Refreshing…' : 'Refresh status' }}
+        </UiButton>
+      </UiBanner>
       <div v-if="result.error" role="alert" class="aup-error" data-upload-build-error>
         <strong v-if="result.error.code">{{ result.error.code }}</strong>
         <span v-if="result.error.code && result.error.message">: </span>{{ result.error.message }}

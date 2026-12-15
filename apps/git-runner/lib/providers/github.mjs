@@ -13,12 +13,16 @@ import { isValidGitHubOwner, isValidGitHubRepositoryName, RunnerError } from 'op
  */
 export class GitHubProvider {
   /**
-   * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'> | null} client
-   * @param {{ tokenProvider?: (job: { jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
+   * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'> | null} client signing-capable client, when a GitHub App key is mounted
+   * @param {{ tokenProvider?: (job: { jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }) => Promise<{ token: string }>, statusClient?: Pick<import('../githubApp.mjs').GitHubAppClient, 'createCommitStatus'> | null }} [options]
+   *   `statusClient` delivers commit statuses with a caller-supplied token and
+   *   never signs, so a keyless runner that mints tokens through the plane can
+   *   still deliver statuses. It defaults to `client`.
    */
   constructor(client, options = {}) {
     this.client = client
     this.tokenProvider = options.tokenProvider ?? null
+    this.statusClient = options.statusClient ?? client
     this.id = 'github'
     this.displayName = 'GitHub'
   }
@@ -43,6 +47,24 @@ export class GitHubProvider {
       )
     }
     return this.client
+  }
+
+  /**
+   * Client able to deliver a commit status with an already-minted token.
+   * Signing credentials are not required, so a plane-token (keyless) runner
+   * qualifies through its status-only client.
+   *
+   * @returns {Pick<import('../githubApp.mjs').GitHubAppClient, 'createCommitStatus'>}
+   */
+  requireStatusClient() {
+    if (!this.statusClient) {
+      throw new RunnerError(
+        'GITHUB_APP_CREDENTIALS_UNAVAILABLE',
+        'no GitHub client is configured for commit status delivery',
+        { step: 'github-status' }
+      )
+    }
+    return this.statusClient
   }
 
   /**
@@ -93,7 +115,7 @@ export class GitHubProvider {
    * @param {import('./index.mjs').CommitStatusInput} status
    */
   async reportCommitStatus(job, credential, status) {
-    await this.requireClient().createCommitStatus({
+    await this.requireStatusClient().createCommitStatus({
       token: credential.token,
       owner: job.repositoryOwner,
       repo: job.repositoryName,

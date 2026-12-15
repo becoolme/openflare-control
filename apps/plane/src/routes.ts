@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
   loadRouteIndexSnapshot,
@@ -61,6 +62,8 @@ export interface AppDeps {
   adminToken?: string
   /** Console admin password for session sign-in (CONSOLE_AUTH_PASSWORD[_FILE]). */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]). */
+  setupToken?: string
   /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -107,8 +110,10 @@ export interface AppDeps {
   reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
-  /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
+  /** Optional legacy GitHub webhook secret. Undefined disables that fallback. */
   githubWebhookSecret?: string
+  /** Installer-configured App id paired with the legacy webhook secret. */
+  githubAppId?: string
   /** Public GitHub webhook URL registered in a created App's manifest. */
   githubWebhookUrl?: string
   /** GitHub API overrides for the App manifest/connect/install flow. */
@@ -130,6 +135,9 @@ export interface AppDeps {
   d1TransferArtifactMaxBytes?: number
   d1TransferTeamQuotaBytes?: number
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Normally constructed by createApp. */
+  d1TransferQuota?: import('./d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -260,7 +268,14 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const buildRunnerToken = resolveBuildRunnerToken(deps.buildRunnerToken)
-  const adminApp = createAdminApp({ ...deps, gitRunnerToken, buildRunnerToken })
+  // Import uploads and export ingest are separate routers, but they write the
+  // same artifact store. Compose one reservation ledger so their in-flight
+  // byte budgets are enforced against each other as well as durable rows.
+  const d1TransferQuota =
+    deps.d1TransferQuota ??
+    new D1TransferQuota(deps.d1TransferTeamQuotaBytes, deps.d1TransferTeamMaxArtifacts)
+  const sharedDeps = { ...deps, d1TransferQuota }
+  const adminApp = createAdminApp({ ...sharedDeps, gitRunnerToken, buildRunnerToken })
   const respondError = (c: Context, error: unknown): Response =>
     errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its
@@ -352,13 +367,20 @@ export function createApp(deps: AppDeps): Hono {
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
-      teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      teardownPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        ids
+      ),
     wake: (ids: string[]) =>
-      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+      wakeAppPreviews(
+        { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },
+        ids
+      ),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+    legacyAppId: deps.githubAppId,
     secrets: deps.secrets,
     previews,
     authorizePreviewLabel,
@@ -379,7 +401,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
-  registerInternalCellRoutes(app, deps, (c, error) => respondError(c, error))
+  registerInternalCellRoutes(app, sharedDeps, (c, error) => respondError(c, error))
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
   app.route('/', adminApp)

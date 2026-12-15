@@ -5,6 +5,7 @@ import { paramText } from '~/utils/routeParam'
 import type { TrafficAnalytics } from '~/types/generated/plane-openapi.v1'
 import { DEFAULT_METRIC_RANGE, METRIC_RANGES, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes, formatCount, exactBytes, exactCount } from '~/utils/format'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Workers',
@@ -18,6 +19,7 @@ definePageMeta({
   ],
 })
 
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail } = useWorkerDetail(name)
@@ -30,6 +32,9 @@ const hostnames = computed(() =>
 
 const hostname = ref('')
 const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
+/** The selection `data` was loaded for; shown until the new load lands. */
+const loadedHostname = ref('')
+const loadedRange = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 const data = ref<TrafficAnalytics | null>(null)
 const pending = ref(false)
 const error = ref<string | null>(null)
@@ -62,11 +67,17 @@ async function load() {
     granularity: granularity.value,
     top: '10',
   })
+  const requestedHostname = hostname.value
+  const requestedRange = range.value
   try {
     const result = await consoleApi<TrafficAnalytics>(
       `/api/v1/teams/${encodeURIComponent(team)}/analytics?${params.toString()}`
     )
-    if (mine === seq) data.value = result
+    if (mine === seq) {
+      data.value = result
+      loadedHostname.value = requestedHostname
+      loadedRange.value = requestedRange
+    }
   } catch (e) {
     if (mine === seq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -79,71 +90,75 @@ onMounted(() => void load())
 
 const requestSeries = computed(() => [
   {
-    label: 'Requests',
+    label: t('overview.requests'),
     points: (data.value?.points ?? []).map((p) => ({ t: p.t, v: p.requests })),
   },
 ])
 const bytesSeries = computed(() => [
   {
-    label: 'Out',
+    label: t('worker.analytics.seriesOut'),
     points: (data.value?.points ?? []).map((p) => ({ t: p.t, v: p.bytesOut })),
   },
   {
-    label: 'In',
+    label: t('worker.analytics.seriesIn'),
     points: (data.value?.points ?? []).map((p) => ({ t: p.t, v: p.bytesIn })),
     dashed: true,
   },
 ])
 const visitorSeries = computed(() => [
   {
-    label: 'Visitors',
+    label: t('worker.analytics.seriesVisitors'),
     points: (data.value?.points ?? []).map((p) => ({ t: p.t, v: p.visitors })),
   },
 ])
 const errorRequests = computed(() => data.value?.totals.requestsByStatus['5xx'] ?? 0)
+/** A reload is running while the previous selection's data stays on screen. */
+const updating = computed(() => pending.value && !!data.value)
 const rangeLabel = computed(
-  () => METRIC_RANGES.find((r) => r.key === range.value)?.label ?? range.value
+  () => METRIC_RANGES.find((r) => r.key === loadedRange.value)?.label ?? loadedRange.value
 )
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 16px">
+  <div style="display: flex; flex-direction: column; gap: 16px" :aria-busy="pending || undefined">
     <div class="pnl-acts" style="display: flex; justify-content: flex-end; flex-wrap: wrap">
-      <UiSelect v-model="hostname" aria-label="Hostname">
+      <UiSelect v-model="hostname" :disabled="pending" :aria-label="t('worker.analytics.hostnameAria')">
         <option v-for="host in hostnames" :key="host" :value="host">{{ host }}</option>
       </UiSelect>
-      <UiSelect v-model="range" aria-label="Range">
+      <UiSelect v-model="range" :disabled="pending" :aria-label="t('worker.analytics.rangeAria')">
         <option v-for="r in METRIC_RANGES" :key="r.key" :value="r.key">{{ r.label }}</option>
       </UiSelect>
     </div>
 
     <section v-if="hostnames.length === 0" class="card pnl-empty" data-empty>
-      This worker has no verified hostname. Analytics starts once a domain is attached and
-      receiving traffic.
+      {{ t('worker.analytics.emptyNoHostname') }}
     </section>
     <section v-else-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">
       {{ error }}
     </section>
-    <UiSkeletonPage v-else-if="pending && !data" label="Loading traffic analytics…" />
+    <UiSkeletonPage v-else-if="pending && !data" :label="t('worker.analytics.loading')" />
 
     <template v-else-if="data">
       <div class="ta-meta">
-        <span class="muted" style="font-size: 12.5px">{{ hostname }} · last {{ rangeLabel }}</span>
-        <UiBadge v-if="data.approximate" tone="warn">approximate</UiBadge>
+        <span class="muted" style="font-size: 12.5px">{{
+          t('worker.analytics.lastRange', { hostname: loadedHostname, range: rangeLabel })
+        }}</span>
+        <UiBadge v-if="updating" tone="neu">{{ t('worker.analytics.updating') }}</UiBadge>
+        <UiBadge v-if="data.approximate" tone="warn">{{ t('worker.analytics.approximate') }}</UiBadge>
       </div>
 
       <div class="ta-cards">
         <div class="card ta-stat">
-          <span class="muted">Requests</span>
+          <span class="muted">{{ t('overview.requests') }}</span>
           <strong :title="exactCount(data.totals.requests)">{{ formatCount(data.totals.requests) }}</strong>
         </div>
         <div class="card ta-stat">
-          <span class="muted">Visitors</span>
+          <span class="muted">{{ t('worker.analytics.visitors') }}</span>
           <strong :title="exactCount(data.totals.visitors)">{{ formatCount(data.totals.visitors) }}</strong>
-          <small class="muted">one per UTC day</small>
+          <small class="muted">{{ t('worker.analytics.perDay') }}</small>
         </div>
         <div class="card ta-stat">
-          <span class="muted">Bandwidth out</span>
+          <span class="muted">{{ t('worker.analytics.bandwidthOut') }}</span>
           <strong :title="exactBytes(data.totals.bytesOut)">{{ formatBytes(data.totals.bytesOut) }}</strong>
         </div>
         <div class="card ta-stat">
@@ -153,19 +168,19 @@ const rangeLabel = computed(
       </div>
 
       <div class="mc-grid-wrap">
-        <MetricChart data-chart="requests" title="Requests" :series="requestSeries" :format="formatCount" />
-        <MetricChart data-chart="bandwidth" title="Bytes" :series="bytesSeries" :format="formatBytes" />
-        <MetricChart data-chart="visitors" title="Visitors" :series="visitorSeries" :format="formatCount" />
+        <MetricChart data-chart="requests" :title="t('overview.requests')" :series="requestSeries" :format="formatCount" />
+        <MetricChart data-chart="bandwidth" :title="t('worker.analytics.bytes')" :series="bytesSeries" :format="formatBytes" />
+        <MetricChart data-chart="visitors" :title="t('worker.analytics.visitors')" :series="visitorSeries" :format="formatCount" />
       </div>
 
       <div class="ta-grid">
         <section class="card" style="padding: 14px 16px">
           <div class="ta-head">
-            <h2>Top paths</h2>
-            <UiBadge v-if="!data.topPathsEnabled" tone="neu">off</UiBadge>
+            <h2>{{ t('worker.analytics.topPaths') }}</h2>
+            <UiBadge v-if="!data.topPathsEnabled" tone="neu">{{ t('overview.off') }}</UiBadge>
           </div>
           <p v-if="!data.topPathsEnabled" class="muted" style="font-size: 12.5px; margin: 0">
-            Top Paths is opt-in per project and currently off, so paths are not collected.
+            {{ t('worker.analytics.topPathsOffBody') }}
           </p>
           <table v-else-if="data.topPaths.length" class="tbl">
             <tbody>
@@ -176,11 +191,11 @@ const rangeLabel = computed(
               </tr>
             </tbody>
           </table>
-          <p v-else class="muted" style="font-size: 12.5px; margin: 0">No path data yet.</p>
+          <p v-else class="muted" style="font-size: 12.5px; margin: 0">{{ t('worker.analytics.noPathData') }}</p>
         </section>
 
         <section class="card" style="padding: 14px 16px">
-          <div class="ta-head"><h2>Countries</h2></div>
+          <div class="ta-head"><h2>{{ t('worker.analytics.countries') }}</h2></div>
           <table v-if="data.topCountries.length" class="tbl">
             <tbody>
               <tr v-for="row in data.topCountries" :key="row.country">
@@ -189,12 +204,12 @@ const rangeLabel = computed(
               </tr>
             </tbody>
           </table>
-          <p v-else class="muted" style="font-size: 12.5px; margin: 0">No geo data yet.</p>
+          <p v-else class="muted" style="font-size: 12.5px; margin: 0">{{ t('worker.analytics.noGeoData') }}</p>
         </section>
       </div>
 
       <section class="card" style="padding: 14px 16px">
-        <div class="ta-head"><h2>Status and methods</h2></div>
+        <div class="ta-head"><h2>{{ t('worker.analytics.statusAndMethods') }}</h2></div>
         <div class="ta-chips">
           <span
             v-for="(count, cls) in data.totals.requestsByStatus"

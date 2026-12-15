@@ -3,11 +3,13 @@
 import { paramText } from '~/utils/routeParam'
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
 import type { DomainConnectOffer } from '~/utils/hostnames'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
@@ -26,16 +28,20 @@ const wpath = () => {
 const { copy } = useCopy()
 const newHostname = ref('')
 const hostError = ref<string | null>(null)
+const hostErrors = ref<Record<string, string | null>>({})
+function setHostError(hostname: string, message: string | null) {
+  hostErrors.value = { ...hostErrors.value, [hostname]: message }
+}
 async function addHostname() {
   hostError.value = null
   const host = newHostname.value.trim().toLowerCase()
   if (hasObviousHostnameInputError(newHostname.value)) {
-    hostError.value = 'Enter a valid hostname like api.example.com'
+    hostError.value = t('worker.domains.invalidHostname')
     return
   }
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: `hostname ${host} attached` }
+    { success: t('worker.domains.attached', { hostname: host }) }
   )
   if (done !== undefined) {
     newHostname.value = ''
@@ -86,8 +92,12 @@ const lastPublication = computed(() => {
 })
 async function setRouting(hostname:string,enabled:boolean) {
   const cell = activeCell.value
+  setHostError(hostname, null)
   const result = await action.run(() => consoleApi<{revision:number|null}>(wpath()+'/default-hostname',{method:'PUT',body:{hostname,enabled}}))
-  hostError.value = action.error.value
+  // A run blocked by an in-flight action returns immediately with pending still
+  // set and action.error still holding that other action's result — applying
+  // it here would attribute the wrong error to this hostname.
+  if (!action.pending.value) setHostError(hostname, action.error.value)
   if (result) {
     verificationPublication.value = {cell,revision:result.revision}
     await refresh()
@@ -95,32 +105,39 @@ async function setRouting(hostname:string,enabled:boolean) {
 }
 async function verifyHostname(host: string) {
   const cell = activeCell.value
+  setHostError(host, null)
   const done = await action.run(() => consoleApi<{ revision: number | null }>(`${wpath()}/hostnames/${encodeURIComponent(host)}/verify`, { method: 'POST' }))
-  hostError.value = action.error.value
+  if (!action.pending.value) setHostError(host, action.error.value)
   if (done) {
     verificationPublication.value = { cell, revision: done.revision }
     await refresh()
   }
 }
 async function checkTls(host: string) {
+  setHostError(host, null)
   const done = await action.run(() =>
     consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}/tls-check`, { method: 'POST' })
   )
-  hostError.value = action.error.value
+  if (!action.pending.value) setHostError(host, action.error.value)
   if (done !== undefined) await refresh()
 }
 async function renew(host: string) {
+  setHostError(host, null)
   newHostname.value = host
   await addHostname()
+  if (hostError.value) {
+    setHostError(host, hostError.value)
+    hostError.value = null
+  }
 }
 async function removeHostname(host: string) {
-  hostError.value = null
+  setHostError(host, null)
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
-    { success: `hostname ${host} detached` }
+    { success: t('worker.domains.detached', { hostname: host }) }
   )
   if (done !== undefined) await refresh()
-  else hostError.value = action.error.value
+  else if (!action.pending.value) setHostError(host, action.error.value)
 }
 async function copyHostname(host: string) {
   await copy(workerUrl(host))
@@ -138,6 +155,7 @@ async function copyHostname(host: string) {
       :domain-connect="domainConnect"
       @routing="setRouting"
       :error="hostError"
+      :errors="hostErrors"
       :pending="action.pending.value"
       @verify="verifyHostname"
       @tls-check="checkTls"

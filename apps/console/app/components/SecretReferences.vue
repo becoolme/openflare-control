@@ -31,17 +31,17 @@ async function openWorker(ref: WorkerReference) {
     <header class="pnl-h"
       ><h4 class="pnl-t">Worker references</h4>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+        ><UiButton size="sm" :loading="status === 'pending'" @click="refresh()"
           ><UiIcon name="redo" :size="12" />Refresh</UiButton
         ></div
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
-    <UiSkeleton v-else-if="status !== 'success'" :lines="2" />
-    <p v-else-if="!data?.workers.length" class="pnl-empty"
+    <UiSkeleton v-if="!data && status === 'pending'" :lines="2" />
+    <p v-else-if="data && !data.workers?.length" class="pnl-empty"
       >No saved or selected worker versions reference this secret.</p
     >
-    <table v-else class="tbl">
+    <table v-else-if="data" class="tbl">
       <thead
         ><tr><th>Worker</th><th>Cell</th><th>Reference</th><th>Versions</th></tr></thead
       >

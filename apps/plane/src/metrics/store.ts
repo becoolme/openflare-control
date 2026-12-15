@@ -503,8 +503,34 @@ export class MetricsStore {
 
   deleteSeries(bucket: BucketName, match: Record<string, string>): number {
     if (Object.keys(match).length === 0) throw new Error('deleteSeries requires a label match')
-    const b = this.bucket(bucket)
     const { where, params } = matchClause(match)
+    return this.deleteMatchingSeries(this.bucket(bucket), where, params)
+  }
+
+  /** Delete series whose `label` value starts with `prefix` (plus any exact
+   * `match` labels). Worker-derived series carry no team label — only the
+   * deterministic `<team>:<name>` worker id — so lifecycle purges harvest a
+   * deleted team's or worker's series by that prefix instead of an exact id
+   * they no longer know once the catalog rows are gone. */
+  deleteSeriesByLabelPrefix(
+    bucket: BucketName,
+    label: string,
+    prefix: string,
+    match: Record<string, string> = {}
+  ): number {
+    if (!prefix) throw new Error('deleteSeriesByLabelPrefix requires a non-empty prefix')
+    const path = labelPath(label)
+    const { where, params } = matchClause(match)
+    const clauses = [`substr(json_extract(labels, ?), 1, ?) = ?`]
+    const allParams: Array<string | number> = [path, [...prefix].length, prefix]
+    if (Object.keys(match).length > 0) {
+      clauses.push(where)
+      allParams.push(...params)
+    }
+    return this.deleteMatchingSeries(this.bucket(bucket), clauses.join(' and '), allParams)
+  }
+
+  private deleteMatchingSeries(b: Bucket, where: string, params: Array<string | number>): number {
     const ids = `select id from series where ${where}`
     b.db.exec('begin immediate')
     try {

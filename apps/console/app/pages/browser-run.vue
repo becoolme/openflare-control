@@ -20,27 +20,29 @@ const browserWorkers = computed(() => overview.value?.workers ?? [])
 /* The attach picker needs every worker, while the overview intentionally
  * lists only workers already carrying a browser binding. */
 const allWorkers = ref<WorkerInfo[]>([])
-watch(
-  activeCell,
-  async (cell) => {
-    allWorkers.value = []
-    if (!cell) return
-    try {
-      const found = await consoleApi<{ workers: WorkerInfo[] }>(
-        `/api/v1/cells/${encodeURIComponent(cell)}/workers`
-      )
-      allWorkers.value = found.workers
-      const requested = typeof route.query.worker === 'string' ? route.query.worker : ''
-      if (requested && !selectedWorker.value) {
-        selectedWorker.value =
-          allWorkers.value.find((worker) => worker.name === requested)?.workerId ?? ''
-      }
-    } catch {
-      allWorkers.value = []
+const workersError = ref<string | null>(null)
+async function loadAllWorkers(cell: string) {
+  allWorkers.value = []
+  workersError.value = null
+  if (!cell) return
+  try {
+    const found = await consoleApi<{ workers: WorkerInfo[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/workers`
+    )
+    if (cell !== activeCell.value) return
+    allWorkers.value = found.workers
+    const requested = typeof route.query.worker === 'string' ? route.query.worker : ''
+    if (requested && !selectedWorker.value) {
+      selectedWorker.value =
+        allWorkers.value.find((worker) => worker.name === requested)?.workerId ?? ''
     }
-  },
-  { immediate: true }
-)
+  } catch (e) {
+    if (cell !== activeCell.value) return
+    allWorkers.value = []
+    workersError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(activeCell, (cell) => void loadAllWorkers(cell), { immediate: true })
 
 const query = ref('')
 const filteredWorkers = computed(() => {
@@ -66,7 +68,9 @@ async function submitAttach() {
   formError.value = null
   const worker = allWorkers.value.find((item) => item.workerId === selectedWorker.value)
   if (!worker) {
-    formError.value = 'Pick a deployed worker.'
+    formError.value = workersError.value
+      ? 'Worker list could not be loaded — retry loading workers, then pick one.'
+      : 'Pick a deployed worker.'
     return
   }
   if (!bindingNameRe.test(bindingName.value.trim())) {
@@ -102,12 +106,20 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
  * page supplies the overview-derived capability/provisioning signals and
  * refreshes overview + runs when the component reports mutations. */
 const browserRuns = ref<BrowserRunListItem[]>([])
+const runsError = ref<string | null>(null)
 async function refreshRuns() {
   if (!activeCell.value || !activeTeam.value) return
+  const cell = activeCell.value
+  const team = activeTeam.value
   try {
-    browserRuns.value = (await apiListBrowserRuns(activeCell.value, activeTeam.value)).runs
-  } catch {
-    browserRuns.value = []
+    const runs = (await apiListBrowserRuns(cell, team)).runs
+    if (cell !== activeCell.value || team !== activeTeam.value) return
+    browserRuns.value = runs
+    runsError.value = null
+  } catch (e) {
+    if (cell !== activeCell.value || team !== activeTeam.value) return
+    // Keep previously loaded runs; only record that this refresh failed.
+    runsError.value = e instanceof Error ? e.message : String(e)
   }
 }
 watch([activeCell, activeTeam], () => void refreshRuns(), { immediate: true })
@@ -184,7 +196,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       </div>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <div class="br-metrics">
       <UiMetricCard label="Browser capability">
         <template #value>{{ overview?.capability ? 'Ready' : overview?.capabilitiesKnown ? 'Off' : 'Unknown' }}</template>
         <UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot>
@@ -224,7 +236,8 @@ const restSnippet = `# OpenFlare control-plane binding record
       <table class="tbl">
         <thead><tr><th>Action</th><th>Status</th><th>Input</th><th>Result</th><th>Error</th></tr></thead>
         <tbody>
-          <tr v-if="browserRuns.length === 0"><td colspan="5" class="muted" style="padding: 16px">No control-plane Browser Run actions yet.</td></tr>
+          <tr v-if="runsError"><td colspan="5" role="alert" style="padding: 16px; color: var(--err)">Could not load runs: {{ runsError }} <UiButton size="sm" @click="refreshRuns">Retry</UiButton></td></tr>
+          <tr v-else-if="browserRuns.length === 0"><td colspan="5" class="muted" style="padding: 16px">No control-plane Browser Run actions yet.</td></tr>
           <tr v-for="run in browserRuns" :key="run.id">
             <td class="mono">{{ run.action ?? '—' }}</td>
             <td><UiBadge :tone="run.status === 'DONE' ? 'ok' : run.status === 'FAILED' || run.status === 'EXPIRED' ? 'err' : 'warn'">{{ run.status }}</UiBadge></td>
@@ -243,7 +256,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.</div>
         </div>
       </div>
-      <form style="display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 0.8fr) auto; gap: 10px; padding: 14px 16px; align-items: end" @submit.prevent="submitAttach">
+      <form class="br-attach" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Worker</span>
           <UiSelect v-model="selectedWorker">
@@ -258,15 +271,16 @@ const restSnippet = `# OpenFlare control-plane binding record
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !overview?.capability">
           <UiIcon name="plus" />{{ action.pending.value ? 'Publishing…' : 'Attach binding' }}
         </UiButton>
+        <p v-if="workersError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">Could not load workers: {{ workersError }} <UiButton size="sm" @click="loadAllWorkers(activeCell)">Retry</UiButton></p>
         <p v-if="formError" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
       </form>
     </section>
 
     <section class="card" style="padding: 0">
-      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
-        <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+      <div class="br-searchbar" style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+        <div class="inp br-search">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter by worker or binding…" aria-label="Filter browser workers" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" placeholder="Filter by worker or binding…" aria-label="Filter browser workers" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; min-width: 0; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
         <span class="muted" style="font-size: 12.5px">{{ filteredWorkers.length }} of {{ browserWorkers.length }}</span>
@@ -291,7 +305,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       </table>
     </section>
 
-    <div style="display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); gap: 12px; align-items: start">
+    <div class="br-bottom">
       <section class="card" style="padding: 0">
         <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1)"><span class="t" style="font-weight: 600">Cloudflare Browser Run semantics</span></div>
         <table class="tbl">
@@ -329,6 +343,61 @@ const restSnippet = `# OpenFlare control-plane binding record
 </template>
 
 <style scoped>
+.br-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.br-attach {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
+  gap: 10px;
+  padding: 14px 16px;
+  align-items: end;
+}
+.br-attach > * {
+  min-width: 0;
+}
+.br-search {
+  width: 280px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+}
+.br-searchbar {
+  flex-wrap: wrap;
+}
+.br-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 12px;
+  align-items: start;
+}
+.br-bottom > * {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .br-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .br-attach {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .br-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .br-search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 420px) {
+  .br-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .codeblock {
   overflow: auto;
   padding: 10px 12px;

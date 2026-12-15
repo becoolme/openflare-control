@@ -293,6 +293,7 @@ defineExpose({ el: native, open: show, close })
       class="ui-select__native"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
+      :aria-activedescendant="open && active >= 0 ? `${listId}-opt-${active}` : undefined"
       @mousedown="onMousedown"
       @keydown="onKeydown"
       @change="sync"
@@ -313,6 +314,7 @@ defineExpose({ el: native, open: show, close })
         <div
           v-for="entry in entries"
           :key="entry.index"
+          :id="`${listId}-opt-${entry.index}`"
           class="ui-select__opt"
           role="option"
           :data-index="entry.index"

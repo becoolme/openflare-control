@@ -12,7 +12,10 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import {
+  allowGitHubBinding,
+  createGitHubBindingTestDeps,
+} from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -88,6 +91,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      githubAppId: '123456',
       gitBinding: githubBinding.deps,
     }
     app = createApp({
@@ -133,6 +137,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
     await pool.query('delete from plane_github_installations')
+    await pool.query(`delete from plane_github_apps where app_id='777777'`)
   })
 
   async function api(
@@ -268,6 +273,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       event?: string
       secret?: string
       target?: ReturnType<typeof createApp>
+      targetAppId?: string
       signatureHeader?: string
     } = {}
   ): Promise<{ status: number; body: any }> {
@@ -281,6 +287,9 @@ maybe('GitHub git-deploy plane foundation', () => {
         'content-type': 'application/json',
         'x-github-delivery': options.delivery ?? `delivery-${randomUUID()}`,
         'x-github-event': options.event ?? 'push',
+        ...(options.targetAppId
+          ? { 'x-github-hook-installation-target-id': options.targetAppId }
+          : {}),
         'x-hub-signature-256': signature,
       },
       body: raw,
@@ -421,6 +430,48 @@ maybe('GitHub git-deploy plane foundation', () => {
         ])
       ).rows
     ).toEqual([])
+  })
+
+  it('rechecks the installation status under the binding lock after the GitHub probe', async () => {
+    const f = await createFixture()
+    const workerName = 'suspend-' + f.suffix
+    await insertWorker(f.cell, f.team, workerName)
+    // The bind-time probe runs after the fail-fast status check. Suspending
+    // the installation while that probe is in flight must not be overwritten
+    // by an ACTIVE binding.
+    githubBinding.setHandler(async (call) => {
+      await pool.query(
+        "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+        [f.installationId]
+      )
+      return allowGitHubBinding(call)
+    })
+    try {
+      const res = await api(
+        'PUT',
+        `/api/v1/cells/${f.cell}/teams/${f.team}/workers/${workerName}/git-deploy/binding`,
+        {
+          installationId: f.installationId,
+          repositoryOwner: f.owner,
+          repositoryName: f.repo,
+          branch: f.branch,
+          rootDirectory: 'apps/suspended',
+          installCommand: 'pnpm install',
+          buildCommand: 'pnpm build',
+        }
+      )
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
+      expect(
+        (
+          await pool.query('select binding_id from plane_git_repositories where worker_id=$1', [
+            `${f.team}:${workerName}`,
+          ])
+        ).rows
+      ).toEqual([])
+    } finally {
+      githubBinding.setHandler()
+    }
   })
 
   it('serializes a concurrent first claim of an unclaimed installation to one team', async () => {
@@ -1342,6 +1393,38 @@ maybe('GitHub git-deploy plane foundation', () => {
     const disabled = await webhook(payload, { target: noWebhookSecretApp })
     expect(disabled.status).toBe(503)
     expect(disabled.body.error.code).toBe('OF_GITHUB_WEBHOOK_NOT_CONFIGURED')
+  })
+
+  it('rejects a push signed by one App when the payload installation belongs to another', async () => {
+    const fixture = await createFixture()
+    const attackerAppId = '777777'
+    const attackerSecret = 'attacker-app-webhook-secret'
+    await pool.query(
+      `insert into plane_github_apps
+         (app_id, slug, credential_source, status, private_key_enc, webhook_secret_enc)
+       values ($1,$2,'CONNECTED','ACTIVE',$3,$4)`,
+      [
+        attackerAppId,
+        'attacker-app',
+        TEST_SECRETS_CIPHER.encrypt('attacker-private-key'),
+        TEST_SECRETS_CIPHER.encrypt(attackerSecret),
+      ]
+    )
+
+    const sha = commitSha()
+    const delivery = `delivery-${randomUUID()}`
+    const forged = await webhook(payloadFor(fixture, sha), {
+      delivery,
+      secret: attackerSecret,
+      targetAppId: attackerAppId,
+    })
+    expect(forged.status).toBe(401)
+    expect(forged.body.error.code).toBe('OF_GITHUB_SIGNATURE_INVALID')
+    expect(await jobsFor(fixture.workerId)).toHaveLength(0)
+    expect(
+      (await pool.query('select count(*)::int as n from plane_git_webhook_deliveries')).rows[0]?.n
+    ).toBe(0)
+    await pool.query('delete from plane_github_apps where app_id=$1', [attackerAppId])
   })
 
   it('enqueues a bound push and returns replayed delivery ids idempotently', async () => {
