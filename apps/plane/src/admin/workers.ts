@@ -50,6 +50,8 @@ import {
   versionBody,
   type VersionBody,
 } from './workerVersionSchemas.js'
+
+export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 import { assertNotSystemWorker } from './workerGuards.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
@@ -387,7 +389,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
     let template: WorkerTemplatePlan | undefined
     if (fromTemplate) {
-      const { attemptId } = parse(z.object({ attemptId: z.string().uuid() }).strict(), input)
+      const { attemptId } = parse(templateDeploymentBody, input)
       const plan = worker.creation_template as WorkerTemplatePlan | null
       if (!plan || plan.attemptId !== attemptId)
         throw new OfControlError(409, 'Template attempt no longer matches this Worker')

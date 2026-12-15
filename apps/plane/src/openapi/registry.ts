@@ -35,6 +35,7 @@ import {
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
+import { GIT_PROVIDER_IDS } from '../gitProviders/types.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -92,13 +93,30 @@ import {
   d1QueryInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { createKvNamespaceInput } from '../admin/services/kv.js'
+import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
   patchQueueInput,
+  queueAckInput,
+  queueConsumerHttpInput,
+  queuePullInput,
   sendQueueMessagesInput,
 } from '../admin/services/queues.js'
-import { createR2BucketInput } from '../admin/services/r2.js'
+import { createR2BucketInput, r2OpsInput } from '../admin/services/r2.js'
+import { d1OpsInput } from '../admin/ops.js'
+import { assetDigest } from '../admin/assets.js'
+import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
+import { cronRunInput } from '../admin/cronRun.js'
+import { cachePurgeInput } from '../admin/services/cache.js'
+import { browserRunQuickActionInput, QUICK_ACTIONS } from '../admin/browserRun.js'
+import {
+  connectBody,
+  installStartBody,
+  manifestStartBody,
+  rotateKeyBody,
+} from '../admin/githubApps.js'
+import { installationBody } from '../admin/gitDeployments.js'
+import { deploySourceInput } from '../admin/workerVersionSchemas.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
 import {
   backupSettingsInput,
@@ -109,7 +127,7 @@ import {
   volumeRestoreApplyInput,
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
-import { deployBody, versionBody } from '../admin/workers.js'
+import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
@@ -1544,6 +1562,127 @@ export const GitConnection = named(
   'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
 )
 
+export const GitHubApp = named(
+  'GitHubApp',
+  z.looseObject({
+    appId: z.string(),
+    slug: z.string().nullable(),
+    ownerLogin: z.string().nullable(),
+    ownerType: z.string().nullable(),
+    credentialSource: z.string(),
+    status: z.string(),
+    hasPrivateKey: z.boolean(),
+    hasWebhookSecret: z.boolean(),
+    hasClientSecret: z.boolean(),
+    clientId: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'A plane-managed GitHub App. Credential material is write-only: only presence flags are returned.'
+)
+
+export const GitHubInstallation = named(
+  'GitHubInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+    privateKeySecretRef: z.string().nullable(),
+    webhookSecretRef: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'A registered GitHub App installation. Secret references are external credential pointers, never secret material.'
+)
+
+export const WorkerGitDeployment = named(
+  'WorkerGitDeployment',
+  z.looseObject({
+    deploymentId: z.string(),
+    bindingId: z.string().nullable(),
+    provider: z.enum(GIT_PROVIDER_IDS),
+    deliveryId: z.string(),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    target: z.looseObject({
+      type: z.enum(['worker', 'app']),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.string().nullable(),
+    workerName: z.string().nullable(),
+    containerId: z.string().nullable(),
+    containerName: z.string().nullable(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    ref: z.string(),
+    commitSha: z.string(),
+    beforeCommitSha: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    commitMessage: z.string().nullable(),
+    commitAuthorLogin: z.string().nullable(),
+    rootDirectory: z.string(),
+    installCommand: z.string().nullable(),
+    buildCommand: z.string().nullable(),
+    strategy: z.string().nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
+    imageBuildId: z.string().nullable(),
+    containerDeploymentId: z.string().nullable(),
+    status: z.enum(GIT_DEPLOYMENT_STATUSES),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    artifactDigest: z.string().nullable(),
+    versionId: z.string().nullable(),
+    planeRevision: z.number().int().nullable(),
+    logRef: z.string().nullable(),
+    metadata: z.looseObject({}),
+    runnerId: z.string().nullable(),
+    attemptCount: z.number().int().nonnegative(),
+    supersededByDeploymentId: z.string().nullable(),
+    supersedeRequestedAt: timestamp,
+    leaseExpiresAt: timestamp,
+    heartbeatAt: timestamp,
+    cancelRequestedAt: timestamp,
+    createdAt: timestamp,
+    claimedAt: timestamp,
+    finishedAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One Worker git deployment job as mapped by `mapGitDeployment`.'
+)
+
+export const Workflow = named(
+  'Workflow',
+  z.looseObject({
+    workflow_id: z.string(),
+    worker_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    class_name: z.string(),
+    binding: z.string().nullable(),
+    unique_key: z.string().nullable(),
+    limits_steps: z.number().int().nullable(),
+    service_worker_id: z.string().nullable(),
+    success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
+    concurrency_limit: z.number().int().nullable(),
+    created_at: z.string(),
+    config_etag: z.string(),
+  }),
+  'One declared Workflow of a Worker (the `plane_workflows` row).'
+)
+
 export const GitDetectionPreview = named(
   'GitDetectionPreview',
   gitDetectionPreviewResponse,
@@ -2313,6 +2452,83 @@ export const contracts: Record<string, OperationContract> = {
       revision,
     }),
   },
+  [`POST ${W}/deploy-source`]: {
+    summary: 'Deploy raw module sources',
+    description:
+      'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
+      'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
+      'is given; `jsonVars` requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token ' +
+      'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
+      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+    body: deploySourceInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      version: z.union([WorkerVersion, z.looseObject({ versionId: z.string() })]),
+      created: z.boolean(),
+      activated: z.boolean(),
+      revision,
+      bundleDigest: z.string(),
+    }),
+  },
+  [`POST ${W}/template-deployment`]: {
+    summary: 'Deploy a Worker created from a template',
+    description:
+      'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+    body: templateDeploymentBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ versionId: z.string(), revision }),
+  },
+  [`POST ${W}/assets/objects`]: {
+    summary: 'Upload one static-asset object for a Worker',
+    description:
+      'Raw object bytes; the plane hashes them, stores them under the team quota and answers with the ' +
+      'digest and byte count. Objects are team-scoped; the Worker only attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB), addressed by their SHA-256 digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`POST ${W}/assets/manifests`]: {
+    summary: 'Upload a static-asset manifest for a Worker',
+    description:
+      'Raw manifest JSON bytes validated against the asset manifest schema (schemaVersion 1, file list ' +
+      'with path/sha256/size/mime). Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB)',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/objects/:digest`]: {
+    summary: 'Upload one static-asset object by digest',
+    description:
+      'Raw object bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'The team must have a Worker on the cell, which attributes the upload.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset object bytes (max 8 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, bytes: z.number().int().nonnegative() }),
+  },
+  [`PUT /api/v1/cells/:cellId/teams/:teamId/assets/manifests/:digest`]: {
+    summary: 'Upload a static-asset manifest by digest',
+    description:
+      'Raw manifest JSON bytes stored under the digest named in the path; a digest mismatch is rejected. ' +
+      'Every referenced object must already be uploaded with the declared size.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw asset manifest JSON bytes (max 1 MiB); SHA-256 must equal the path digest',
+    },
+    status: 201,
+    response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
+  },
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
     response: z.looseObject({
@@ -2429,6 +2645,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a KV namespace',
     response: deleted,
   },
+  'POST /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
+    summary: 'Run a KV data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and namespace scope and encodes text values for the ' +
+      'cell. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: kvOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
   'GET /api/v1/cells/:cellId/r2/buckets': {
     summary: 'List R2 buckets',
     query: teamQuery,
@@ -2439,6 +2664,15 @@ export const contracts: Record<string, OperationContract> = {
     body: createR2BucketInput,
     status: 201,
     response: z.looseObject({ bucket: R2Bucket }),
+  },
+  'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
+    summary: 'Run an R2 data operation',
+    description:
+      'Asynchronous: the plane injects the tenant and bucket scope and encodes the payload for the cell. ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: r2OpsInput,
+    status: 202,
+    response: asyncOp,
   },
   'GET /api/v1/cells/:cellId/d1/databases': {
     summary: 'List D1 databases',
@@ -2463,6 +2697,19 @@ export const contracts: Record<string, OperationContract> = {
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1-ops': {
+    summary: 'Submit a low-level D1 operation',
+    description:
+      'Asynchronous `EXECUTE`, `MIGRATIONS_APPLY` or `PROMOTE` operation against the database named in ' +
+      'the body. Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: d1OpsInput,
+    status: 201,
+    response: z.looseObject({
+      id: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('d1'),
+    }),
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
     summary: 'Convert streamed CSV into a D1 SQL import asset',
@@ -2525,6 +2772,106 @@ export const contracts: Record<string, OperationContract> = {
     body: sendQueueMessagesInput,
     status: 202,
     response: asyncOp.extend({ messages: z.number().int() }),
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/consumer/http': {
+    summary: 'Configure the HTTP pull consumer of a queue',
+    description:
+      'Enables or disables HTTP pull consumption and its dead-letter settings. Asynchronous: poll ' +
+      '`GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_HTTP_CONFIG`) for the result.',
+    body: queueConsumerHttpInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/pull': {
+    summary: 'Pull messages from a queue over HTTP',
+    description:
+      'Asynchronous lease request: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_PULL`) for the ' +
+      'leased messages and their receipts.',
+    body: queuePullInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack': {
+    summary: 'Acknowledge or retry pulled queue messages',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` (`QUEUE_ACK`) for the result. Receipts ' +
+      'come from a pull; `retries` entries may carry a `delay_seconds` back-off.',
+    body: queueAckInput,
+    status: 202,
+    response: asyncOp,
+  },
+  [`POST ${W}/workflows`]: {
+    summary: 'Declare a Workflow for a Worker',
+    description:
+      'Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker ' +
+      'definition) cannot be combined with `defaultRetention`. The response carries the stored row and ' +
+      'an `ETag` header with its `config_etag`.',
+    body: createWorkflowInput,
+    status: 201,
+    response: z.looseObject({ workflow: Workflow, revision }),
+  },
+  [`POST ${W}/workflows/:workflowName/ops`]: {
+    summary: 'Run a Workflow operation',
+    description:
+      'Asynchronous instance operation (`WF_CREATE`, `WF_GET`, `WF_ACTION`, `WF_EVENT` or `WF_DELETE`). ' +
+      'Poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: workflowOpsInput,
+    status: 202,
+    response: asyncOp,
+  },
+  // ---------------------------------------------------------- manual actions
+  [`POST ${W}/cron/run`]: {
+    summary: 'Run a cron trigger now',
+    description:
+      'Exactly one of `scheduleId` (a trigger on the active version) or `expression` (an ad-hoc test ' +
+      'schedule) is required. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. ' +
+      'Without `expiresAt` the manual run expires after ten minutes.',
+    body: cronRunInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/cache/purge': {
+    summary: 'Purge Workers Cache entries',
+    description:
+      'Exactly one of `workerName`, `tags`, `pathPrefix` or `all: true` selects the purge scope. ' +
+      'Asynchronous: poll the cell ops for the `CACHE_PURGE` result.',
+    body: cachePurgeInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+      status: z.literal('PURGE_PENDING'),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner': {
+    summary: 'Provision the Browser Run runner for a team',
+    description:
+      'Creates or redeploys the platform-managed runner Worker inside the team tenant with its own ' +
+      'singleton BROWSER binding and sealed runner token. The token is never returned.',
+    response: z.looseObject({
+      workerId: z.string(),
+      name: z.string(),
+      host: z.string(),
+      versionId: z.string(),
+      revision,
+      actions: z.array(z.enum(QUICK_ACTIONS)),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/quick-actions/:action': {
+    summary: 'Run a Browser Run quick action',
+    description:
+      'Enqueues one `content`, `screenshot` or `pdf` capture through the team runner bridge. Exactly ' +
+      'one of `input.url` (http/https) or `input.html` is required. `expiresAt` may be at most 300 ' +
+      'seconds in the future. Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    body: browserRunQuickActionInput,
+    status: 202,
+    response: z.looseObject({
+      opId: z.string(),
+      channel: z.literal('cell'),
+      action: z.enum(QUICK_ACTIONS),
+      runner: z.string(),
+    }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive': {
     summary: 'List Hyperdrive configurations',
@@ -2987,6 +3334,56 @@ export const contracts: Record<string, OperationContract> = {
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
   },
+  // ---------------------------------------------------------- GitHub Apps
+  'POST /api/v1/git-deploy/github-app/manifest': {
+    summary: 'Start creating a GitHub App from a manifest',
+    description:
+      'Master token only. Returns the GitHub App creation form action URL and fields, including the ' +
+      'single-use `state` bound to this session. `organization` is required for an organization-owned App.',
+    body: manifestStartBody,
+    response: z.looseObject({
+      actionUrl: z.string(),
+      fields: z.looseObject({ manifest: z.string(), state: z.string() }),
+    }),
+  },
+  'POST /api/v1/git-deploy/github-app/connect': {
+    summary: 'Connect an existing GitHub App',
+    description:
+      'Master token only. Verifies the uploaded private key with GitHub (`GET /app`) and seals all ' +
+      'credentials; the response carries only presence flags. `privateKeyPem`, `webhookSecret` and ' +
+      '`clientSecret` are write-only inputs and are never returned.',
+    body: connectBody,
+    status: 201,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'PUT /api/v1/git-deploy/github-app/:appId/key': {
+    summary: 'Replace the private key of a GitHub App',
+    description:
+      'Master token only. The new key must belong to the stored App (same slug and owner). ' +
+      '`privateKeyPem` is a write-only input and is never returned.',
+    body: rotateKeyBody,
+    response: z.looseObject({ app: GitHubApp }),
+  },
+  'POST /api/v1/git-deploy/github-app/installations/start': {
+    summary: 'Start installing a GitHub App',
+    description:
+      'Master token only. Re-verifies the stored App identity, then returns the GitHub installation ' +
+      'URL carrying a single-use `state` bound to this session and App.',
+    body: installStartBody,
+    response: z.looseObject({ url: z.string() }),
+  },
+  'PUT /api/v1/git-deploy/installations/:installationId': {
+    summary: 'Create or update a GitHub App installation',
+    description:
+      'Upserts the installation record. For a legacy installation the caller must supply ' +
+      '`privateKeySecretRef` and `webhookSecretRef` (external credential pointers, never secret ' +
+      'material); a managed-App installation keeps its credentials in the App record. Returns 201 on ' +
+      'create and 200 on update.',
+    body: installationBody,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ installation: GitHubInstallation }),
+  },
   'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
     summary: 'Preview app build detection for a GitHub repository',
     description:
@@ -3135,6 +3532,30 @@ export const contracts: Record<string, OperationContract> = {
       outcome: z.string(),
       deploymentId: z.string().nullable(),
       preview: Preview.nullable(),
+    }),
+  },
+  [`POST ${W}/git-deploy/redeploy`]: {
+    summary: 'Redeploy the newest known commit of a Worker',
+    description:
+      'Queues one git deployment of the newest commit already recorded for the current repository and ' +
+      'branch binding, using the current binding settings. Every older queued job is superseded. A branch ' +
+      'head is not fetched again, so a moved branch cannot change what is redeployed.',
+    status: 201,
+    response: z.looseObject({
+      job: WorkerGitDeployment,
+      supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
+  [`POST ${W}/git-deploy/jobs/:jobId/cancel`]: {
+    summary: 'Cancel a Worker git deployment job',
+    description:
+      'A queued job becomes `CANCELED` (200); a running job only gets a cancellation request ' +
+      '(`CANCEL_REQUESTED`, 202) and stays non-terminal until the runner reports its outcome.',
+    status: 200,
+    alsoStatus: [202],
+    response: z.looseObject({
+      outcome: z.enum(['CANCELED', 'CANCEL_REQUESTED']),
+      job: WorkerGitDeployment,
     }),
   },
   // ------------------------------------------------ standalone app previews
