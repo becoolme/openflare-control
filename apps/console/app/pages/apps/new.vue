@@ -4,6 +4,8 @@ import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
+  DNS_LABEL,
+  ENV_KEY,
   IMAGE_BUILD_SETTINGS_PATH,
   NEW_APP_PAGE,
   appUploadCommand,
@@ -12,6 +14,8 @@ import {
   createPayload,
   emptyCreateDraft,
   hostnameText,
+  isReservedAppName,
+  mountPathError,
   projectsApiPath,
   standaloneApiPath,
   standalonePath,
@@ -25,6 +29,7 @@ import {
   templateErrors,
   templatePayload,
   templatesApiPath,
+  validHostnameText,
   type AppCatalogResponse,
   type CatalogDraft,
   type CatalogTemplateDetail,
@@ -453,7 +458,10 @@ async function submitCatalog() {
     serverError.value = 'Select a cell and team first, then create the app.'
     return
   }
-  if (catalogErrs.value.length || !detail) return
+  if (catalogErrs.value.length || !detail) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -486,7 +494,10 @@ async function submitTemplate() {
     serverError.value = 'Select a cell and team first, then create the app.'
     return
   }
-  if (templateErrs.value.length) return
+  if (templateErrs.value.length) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const res = await action.run(
@@ -511,7 +522,10 @@ async function submit() {
     serverError.value = 'Select a cell and team first, then create the app.'
     return
   }
-  if (errors.value.length) return
+  if (errors.value.length) {
+    void focusFirstInvalid()
+    return
+  }
   const cell = activeCell.value
   const teamId = team.value
   const body = createPayload(draft)
@@ -530,6 +544,123 @@ async function submit() {
 const activeErrors = computed(() =>
   mode.value === 'template' ? templateErrs.value : mode.value === 'catalog' ? catalogErrs.value : errors.value
 )
+
+/* ---------- field-level validation ---------- */
+const createForm = useTemplateRef<HTMLFormElement>('createForm')
+function shown(error: string): string {
+  return submitted.value ? error : ''
+}
+function dnsNameError(value: string): string {
+  if (!DNS_LABEL.test(value))
+    return 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+  return isReservedAppName(value) ? `"${value}" is reserved by the console; pick another name.` : ''
+}
+const projectError = computed(() =>
+  draft.project && !DNS_LABEL.test(draft.project) ? 'Project name must be a lowercase DNS label.' : ''
+)
+const environmentError = computed(() =>
+  draft.environment && !DNS_LABEL.test(draft.environment)
+    ? 'Environment name must be a lowercase DNS label.'
+    : ''
+)
+const templateDatabaseError = computed(() =>
+  tdraft.templateId !== 'redis' && !/^[a-z_][a-z0-9_]{0,62}$/.test(tdraft.database)
+    ? 'Database name must start with a letter or "_"; use lowercase letters, digits and "_".'
+    : ''
+)
+const templateVolumeError = computed(() =>
+  (tdraft.templateId !== 'redis' || tdraft.persistence) &&
+  (!Number.isInteger(tdraft.volumeGb) || tdraft.volumeGb < 1 || tdraft.volumeGb > 100)
+    ? 'Volume size must be between 1 and 100 GB.'
+    : ''
+)
+function customDomainError(index: number): string {
+  const domain = draft.domains[index]
+  if (!domain) return ''
+  const host = domain.hostname.trim().toLowerCase()
+  if (!validHostnameText(host)) return 'Enter a valid fully qualified hostname.'
+  if (draft.domains.some((other, otherIndex) => otherIndex < index && other.hostname.trim().toLowerCase() === host))
+    return 'This domain is listed twice.'
+  return ''
+}
+function customDomainPortError(index: number): string {
+  const domain = draft.domains[index]
+  if (!domain) return ''
+  const port = draft.ports.find((p) => p.name === domain.portName)
+  if (!port) return 'Choose an exposed port.'
+  if (port.protocol === 'tcp') return 'Choose an HTTP port.'
+  return ''
+}
+function envNameError(index: number): string {
+  const entry = draft.env[index]
+  if (!entry) return ''
+  if (!ENV_KEY.test(entry.name))
+    return 'Use a letter or underscore first, then letters, digits and underscores.'
+  if (draft.env.some((other, otherIndex) => otherIndex < index && other.name === entry.name))
+    return 'This variable is defined twice.'
+  return ''
+}
+function envValueError(index: number): string {
+  const entry = draft.env[index]
+  return entry?.secret && !entry.value ? 'Enter a value for this secret.' : ''
+}
+function volumeNameError(index: number): string {
+  const volume = draft.volumes[index]
+  if (!volume) return ''
+  if (!DNS_LABEL.test(volume.name)) return 'Use a lowercase DNS label.'
+  if (draft.volumes.some((other, otherIndex) => otherIndex < index && other.name === volume.name))
+    return 'This volume is defined twice.'
+  return ''
+}
+function volumeMountError(index: number): string {
+  const volume = draft.volumes[index]
+  if (!volume) return ''
+  const error = mountPathError(volume.mountPath)
+  if (error) return error
+  if (
+    draft.volumes.some(
+      (other, otherIndex) => otherIndex < index && other.mountPath === volume.mountPath
+    )
+  )
+    return 'Another volume already mounts here.'
+  return ''
+}
+function volumeSizeError(index: number): string {
+  const size = draft.volumes[index]?.sizeGb
+  return !Number.isInteger(size) || size! < 1 ? 'Enter a size of at least 1 GB.' : ''
+}
+function catalogDomainError(portName: string): string {
+  const host = (ddraft.domains[portName] ?? '').trim().toLowerCase()
+  if (!validHostnameText(host)) return 'Enter a valid fully qualified hostname.'
+  const requests = selectedCatalogTemplate.value?.recipe?.domainRequests ?? []
+  if (
+    requests.some(
+      (request) =>
+        request.portName !== portName &&
+        (ddraft.domains[request.portName] ?? '').trim().toLowerCase() === host
+    )
+  )
+    return 'This hostname is used for another port.'
+  return ''
+}
+function catalogVolumeError(name: string): string {
+  const size = ddraft.volumes[name]
+  return typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100
+    ? 'Enter a whole number from 1 to 100 GB.'
+    : ''
+}
+function catalogSettingError(key: string): string {
+  const setting = selectedCatalogTemplate.value?.recipe?.settings.find((entry) => entry.key === key)
+  return setting?.required && setting.editable && !setting.generated && (ddraft.settings[key] ?? '') === ''
+    ? 'This setting is required.'
+    : ''
+}
+async function focusFirstInvalid() {
+  await nextTick()
+  createForm.value
+    ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    ?.focus()
+}
 </script>
 
 <template>
@@ -693,7 +824,7 @@ const activeErrors = computed(() =>
       <div style="display: flex; justify-content: flex-end"><UiButton variant="primary" type="button" @click="router.push(standalonePath(created.container))">{{ created.generatedSecrets?.length ? "I've saved it — open app" : 'Open app' }}</UiButton></div>
     </section>
 
-    <form v-else style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
+    <form v-else ref="createForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
       <UiSegmented v-if="templateData || appCatalogData" role="group" aria-label="Create from">
         <UiSegment :pressed="mode === 'template'" @click="mode = 'template'">From template</UiSegment>
         <UiSegment v-if="appCatalogError || (appCatalogData?.templates?.length ?? 0) > 0" :pressed="mode === 'catalog'" @click="mode = 'catalog'">App catalog</UiSegment>
@@ -703,7 +834,23 @@ const activeErrors = computed(() =>
         <div class="ch-h"><span class="t">Basics</span></div>
         <div class="csf-row csf-row-top">
           <label v-if="mode === 'custom'" class="csf-f"><span class="csf-l">Name</span>
-            <input v-model="draft.name" class="inp mono" placeholder="api" aria-label="Name" autofocus spellcheck="false" />
+            <input
+              v-model="draft.name"
+              class="inp mono"
+              placeholder="api"
+              aria-label="Name"
+              autofocus
+              spellcheck="false"
+              :aria-invalid="!!shown(dnsNameError(draft.name))"
+              :aria-describedby="shown(dnsNameError(draft.name)) ? 'app-custom-name-error' : undefined"
+            />
+            <span
+              v-if="shown(dnsNameError(draft.name))"
+              id="app-custom-name-error"
+              class="csf-error"
+              role="alert"
+              >{{ shown(dnsNameError(draft.name)) }}</span
+            >
             <span class="csf-hint">Lowercase DNS label; also the app's hostname inside its environment.</span>
           </label>
           <label class="csf-f"><span class="csf-l">Team</span>
@@ -726,12 +873,30 @@ const activeErrors = computed(() =>
               <option v-for="p in projectList" :key="p.name" :value="p.name">{{ p.name }}</option>
             </UiSelect>
           </label>
-          <label v-else-if="projectMode === 'new'" class="csf-f">Project name<input v-model="draft.project" class="inp mono" placeholder="my-app" aria-label="Project name" /></label>
+          <label v-else-if="projectMode === 'new'" class="csf-f">Project name<input
+              v-model="draft.project"
+              class="inp mono"
+              placeholder="my-app"
+              aria-label="Project name"
+              :aria-invalid="!!shown(projectError)"
+              :aria-describedby="shown(projectError) ? 'app-project-error' : undefined"
+            />
+            <span v-if="shown(projectError)" id="app-project-error" class="csf-error" role="alert">{{ shown(projectError) }}</span>
+          </label>
           <label v-if="projectMode !== 'auto'" class="csf-f">Environment
             <UiSelect v-if="projectMode === 'existing' && environmentOptions.length" v-model="draft.environment" aria-label="Environment">
               <option v-for="e in environmentOptions" :key="e" :value="e">{{ e }}</option>
             </UiSelect>
-            <input v-else v-model="draft.environment" class="inp mono" placeholder="production" aria-label="Environment" />
+            <input
+              v-else
+              v-model="draft.environment"
+              class="inp mono"
+              placeholder="production"
+              aria-label="Environment"
+              :aria-invalid="!!shown(environmentError)"
+              :aria-describedby="shown(environmentError) ? 'app-environment-error' : undefined"
+            />
+            <span v-if="shown(environmentError)" id="app-environment-error" class="csf-error" role="alert">{{ shown(environmentError) }}</span>
           </label>
         </div>
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the app are created for it.</p>
@@ -763,7 +928,16 @@ const activeErrors = computed(() =>
           <div class="ch-h"><span class="t">{{ selectedTemplate.name }} settings</span></div>
           <div class="csf-row csf-row-top">
             <label class="csf-f"><span class="csf-l">Name</span>
-              <input v-model="tdraft.name" class="inp mono" :placeholder="selectedTemplate.id" aria-label="Template app name" spellcheck="false" />
+              <input
+                v-model="tdraft.name"
+                class="inp mono"
+                :placeholder="selectedTemplate.id"
+                aria-label="Template app name"
+                spellcheck="false"
+                :aria-invalid="!!shown(dnsNameError(tdraft.name))"
+                :aria-describedby="shown(dnsNameError(tdraft.name)) ? 'app-template-name-error' : undefined"
+              />
+              <span v-if="shown(dnsNameError(tdraft.name))" id="app-template-name-error" class="csf-error" role="alert">{{ shown(dnsNameError(tdraft.name)) }}</span>
               <span class="csf-hint">Other services connect to <span class="mono">{{ tdraft.name || selectedTemplate.id }}.internal:{{ selectedTemplate.port.containerPort }}</span>.</span>
             </label>
             <label class="csf-f" style="max-width: 160px"><span class="csf-l">Version</span>
@@ -775,9 +949,29 @@ const activeErrors = computed(() =>
           <p v-if="selectedVersion?.note" class="csf-hint" data-version-note>{{ selectedVersion.note }}</p>
           <p class="csf-hint">Image <span class="mono">{{ selectedVersion?.image }}</span> — the latest {{ tdraft.major }}.x at deploy time. Minor updates stay within {{ tdraft.major }}; a new major needs a new app and a dump/restore.</p>
           <div class="csf-row">
-            <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input v-model="tdraft.database" class="inp mono" aria-label="Database" spellcheck="false" /></label>
+            <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input
+                v-model="tdraft.database"
+                class="inp mono"
+                aria-label="Database"
+                spellcheck="false"
+                :aria-invalid="!!shown(templateDatabaseError)"
+                :aria-describedby="shown(templateDatabaseError) ? 'app-template-database-error' : undefined"
+              />
+              <span v-if="shown(templateDatabaseError)" id="app-template-database-error" class="csf-error" role="alert">{{ shown(templateDatabaseError) }}</span>
+            </label>
             <label v-if="selectedTemplate.id === 'redis'" class="csf-check" style="padding-bottom: 8px"><input v-model="tdraft.persistence" type="checkbox" aria-label="Persistence" /> persist to disk (AOF)</label>
-            <label v-if="selectedTemplate.id !== 'redis' || tdraft.persistence" class="csf-f" style="max-width: 140px">Volume (GB)<input v-model.number="tdraft.volumeGb" class="inp mono" type="number" min="1" max="100" aria-label="Volume size" /></label>
+            <label v-if="selectedTemplate.id !== 'redis' || tdraft.persistence" class="csf-f" style="max-width: 140px">Volume (GB)<input
+                v-model.number="tdraft.volumeGb"
+                class="inp mono"
+                type="number"
+                min="1"
+                max="100"
+                aria-label="Volume size"
+                :aria-invalid="!!shown(templateVolumeError)"
+                :aria-describedby="shown(templateVolumeError) ? 'app-template-volume-error' : undefined"
+              />
+              <span v-if="shown(templateVolumeError)" id="app-template-volume-error" class="csf-error" role="alert">{{ shown(templateVolumeError) }}</span>
+            </label>
           </div>
           <p class="csf-hint">A strong password is generated and shown once after creation. Internal only by default.</p>
         </section>
@@ -901,7 +1095,16 @@ const activeErrors = computed(() =>
             <template v-else>
               <div class="csf-row csf-row-top" style="margin-top: 14px">
                 <label class="csf-f"><span class="csf-l">Name</span>
-                  <input v-model="ddraft.name" class="inp mono" :placeholder="selectedCatalogTemplate.id" aria-label="Catalog app name" spellcheck="false" />
+                  <input
+                    v-model="ddraft.name"
+                    class="inp mono"
+                    :placeholder="selectedCatalogTemplate.id"
+                    aria-label="Catalog app name"
+                    spellcheck="false"
+                    :aria-invalid="!!shown(dnsNameError(ddraft.name))"
+                    :aria-describedby="shown(dnsNameError(ddraft.name)) ? 'app-catalog-name-error' : undefined"
+                  />
+                  <span v-if="shown(dnsNameError(ddraft.name))" id="app-catalog-name-error" class="csf-error" role="alert">{{ shown(dnsNameError(ddraft.name)) }}</span>
                   <span class="csf-hint">Other services connect to <span class="mono">{{ ddraft.name || selectedCatalogTemplate.id }}.internal</span>.</span>
                 </label>
                 <label class="csf-f" style="max-width: 190px"><span class="csf-l">Instance</span>
@@ -929,7 +1132,21 @@ const activeErrors = computed(() =>
                   <div v-else>
                     <div v-for="request in selectedCatalogTemplate.recipe.domainRequests" :key="request.portName" class="csf-row" :data-catalog-domain="request.portName">
                       <label class="csf-f"><span class="csf-l">Hostname for {{ request.portName }}</span>
-                        <input v-model="ddraft.domains[request.portName]" class="inp mono" placeholder="app.example.com" :aria-label="`Hostname for ${request.portName}`" spellcheck="false" />
+                        <input
+                          v-model="ddraft.domains[request.portName]"
+                          class="inp mono"
+                          placeholder="app.example.com"
+                          :aria-label="`Hostname for ${request.portName}`"
+                          spellcheck="false"
+                          :aria-invalid="!!shown(catalogDomainError(request.portName))"
+                          :aria-describedby="shown(catalogDomainError(request.portName)) ? `catalog-domain-${request.portName}-error` : undefined"
+                        />
+                        <span
+                          v-if="shown(catalogDomainError(request.portName))"
+                          :id="`catalog-domain-${request.portName}-error`"
+                          class="csf-error"
+                          role="alert"
+                        >{{ shown(catalogDomainError(request.portName)) }}</span>
                         <span class="csf-hint">Routes to container port {{ catalogPortsByName.get(request.portName)?.containerPort ?? '—' }}.</span>
                       </label>
                     </div>
@@ -943,7 +1160,22 @@ const activeErrors = computed(() =>
                 <div v-for="volume in selectedCatalogTemplate.recipe.volumes" :key="volume.name" class="csf-row" :data-catalog-volume="volume.name">
                   <div class="csf-f"><span class="csf-l">{{ volume.name }}</span><span class="muted mono" style="font-size: 12.5px">{{ volume.mountPath }}<template v-if="volume.readOnly"> · read-only</template></span></div>
                   <label class="csf-f" style="max-width: 130px"><span class="csf-l">Size (GB)</span>
-                    <input v-model.number="ddraft.volumes[volume.name]" class="inp mono" type="number" min="1" max="100" :aria-label="`Volume ${volume.name} size`" />
+                    <input
+                      v-model.number="ddraft.volumes[volume.name]"
+                      class="inp mono"
+                      type="number"
+                      min="1"
+                      max="100"
+                      :aria-label="`Volume ${volume.name} size`"
+                      :aria-invalid="!!shown(catalogVolumeError(volume.name))"
+                      :aria-describedby="shown(catalogVolumeError(volume.name)) ? `catalog-volume-${volume.name}-error` : undefined"
+                    />
+                    <span
+                      v-if="shown(catalogVolumeError(volume.name))"
+                      :id="`catalog-volume-${volume.name}-error`"
+                      class="csf-error"
+                      role="alert"
+                    >{{ shown(catalogVolumeError(volume.name)) }}</span>
                   </label>
                 </div>
               </section>
@@ -969,7 +1201,15 @@ const activeErrors = computed(() =>
                       :placeholder="catalogSettingPlaceholder(setting)"
                       :disabled="!setting.editable"
                       :aria-label="`Setting ${setting.key}`"
+                      :aria-invalid="!!shown(catalogSettingError(setting.key))"
+                      :aria-describedby="shown(catalogSettingError(setting.key)) ? `catalog-setting-${setting.key}-error` : undefined"
                     />
+                    <span
+                      v-if="shown(catalogSettingError(setting.key))"
+                      :id="`catalog-setting-${setting.key}-error`"
+                      class="csf-error"
+                      role="alert"
+                    >{{ shown(catalogSettingError(setting.key)) }}</span>
                   </label>
                 </div>
                 <div v-if="catalogAdvancedSettings.length" style="margin-top: 8px">
@@ -984,7 +1224,7 @@ const activeErrors = computed(() =>
       </template>
 
       <template v-else-if="mode === 'custom'">
-      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" />
+      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" :show-errors="submitted" />
 
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Domains</span></div>
@@ -996,12 +1236,30 @@ const activeErrors = computed(() =>
         <p v-if="draft.domainMode === 'auto'" class="csf-hint">Served at <span class="mono" data-domain-preview>{{ domainPreview }}</span> on the first port.</p>
         <p v-else-if="draft.domainMode === 'none'" class="csf-hint">Reachable only from Workers and containers in the same environment (labelled <b>Internal</b>).</p>
         <template v-else>
+          <p v-if="submitted && !draft.domains.length" class="csf-error" role="alert">
+            Add a domain or pick another domain option.
+          </p>
           <div v-for="(d, i) in draft.domains" :key="i" class="csf-row">
-            <label class="csf-f">Hostname<input v-model="d.hostname" class="inp mono" placeholder="api.example.com" :aria-label="`Domain ${i + 1}`" /></label>
+            <label class="csf-f">Hostname<input
+                v-model="d.hostname"
+                class="inp mono"
+                placeholder="api.example.com"
+                :aria-label="`Domain ${i + 1}`"
+                :aria-invalid="!!shown(customDomainError(i))"
+                :aria-describedby="shown(customDomainError(i)) ? `custom-domain-${i}-error` : undefined"
+              />
+              <span v-if="shown(customDomainError(i))" :id="`custom-domain-${i}-error`" class="csf-error" role="alert">{{ shown(customDomainError(i)) }}</span>
+            </label>
             <label class="csf-f">Port
-              <UiSelect v-model="d.portName" :aria-label="`Domain ${i + 1} port`">
+              <UiSelect
+                v-model="d.portName"
+                :aria-label="`Domain ${i + 1} port`"
+                :aria-invalid="!!shown(customDomainPortError(i))"
+                :aria-describedby="shown(customDomainPortError(i)) ? `custom-domain-${i}-port-error` : undefined"
+              >
                 <option v-for="p in draft.ports" :key="p.name" :value="p.name">{{ p.name }}</option>
               </UiSelect>
+              <span v-if="shown(customDomainPortError(i))" :id="`custom-domain-${i}-port-error`" class="csf-error" role="alert">{{ shown(customDomainPortError(i)) }}</span>
             </label>
             <UiButton variant="secondary" size="sm" type="button" @click="draft.domains.splice(i, 1)">Remove</UiButton>
           </div>
@@ -1013,8 +1271,27 @@ const activeErrors = computed(() =>
         <div class="ch-h"><span class="t">Environment variables &amp; secrets</span></div>
         <p v-if="!draft.env.length" class="csf-hint">No variables. Secrets are write-only and can be mounted as files under <span class="mono">/run/secrets</span>.</p>
         <div v-for="(e, i) in draft.env" :key="i" class="csf-row" :data-env-row="e.secret ? 'secret' : 'var'">
-          <label class="csf-f">{{ e.secret ? 'Secret' : 'Variable' }}<input v-model="e.name" class="inp mono" placeholder="KEY" :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} name`" /></label>
-          <label class="csf-f">Value<input v-model="e.value" class="inp mono" :type="e.secret ? 'password' : 'text'" autocomplete="off" :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} value`" /></label>
+          <label class="csf-f">{{ e.secret ? 'Secret' : 'Variable' }}<input
+              v-model="e.name"
+              class="inp mono"
+              placeholder="KEY"
+              :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} name`"
+              :aria-invalid="!!shown(envNameError(i))"
+              :aria-describedby="shown(envNameError(i)) ? `env-${i}-name-error` : undefined"
+            />
+            <span v-if="shown(envNameError(i))" :id="`env-${i}-name-error`" class="csf-error" role="alert">{{ shown(envNameError(i)) }}</span>
+          </label>
+          <label class="csf-f">Value<input
+              v-model="e.value"
+              class="inp mono"
+              :type="e.secret ? 'password' : 'text'"
+              autocomplete="off"
+              :aria-label="`${e.secret ? 'Secret' : 'Variable'} ${i + 1} value`"
+              :aria-invalid="!!shown(envValueError(i))"
+              :aria-describedby="shown(envValueError(i)) ? `env-${i}-value-error` : undefined"
+            />
+            <span v-if="shown(envValueError(i))" :id="`env-${i}-value-error`" class="csf-error" role="alert">{{ shown(envValueError(i)) }}</span>
+          </label>
           <label v-if="e.secret" class="csf-check" style="padding-bottom: 8px"><input v-model="e.asFile" type="checkbox" :aria-label="`Mount ${e.name || 'secret'} as file`" /> as file</label>
           <UiButton variant="secondary" size="sm" type="button" @click="draft.env.splice(i, 1)">Remove</UiButton>
         </div>
@@ -1027,9 +1304,35 @@ const activeErrors = computed(() =>
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Volumes</span><span class="muted" style="font-size: 12px">retained when the app is deleted, unless purged</span></div>
         <div v-for="(v, i) in draft.volumes" :key="i" class="csf-row" data-volume-row>
-          <label class="csf-f">Name<input v-model="v.name" class="inp mono" :aria-label="`Volume ${i + 1} name`" /></label>
-          <label class="csf-f">Mount path<input v-model="v.mountPath" class="inp mono" :aria-label="`Volume ${i + 1} mount path`" /></label>
-          <label class="csf-f" style="max-width: 110px">Size (GB)<input v-model.number="v.sizeGb" class="inp mono" type="number" min="1" :aria-label="`Volume ${i + 1} size`" /></label>
+          <label class="csf-f">Name<input
+              v-model="v.name"
+              class="inp mono"
+              :aria-label="`Volume ${i + 1} name`"
+              :aria-invalid="!!shown(volumeNameError(i))"
+              :aria-describedby="shown(volumeNameError(i)) ? `volume-${i}-name-error` : undefined"
+            />
+            <span v-if="shown(volumeNameError(i))" :id="`volume-${i}-name-error`" class="csf-error" role="alert">{{ shown(volumeNameError(i)) }}</span>
+          </label>
+          <label class="csf-f">Mount path<input
+              v-model="v.mountPath"
+              class="inp mono"
+              :aria-label="`Volume ${i + 1} mount path`"
+              :aria-invalid="!!shown(volumeMountError(i))"
+              :aria-describedby="shown(volumeMountError(i)) ? `volume-${i}-mount-error` : undefined"
+            />
+            <span v-if="shown(volumeMountError(i))" :id="`volume-${i}-mount-error`" class="csf-error" role="alert">{{ shown(volumeMountError(i)) }}</span>
+          </label>
+          <label class="csf-f" style="max-width: 110px">Size (GB)<input
+              v-model.number="v.sizeGb"
+              class="inp mono"
+              type="number"
+              min="1"
+              :aria-label="`Volume ${i + 1} size`"
+              :aria-invalid="!!shown(volumeSizeError(i))"
+              :aria-describedby="shown(volumeSizeError(i)) ? `volume-${i}-size-error` : undefined"
+            />
+            <span v-if="shown(volumeSizeError(i))" :id="`volume-${i}-size-error`" class="csf-error" role="alert">{{ shown(volumeSizeError(i)) }}</span>
+          </label>
           <label class="csf-check" style="padding-bottom: 8px"><input v-model="v.readOnly" type="checkbox" :aria-label="`Volume ${i + 1} read-only`" /> read-only</label>
           <UiButton variant="secondary" size="sm" type="button" @click="draft.volumes.splice(i, 1)">Remove</UiButton>
         </div>

@@ -248,6 +248,19 @@ describe('SecurityStepUp', () => {
     expect(panel.find('[data-test="step-up-preset-custom"]').exists()).toBe(true)
   })
 
+  it('explains the grace-minute range beside the field while invalid', async () => {
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    const grace = panel.get('[data-test="step-up-grace"]')
+    await grace.setValue('90')
+
+    expect(panel.get('#step-up-grace-hint').text()).toContain('1 to 60 minutes')
+    expect(panel.get('#step-up-grace-error').text()).toContain('whole number from 1 to 60')
+    expect(grace.attributes('aria-invalid')).toBe('true')
+    expect(grace.attributes('aria-describedby')).toBe('step-up-grace-hint step-up-grace-error')
+    expect(panel.get('[data-test="step-up-save"]').attributes('disabled')).toBeDefined()
+  })
+
   it('applies a preset', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()

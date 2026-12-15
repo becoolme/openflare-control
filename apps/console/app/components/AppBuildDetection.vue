@@ -16,7 +16,7 @@
  * the surrounding form already holds. The generated preview always shows the
  * detected plan, so it does not re-render while the user types an override.
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   appBuildEvidence,
   appFrameworkLabel,
@@ -77,14 +77,32 @@ function onStartInput(event: Event) {
   patchOverrides({ start: (event.target as HTMLInputElement).value })
 }
 
+const portDraft = ref('')
+const portError = ref('')
+watch(
+  () => overrides.value.port,
+  (port) => {
+    portDraft.value = port == null ? '' : String(port)
+    portError.value = ''
+  },
+  { immediate: true }
+)
+
 function onPortInput(event: Event) {
-  const raw = (event.target as HTMLInputElement).value.trim()
+  const input = (event.target as HTMLInputElement).value
+  portDraft.value = input
+  const raw = input.trim()
   if (raw === '') {
+    portError.value = ''
     patchOverrides({ port: null })
     return
   }
   const port = Number(raw)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    portError.value = 'Port must be a whole number between 1 and 65535.'
+    return
+  }
+  portError.value = ''
   patchOverrides({ port })
 }
 </script>
@@ -182,10 +200,15 @@ function onPortInput(event: Event) {
             min="1"
             max="65535"
             inputmode="numeric"
-            :value="overrides.port ?? ''"
+            :value="portDraft"
             :placeholder="detectedPort == null ? 'detected port' : String(detectedPort)"
+            :aria-invalid="!!portError"
+            :aria-describedby="portError ? 'abd-port-error' : undefined"
             @input="onPortInput"
           />
+          <span v-if="portError" id="abd-port-error" class="abd-error" role="alert">{{
+            portError
+          }}</span>
         </label>
       </div>
       <p class="muted abd-effective" data-detection-effective>
@@ -302,6 +325,10 @@ function onPortInput(event: Event) {
 .abd-override-note {
   color: var(--warn, var(--t3));
   font-size: 11.5px;
+}
+.abd-error {
+  color: var(--err);
+  font-size: 12px;
 }
 @media (max-width: 560px) {
   .abd-fields {

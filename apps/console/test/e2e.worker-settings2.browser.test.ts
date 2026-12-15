@@ -210,6 +210,8 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await panel.getByRole('button', { name: 'Save version' }).click()
       const alert = panel.getByRole('alert').filter({ hasText: /Active version changed/ })
       await alert.waitFor()
+      // Reloading over the unsaved local edit asks before discarding it.
+      page.once('dialog', (d) => void d.accept())
       await alert.getByRole('button', { name: 'Reload variables' }).click()
       await alert.waitFor({ state: 'detached' })
       await expect

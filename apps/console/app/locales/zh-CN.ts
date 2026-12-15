@@ -250,6 +250,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.neverDeployed': '从未部署',
   'workers.workerName': 'Worker 名称',
   'workers.nameHint': '小写字母、数字和短横线，且必须以字母或数字开头。',
+  'workers.invalidName': 'Worker 名称无效。',
   'workers.noSelection': '未选择单元或团队。',
   'workers.selectRepository': '请选择仓库和分支。',
   'workers.createFailed': '无法创建 Worker。',
@@ -360,6 +361,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.versionSaved': '版本已保存',
   'worker.deployed': '已部署 {name}',
   'worker.deployFailed': '部署失败',
+  'worker.discardDeployChanges': '放弃未保存的源代码和版本设置更改？',
   'worker.deleteTitle': '删除 {name}？',
   'worker.deleteBody': '这会删除该 Worker 及其版本、主机名、变量和密钥。删除立即生效且无法撤销。',
 
@@ -815,6 +817,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
 
   'worker.domains.invalidHostname': '请输入有效主机名，例如 api.example.com',
   'worker.domains.attached': '主机名 {hostname} 已附加',
+  'worker.domains.challengeRenewed': '已为 {hostname} 续期验证',
   'worker.domains.detached': '主机名 {hostname} 已分离',
 
   'worker.hostnames.title': '主机名',
@@ -922,6 +925,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.files.deploying': '部署中…',
   'worker.files.converging': '收敛中…',
   'worker.files.saveDeploy': '保存并部署',
+  'worker.files.discardConfirm': '放弃未保存的文件更改？',
   'worker.files.noDeployedVersion': '尚无已部署版本。',
   'worker.files.generatedTitle': '{name} · 由活跃版本生成',
   'worker.files.generatedNote': '由活跃版本生成 · 只读 · 通过部署 → 版本设置编辑',
@@ -1007,10 +1011,12 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdrive.connection.pasteLabel': '粘贴连接 URL（可选）',
   'hyperdrive.connection.error.notPostgresUrl':
     '不是 postgres URL，例如 postgres://user:pass@host:5432/dbname。',
-  'hyperdrive.connection.error.hostDatabaseRequired': '主机和数据库为必填项。',
   'hyperdrive.connection.error.portRange': '端口必须是 1 到 65535 之间的数字。',
-  'hyperdrive.connection.error.credentialsRequired':
-    '请输入用户名和密码 — 已存储的凭据不会显示，因此必须重新输入。',
+  'hyperdrive.connection.error.hostRequired': '主机为必填项。',
+  'hyperdrive.connection.error.databaseRequired': '数据库为必填项。',
+  'hyperdrive.connection.error.userRequired': '用户名为必填项；已存储的凭据不会显示，请重新输入。',
+  'hyperdrive.connection.error.passwordRequired':
+    '密码为必填项；已存储的凭据不会显示，请重新输入。',
   'hyperdrive.connection.updated': '连接已更新',
   'hyperdrive.connection.notSet': '（未设置）',
   'hyperdrive.connection.caHint': 'CA 证书：已配置 — 保存时保留。',
@@ -1161,9 +1167,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflowDetail.terminateBody': '实例会立即销毁，此操作无法撤销。',
   'workflowDetail.terminating': '正在终止…',
   'workflowDetail.terminateConfirm': '终止实例',
-  'workflowDetail.error.invalidEventJson': '事件 JSON 无效',
+  'workflowDetail.error.invalidEventJson': '事件负载必须是有效的 JSON。',
   'workflowDetail.eventSent': '事件已发送',
-  'workflowDetail.error.paramsInvalidJson': '参数必须是有效的 JSON',
+  'workflowDetail.error.paramsInvalidJson': '参数必须是有效的 JSON。',
   'workflowDetail.instanceCreated': '实例已创建{detail}',
   'workflowDetail.createFailed': '创建{status}：{error}',
   'workflowDetail.opDidNotCompleteNoCell': '操作未完成（没有单元？）',

@@ -153,7 +153,16 @@ async function retryLoad() {
   else await load()
 }
 
+const rangeError = computed(() => {
+  if (!form.since || !form.until) return ''
+  const since = Date.parse(form.since)
+  const until = Date.parse(form.until)
+  if (!Number.isFinite(since) || !Number.isFinite(until)) return ''
+  return since > until ? 'Since must be before or equal to Until.' : ''
+})
+
 async function applyFilters() {
+  if (rangeError.value) return
   const query = { ...route.query }
   for (const key of keys) {
     const value = form[key]
@@ -267,9 +276,24 @@ const resourceText = (row: OperationRow) =>
         aria-label="API key label or id"
       />
       <input v-model="form.cell" placeholder="Cell id" aria-label="Cell id" />
-      <input v-model="form.since" type="datetime-local" aria-label="Since" />
-      <input v-model="form.until" type="datetime-local" aria-label="Until" />
-      <UiButton type="submit" size="sm" :disabled="pending">Apply</UiButton>
+      <input
+        v-model="form.since"
+        type="datetime-local"
+        aria-label="Since"
+        :aria-invalid="!!rangeError"
+        :aria-describedby="rangeError ? 'operations-range-error' : undefined"
+      />
+      <input
+        v-model="form.until"
+        type="datetime-local"
+        aria-label="Until"
+        :aria-invalid="!!rangeError"
+        :aria-describedby="rangeError ? 'operations-range-error' : undefined"
+      />
+      <UiButton type="submit" size="sm" :disabled="pending || !!rangeError">Apply</UiButton>
+      <p v-if="rangeError" id="operations-range-error" class="op-range-error" role="alert">
+        {{ rangeError }}
+      </p>
     </form>
 
     <section class="card" style="padding: 0; min-width: 0">
@@ -429,3 +453,12 @@ const resourceText = (row: OperationRow) =>
     </section>
   </div>
 </template>
+
+<style scoped>
+.op-range-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
+</style>

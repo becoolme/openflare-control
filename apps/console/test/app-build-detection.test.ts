@@ -180,7 +180,7 @@ describe('AppBuildDetection', () => {
     expect(wrapper.get('[data-detection-effective]').text()).toContain('port 8080')
   })
 
-  it('keeps other overrides, drops a cleared command and ignores an invalid port', async () => {
+  it('keeps other overrides, drops a cleared command and explains an invalid port', async () => {
     const wrapper = mountPanel({
       preview: generatedPreview(),
       overrides: { start: 'node old.js', build: 'pnpm run custom-build' },
@@ -190,8 +190,12 @@ describe('AppBuildDetection', () => {
       { build: 'pnpm run custom-build' },
     ])
 
-    await wrapper.get('[data-override-port]').setValue('70000')
+    const port = wrapper.get('[data-override-port]')
+    await port.setValue('70000')
     expect(wrapper.emitted('update:overrides')).toHaveLength(1)
+    expect((port.element as HTMLInputElement).value).toBe('70000')
+    expect(port.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('[role="alert"]').text()).toContain('between 1 and 65535')
   })
 
   it('hides the override editor from read-only viewers', () => {

@@ -83,6 +83,37 @@ function validMax(text: string): boolean {
   return Number.isInteger(value) && value >= 0 && value <= 1024
 }
 
+function customFieldError(draft: CustomDraft, key: keyof CustomDraft): string {
+  if (key === 'vcpu') {
+    const value = Number(draft.vcpu)
+    const scaled = value * 1_000_000
+    const micros = Math.round(scaled)
+    if (
+      draft.vcpu.trim() === '' ||
+      !Number.isFinite(value) ||
+      Math.abs(scaled - micros) > 0.000001 ||
+      micros < 62_500 ||
+      micros > 4_000_000
+    )
+      return 'vCPU must be a number from 0.0625 to 4.'
+    return ''
+  }
+  if (key === 'memoryMib') {
+    const value = Number(draft.memoryMib)
+    if (!Number.isInteger(value) || value < 256 || value > 12_288)
+      return 'Memory must be a whole number from 256 to 12288 MiB.'
+    return ''
+  }
+  const value = Number(draft.diskMb)
+  if (!Number.isInteger(value) || value < 2_000 || value > 20_000)
+    return 'Disk must be a whole number from 2000 to 20000 MB.'
+  return ''
+}
+
+function maxInstancesError(text: string): string {
+  return validMax(text) ? '' : 'Max instances must be a whole number from 0 to 1024, or blank.'
+}
+
 function maxRowsValid(): boolean {
   return props.containers.every((container, index) => validMax(maxDraftFor(container, index)))
 }
@@ -227,8 +258,21 @@ const error = computed(() => {
                 step="1"
                 placeholder="20"
                 :value="maxDraftFor(container, index)"
+                :aria-invalid="!!maxInstancesError(maxDraftFor(container, index))"
+                :aria-describedby="
+                  maxInstancesError(maxDraftFor(container, index))
+                    ? `ct-${index}-max-error`
+                    : undefined
+                "
                 @input="editMaxInstances(index, $event)"
               />
+              <span
+                v-if="maxInstancesError(maxDraftFor(container, index))"
+                :id="`ct-${index}-max-error`"
+                class="ct-error"
+                role="alert"
+                >{{ maxInstancesError(maxDraftFor(container, index)) }}</span
+              >
             </label>
           </div>
           <div v-if="modeFor(container, index) === 'custom'" class="control-row ct-grid">
@@ -240,8 +284,21 @@ const error = computed(() => {
                 max="4"
                 step="0.0625"
                 :value="customDraftFor(container, index).vcpu"
+                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'vcpu')"
+                :aria-describedby="
+                  customFieldError(customDraftFor(container, index), 'vcpu')
+                    ? `ct-${index}-vcpu-error`
+                    : undefined
+                "
                 @input="editCustom(index, 'vcpu', $event)"
               />
+              <span
+                v-if="customFieldError(customDraftFor(container, index), 'vcpu')"
+                :id="`ct-${index}-vcpu-error`"
+                class="ct-error"
+                role="alert"
+                >{{ customFieldError(customDraftFor(container, index), 'vcpu') }}</span
+              >
             </label>
             <label class="control-field">
               Memory (MiB)
@@ -251,8 +308,21 @@ const error = computed(() => {
                 max="12288"
                 step="1"
                 :value="customDraftFor(container, index).memoryMib"
+                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'memoryMib')"
+                :aria-describedby="
+                  customFieldError(customDraftFor(container, index), 'memoryMib')
+                    ? `ct-${index}-memory-error`
+                    : undefined
+                "
                 @input="editCustom(index, 'memoryMib', $event)"
               />
+              <span
+                v-if="customFieldError(customDraftFor(container, index), 'memoryMib')"
+                :id="`ct-${index}-memory-error`"
+                class="ct-error"
+                role="alert"
+                >{{ customFieldError(customDraftFor(container, index), 'memoryMib') }}</span
+              >
             </label>
             <label class="control-field">
               Disk (MB)
@@ -262,8 +332,21 @@ const error = computed(() => {
                 max="20000"
                 step="1"
                 :value="customDraftFor(container, index).diskMb"
+                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'diskMb')"
+                :aria-describedby="
+                  customFieldError(customDraftFor(container, index), 'diskMb')
+                    ? `ct-${index}-disk-error`
+                    : undefined
+                "
                 @input="editCustom(index, 'diskMb', $event)"
               />
+              <span
+                v-if="customFieldError(customDraftFor(container, index), 'diskMb')"
+                :id="`ct-${index}-disk-error`"
+                class="ct-error"
+                role="alert"
+                >{{ customFieldError(customDraftFor(container, index), 'diskMb') }}</span
+              >
             </label>
           </div>
           <p class="ct-note">Resource changes apply when the next container instance starts.</p>
