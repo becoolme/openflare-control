@@ -22,8 +22,11 @@ const endpointText = ref('')
 const endpointError = ref<string | null>(null)
 
 const confirmClearEndpoints = ref(false)
+/* Covers the whole submit, including the freshness refresh before a clear:
+ * action.pending only turns true once the PUT/DELETE itself starts. */
+const endpointSubmitting = ref(false)
 function closeEndpoints() {
-  if (action.pending.value) return
+  if (action.pending.value || endpointSubmitting.value) return
   endpointDialog.value = false
   confirmClearEndpoints.value = false
 }
@@ -37,7 +40,15 @@ function openEndpoints(cell: CellInfo) {
 
 async function submitEndpoints() {
   const cell = endpointCell.value
-  if (!cell) return
+  if (!cell || endpointSubmitting.value) return
+  endpointSubmitting.value = true
+  try {
+    await submitEndpointsInner(cell)
+  } finally {
+    endpointSubmitting.value = false
+  }
+}
+async function submitEndpointsInner(cell: CellInfo) {
   endpointError.value = null
   const endpoints = endpointText.value
     .split('\n')
@@ -206,7 +217,7 @@ async function submitToggleDrain() {
       </table>
     </section>
 
-    <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value" @close="closeEndpoints">
+    <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value || endpointSubmitting" @close="closeEndpoints">
       <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
@@ -238,19 +249,19 @@ async function submitToggleDrain() {
               <UiButton
                 variant="secondary"
                 type="button"
-                :disabled="action.pending.value"
+                :disabled="action.pending.value || endpointSubmitting"
                 @click="confirmClearEndpoints = false"
                 >Keep endpoints</UiButton
               >
             </div>
             <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeEndpoints">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">Cancel</UiButton>
               <UiButton
                 variant="primary"
                 :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
                 type="submit"
-                :disabled="action.pending.value"
+                :disabled="action.pending.value || endpointSubmitting"
                 >{{ confirmClearEndpoints ? 'Confirm clear endpoints' : 'Save' }}</UiButton
               >
             </div>
