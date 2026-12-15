@@ -350,6 +350,8 @@ export const en = {
   'logs.openInObservability': 'Open in Observability',
   'logs.latest': 'Latest',
   'logs.older': 'Older logs',
+  'logs.stale': 'Showing stale results from the previous load.',
+  'logs.retry': 'Retry',
 
   'settings.title': 'Settings',
   'settings.subtitle': 'Platform updates, team access, sign-in sessions and GitHub deployments.',

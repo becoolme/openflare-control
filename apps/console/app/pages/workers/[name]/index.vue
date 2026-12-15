@@ -48,11 +48,16 @@ async function cancelGitJob() {
 
 const metricsPath = computed(() => worker.value && activeCell.value ? '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   + '/teams/' + encodeURIComponent(worker.value.teamId) + '/workers/' + encodeURIComponent(worker.value.name) + '/metrics' : '')
-const { data: workerMetrics, error: metricsError } = useLazyAsyncData(
+const {
+  data: workerMetrics,
+  pending: metricsPending,
+  error: metricsError,
+} = useLazyAsyncData(
   () => 'worker-metrics:' + metricsPath.value,
   () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
+const metricsLoading = computed(() => metricsPending.value && !workerMetrics.value)
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -65,9 +70,9 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
     </div>
 

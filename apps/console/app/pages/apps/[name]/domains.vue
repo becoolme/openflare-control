@@ -16,6 +16,7 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
 const domains = ref<StandaloneDomain[]>([])
+const loaded = ref(false)
 const { copy } = useCopy()
 const loadError = ref<string | null>(null)
 async function load() {
@@ -27,6 +28,8 @@ async function load() {
     if (path === apiPath.value) domains.value = res.domains ?? []
   } catch (e) {
     if (path === apiPath.value) loadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (path === apiPath.value) loaded.value = true
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
@@ -145,7 +148,8 @@ async function remove() {
     <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
     <table class="tbl">
       <tbody>
-        <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and apps in the same environment can reach it.</td></tr>
+        <tr v-if="!loaded && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiSkeleton :lines="1" label="Loading domains…" /></td></tr>
+        <tr v-else-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and apps in the same environment can reach it.</td></tr>
         <template v-for="d in domains" :key="d.hostname">
           <tr :data-domain="d.hostname">
             <td class="mono">

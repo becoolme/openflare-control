@@ -156,6 +156,29 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).not.toContain('stale-key')
   })
 
+  it('shows a loading row and busy Refresh and Apply controls while a load is in flight', async () => {
+    let resolveLoad: ((value: unknown) => void) | undefined
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve
+        })
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('Loading operations…')
+    expect(wrapper.text()).not.toContain('No management operations match')
+    const refresh = wrapper.findAll('button').find((b) => b.text() === 'Refresh')!
+    const apply = wrapper.findAll('button').find((b) => b.text() === 'Apply')!
+    expect(refresh.attributes('loading')).toBeDefined()
+    expect(apply.attributes('loading')).toBeDefined()
+    expect(wrapper.get('[aria-busy="true"]').exists()).toBe(true)
+    resolveLoad?.({ operations: [], nextCursor: null, hasMore: false })
+    await flush()
+    expect(wrapper.text()).not.toContain('Loading operations…')
+    expect(wrapper.text()).toContain('No management operations match these filters.')
+  })
+
   it('uses cursor pagination when loading older operations', async () => {
     api
       .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })

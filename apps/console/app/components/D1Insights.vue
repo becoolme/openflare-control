@@ -146,7 +146,12 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
           @click="setEnabled(false)"
           >Disable</UiButton
         >
-        <UiButton v-else variant="primary" size="sm" :disabled="toggling" @click="setEnabled(true)"
+        <UiButton
+          v-else-if="meta"
+          variant="primary"
+          size="sm"
+          :disabled="toggling"
+          @click="setEnabled(true)"
           >Enable insights</UiButton
         >
         <UiIconButton
@@ -277,6 +282,9 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
         </table>
       </div>
     </template>
+    <div v-else-if="!meta && !error" role="status" class="muted" style="font-size: 13px">
+      Loading insights…
+    </div>
     <div v-else-if="meta" class="ins-empty">
       Query Insights is disabled for this database. Enabling it authorizes literal-free shape
       capture through signed desired state; it never captures past traffic. Shapes can still reveal
