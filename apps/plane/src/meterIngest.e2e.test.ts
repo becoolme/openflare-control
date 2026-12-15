@@ -201,10 +201,11 @@ maybe('meter ingest e2e', () => {
       { headers: json }
     )
     const seriesData = (await series.json()).data
-    // Freshness: both batches fold into the minute bucket starting at the anchor.
-    expect(seriesData.sampledAt).toBe(new Date(anchor).toISOString())
+    // Freshness: the newest bucket for this worker is the second batch's
+    // minute (anchor + 60s); the next sample is due one bucket later.
+    expect(seriesData.sampledAt).toBe(new Date(anchor + 60_000).toISOString())
     expect(seriesData.sampleIntervalMs).toBe(60_000)
-    expect(seriesData.nextExpectedSampleAt).toBe(new Date(anchor + 60_000).toISOString())
+    expect(seriesData.nextExpectedSampleAt).toBe(new Date(anchor + 120_000).toISOString())
     expect(seriesData.points).toEqual([
       {
         startMs: anchor,

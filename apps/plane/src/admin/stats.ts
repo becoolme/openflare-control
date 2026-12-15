@@ -93,7 +93,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (!row) return null
     return {
       resources: row.payload as CellReportResources,
-      sampledAt: row.sampled_at ? new Date(String(row.sampled_at)).toISOString() : null,
+      // pg hands timestamptz back as a Date; String(Date) drops milliseconds.
+      sampledAt: row.sampled_at
+        ? (row.sampled_at instanceof Date
+            ? row.sampled_at
+            : new Date(String(row.sampled_at))
+          ).toISOString()
+        : null,
     }
   }
 
