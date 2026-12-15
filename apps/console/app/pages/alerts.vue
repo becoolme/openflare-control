@@ -77,6 +77,10 @@ const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rul
 const showForm = ref(false)
 const submitted = ref(false)
 const submitError = ref<string | null>(null)
+/* True only while this form's own submit is in flight. The shared action
+ * runner's pending also covers row toggle/delete, which must not spin or
+ * relabel the submit button. */
+const submitting = ref(false)
 const editingRule = ref<AlertRule | null>(null)
 // The match text the edit form opened with. The text rendering is lossy (a
 // stored value containing ',' or edge whitespace does not survive
@@ -220,6 +224,15 @@ async function submit() {
   // no-op: resetting submitted/submitError here would wipe the in-flight
   // run's feedback, and useAction would silently drop the duplicate anyway.
   if (action.pending.value) return
+  submitting.value = true
+  try {
+    await runSubmit()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function runSubmit() {
   submitted.value = true
   submitError.value = null
   if (formErrors.value.length) return
@@ -452,7 +465,7 @@ const matchText = (rule: AlertRule) =>
         <div class="pnl-form-acts span-all">
           <span v-if="submitError" role="alert">{{ submitError }}</span>
           <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="action.pending.value">{{ action.pending.value ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
         </div>
       </form>
     </section>

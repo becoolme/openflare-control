@@ -314,6 +314,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       style="
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 12px 16px;
         border-bottom: 1px solid var(--b1);

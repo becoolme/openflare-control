@@ -327,6 +327,43 @@ describe('alerts page edit', () => {
     expect(rule.threshold).toBe(0.75)
   })
 
+  it('does not relabel submit as saving while a row toggle is in flight', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+
+    let resolvePatch!: () => void
+    api.mockImplementation(
+      async (path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+        if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'PATCH')
+          return new Promise((resolve) => {
+            resolvePatch = () => {
+              Object.assign(rule, opts.body)
+              resolve({ rule })
+            }
+          })
+        if (path === '/api/v1/metrics/alert-rules') return { rules: [rule] }
+        throw new Error(`unexpected api call ${path}`)
+      }
+    )
+
+    const toggling = w
+      .findAll('button')
+      .find((b) => b.text() === 'Disable')!
+      .trigger('click')
+    await nextTick()
+    await flushPromises()
+    const saveButton = w.findAll('button').find((b) => b.text() === 'Save changes')!
+    expect(saveButton.attributes('disabled')).toBeDefined()
+    expect(saveButton.find('.btn-spin').exists()).toBe(false)
+
+    resolvePatch()
+    await toggling
+    await flushPromises()
+    expect(rule.enabled).toBe(false)
+  })
+
   it('still creates a rule through the same form', async () => {
     const rule = ruleFixture()
     const w = mountPage(rule)
