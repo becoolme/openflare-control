@@ -48,6 +48,21 @@ describe('Worker settings panels', () => {
     expect(panel.text()).not.toContain('Apply migration')
   })
 
+  it('preserves per-operation migration drafts while switching modes', async () => {
+    const panel = mount(DoMigrations, { props, global })
+    const operation = panel.get('select')
+    expect((operation.element as HTMLSelectElement).value).toBe('Create SQLite class')
+
+    await panel.get('input').setValue('Cart')
+    await operation.setValue('Rename')
+    expect((panel.get('input').element as HTMLInputElement).value).toBe('')
+    await panel.get('input').setValue('RenamedCart')
+    await operation.setValue('Create SQLite class')
+    expect((panel.get('input').element as HTMLInputElement).value).toBe('Cart')
+    await operation.setValue('Rename')
+    expect((panel.get('input').element as HTMLInputElement).value).toBe('RenamedCart')
+  })
+
   it('submits the selected Worker environment to its management endpoint', async () => {
     api.mockResolvedValue({})
     vi.stubGlobal('useAsyncData', () => ({ data: ref(null), error: ref(null), refresh: vi.fn() }))

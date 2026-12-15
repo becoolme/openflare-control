@@ -156,6 +156,25 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).not.toContain('stale-key')
   })
 
+  it('explains an inverted time range and blocks applying it', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    const since = wrapper.get('input[aria-label="Since"]')
+    const until = wrapper.get('input[aria-label="Until"]')
+    await since.setValue('2026-01-02T10:00')
+    await until.setValue('2026-01-02T09:00')
+
+    expect(wrapper.get('#operations-range-error').text()).toContain(
+      'Since must be before or equal to Until'
+    )
+    expect(since.attributes('aria-invalid')).toBe('true')
+    expect(until.attributes('aria-describedby')).toBe('operations-range-error')
+    const apply = wrapper.findAll('button').find((button) => button.text() === 'Apply')!
+    expect((apply.element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('uses cursor pagination when loading older operations', async () => {
     api
       .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })

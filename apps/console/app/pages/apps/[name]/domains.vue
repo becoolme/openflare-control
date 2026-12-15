@@ -184,7 +184,26 @@ async function remove() {
           </tr>
         </template>
         <tr v-if="ports.length">
-          <td><input v-model="hostname" class="inp mono" placeholder="api.example.com" aria-label="Hostname" style="width: 100%" @keydown.enter="add" /></td>
+          <td>
+            <input
+              id="app-domain-hostname"
+              v-model="hostname"
+              class="inp mono"
+              placeholder="api.example.com"
+              aria-label="Hostname"
+              style="width: 100%"
+              :aria-invalid="!!hostError"
+              :aria-describedby="hostError ? 'app-domain-hostname-error' : undefined"
+              @keydown.enter="add"
+            />
+            <div
+              v-if="hostError"
+              id="app-domain-hostname-error"
+              class="host-error"
+              role="alert"
+              >{{ hostError }}</div
+            >
+          </td>
           <td>
             <UiSelect v-model="portName" aria-label="Port">
               <option v-for="p in ports" :key="p.name" :value="p.name">{{ p.name }} ({{ p.containerPort }})</option>
@@ -211,6 +230,11 @@ async function remove() {
 </template>
 
 <style scoped>
+.host-error {
+  color: var(--err);
+  font-size: 12px;
+  margin-top: 4px;
+}
 .dom-txt {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

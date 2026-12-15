@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from "~/utils/workerPath"
@@ -212,7 +213,13 @@ watch(templates, (list) => {
   if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
     createTemplate.value = 'hello'
 })
+const workerNameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
 const createError = ref<string | null>(null)
+const createSubmitted = ref(false)
+const createServerNameError = ref('')
+const createNameError = computed(() =>
+  createSubmitted.value && !workerNameRe.test(createName.value.trim()) ? t('workers.nameHint') : ''
+)
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
 const gitSource = ref<GitSource | null>(null)
@@ -240,8 +247,6 @@ watch(createTemplate, (mode) => {
   gitSource.value = null
   if (mode === 'git') void loadInstallations()
 })
-const workerNameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
-
 function openCreate(templateKey?: string) {
   createName.value = ''
   gitDirectory.value = '.'
@@ -251,6 +256,8 @@ function openCreate(templateKey?: string) {
   gitSource.value = null
   createTemplate.value = templateKey ?? 'hello'
   createError.value = null
+  createSubmitted.value = false
+  createServerNameError.value = ''
   overlays.toggle('create')
 }
 
@@ -265,9 +272,12 @@ function createAttemptId() {
 
 async function submitCreate() {
   createError.value = null
+  createServerNameError.value = ''
+  createSubmitted.value = true
   const name = createName.value.trim()
   if (!workerNameRe.test(name)) {
-    createError.value = t('workers.nameHint')
+    await nextTick()
+    document.getElementById('worker-create-name')?.focus()
     return
   }
   if (!activeCell.value || !activeTeam.value) {
@@ -308,6 +318,11 @@ async function submitCreate() {
     // The plane error is the honest cause — a taken name, a managed-hostname
     // conflict (OF_HOSTNAME_TAKEN) or a reserved label all land here.
     createError.value = action.error.value ?? t('workers.createFailed')
+    if (['OF_WORKER_CONFLICT', 'OF_HOSTNAME_TAKEN'].includes(action.errorDetail.value?.code ?? '')) {
+      createServerNameError.value = createError.value
+      await nextTick()
+      document.getElementById('worker-create-name')?.focus()
+    }
     return
   }
   if (importing && created.gitDeploymentId) {
@@ -525,15 +540,29 @@ onMounted(() => {
     <!-- create dialog -->
     <UiDialog :open="overlays.isOpen('create')" :label="t('workers.createTitle')" width="440px" @close="overlays.close('create')">
       <template #title>{{ t('workers.createTitle') }}</template>
-      <form class="dlg-body" @submit.prevent="submitCreate">
+      <form class="dlg-body" novalidate @submit.prevent="submitCreate">
             <label>
               <span class="muted">{{ t('workers.workerName') }}</span>
               <input
+                id="worker-create-name"
                 v-model="createName"
                 class="mono"
                 placeholder="my-worker"
                 autofocus
+                required
+                :aria-invalid="!!(createNameError || createServerNameError)"
+                :aria-describedby="
+                  createNameError || createServerNameError ? 'worker-create-name-error' : undefined
+                "
+                @input="createServerNameError = ''"
               />
+              <span
+                v-if="createNameError || createServerNameError"
+                id="worker-create-name-error"
+                role="alert"
+                style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
+                >{{ createNameError || createServerNameError }}</span
+              >
             </label>
             <label>
               <span class="muted">{{ t('workers.source') }}</span>
@@ -557,7 +586,7 @@ onMounted(() => {
             </template>
             <p v-else class="dlg-hint">{{ t('workers.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' }) }}</p>
             <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <p v-if="createError && !createServerNameError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="overlays.close('create')">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>

@@ -67,6 +67,7 @@ async function runOp(kind: string, extra: Record<string, unknown> = {}) {
 
 const eventType = ref('')
 const eventPayload = ref('{}')
+const eventPayloadError = ref('')
 const observedStatus = ref('')
 const { data: recent, refresh: refreshInstances } = useLazyAsyncData(
   () => `wf-instances:${wfBase.value}:${observedStatus.value}`,
@@ -78,7 +79,13 @@ async function sendEvent() {
   const id = inspecting.value?.id
   if (!id || !eventType.value.trim()) return
   let payload: unknown
-  try { payload = JSON.parse(eventPayload.value) } catch { useToasts().err('Invalid event JSON'); return }
+  try {
+    payload = JSON.parse(eventPayload.value)
+    eventPayloadError.value = ''
+  } catch {
+    eventPayloadError.value = 'Event payload must be valid JSON.'
+    return
+  }
   const result = await runOp('WF_EVENT', { instanceId: id, eventType: eventType.value, payload })
   if (result?.status !== 'DONE') { if (result) useToasts().err(result.error ?? result.status); return }
   useToasts().ok('Event sent')
@@ -87,15 +94,18 @@ async function sendEvent() {
 /* create instance */
 const createOpen = ref(false)
 const instanceParams = ref('{}')
+const instanceParamsError = ref('')
 const lastCreated = ref<string | null>(null)
 async function submitCreate() {
   let params: unknown = {}
   try {
     params = instanceParams.value.trim() ? JSON.parse(instanceParams.value) : {}
   } catch {
-    useToasts().err('params must be valid JSON')
+    instanceParamsError.value = 'Params must be valid JSON.'
     return
   }
+  instanceParamsError.value = ''
+
   const op = await runOp('WF_CREATE', { params })
   if (op?.status === 'DONE') {
     const result = op.result as { instanceId?: string; id?: string }
@@ -105,6 +115,7 @@ async function submitCreate() {
     if (lastCreated.value) inspectId.value = lastCreated.value
     await refreshInstances()
     instanceParams.value = '{}'
+    instanceParamsError.value = ''
   } else {
     useToasts().err(`create ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete (no cell?)'}`)
   }
@@ -192,7 +203,24 @@ async function sendAction(verb: string) {
         <pre class="dlg-pre mono">{{ inspecting.body }}</pre>
         <form class="pnl-form wf-event" @submit.prevent="sendEvent">
           <label class="control-field">Event type<input v-model="eventType" aria-label="Event type" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></label>
-          <label class="control-field">Payload (JSON)<textarea v-model="eventPayload" aria-label="Event payload (JSON)" class="mono" rows="2" required /></label>
+          <label class="control-field">Payload (JSON)<textarea
+              v-model="eventPayload"
+              aria-label="Event payload (JSON)"
+              class="mono"
+              rows="2"
+              required
+              :aria-invalid="!!eventPayloadError"
+              :aria-describedby="eventPayloadError ? 'workflow-event-payload-error' : undefined"
+              @input="eventPayloadError = ''"
+            />
+            <span
+              v-if="eventPayloadError"
+              id="workflow-event-payload-error"
+              class="wf-error"
+              role="alert"
+              >{{ eventPayloadError }}</span
+            >
+          </label>
           <UiButton type="submit" size="sm" :disabled="action.pending.value">Send event</UiButton>
         </form>
       </div>
@@ -203,7 +231,22 @@ async function sendAction(verb: string) {
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
               <span class="muted">Params (JSON)</span>
-              <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
+              <textarea
+                v-model="instanceParams"
+                rows="6"
+                class="mono"
+                spellcheck="false"
+                :aria-invalid="!!instanceParamsError"
+                :aria-describedby="instanceParamsError ? 'workflow-instance-params-error' : undefined"
+                @input="instanceParamsError = ''"
+              />
+              <span
+                v-if="instanceParamsError"
+                id="workflow-instance-params-error"
+                class="wf-error"
+                role="alert"
+                >{{ instanceParamsError }}</span
+              >
             </label>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
@@ -216,6 +259,12 @@ async function sendAction(verb: string) {
   </div></template>
 
 <style scoped>
+.wf-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--err);
+  font-size: 12px;
+}
 .wf-event { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; align-items: end; gap: 10px; }
 .wf-event textarea { width: 100%; }
 .wf-inst { padding: 0; border: 0; background: none; cursor: pointer; }

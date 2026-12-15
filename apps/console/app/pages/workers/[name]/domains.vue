@@ -121,12 +121,12 @@ async function checkTls(host: string) {
 }
 async function renew(host: string) {
   setHostError(host, null)
-  newHostname.value = host
-  await addHostname()
-  if (hostError.value) {
-    setHostError(host, hostError.value)
-    hostError.value = null
-  }
+  const done = await action.run(
+    () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
+    { success: `challenge renewed for ${host}` }
+  )
+  if (!action.pending.value) setHostError(host, action.error.value)
+  if (done !== undefined) await refresh()
 }
 async function removeHostname(host: string) {
   setHostError(host, null)

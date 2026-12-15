@@ -124,6 +124,11 @@ const ruleText = computed({
   },
 })
 const rules = computed(() => ruleText.value.split(/\r?\n/).filter((rule) => rule.length > 0))
+const bindingNameError = computed(() =>
+  /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value.trim())
+    ? ''
+    : 'Use 1–64 letters, digits, underscores or $; start with a letter, underscore or $.'
+)
 const preview = computed(() =>
   previewAssetRoute(routing.value, rules.value, method.value, previewPath.value, basePath.value)
 )
@@ -174,8 +179,7 @@ async function prepare() {
       : {}
   }
   const bindingName = name.value.trim()
-  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(bindingName))
-    throw new Error('Invalid asset binding name')
+  if (bindingNameError.value) throw new Error(bindingNameError.value)
   const bindings = props.config.bindings ?? []
   if (!Array.isArray(bindings)) throw new Error('Invalid binding definitions')
   if (assetBinding.value && !manifest.value)
@@ -243,7 +247,29 @@ defineExpose({ prepare })
             ><li v-for="entry in entries" :key="entry.path">{{ entry.path }}</li></ul
           >
         </details>
-        <label class="control-field">Binding name <input v-model="name" /></label>
+        <label class="control-field"
+          >Binding name
+          <input
+            v-model="name"
+            required
+            :aria-invalid="!!bindingNameError"
+            :aria-describedby="
+              bindingNameError
+                ? 'asset-binding-name-hint asset-binding-name-error'
+                : 'asset-binding-name-hint'
+            "
+          />
+          <span id="asset-binding-name-hint" class="csf-hint"
+            >Letters, digits, underscores and $; start with a letter, underscore or $.</span
+          >
+          <span
+            v-if="bindingNameError"
+            id="asset-binding-name-error"
+            class="asset-error"
+            role="alert"
+            >{{ bindingNameError }}</span
+          >
+        </label>
       </template>
       <template v-if="entries.length || manifest">
         <details v-if="manifest && !entries.length" class="asset-wide"
@@ -332,6 +358,10 @@ defineExpose({ prepare })
 .asset-fields p[role='alert'] {
   color: var(--err);
   font-size: 13px;
+}
+.asset-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 .asset-fields summary {
   cursor: pointer;

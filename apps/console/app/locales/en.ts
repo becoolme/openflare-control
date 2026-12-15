@@ -280,6 +280,7 @@ export const en = {
   'worker.versionSaved': 'Version saved',
   'worker.deployed': 'deployed {name}',
   'worker.deployFailed': 'Deploy failed',
+  'worker.discardDeployChanges': 'Discard unsaved source and version-setting changes?',
   'worker.deleteTitle': 'Delete {name}?',
   'worker.deleteBody':
     'This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',

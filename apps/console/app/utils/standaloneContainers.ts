@@ -551,6 +551,85 @@ export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[]
   return errors
 }
 
+/** Per-control version of `specErrors`; array entries align with `d.ports`. */
+export interface SpecFieldErrors {
+  image: string
+  ports: string
+  portNames: string[]
+  portNumbers: string[]
+  replicas: string
+  stopTimeout: string
+  healthCheckPort: string
+  healthCheckPath: string
+  healthCheckInterval: string
+  healthCheckTimeout: string
+  healthCheckRetries: string
+  healthCheckStartPeriod: string
+}
+
+export function specFieldErrors(d: ContainerSpecDraft, volumeCount: number): SpecFieldErrors {
+  const names = new Set<string>()
+  const portNames: string[] = []
+  const portNumbers: string[] = []
+  for (const p of d.ports) {
+    const nameErrors: string[] = []
+    if (!DNS_LABEL.test(p.name)) nameErrors.push('Port name must be a lowercase DNS label.')
+    if (names.has(p.name)) nameErrors.push('This port name is used twice.')
+    names.add(p.name)
+    portNames.push(nameErrors.join(' '))
+    portNumbers.push(
+      !Number.isInteger(p.containerPort) || p.containerPort! < 1 || p.containerPort! > 65535
+        ? 'Enter a container port between 1 and 65535.'
+        : ''
+    )
+  }
+  const ports: string[] = []
+  if (d.ports.length < 1) ports.push('Expose at least one port.')
+  if (d.ports.length > 16) ports.push('Use at most 16 ports.')
+  if (d.ports.filter((p) => p.protocol === 'tcp').length > 4) ports.push('Use at most 4 TCP ports.')
+  const hc = d.healthCheck
+  const integerError = (value: number, label: string) =>
+    !Number.isInteger(value) || value < 1 ? `Health check ${label} must be a positive integer.` : ''
+  return {
+    image: !d.image.trim()
+      ? 'Image is required.'
+      : /\s/.test(d.image.trim())
+        ? 'Image reference cannot contain spaces.'
+        : '',
+    ports: ports.join(' '),
+    portNames,
+    portNumbers,
+    replicas:
+      !Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8
+        ? 'Replicas must be between 1 and 8.'
+        : volumeCount > 0 && d.replicas !== 1
+          ? 'A container with volumes runs exactly one replica.'
+          : '',
+    stopTimeout:
+      d.stopTimeoutSecs !== null &&
+      (!Number.isInteger(d.stopTimeoutSecs) || d.stopTimeoutSecs < 1 || d.stopTimeoutSecs > 3600)
+        ? 'Enter 1–3600 seconds, or blank for the cell default.'
+        : '',
+    healthCheckPort:
+      hc.enabled && !names.has(hc.portName)
+        ? 'Choose one of the exposed ports.'
+        : hcOnTcpHttp(d)
+          ? 'An HTTP health check cannot target a TCP port.'
+          : '',
+    healthCheckPath:
+      hc.enabled && hc.kind === 'http' && !hc.path.startsWith('/')
+        ? 'Health check path must start with "/".'
+        : '',
+    healthCheckInterval: hc.enabled ? integerError(hc.intervalSecs, 'interval') : '',
+    healthCheckTimeout: hc.enabled ? integerError(hc.timeoutSecs, 'timeout') : '',
+    healthCheckRetries: hc.enabled ? integerError(hc.retries, 'retries') : '',
+    healthCheckStartPeriod:
+      hc.enabled && (!Number.isInteger(hc.startPeriodSecs) || hc.startPeriodSecs < 0)
+        ? 'Health check start period cannot be negative.'
+        : '',
+  }
+}
+
 function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
   const hc = d.healthCheck
   return (
@@ -1149,7 +1228,7 @@ export function catalogDraftFor(
   }
 }
 
-function validHostnameText(host: string): boolean {
+export function validHostnameText(host: string): boolean {
   return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
 }
 

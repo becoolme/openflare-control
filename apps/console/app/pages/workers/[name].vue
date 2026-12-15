@@ -97,6 +97,20 @@ const unsupportedJson = computed(() => {
     cells.value.find(cell => cell.cellId === activeCell.value)?.capabilities?.jsonBindings !== true
 })
 const loadingSource = ref(false)
+const initialModulesJson = ref<string | null>(null)
+const initialMainModule = ref<string | null>(null)
+const deployDirty = computed(
+  () =>
+    deployOpen.value &&
+    ((initialModulesJson.value !== null &&
+        JSON.stringify(modules.value) !== initialModulesJson.value) ||
+      (initialMainModule.value !== null && mainModule.value !== initialMainModule.value) ||
+      Object.keys(configEdits.value).length > 0)
+)
+function closeDeploy() {
+  if (deployDirty.value && !window.confirm(t('worker.discardDeployChanges'))) return
+  deployOpen.value = false
+}
 const assetDirectory = useTemplateRef('assetDirectory')
 let editorGeneration = 0
 watch([name, activeCell, () => route.query.team], () => { editorGeneration++; deployOpen.value = false })
@@ -116,6 +130,8 @@ async function openDeploy(field?: string) {
   invalidConfig.value = false
   loadingModule.value = false
   deployError.value = null
+  initialModulesJson.value = null
+  initialMainModule.value = null
   deployOpen.value = true
   activate.value = true
   baseVersion.value = w.activeVersionId
@@ -130,6 +146,8 @@ async function openDeploy(field?: string) {
     modules.value = source.modules
     mainModule.value = source.mainModule
     selectedFile.value = source.mainModule
+    initialModulesJson.value = JSON.stringify(source.modules)
+    initialMainModule.value = source.mainModule
   } catch (error) {
     if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
   } finally { if (generation === editorGeneration) loadingSource.value = false }
@@ -267,7 +285,7 @@ async function submitDelete() {
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
-    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" @close="deployOpen = false">
+    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" @close="closeDeploy">
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
@@ -296,7 +314,7 @@ async function submitDelete() {
             </div>
             <div class="dd-foot">
               <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>
-              <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>

@@ -226,7 +226,16 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             step="1"
             required
             data-test="step-up-grace"
-        /></label>
+            :aria-invalid="!graceValid"
+            :aria-describedby="
+              graceValid ? 'step-up-grace-hint' : 'step-up-grace-hint step-up-grace-error'
+            "
+          />
+          <span id="step-up-grace-hint" class="csf-hint">1 to 60 minutes.</span>
+          <span v-if="!graceValid" id="step-up-grace-error" class="su-error" role="alert"
+            >Grace minutes must be a whole number from 1 to 60.</span
+          ></label
+        >
         <label class="control-field"
           >Require a second factor<UiSelect
             v-model="draft.requireEnrollment"
@@ -326,6 +335,10 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.su-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 .su-settings {
   display: flex;

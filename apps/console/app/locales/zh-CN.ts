@@ -270,6 +270,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.versionSaved': '版本已保存',
   'worker.deployed': '已部署 {name}',
   'worker.deployFailed': '部署失败',
+  'worker.discardDeployChanges': '放弃未保存的源代码和版本设置更改？',
   'worker.deleteTitle': '删除 {name}？',
   'worker.deleteBody': '这会删除该 Worker 及其版本、主机名、变量和密钥。删除立即生效且无法撤销。',
 

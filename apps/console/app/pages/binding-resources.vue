@@ -53,6 +53,24 @@ const removing = ref<Resource | null>(null)
 const notice = ref('')
 const secretEtag = ref('')
 const secretReferenced = ref(false)
+const editSnapshot = ref('')
+const secretError = computed(() =>
+  editing.value && product.value === 'Secrets Store' && !secret.value
+    ? 'Enter a non-empty secret value.'
+    : ''
+)
+function formSnapshot() {
+  return JSON.stringify({
+    existing: editingExisting.value,
+    name: name.value,
+    store: store.value,
+    secret: secret.value,
+    dimensions: dimensions.value,
+    metric: metric.value,
+    config: config.value,
+  })
+}
+const formDirty = computed(() => editing.value && formSnapshot() !== editSnapshot.value)
 function loadedReferences(etag: string, referenced: boolean) {
   secretEtag.value = etag
   secretReferenced.value = referenced
@@ -61,8 +79,21 @@ function confirmDelete(row: Resource) {
   loadedReferences('', false)
   removing.value = row
 }
-function close() { editing.value = false; secret.value = ''; config.value = ''; removing.value = null }
+function close(force = false) {
+  if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
+  editing.value = false
+  secret.value = ''
+  config.value = ''
+  removing.value = null
+  editSnapshot.value = ''
+}
 watch(listKey, () => { close(); notice.value = '' })
+function chooseProduct(next: typeof products[number]) {
+  if (next === product.value) return
+  if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
+  close(true)
+  product.value = next
+}
 function edit(row?: Resource) {
   loadedReferences('', false)
   editingExisting.value = Boolean(row)
@@ -71,6 +102,7 @@ function edit(row?: Resource) {
   secret.value = ''
   config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
   editing.value = true
+  editSnapshot.value = formSnapshot()
 }
 async function save() {
   const result = await action.run(async () => {
@@ -84,7 +116,7 @@ async function save() {
       case 'Flagship': return consoleApi(base.value + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
     }
   }, { success: 'Saved' })
-  if (result !== undefined) { close(); await refresh() }
+  if (result !== undefined) { close(true); await refresh() }
 }
 async function remove() {
   if (!removing.value) return
@@ -98,14 +130,14 @@ async function remove() {
     const op = await waitForOp(cell, response.opId, 12000)
     return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
   })
-  if (result !== undefined) { notice.value = result; close(); await refresh() }
+  if (result !== undefined) { notice.value = result; close(true); await refresh() }
 }
 </script>
 
 <template>
   <div class="wrap resources">
     <h1>Binding resources</h1>
-    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="product = p">{{ p }}</UiButton></nav>
+    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
     <section class="card" style="padding: 14px 16px">
       <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
@@ -129,11 +161,29 @@ async function remove() {
             </div>
           </template>
           <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
-          <label v-if="product === 'Secrets Store'">Value <input v-model="secret" type="password" autocomplete="new-password" class="inp"></label>
+          <label v-if="product === 'Secrets Store'">Value
+            <input
+              id="binding-secret-value"
+              v-model="secret"
+              type="password"
+              autocomplete="new-password"
+              class="inp"
+              required
+              :aria-invalid="!!secretError"
+              :aria-describedby="secretError ? 'binding-secret-value-error' : undefined"
+            >
+            <span
+              v-if="secretError"
+              id="binding-secret-value-error"
+              class="resource-error"
+              role="alert"
+              >{{ secretError }}</span
+            >
+          </label>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="close">Cancel</UiButton>
-              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
+              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && (!secret || (editingExisting && !secretEtag)))">Save</UiButton>
             </div>
           </form>
     </UiDialog>
@@ -152,6 +202,12 @@ async function remove() {
 </template>
 
 <style scoped>
+.resource-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--err);
+  font-size: 12px;
+}
 .resources { display:grid;gap:12px }
 .resources header,.resources nav { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .resources section { padding:16px }

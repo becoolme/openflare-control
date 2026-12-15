@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
@@ -244,6 +245,11 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok('live on the edge')
 }
+onBeforeRouteLeave(() => {
+  if ((dirty.value || anyDirty.value) && !window.confirm('Discard unsaved file changes?'))
+    return false
+})
+
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
     return 'Deploying…'
