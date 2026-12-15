@@ -261,6 +261,16 @@ maybe('deploy hook e2e', () => {
     expect(res.status).toBe(409)
     expect(((await res.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_NO_ACTIVE_VERSION')
 
+    // Neither the failed trigger nor the wrong-secret attempts above may
+    // persist the secret into the audit log's resource id.
+    const leaked = (
+      await pool.query(
+        `select count(*)::int as n from plane_audit_events where resource_id like $1`,
+        [`%${secret}%`]
+      )
+    ).rows[0]
+    expect(leaked.n).toBe(0)
+
     // Listing never returns the secret or its hash.
     const listed = await call('GET', `${workers}/hook-worker/deploy-hooks`)
     expect(listed.status).toBe(200)
@@ -292,5 +302,26 @@ maybe('deploy hook e2e', () => {
     ).rows
     expect(audit?.actor_kind).toBe('deploy_hook')
     expect(audit?.actor_id).toMatch(/^dh_/)
+
+    // A failing trigger (env guard) is audited as failed under the same
+    // actor, and neither path writes the secret into the audit resource id.
+    const secret = path.split('/')[6]
+    const failed = await app.request(`${path}?env=staging&build=current`, { method: 'POST' })
+    expect(failed.status).toBe(409)
+    await failed.json()
+    const leaked = (
+      await pool.query(
+        `select count(*)::int as n from plane_audit_events where resource_id like $1`,
+        [`%${secret}%`]
+      )
+    ).rows[0]
+    expect(leaked.n).toBe(0)
+    const [failedAudit] = (
+      await pool.query(
+        `select outcome from plane_audit_events
+          where actor_kind='deploy_hook' order by id desc limit 1`
+      )
+    ).rows
+    expect(failedAudit?.outcome).toBe('failed')
   })
 })
