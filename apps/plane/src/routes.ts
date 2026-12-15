@@ -83,6 +83,9 @@ export interface AppDeps {
   signing?: SnapshotSigningContext
   /** Refuse to buffer a bundle larger than this (default 128 MiB). */
   maxBundleBytes?: number
+  /** Per-team distinct bundle byte quota; undefined uses the platform
+      default, 0 disables the check (PLANE_TEAM_BUNDLE_QUOTA_BYTES). */
+  teamBundleQuotaBytes?: number
   /** Deployment retention policy (logs/ops/publications). */
   retention?: import('./retention.js').RetentionConfig
   /** At-rest cipher for `plane_secrets.value` — required, no plaintext fallback. */

@@ -57,6 +57,9 @@ export interface AdminDeps {
   gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
   maxBundleBytes?: number
+  /** Per-team distinct bundle byte quota; undefined uses the platform
+      default, 0 disables the check (PLANE_TEAM_BUNDLE_QUOTA_BYTES). */
+  teamBundleQuotaBytes?: number
   retention?: import('../retention.js').RetentionConfig
   /** At-rest cipher for `plane_secrets.value` — required, no plaintext fallback. */
   secrets: import('../secretsCipher.js').SecretsCipher

@@ -141,6 +141,10 @@ async function deleteBundleObject(
       [digest, retentionDays]
     )
     if ((res.rowCount ?? 0) !== 1) return false
+    // The bytes are going away, so every team's claim on them is released in
+    // the same locked section: quota accounting tracks bytes still stored,
+    // not digests a team once deployed.
+    await client.query('delete from plane_team_bundles where digest=$1', [digest])
     // Registry first, bytes second: an interrupted byte delete can leave an
     // orphan file, but a surviving registry row can never point at missing
     // bytes. A backend without delete keeps orphan bytes (the port permits

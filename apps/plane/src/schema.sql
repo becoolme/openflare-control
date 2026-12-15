@@ -1071,6 +1071,20 @@ create table if not exists plane_bundle_objects (
 create index if not exists plane_bundle_objects_last_referenced
   on plane_bundle_objects (last_referenced_at);
 
+-- Per-team distinct bundle bytes currently charged against the team's
+-- bundle quota (teamBundleQuotas.ts). A row lives from first use until
+-- bundle retention deletes the registry row, so the sum tracks the bytes
+-- the team still keeps in the shared store, grace window included.
+create table if not exists plane_team_bundles (
+  team_id text not null,
+  digest text not null,
+  bytes bigint not null check (bytes >= 0),
+  created_at timestamptz not null default now(),
+  primary key (team_id, digest)
+);
+create index if not exists plane_team_bundles_digest
+  on plane_team_bundles (digest);
+
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
   team_id text not null,

@@ -346,6 +346,9 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // dead tenant's firing/resolved history.
       await client.query('delete from plane_metric_alerts where team_id=$1', [id])
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
+      // Bundle quota claims are keyed by the team id alone; without this a
+      // recreated team would inherit the deleted team's charged bytes.
+      await client.query('delete from plane_team_bundles where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
