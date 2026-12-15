@@ -1117,15 +1117,7 @@
       "manual-actions": ["browser", "cache", "cron", "git-deploy", "workers"],
       "system-control-typed": ["backups", "maintenance", "edge-tokens", "members"],
       "cell-protocol-typed": ["cells", "analytics-engine"],
-      "storage-lifecycle-typed": [
-        "d1",
-        "k2",
-        "pg",
-        "queues",
-        "r2",
-        "vectorize",
-        "analytics-engine"
-      ],
+      "storage-lifecycle-typed": ["d1", "k2", "pg", "queues", "r2", "vectorize"],
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
       "cli-auth-typed": ["cli-auth"]

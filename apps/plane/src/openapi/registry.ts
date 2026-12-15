@@ -2437,7 +2437,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/edge/tokens': {
     summary: 'Mint an edge-router token',
     description:
-      'Master-token administration only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.',
+      'Master administrator access only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.',
     status: 201,
     response: z.looseObject({
       token: z.string(),
@@ -2691,7 +2691,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/api-tokens`]: {
     summary: 'Create a per-worker API token',
     description:
-      'Master-token administration only. The plaintext token is returned once; the stored record exposes only metadata and its hash.',
+      'Master administrator access only. The plaintext token is returned once; the stored record exposes only metadata, never the token hash.',
     body: createWorkerApiTokenInput,
     status: 201,
     response: z.looseObject({ token: z.string(), record: WorkerApiToken }),
@@ -3291,7 +3291,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/durable-object-classes`]: {
     summary: 'Declare a Durable Object class for a Worker',
     description:
-      'Adds the exported class to the active immutable version configuration and publishes a revision. `transferFromWorkerId` moves ownership of an existing SQLite class key.',
+      'Writes the control-plane class declaration and publishes the cell revision when signing is configured. `transferFromWorkerId` moves ownership of an existing SQLite class key.',
     body: createDoClassInput,
     status: 201,
     response: z.looseObject({
@@ -3309,9 +3309,9 @@ export const contracts: Record<string, OperationContract> = {
     response: deletedWithRevision,
   },
   [`POST ${W}/durable-object-classes/migrations`]: {
-    summary: 'Apply a Durable Object migration to the active version',
+    summary: 'Apply a Durable Object class migration',
     description:
-      'The migration changes immutable version metadata, publishes the cell and returns the signed revision. Stale active-version concurrency answers 409.',
+      'The migration changes the control-plane class declaration catalog, publishes the cell when signing is configured and returns that revision. Stale active-version concurrency answers 409.',
     body: doMigrationInput,
     response: z.looseObject({ applied: z.literal(true), revision }),
   },
@@ -3642,7 +3642,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cli-auth/approve': {
     summary: 'Approve a CLI browser-login challenge',
     description:
-      'Master-token administration only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
     body: cliAuthApproveInput,
     response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
   },
@@ -3652,6 +3652,7 @@ export const contracts: Record<string, OperationContract> = {
       'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.',
     body: cliAuthExchangeInput,
     response: z.looseObject({ token: z.string(), keyId: z.string(), expiresAt: z.string() }),
+    public: true,
   },
   'GET /api/v1/auth/member-api-keys': {
     summary: 'List the calling member’s API keys',

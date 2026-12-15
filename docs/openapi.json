@@ -23700,7 +23700,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_api_tokens",
         "summary": "Create a per-worker API token",
-        "description": "Master-token administration only. The plaintext token is returned once; the stored record exposes only metadata and its hash.",
+        "description": "Master administrator access only. The plaintext token is returned once; the stored record exposes only metadata, never the token hash.",
         "tags": [
           "cells",
           "teams",
@@ -26535,7 +26535,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes",
         "summary": "Declare a Durable Object class for a Worker",
-        "description": "Adds the exported class to the active immutable version configuration and publishes a revision. `transferFromWorkerId` moves ownership of an existing SQLite class key.",
+        "description": "Writes the control-plane class declaration and publishes the cell revision when signing is configured. `transferFromWorkerId` moves ownership of an existing SQLite class key.",
         "tags": [
           "cells",
           "teams",
@@ -26846,8 +26846,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_migrations",
-        "summary": "Apply a Durable Object migration to the active version",
-        "description": "The migration changes immutable version metadata, publishes the cell and returns the signed revision. Stale active-version concurrency answers 409.",
+        "summary": "Apply a Durable Object class migration",
+        "description": "The migration changes the control-plane class declaration catalog, publishes the cell when signing is configured and returns that revision. Stale active-version concurrency answers 409.",
         "tags": [
           "cells",
           "teams",
@@ -33282,7 +33282,7 @@
       "post": {
         "operationId": "post_cli_auth_approve",
         "summary": "Approve a CLI browser-login challenge",
-        "description": "Master-token administration only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
         "tags": [
           "management"
         ],
@@ -33433,14 +33433,9 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [
-          {
-            "adminToken": []
-          }
-        ],
+        "security": [],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -33501,7 +33496,7 @@
       "post": {
         "operationId": "post_edge_tokens",
         "summary": "Mint an edge-router token",
-        "description": "Master-token administration only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.",
+        "description": "Master administrator access only. The plaintext token is returned once; the plane stores and lists only its sha256 hash.",
         "tags": [
           "edge"
         ],

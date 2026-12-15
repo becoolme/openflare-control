@@ -159,6 +159,7 @@ describe('OpenAPI management spec', () => {
     expect(op('POST', '/api/v1/cli-auth/exchange')).toMatchObject({
       'x-mcp': false,
       'x-openflare-typed': true,
+      security: [],
     })
 
     const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
