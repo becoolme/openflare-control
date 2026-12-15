@@ -77,6 +77,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
         d1: true,
         r2: true,
         queue: true,
+        workflows: true,
         analyticsEngine: true,
       }),
       [cell, jsonCell, depCell, cronCell],
@@ -257,6 +258,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ['KV + D1', 'kv-d1'],
       ['Analytics Engine', 'analytics-engine'],
       ['R2 object storage', 'r2'],
+      ['Workflow', 'workflow'],
+      ['Queue', 'queue'],
     ]
     for (const [title, key] of cards) {
       await page.getByRole('button', { name: new RegExp(`^${title.replace('+', '\\+')}`) }).click()
@@ -312,6 +315,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const r2 = page.getByRole('button', { name: /^R2 object storage/ })
     expect(await r2.isDisabled()).toBe(true)
     expect(await r2.innerText()).toContain('lacks r2')
+    const workflow = page.getByRole('button', { name: /^Workflow/ })
+    expect(await workflow.isDisabled()).toBe(true)
+    expect(await workflow.innerText()).toContain('lacks workflows')
+    const queue = page.getByRole('button', { name: /^Queue/ })
+    expect(await queue.isDisabled()).toBe(true)
+    expect(await queue.innerText()).toContain('lacks d1, queue')
     await card.click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
