@@ -247,17 +247,21 @@ test('release base-image defaults and prepare-job validation stay aligned', () =
     assert.equal(declared, releaseBaseImagePins.rust_image, `${file} RUST_IMAGE pin drifted`)
   }
 
-  const prepare = workflow.jobs.prepare.steps.map((step) => step.run ?? '').join('\n')
+  const coords = workflow.jobs.prepare.steps.find((step) => step.id === 'coords')?.run ?? ''
+  assert.ok(coords, 'prepare coordinate-resolution script missing')
   for (const [input, pin] of Object.entries(releaseBaseImagePins)) {
-    assert.ok(prepare.includes(pin), `prepare must carry the canonical ${input} pin`)
+    assert.ok(coords.includes(pin), `prepare must carry the canonical ${input} pin`)
     assert.ok(
-      prepare.includes(`validate_canonical_base_image ${input} `),
+      coords.includes(`validate_canonical_base_image ${input} `),
       `prepare must validate dispatcher-supplied ${input}`
     )
   }
+  const validationIndex = coords.indexOf('if [ "$registry" = "$canonical_registry" ]; then')
+  const outputIndex = coords.indexOf('>> "$GITHUB_OUTPUT"')
+  assert.notEqual(validationIndex, -1, 'canonical base-image validation missing')
+  assert.notEqual(outputIndex, -1, 'coordinate output write missing')
   assert.ok(
-    prepare.indexOf('if [ "$registry" = "$canonical_registry" ]; then') <
-      prepare.indexOf('>> "$GITHUB_OUTPUT"'),
+    validationIndex < outputIndex,
     'canonical base-image validation must run before prepare emits build coordinates'
   )
 })
