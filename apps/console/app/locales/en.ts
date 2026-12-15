@@ -1145,6 +1145,10 @@ export const en = {
   'gitBuild.settingsTitle': 'Git build variables and secrets',
   'gitBuild.settingsSubtitle': 'Injected into new builds only',
   'gitBuild.savedForNewBuilds': 'Saved for new builds',
+  'gitBuild.conflictKeptEdits':
+    'The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
+  'gitBuild.conflictRefreshFailed':
+    'The latest revision could not be loaded. Reload to load it before saving again.',
   'gitBuild.saveSettings': 'Save build settings',
   'gitBuild.variableNameAria': 'Build variable name',
   'gitBuild.variableValueAria': 'Build variable value',
@@ -2404,6 +2408,12 @@ export const en = {
   'workflows.deleted': 'workflow {name} deleted',
   'workflows.deleteTitle': 'Delete {name}?',
   'workflows.deleteBody': 'This removes the workflow declaration and its management operations.',
+  'workflows.deleteConflictRefreshed':
+    'The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
+  'workflows.deleteConflictRefreshFailed':
+    'The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
+  'workflows.deleteGoneNotice':
+    'That workflow is no longer in the list, so there is nothing to delete.',
 
   'workflowDetail.notFoundTitle': 'Workflow not found',
   'workflowDetail.back': '← Back to workflows',

@@ -544,6 +544,106 @@ describe('standalone container deployments', () => {
     expect(w.text()).toContain('frozen image digest is available')
   })
 
+  it('does not let a cancelled rollback plan arm the next deployment dialog', async () => {
+    const planFor = (targetDeploymentId: string, explanation: string) => ({
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId,
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation,
+    })
+    const diffFor = (key: string) => ({ frozenWins: [key], removedSince: [], addedSince: [] })
+    const pendingPlans = new Map<
+      string,
+      (value: { plan: ReturnType<typeof planFor>; envDiff: ReturnType<typeof diffFor> }) => void
+    >()
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18' },
+            },
+            {
+              deploymentId: 'dep_3',
+              cause: 'DEPLOY',
+              createdAt: '2026-12-08T00:00:00Z',
+              spec: { image: 'postgres:18' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+            },
+          ],
+        }
+      const planMatch = path.match(new RegExp(`/rollback/(dep_\\d)/plan$`))
+      if (planMatch)
+        return new Promise((resolve) => {
+          pendingPlans.set(planMatch[1]!, resolve)
+        })
+      return {}
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const rollbackButton = (id: string) =>
+      w.findAll(`[data-deployment="${id}"] button`).find((b) => b.text() === 'Roll back')!
+    const dialogButton = (text: string) =>
+      w
+        .findAll('button')
+        .filter((b) => b.text() === text)
+        .pop()!
+
+    await rollbackButton('dep_1').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Checking the frozen deployment')
+    // Cancel A while its plan is in flight, then open B.
+    await dialogButton('Cancel').trigger('click')
+    await rollbackButton('dep_3').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Roll back to dep_3?')
+
+    // A's late plan must not arm B's dialog.
+    pendingPlans.get('dep_1')!({
+      plan: planFor('dep_1', 'plan belonging to dep_1'),
+      envDiff: diffFor('KEY_FROM_A'),
+    })
+    await flushPromises()
+    expect(w.text()).toContain('Checking the frozen deployment')
+    expect(w.text()).not.toContain('plan belonging to dep_1')
+    expect(w.text()).not.toContain('KEY_FROM_A')
+    expect((dialogButton('Roll back').element as HTMLButtonElement).disabled).toBe(true)
+
+    pendingPlans.get('dep_3')!({
+      plan: planFor('dep_3', 'plan belonging to dep_3'),
+      envDiff: diffFor('KEY_FROM_B'),
+    })
+    await flushPromises()
+    expect(w.text()).toContain('plan belonging to dep_3')
+    expect(w.text()).toContain('KEY_FROM_B')
+    expect((dialogButton('Roll back').element as HTMLButtonElement).disabled).toBe(false)
+
+    await dialogButton('Roll back').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/rollback`, {
+      method: 'POST',
+      body: {
+        deploymentId: 'dep_3',
+        confirmation: {
+          activeDeploymentId: 'dep_2',
+          mode: 're-pull-digest',
+          envDiff: diffFor('KEY_FROM_B'),
+        },
+      },
+    })
+  })
+
   it('shows image and upload deployment status, source, build state and stage logs', async () => {
     current = planeContainer({ activeDeploymentId: 'dep_image' })
     const imageDeployment = {
