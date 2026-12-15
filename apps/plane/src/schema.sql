@@ -1501,6 +1501,15 @@ create table if not exists plane_d1_ops (
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
 create index if not exists plane_d1_ops_cell on plane_d1_ops (cell_id, id);
+-- First-offer stamp for the cell pull below, mirroring plane_cell_ops: an
+-- expired PENDING op that was never offered can never be acked, so the job
+-- sweeper expires it instead of leaving it PENDING until retention reaps
+-- the row. Delivered ops keep the late-ack grace path.
+alter table plane_d1_ops add column if not exists delivered_at timestamptz;
+create index if not exists plane_d1_ops_pending_undelivered
+  on plane_d1_ops (expires_at) where status='PENDING' and delivered_at is null;
+create index if not exists plane_cell_ops_pending_undelivered
+  on plane_cell_ops (expires_at) where status='PENDING' and delivered_at is null;
 
 -- Same observability provenance as plane_cell_ops. D1 uses its own legacy op
 -- channel, but the management activity view must treat both channels alike.

@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -35,7 +36,7 @@ import {
   validD1CsvIdentifier,
 } from '../../d1CsvImport.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
-import { assertNoPendingD1Work, withD1OpTransaction } from './d1Ops.js'
+import { assertNoPendingD1Work, d1QueryOpId, withD1OpTransaction } from './d1Ops.js'
 import { mutateCellAndPublish } from '../../publish.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
@@ -89,6 +90,11 @@ export const d1QueryInput = z
       .max(100 * 1024),
     params: z.array(z.unknown()).max(100).optional(),
     expiresAt: opExpiresAt,
+    /** Client idempotency key: a retried POST with the same key (lost
+     *  response, console wait timed out while the op is still PENDING)
+     *  replays the original op instead of executing the statement twice.
+     *  The same key with a different payload is refused. */
+    idempotencyKey: z.string().min(1).max(256).optional(),
   })
   .strict()
 
@@ -423,28 +429,61 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     parse(databaseId, id)
     await requireDatabase(deps, c.req.param('cellId'), id)
     const body = parse(d1QueryInput, await readJson(c))
-    const opId = randomUUID()
-    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client, database) => {
+    const cellId = c.req.param('cellId')
+    const payload = { sql: body.sql, ...(body.params ? { params: body.params } : {}) }
+    // Idempotency: sibling EXECUTEs are exempt from the pending-work fence,
+    // so a console retry after a PENDING timeout would enqueue a second
+    // copy of a non-idempotent write. A client key derives the op id
+    // deterministically (the transaction's database row lock serializes
+    // racing retries); the replay returns the existing op and enqueues
+    // nothing. The original expiry stands on replay.
+    const opId = body.idempotencyKey ? d1QueryOpId(cellId, id, body.idempotencyKey) : randomUUID()
+    await withD1OpTransaction(deps, cellId, id, async (client, database) => {
+      const replayMatches = async (): Promise<boolean> => {
+        const existing = (
+          await client.query(
+            `select cell_id, database_id, kind, payload from plane_d1_ops where id=$1`,
+            [opId]
+          )
+        ).rows[0] as
+          { cell_id: string; database_id: string; kind: string; payload: unknown } | undefined
+        if (!existing) return false
+        if (
+          existing.cell_id !== cellId ||
+          existing.database_id !== id ||
+          existing.kind !== 'EXECUTE' ||
+          !isDeepStrictEqual(existing.payload, payload)
+        ) {
+          throw new OfControlError(409, 'Idempotency-Key reused with a different payload')
+        }
+        return true
+      }
+      if (body.idempotencyKey && (await replayMatches())) return
       // A query must not run against a database whose restore, promote,
       // import or time-travel is still pending — the result would describe a
       // database the structural op is about to replace. Sibling EXECUTE ops
       // are exempt: concurrent queries are the normal case on this path.
-      await assertNoPendingD1Work(client, c.req.param('cellId'), id, {
+      await assertNoPendingD1Work(client, cellId, id, {
         exceptKinds: ['EXECUTE'],
       })
-      await client.query(
+      const inserted = await client.query(
         `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,'EXECUTE',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)`,
+         values ($1,$2,$3,'EXECUTE',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)
+         on conflict (id) do nothing
+         returning id`,
         [
           opId,
-          c.req.param('cellId'),
+          cellId,
           id,
-          { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
+          payload,
           body.expiresAt ?? null,
           database.team_id,
           ...opSubmitterValues(opSubmitter(c)),
         ]
       )
+      // The database row lock makes the replay lookup above authoritative;
+      // this only fires if a row with the deterministic id appeared anyway.
+      if (body.idempotencyKey && inserted.rows.length === 0) await replayMatches()
     })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
@@ -1329,7 +1368,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, payload, expires_at, created_at
+      `select id, seq, database_id, kind, status, result, error, payload, expires_at, created_at, delivered_at
          from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )

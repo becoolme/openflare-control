@@ -6,6 +6,7 @@ import {
   expireImageBuildLeases,
   type ImageBuildMetricsSink,
 } from './imageBuilds.js'
+import { expireContainerExecs } from './containerExec.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
@@ -76,6 +77,47 @@ export async function expireUnacknowledgedPublications(
   return { expired, superseded }
 }
 
+export interface OpExpiryResult {
+  cellOps: number
+  d1Ops: number
+}
+
+/** Kinds whose expiry mirrors onto side tables in a dedicated path
+ *  (container execs, volume backups/restores): those paths own the
+ *  transition — including delivered ops — so the generic step skips them. */
+const DEDICATED_OP_EXPIRY_KINDS = [
+  'CONTAINER_EXEC',
+  'CONTAINER_VOLUME_BACKUP',
+  'CONTAINER_VOLUME_RESTORE',
+]
+
+/**
+ * Expire PENDING cell/D1 ops that can never be acked: past `expires_at`
+ * (the pulls filter them out) and never delivered (`delivered_at` null —
+ * the cell was never offered them). Delivered ops keep the late-ack grace
+ * path: their PENDING row still accepts an ack if the cell is merely slow.
+ * The read path derives the same EXPIRED state (see opWireStatus) so the
+ * transition is visible even between sweeps.
+ */
+export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> {
+  const cell = await pool.query(
+    `update plane_cell_ops
+        set status='EXPIRED', finished_at=clock_timestamp(),
+            error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
+      where status='PENDING' and expires_at is not null and expires_at <= now()
+        and delivered_at is null and kind <> all($1::text[])`,
+    [DEDICATED_OP_EXPIRY_KINDS]
+  )
+  const d1 = await pool.query(
+    `update plane_d1_ops
+        set status='EXPIRED', finished_at=clock_timestamp(),
+            error=coalesce(error, 'operation expired before the cell received it (cell offline or unreachable)')
+      where status='PENDING' and expires_at is not null and expires_at <= now()
+        and delivered_at is null`
+  )
+  return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
+}
+
 export interface SweepResult {
   git: Awaited<ReturnType<typeof expireGitDeploymentLeases>>
   imageBuilds: Awaited<ReturnType<typeof expireImageBuildLeases>>
@@ -83,6 +125,7 @@ export interface SweepResult {
   publications: PublicationExpiryResult
   notifications: OutboxSweepResult
   commitStatuses: CommitStatusSweepResult
+  ops: OpExpiryResult
 }
 
 export async function sweepStuckJobs(
@@ -103,7 +146,11 @@ export async function sweepStuckJobs(
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
   const commitStatuses = await sweepGitCommitStatusOutbox(pool)
-  return { git, imageBuilds, backups, publications, notifications, commitStatuses }
+  // Container execs expire on cell polls and team reads; the sweep makes
+  // the same transition happen even when neither occurs.
+  await expireContainerExecs(pool)
+  const ops = await expireUndeliveredOps(pool)
+  return { git, imageBuilds, backups, publications, notifications, commitStatuses, ops }
 }
 
 export const DEFAULT_JOB_SWEEP_MS = 60_000
@@ -164,7 +211,9 @@ export function startJobSweeper(opts: {
         r.notifications.reclaimed +
         r.notifications.expired +
         r.commitStatuses.reclaimed +
-        r.commitStatuses.expired
+        r.commitStatuses.expired +
+        r.ops.cellOps +
+        r.ops.d1Ops
       if (touched > 0) {
         opts.log(
           `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
@@ -174,7 +223,8 @@ export function startJobSweeper(opts: {
             `backups failed=${r.backups.failedJobIds.length}; ` +
             `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
-            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`
+            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}; ` +
+            `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops})`
         )
       }
     } catch (err) {
