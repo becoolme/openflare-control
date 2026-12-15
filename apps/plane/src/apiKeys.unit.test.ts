@@ -324,4 +324,14 @@ describe('observability scope', () => {
       scopes: ['cells:read'],
     })
   })
+
+  it('classifies the per-worker logs route as observability, not workers containment', () => {
+    const shape = ['api', 'v1', 'cells', ':', 'teams', ':', 'workers', ':', 'logs']
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, shape)).toEqual({
+        type: 'anyOf',
+        scopes: ['observability:read'],
+      })
+    }
+  })
 })

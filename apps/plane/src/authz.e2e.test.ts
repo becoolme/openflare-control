@@ -1309,8 +1309,13 @@ maybe('authorization negative matrix e2e', () => {
       })
       const auth = bearer(minted.data.token)
       expect([401, 403]).not.toContain((await call('GET', own + '/metrics', auth)).status)
+      // logs:read also grants the per-worker logs route for its own worker.
+      const ownLogs = await call('GET', own + '/logs', auth)
+      expect(ownLogs.status).toBe(200)
+      expect(ownLogs.body.data).toMatchObject({ logs: expect.any(Array) })
       const sibling = worker('authz-a', 'kv')
       for (const [method, path, body] of [
+        ['GET', sibling + '/logs'],
         ['GET', sibling + '/metrics'],
         ['GET', sibling + '/deployment-state'],
         ['POST', sibling + '/deploy-source', { modules: [] }],

@@ -28,7 +28,7 @@ describe('R2_PUT bodyBase64 normalization', () => {
   })
 
   it('rejects garbage with a message naming the expected encoding', () => {
-    for (const bad of ['???', 'a b=', 'ab=c', 'a', '====', 'ab===']) {
+    for (const bad of ['???', 'a b=', 'ab=c', 'a', '=', '==', '====', 'ab===']) {
       expect(() => normalizeBodyBase64(bad), bad).toThrowError(/expected standard padded base64/)
     }
   })

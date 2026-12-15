@@ -178,12 +178,12 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/logs', async (c) => {
     const { cellId, teamId, name } = c.req.param()
     const id = workerId(teamId!, name!)
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
     const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
       id,
       cellId,
     ])
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
-    const q = parse(logQuery, numericLogQuery(c.req.query()))
     return c.json({ data: await listLogs(deps, cellId!, id, q) })
   })
 

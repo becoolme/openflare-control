@@ -54,7 +54,8 @@ export function normalizeBodyBase64(value: string): string {
     )
   if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(value)) throw invalid()
   const unpadded = value.replace(/=+$/, '')
-  if (unpadded.length % 4 === 1) throw invalid()
+  // Padding alone (or a lone trailing character) encodes nothing.
+  if (unpadded.length === 0 ? value.length > 0 : unpadded.length % 4 === 1) throw invalid()
   const standard = unpadded.replaceAll('-', '+').replaceAll('_', '/')
   const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4)
   if (Buffer.from(padded, 'base64').toString('base64') !== padded) throw invalid()
