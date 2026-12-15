@@ -772,52 +772,59 @@
       "fields": [
         {
           "path": "instances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "instances[]",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "series",
-          "status": "legacy-gap",
+          "status": "covered-observation",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "series[].labels",
-          "status": "legacy-gap",
+          "status": "covered-observation",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "series[].metric",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "series[].points[].t",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         },
         {
           "path": "series[].points[].v",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "containers",
-          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.container.real-cgroup-sample"
         }
       ]
     },
@@ -1043,10 +1050,11 @@
         },
         {
           "path": "points[].subrequests",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "metering",
-          "reason": "New control-plane aggregation folding metered binding subrequest counts into per-bucket usage series points; executable locally through the declared live recipe readback, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.binding.subrequest-accounting"
         },
         {
           "path": "source",
