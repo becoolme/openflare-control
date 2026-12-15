@@ -2079,13 +2079,19 @@ export async function reconcileInterruptedComposeDeploys(
         held.push(lockKey)
       }
       if (held.length !== lockKeys.length) {
-        for (const lockKey of held.reverse()) {
-          const unlocked = await client.query<{ unlocked: boolean }>(
-            'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
-            [lockKey]
-          )
-          if (unlocked.rows[0]?.unlocked !== true)
-            broken = new Error(`advisory lock ${lockKey} was not held at unlock time`)
+        try {
+          for (const lockKey of held.reverse()) {
+            const unlocked = await client.query<{ unlocked: boolean }>(
+              'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+              [lockKey]
+            )
+            if (unlocked.rows[0]?.unlocked !== true)
+              broken = new Error(`advisory lock ${lockKey} was not held at unlock time`)
+          }
+        } catch (error) {
+          // A session that may still hold a lock must not go back to the pool.
+          broken = error as Error
+          throw error
         }
         result.active += 1
         continue
@@ -2171,12 +2177,15 @@ export async function reconcileInterruptedComposeDeploys(
               lockClient: client,
             })
           } catch (error) {
+            // Already gone: nothing left to roll back for this name.
             if (error instanceof OfControlError && error.errorCode === 'OF_CONTAINER_NOT_FOUND')
               continue
-            failures.push({
-              name,
-              reason: error instanceof Error ? error.message : String(error),
-            })
+            const reason = error instanceof Error ? error.message : String(error)
+            console.error(
+              `[openflare-plane] compose rollback could not delete '${name}' for intent ${intentId}:`,
+              reason
+            )
+            failures.push({ name, reason })
           }
         }
         if (failures.length > 0) {
@@ -2237,6 +2246,7 @@ export async function reconcileInterruptedComposeDeploys(
               broken = new Error(`advisory lock ${lockKey} was not held at unlock time`)
           }
         } catch (error) {
+          // ignore: a failed unlock marks the session broken; the client is then discarded via release(broken)
           broken = error as Error
         }
       }
@@ -3410,6 +3420,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     // row commits before the first service mutation: if the plane dies after
     // any per-service commit, the next same-revision request can tell its own
     // tagged partial stack apart from an unrelated name collision.
+    // A revision that already reached 'deployed' keeps that status on a
+    // replay: its tagged containers are a finished stack, not partial
+    // progress, so a replay that fails (a 409 after the user edited one
+    // service, a lock timeout) must not turn the intent 'failed' and hand
+    // the live stack to the recovery sweeper's rollback.
     return withAdvisoryLocks(
       deps,
       [projectLockKey(team), composeDeployLockKey(cell, team, revision)],
@@ -3422,7 +3437,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
          on conflict (intent_id) do update set
            status='deploying', planned_names=excluded.planned_names,
            completed_names='[]'::jsonb, error=null,
-           updated_at=now(), interrupted_at=null, completed_at=null`,
+           updated_at=now(), interrupted_at=null, completed_at=null
+         where plane_compose_deploy_intents.status <> 'deployed'`,
           [
             intentId,
             team,

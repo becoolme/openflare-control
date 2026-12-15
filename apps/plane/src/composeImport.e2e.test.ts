@@ -538,6 +538,75 @@ services:
     ])
   })
 
+  it('keeps a deployed stack when a replay of its revision fails', async () => {
+    const keepCell = `cmp-keep-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [keepCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [keepCell]
+    )
+    const keepCompose = `
+name: keep
+services:
+  alpha:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+`
+    const keepBase = `/api/v1/cells/${keepCell}/teams/${team}/compose`
+    const preview = await call('POST', `${keepBase}/import`, { compose: keepCompose })
+    const revision = preview.body.data.revision as string
+    const deployed = await call('POST', `${keepBase}/deploy`, {
+      compose: keepCompose,
+      revision,
+      confirm: true,
+    })
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+    const intentId = composeDeployIntentId(keepCell, team, revision)
+
+    // The user edits the deployed service, so a replay of the same file now
+    // conflicts with it instead of adopting it.
+    await pool.query(
+      `update plane_container_deployments
+          set spec = jsonb_set(spec, '{env}', coalesce(spec->'env', '[]'::jsonb) || '[{"name":"EDITED","value":"1"}]'::jsonb)
+        where deployment_id = (
+          select active_deployment_id from plane_containers
+           where cluster_id=$1 and name='alpha' and deleted_at is null)`,
+      [keepCell]
+    )
+    const replay = await call('POST', `${keepBase}/deploy`, {
+      compose: keepCompose,
+      revision,
+      confirm: true,
+    })
+    expect(replay.status, JSON.stringify(replay.body)).toBe(409)
+    expect(replay.body.error?.code ?? replay.body.code).toBe('OF_COMPOSE_NAME_CONFLICT')
+    const intent = await pool.query(
+      `select status from plane_compose_deploy_intents where intent_id=$1`,
+      [intentId]
+    )
+    expect(intent.rows[0].status).toBe('deployed')
+
+    const recoveryDeps = { pool, signing, metrics: testMetricsStore() }
+    await reconcileInterruptedComposeDeploys(recoveryDeps, {
+      now: Date.now() + 2 * COMPOSE_DEPLOY_RECOVERY_GRACE_MS,
+    })
+    const live = await pool.query(
+      `select name from plane_containers
+        where cluster_id=$1 and deleted_at is null`,
+      [keepCell]
+    )
+    expect(live.rows.map((row) => row.name)).toEqual(['alpha'])
+    expect(
+      (
+        await pool.query(`select status from plane_compose_deploy_intents where intent_id=$1`, [
+          intentId,
+        ])
+      ).rows[0].status
+    ).toBe('deployed')
+  })
+
   it('compensates a partially deployed stack so the same file can be retried', async () => {
     // The first service deploys, the second one's image cannot be resolved.
     // The first must be rolled back instead of leaving a name that blocks
