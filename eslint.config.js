@@ -31,6 +31,7 @@ export default [
   {
     ignores: [
       '**/dist/**',
+      'docs-site/**',
       '**/node_modules/**',
       '**/.nuxt/**',
       '**/.output/**',

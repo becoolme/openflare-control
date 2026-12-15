@@ -23,6 +23,10 @@ import { evaluateTeamImageStorageQuota, forgetTeamImageBlobs } from './imageBuil
 import { sweepStuckJobs } from './jobSweeper.js'
 import { jsonbTextByteLength } from './jsonbText.js'
 import { BUILD_REGISTRY_PULL_CREDENTIAL_KIND } from './buildRegistryCredentialIssuer.js'
+import {
+  buildRegistryRevisionAccessToken,
+  readBuildRegistryCurrentRevision,
+} from './buildRegistryRevisionLookup.js'
 import { buildRegistryCredential, verifyBuildRegistryPassword } from './buildRegistryCredentials.js'
 import { assertCredentialScope } from './imageResolver.js'
 import { collectRenderInputs } from './renderInputs.js'
@@ -1315,6 +1319,28 @@ maybe('internal image-build runner queue e2e', () => {
       [row.credential_ref]
     )
     expect(rotatedRow.rows[0].revision).toBe('2')
+    // The plane-published current revision is the rotated row for this team only.
+    await expect(readBuildRegistryCurrentRevision(pool, team)).resolves.toBe(2)
+    await expect(readBuildRegistryCurrentRevision(pool, otherTeam)).resolves.toBe(1)
+    const revisionUrl = (teamId: string) =>
+      `/api/internal/build-registry/credential-revisions/${teamId}`
+    // A token derived from the pre-rotation secret no longer authenticates.
+    const staleSecretToken = await rotationApp.request(revisionUrl(team), {
+      headers: { authorization: `Bearer ${buildRegistryRevisionAccessToken(credentialSecret)}` },
+    })
+    expect(staleSecretToken.status).toBe(401)
+    for (const [teamId, revision] of [
+      [team, 2],
+      [otherTeam, 1],
+    ] as const) {
+      const published = await rotationApp.request(revisionUrl(teamId), {
+        headers: {
+          authorization: `Bearer ${buildRegistryRevisionAccessToken(rotatedCredentialSecret)}`,
+        },
+      })
+      expect(published.status).toBe(200)
+      await expect(published.json()).resolves.toEqual({ data: { teamId, revision } })
+    }
     expect(
       secrets.decrypt(
         String(rotatedRow.rows[0].password),

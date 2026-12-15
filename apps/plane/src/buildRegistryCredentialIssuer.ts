@@ -14,15 +14,18 @@
  *
  * Rotation is a revision bump: when the configured registry host or the shared
  * secret no longer matches the stored row, the row is rewritten with
- * `revision + 1` and a freshly derived password. Only build completion rotates,
- * and it republishes every cell whose active container spec names the
- * credential, so the changed `credentialRevision` reaches those cells with the
- * new render fingerprint. Claims and build-log redaction read the stored
- * revision without writing: a request that does not publish must never rotate.
+ * `revision + 1` and a freshly derived password. The registry shim reads that
+ * revision as the team's current revision, so the bump retires older pull and push
+ * passwords. Only build completion rotates, and it republishes every cell
+ * whose active container spec names the credential, so the changed
+ * `credentialRevision` reaches those cells with the new render fingerprint.
+ * Claims and build-log redaction read the stored revision without writing: a
+ * request that does not publish must never rotate.
  */
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
+  BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
   buildRegistryCredential,
   type BuildRegistryCredential,
   type BuildRegistryPurpose,
@@ -32,7 +35,7 @@ import type { ImageBuildPushCredentialProvider } from './imageBuilds.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 
-export const BUILD_REGISTRY_PULL_CREDENTIAL_KIND = 'build_registry_pull'
+export { BUILD_REGISTRY_PULL_CREDENTIAL_KIND }
 export const BUILD_REGISTRY_PULL_CREDENTIAL_NAME = '__build_registry_pull'
 const CREDENTIAL_LOCK_PREFIX = 'registry-credentials:'
 const MAX_REVISION = 1_000_000

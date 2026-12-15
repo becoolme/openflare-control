@@ -863,7 +863,11 @@ unchanged and starts none of these services. Three services start together:
   `dist/buildRegistryProxy.js`). It serves the Distribution token flow,
   enforces the per-team `<teamId>/` repository ACL and the per-team storage
   quota, terminates TLS, and proxies to the upstream without forwarding
-  client credentials. It publishes `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
+  client credentials. It asks the plane's narrow authenticated internal
+  endpoint for the hidden credential revision on every verification, so a
+  revision bump retires older passwords immediately without mounting a
+  control-plane database credential in the shim. It publishes
+  `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
 - `build-runner` — the image build executor above, on the `builds` network
   with the plane and the shim.
 
@@ -888,6 +892,14 @@ validates them):
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
 | `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                                                                                |
 
+The compose file wires `BUILD_REGISTRY_PLANE_URL` to `http://plane:8787`;
+operators do not add a new secret or database network. A custom shim deployment
+must point that setting at the plane origin and keep the shim on a network that
+can reach the plane's internal build-registry revision endpoint. The endpoint
+authenticates with a token derived from the shared registry credential secret,
+so the raw secret is not transmitted and no control-plane database credential
+is mounted in the shim.
+
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
 installation needs no action. To enable builds: write the four secret files
@@ -905,9 +917,11 @@ pull, `push` credentials pull/push/delete, each strictly under their own
 `<teamId>/` prefix; cross-team push/pull and catalog listing are refused.
 The plane mints and stores the hidden pull credential per team and derives the
 push credential for each claim from the shared secret; neither appears in the
-member-facing credential list or in an audit payload. Image GC remains a
-follow-up; builds can be leased, pushed and activated, with registry bytes
-reclaimed later.
+member-facing credential list or in an audit payload. The stored pull row's
+revision is the shim's current revision for that team: after a rotation, older
+pull and push passwords and already-issued bearer tokens are refused, while other
+teams keep their own current revisions. Image GC remains a follow-up; builds
+can be leased, pushed and activated, with registry bytes reclaimed later.
 
 ## Cutting a release
 

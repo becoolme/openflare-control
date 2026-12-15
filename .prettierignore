@@ -1,4 +1,6 @@
 node_modules
+# Docs site has its own Astro tooling and formatting; root Prettier does not reflow it.
+docs-site/
 dist
 pnpm-lock.yaml
 .nuxt

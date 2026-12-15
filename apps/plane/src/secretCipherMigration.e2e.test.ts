@@ -44,6 +44,7 @@ async function dropDatabaseWhenQuiet(admin: Pool, database: string) {
       await admin.query(`drop database if exists ${database}`)
       return
     } catch {
+      // ignore: the migrated plane's pool may still hold a connection for a moment; retry the drop
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
   }
