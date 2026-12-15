@@ -140,6 +140,62 @@ describe('request classification', () => {
       '::1'
     )
   })
+
+  it('trusts CF-Connecting-IP only when the last hop is a Cloudflare edge address', () => {
+    // 104.16.0.0/13 is a published Cloudflare range: the edge appends
+    // itself as the last hop, and Cloudflare overwrote CF-Connecting-IP
+    // with the real visitor address on the way in.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('198.51.100.7')
+    // IPv6 edge (2606:4700::/32) behaves the same way.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '2001:db8::1, 2606:4700::1', 'cf-connecting-ip': '2001:db8::1' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('2001:db8::1')
+    // Last hop outside Cloudflare ranges: the header is client-controlled
+    // here and must be ignored (the spoofed value must not win).
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '203.0.113.4', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('203.0.113.4')
+    // No trusted proxy: the header is never consulted.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': '198.51.100.7' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        false
+      )
+    ).toBe('10.0.0.2')
+    // Edge hop present but the CF header is not a valid address: fall back.
+    expect(
+      clientIp(
+        req(
+          { 'x-forwarded-for': '198.51.100.7, 104.16.5.5', 'cf-connecting-ip': 'not-an-ip' },
+          { remoteAddress: '10.0.0.2' }
+        ),
+        true
+      )
+    ).toBe('104.16.5.5')
+  })
 })
 
 describe('auth route recognition', () => {
