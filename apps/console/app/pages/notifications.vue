@@ -91,48 +91,23 @@ const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
-const URL_HINTS: Record<string, { placeholder: string; hint: string }> = {
-  webhook: {
-    placeholder: 'https://hooks.example.com/openflare',
-    hint: 'Any HTTPS endpoint. The body is the signed JSON event payload.',
-  },
-  slack: {
-    placeholder: 'https://hooks.slack.com/services/T…/B…/…',
-    hint: 'Slack incoming webhook URL (slack.com/apps → Incoming Webhooks).',
-  },
-  discord: {
-    placeholder: 'https://discord.com/api/webhooks/…/…',
-    hint: 'Discord channel webhook URL (channel settings → Integrations → Webhooks).',
-  },
-  gotify: {
-    placeholder: 'https://gotify.example/message?token=…',
-    hint: 'Gotify message URL including the application token.',
-  },
-  telegram: {
-    placeholder: 'https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>',
-    hint: 'Bot API sendMessage URL: bot<token> from @BotFather, chat_id as a query parameter (get it from @userinfobot or the getUpdates API).',
-  },
-  ntfy: {
-    placeholder: 'https://ntfy.sh/<topic>',
-    hint: 'Topic URL on ntfy.sh or a self-hosted server. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
-  },
-  pushover: {
-    placeholder: 'https://api.pushover.net/1/messages.json?token=<app>&user=<user>',
-    hint: 'Pushover messages endpoint with your application token and user/group key as query parameters.',
-  },
-  lark: {
-    placeholder: 'https://open.larksuite.com/open-apis/bot/v2/hook/…',
-    hint: 'Lark/Feishu custom bot webhook URL (group chat → Bots → add a custom bot).',
-  },
-  mattermost: {
-    placeholder: 'https://mattermost.example/hooks/…',
-    hint: 'Mattermost incoming webhook URL (Integrations → Incoming Webhooks).',
-  },
+const URL_PLACEHOLDERS: Record<string, string> = {
+  webhook: 'https://hooks.example.com/openflare',
+  slack: 'https://hooks.slack.com/services/T…/B…/…',
+  discord: 'https://discord.com/api/webhooks/…/…',
+  gotify: 'https://gotify.example/message?token=…',
+  telegram: 'https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>',
+  ntfy: 'https://ntfy.sh/<topic>',
+  pushover: 'https://api.pushover.net/1/messages.json?token=<app>&user=<user>',
+  lark: 'https://open.larksuite.com/open-apis/bot/v2/hook/…',
+  mattermost: 'https://mattermost.example/hooks/…',
 }
 const urlPlaceholder = computed(
-  () => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).placeholder
+  () => URL_PLACEHOLDERS[kind.value] ?? URL_PLACEHOLDERS.webhook!
 )
-const urlHint = computed(() => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).hint)
+const urlHint = computed(() =>
+  t(`notifications.hint.${URL_PLACEHOLDERS[kind.value] ? kind.value : 'webhook'}`)
+)
 
 function resetForm() {
   name.value = ''
@@ -163,7 +138,7 @@ async function createChannel() {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    { success: 'Channel created' }
+    { success: t('notifications.channelCreated') }
   )
   if (created === undefined) {
     createError.value = action.error.value
@@ -184,7 +159,11 @@ async function toggle(channel: Channel) {
         method: 'PATCH',
         body: JSON.stringify({ enabled: !channel.enabled }),
       }),
-    { success: `${channel.name} ${channel.enabled ? 'disabled' : 'enabled'}` }
+    {
+      success: channel.enabled
+        ? t('notifications.channelDisabled', { name: channel.name })
+        : t('notifications.channelEnabled', { name: channel.name }),
+    }
   )
   await refresh()
 }
@@ -198,8 +177,11 @@ async function sendTest(channel: Channel) {
   )
   if (result === undefined) return
   const toast = useToasts()
-  if (result.ok) toast.ok(`Test delivered to ${channel.name}`)
-  else toast.err(`Test failed: ${result.error ?? `HTTP ${result.statusCode}`}`)
+  if (result.ok) toast.ok(t('notifications.testDelivered', { name: channel.name }))
+  else
+    toast.err(
+      t('notifications.testFailed', { detail: result.error ?? `HTTP ${result.statusCode}` })
+    )
   await refresh()
 }
 
@@ -207,15 +189,15 @@ async function rotate(channel: Channel) {
   const result = await action.run(
     () =>
       consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
-    { success: 'Signing secret rotated' }
+    { success: t('notifications.secretRotated') }
   )
   if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
 }
 
 async function remove(channel: Channel) {
-  if (!window.confirm(`Delete channel '${channel.name}'? Pending deliveries are dropped.`)) return
+  if (!window.confirm(t('notifications.deleteConfirm', { name: channel.name }))) return
   await action.run(() => consoleApi(channelPath(channel), { method: 'DELETE' }), {
-    success: `${channel.name} deleted`,
+    success: t('notifications.channelDeleted', { name: channel.name }),
   })
   if (openDeliveries.value === channel.id) openDeliveries.value = null
   await refresh()
@@ -242,7 +224,7 @@ async function copySecret(secret: string) {
     copied.value = true
     setTimeout(() => (copied.value = false), 1500)
   } catch {
-    useToasts().err("copy failed — clipboard unavailable")
+    useToasts().err(t('notifications.copyFailed'))
   }
 }
 </script>
@@ -251,7 +233,7 @@ async function copySecret(secret: string) {
   <div class="wrap pg-notifications" style="display: flex; flex-direction: column; gap: 20px">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Operations</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.Operations') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
           {{ t('notifications.title') }}
         </h1>
@@ -260,35 +242,35 @@ async function copySecret(secret: string) {
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
-        <UiIcon name="plus" />Add channel
+        <UiIcon name="plus" />{{ t('notifications.addChannel') }}
       </UiButton>
     </div>
 
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-      <span class="muted sm">Scope</span>
-      <UiSelect v-model="scope" aria-label="Channel scope" style="width: 260px">
-        <option value="">Installation-wide</option>
-        <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
+      <span class="muted sm">{{ t('notifications.scope') }}</span>
+      <UiSelect v-model="scope" :aria-label="t('notifications.scopeAria')" style="width: 260px">
+        <option value="">{{ t('notifications.installationWide') }}</option>
+        <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
-      <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">Use active team</UiButton>
+      <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
     </div>
 
     <section v-if="revealed" class="card pnl">
       <div class="pnl-secret">
-        <h2 class="pnl-t">Signing secret for {{ revealed.name }} — copy it now, it will not be shown again</h2>
+        <h2 class="pnl-t">{{ t('notifications.secretTitle', { name: revealed.name }) }}</h2>
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
           <code class="mono" style="flex: 1 1 280px; font-size: 13px; word-break: break-all">{{ revealed.secret }}</code>
-          <UiButton variant="secondary" size="sm" @click="copySecret(revealed.secret)"><UiIcon name="copy" :size="12" />{{ copied ? 'Copied' : 'Copy' }}</UiButton>
-          <UiButton variant="secondary" size="sm" @click="revealed = null">Done</UiButton>
+          <UiButton variant="secondary" size="sm" @click="copySecret(revealed.secret)"><UiIcon name="copy" :size="12" />{{ copied ? t('common.copied') : t('common.copy') }}</UiButton>
+          <UiButton variant="secondary" size="sm" @click="revealed = null">{{ t('notifications.done') }}</UiButton>
         </div>
       </div>
     </section>
 
     <section v-if="showCreate" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">New channel</h2></header>
+      <header class="pnl-h"><h2 class="pnl-t">{{ t('notifications.newChannel') }}</h2></header>
       <form class="pnl-form pnl-grid" @submit.prevent="createChannel">
-        <label class="control-field">Type
-          <UiSelect v-model="kind" aria-label="Channel type">
+        <label class="control-field">{{ t('notifications.type') }}
+          <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')">
             <option value="webhook">Webhook</option>
             <option value="slack">Slack</option>
             <option value="discord">Discord</option>
@@ -298,20 +280,20 @@ async function copySecret(secret: string) {
             <option value="pushover">Pushover</option>
             <option value="lark">Lark</option>
             <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">Email{{ smtpConfigured ? '' : ' (SMTP not configured)' }}</option>
+            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
           </UiSelect>
         </label>
-        <label class="control-field">Name<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
-        <label v-if="kind !== 'email'" class="control-field span-all">URL (https)
+        <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
+        <label v-if="kind !== 'email'" class="control-field span-all">{{ t('notifications.urlLabel') }}
           <input v-model="url" required type="url" class="inp" :placeholder="urlPlaceholder">
           <span class="csf-hint">{{ urlHint }}</span>
         </label>
-        <label v-else class="control-field span-all">Recipients (comma separated)
+        <label v-else class="control-field span-all">{{ t('notifications.recipientsLabel') }}
           <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
         </label>
 
         <fieldset class="span-all" style="border: 0; padding: 0; margin: 0; display: grid; gap: 6px">
-          <legend class="sm muted" style="margin-bottom: 6px">Events</legend>
+          <legend class="sm muted" style="margin-bottom: 6px">{{ t('notifications.events') }}</legend>
           <label v-for="e in eventTypes" :key="e.type" class="chk-inline">
             <input v-model="picked[e.type]" type="checkbox">
             <span><span class="mono">{{ e.type }}</span> <span class="muted sm">— {{ e.description }}</span></span>
@@ -320,8 +302,8 @@ async function copySecret(secret: string) {
 
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
-          <UiButton size="sm" @click="showCreate = false; resetForm()">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">Create channel</UiButton>
+          <UiButton size="sm" @click="showCreate = false; resetForm()">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{ t('notifications.createChannel') }}</UiButton>
         </div>
       </form>
     </section>
@@ -329,13 +311,13 @@ async function copySecret(secret: string) {
     <section class="card" style="padding: 0">
       <table class="tbl">
         <thead>
-          <tr><th>Channel</th><th>Target</th><th>Events</th><th>Last delivery</th><th style="text-align: right"></th></tr>
+          <tr><th>{{ t('notifications.table.channel') }}</th><th>{{ t('notifications.table.target') }}</th><th>{{ t('notifications.events') }}</th><th>{{ t('notifications.table.lastDelivery') }}</th><th style="text-align: right"></th></tr>
         </thead>
         <tbody v-if="(pending && !data) || error || channels.length === 0">
           <UiSkeletonRows v-if="pending && !data" :cols="5" />
           <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="channels.length === 0">
-            <td colspan="5" class="muted" style="padding: 18px">No channels in this scope yet.</td>
+            <td colspan="5" class="muted" style="padding: 18px">{{ t('notifications.empty') }}</td>
           </tr>
         </tbody>
         <template v-else>
@@ -343,7 +325,7 @@ async function copySecret(secret: string) {
             <tr>
               <td>
                 <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
-                <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : ' · disabled' }}</div>
+                <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : t('notifications.disabledSuffix') }}</div>
               </td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">
                 {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
@@ -358,20 +340,20 @@ async function copySecret(secret: string) {
                 <span v-else class="muted">—</span>
               </td>
               <td><div class="tbl-acts">
-                <UiButton size="sm" @click="sendTest(channel)">Send test</UiButton>
-                <UiButton size="sm" @click="showDeliveries(channel)">History</UiButton>
-                <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
-                <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">Rotate secret</UiButton>
-                <UiButton size="sm" class="danger" @click="remove(channel)">Delete</UiButton>
+                <UiButton size="sm" @click="sendTest(channel)">{{ t('notifications.sendTest') }}</UiButton>
+                <UiButton size="sm" @click="showDeliveries(channel)">{{ t('notifications.history') }}</UiButton>
+                <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">{{ t('notifications.rotateSecret') }}</UiButton>
+                <UiButton size="sm" class="danger" @click="remove(channel)">{{ t('common.delete') }}</UiButton>
               </div></td>
             </tr>
             <tr v-if="openDeliveries === channel.id" class="tbl-sub">
               <td colspan="5">
                 <div class="tbl-nest">
                 <table class="tbl">
-                  <thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Result</th><th>Created</th></tr></thead>
+                  <thead><tr><th>{{ t('notifications.delivery.event') }}</th><th>{{ t('common.status') }}</th><th>{{ t('notifications.delivery.attempts') }}</th><th>{{ t('notifications.delivery.result') }}</th><th>{{ t('common.created') }}</th></tr></thead>
                   <tbody>
-                    <tr v-if="deliveries.length === 0"><td colspan="5" class="muted">No deliveries yet.</td></tr>
+                    <tr v-if="deliveries.length === 0"><td colspan="5" class="muted">{{ t('notifications.noDeliveries') }}</td></tr>
                     <tr v-for="d in deliveries" :key="d.id">
                       <td class="sm mono">{{ d.eventType }}</td>
                       <td class="sm">{{ d.status }}</td>

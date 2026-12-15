@@ -303,7 +303,7 @@ async function submitChannelSwitch() {
   try {
     await apiSwitchUpdateChannel(target)
     channelSwitchOpen.value = false
-    toasts.ok(`update channel switched to ${target}`)
+    toasts.ok(t('settings.channelSwitched', { target }))
     await refreshStatus()
     await checkUpdates(true)
   } catch (error) {
@@ -329,8 +329,8 @@ const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
   edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
 )
 const edgeModeLabel = computed(() => {
-  if (!edgeMode.value?.available) return 'unavailable'
-  if (!edgeModeCurrent.value) return 'unknown'
+  if (!edgeMode.value?.available) return t('common.unavailable')
+  if (!edgeModeCurrent.value) return t('settings.unknownWord')
   return edgeModeCurrent.value
 })
 
@@ -346,9 +346,9 @@ const scaleSwitching = ref(false)
 const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
 const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
 const scaleZeroLabel = computed(() => {
-  if (!scaleZero.value?.available) return 'unavailable'
-  if (scaleZero.value.enabled === null) return 'unknown'
-  return scaleZero.value.enabled ? 'enabled' : 'disabled'
+  if (!scaleZero.value?.available) return t('common.unavailable')
+  if (scaleZero.value.enabled === null) return t('settings.unknownWord')
+  return scaleZero.value.enabled ? t('overview.enabled') : t('settings.disabledWord')
 })
 
 function openScaleSwitch() {
@@ -365,7 +365,7 @@ async function submitScaleSwitch() {
     const started = await apiSwitchScaleZero(target)
     job.value = started.job
     scaleSwitchOpen.value = false
-    toasts.ok(`scale-to-zero ${expected} started`)
+    toasts.ok(target ? t('settings.scaleEnableStarted') : t('settings.scaleDisableStarted'))
     void pollJob(started.job.id)
   } catch (error) {
     toasts.err(error instanceof Error ? error.message : String(error))
@@ -387,7 +387,7 @@ async function submitEdgeSwitch() {
     const started = await apiSwitchEdgeMode(target)
     job.value = started.job
     edgeSwitchOpen.value = false
-    toasts.ok(`edge mode switch to ${target} started`)
+    toasts.ok(t('settings.edgeSwitchStarted', { target }))
     void pollJob(started.job.id)
   } catch (error) {
     toasts.err(error instanceof Error ? error.message : String(error))
@@ -497,11 +497,11 @@ async function pollJob(jobId: string) {
         // edge-mode jobs are not platform upgrades: nothing was updated, so
         // the toast and the celebration must name the switch instead.
         if (found.job.kind === 'edge-mode') {
-          toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+          toasts.ok(t('settings.edgeSwitched', { target: found.job.edgeModeTarget ?? '' }))
         } else if (found.job.kind === 'scale-zero') {
-          toasts.ok(`scale-to-zero ${found.job.scaleZeroTarget ? 'enabled' : 'disabled'}`)
+          toasts.ok(found.job.scaleZeroTarget ? t('settings.scaleNowEnabled') : t('settings.scaleNowDisabled'))
         } else {
-          toasts.ok(`platform updated to ${found.job.targetVersion}`)
+          toasts.ok(t('settings.platformUpdated', { version: found.job.targetVersion ?? '' }))
         }
         maybeCelebrateUpdate(found.job)
         stopPolling()
@@ -511,7 +511,15 @@ async function pollJob(jobId: string) {
       if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
         toasts.err(
           found.job.error ??
-            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : found.job.kind === 'scale-zero' ? 'scale-to-zero switch' : 'update'} ${found.job.status.toLowerCase()}`
+            t('settings.jobFailed', {
+              label:
+                found.job.kind === 'edge-mode'
+                  ? t('settings.edgeModeSwitchLabel')
+                  : found.job.kind === 'scale-zero'
+                    ? t('settings.scaleZeroSwitchLabel')
+                    : t('settings.updateLabel'),
+              status: found.job.status.toLowerCase(),
+            })
         )
         stopPolling()
         await refreshStatus()
@@ -608,7 +616,7 @@ onBeforeUnmount(() => {
   <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Platform</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('settings.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
           {{ t('settings.subtitle') }}
@@ -712,14 +720,14 @@ onBeforeUnmount(() => {
       <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
-            Update channel <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
+            {{ t('settings.updateChannel') }} <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 680px">
             <template v-if="updateChannelCurrent === 'rc'">
-              rc discovery is enabled for deployments already pinned to an rc release. Stable and rc trains are never mixed automatically.
+              {{ t('settings.channelRcHint') }}
             </template>
             <template v-else>
-              Only strict stable releases are discovered. Opt into rc discovery only when dogfooding prerelease update trains.
+              {{ t('settings.channelStableHint') }}
             </template>
           </div>
         </div>
@@ -729,7 +737,7 @@ onBeforeUnmount(() => {
           :disabled="jobActive || channelSwitching"
           @click="openChannelSwitch"
         >
-          <UiIcon name="redo" />Switch to {{ updateChannelTarget }}
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: updateChannelTarget }) }}
         </UiButton>
       </div>
 
@@ -775,13 +783,13 @@ onBeforeUnmount(() => {
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 640px">
             <template v-if="edgeModeCurrent === 'proxied'">
-              Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.
+              {{ t('settings.edgeProxiedHint') }}
             </template>
             <template v-else-if="edgeModeCurrent === 'dns-only'">
-              Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.
+              {{ t('settings.edgeDnsOnlyHint') }}
             </template>
             <template v-else>
-              The edge mode could not be determined from the deployment environment.
+              {{ t('settings.edgeUnknownHint') }}
             </template>
           </div>
         </div>
@@ -791,7 +799,7 @@ onBeforeUnmount(() => {
           :disabled="jobActive || edgeSwitching"
           @click="openEdgeSwitch"
         >
-          <UiIcon name="redo" />Switch to {{ edgeTargetMode }}
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: edgeTargetMode }) }}
         </UiButton>
       </div>
 
@@ -799,7 +807,7 @@ onBeforeUnmount(() => {
         <div style="display: flex; align-items: center; gap: 8px">
           <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
           <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
-          <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
+          <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeSwitchingTo', { target: edgeModeJob.edgeModeTarget ?? '', step: edgeModeJob.step }) }}</span>
         </div>
         <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
         <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
@@ -816,17 +824,17 @@ onBeforeUnmount(() => {
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
             <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
-            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">idle {{ Math.round(scaleZero.idleMs / 60000) }}m</span>
+            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">{{ t('settings.idleMinutes', { minutes: Math.round(scaleZero.idleMs / 60000) }) }}</span>
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 680px">
             <template v-if="scaleZero?.enabled">
-              Idle tenants hibernate and their workerd processes exit; HTTP, cron, queue and alarm traffic wakes them on demand. Workflow tenants never sleep, and active requests or pending waitUntil work fail closed and keep a tenant resident.
+              {{ t('settings.scaleEnabledHint') }}
             </template>
             <template v-else-if="scaleZero?.enabled === false">
-              Tenant workerd processes stay resident even when idle. Enable scale-to-zero to reclaim memory on this cell at the cost of a cold-start wake after the idle timeout.
+              {{ t('settings.scaleDisabledHint') }}
             </template>
             <template v-else>
-              The scale-to-zero state could not be determined from the deployment environment.
+              {{ t('settings.scaleUnknownHint') }}
             </template>
           </div>
           <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
@@ -837,14 +845,14 @@ onBeforeUnmount(() => {
           :disabled="jobActive || scaleSwitching"
           @click="openScaleSwitch"
         >
-          <UiIcon name="redo" />{{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }}
+          <UiIcon name="redo" />{{ scaleZeroTarget ? t('common.enable') : t('common.disable') }}
         </UiButton>
       </div>
 
       <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; gap: 8px">
           <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
-          <span class="muted" style="font-size: 12.5px">{{ scaleZeroJob.scaleZeroTarget ? 'enabling' : 'disabling' }} scale-to-zero · step {{ scaleZeroJob.step }}</span>
+          <span class="muted" style="font-size: 12.5px">{{ t(scaleZeroJob.scaleZeroTarget ? 'settings.scaleSwitchingEnable' : 'settings.scaleSwitchingDisable', { step: scaleZeroJob.step }) }}</span>
         </div>
         <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
         <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
@@ -943,21 +951,21 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="channelSwitchOpen" label="Switch update channel" width="500px" alert @close="channelSwitchOpen = false">
+      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert @close="channelSwitchOpen = false">
       <div class="dlg-h">
-        Switch update channel to {{ updateChannelTarget }}?
+        {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
       </div>
       <form class="dlg-body" @submit.prevent="submitChannelSwitch">
         <p class="muted" style="font-size: 13px; margin: 0">
           <template v-if="updateChannelTarget === 'rc'">
-            rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
+            {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span> {{ t('settings.channelRcBodyAfter') }}
           </template>
           <template v-else>
-            Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
+            {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span> {{ t('settings.channelStableBodyAfter') }}
           </template>
         </p>
         <label>
-          <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
+          <span class="muted">{{ t('settings.typeToConfirm', { version: updateChannelTarget }) }}</span>
           <input
             v-model="channelSwitchText"
             :placeholder="updateChannelTarget"
@@ -965,30 +973,30 @@ onBeforeUnmount(() => {
           />
         </label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
-            {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
+            {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
           </UiButton>
         </div>
       </form>
     </UiDialog>
 
-      <UiDialog :open="scaleSwitchOpen" label="Switch scale-to-zero" width="500px" alert @close="scaleSwitchOpen = false">
+      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert @close="scaleSwitchOpen = false">
       <div class="dlg-h">
-            {{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }} tenant scale-to-zero?
+            {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
           </div>
           <form class="dlg-body" @submit.prevent="submitScaleSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
-              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">of-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
+              {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span>{{ t('settings.scaleBodyAfter') }}
             </p>
             <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
-              After enabling, tenants idle for <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.
+              {{ t('settings.scaleEnabledAfterBefore') }} <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> {{ t('settings.scaleEnabledAfterAfter') }}
             </p>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.
+              {{ t('settings.scaleDisabledAfter') }}
             </p>
             <label>
-              <span class="muted">Type <span class="mono">{{ scaleZeroTargetLabel }}</span> to confirm</span>
+              <span class="muted">{{ t('settings.typeToConfirm', { version: scaleZeroTargetLabel }) }}</span>
               <input
                 v-model="scaleSwitchText"
                 :placeholder="scaleZeroTargetLabel"
@@ -996,36 +1004,36 @@ onBeforeUnmount(() => {
               />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
-                {{ scaleSwitching ? 'Starting…' : scaleZeroTargetLabel === 'enable' ? 'Enable scale-to-zero' : 'Disable scale-to-zero' }}
+                {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
               </UiButton>
             </div>
           </form>
     </UiDialog>
 
-      <UiDialog :open="edgeSwitchOpen" label="Switch edge mode" width="500px" alert @close="edgeSwitchOpen = false">
+      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert @close="edgeSwitchOpen = false">
       <div class="dlg-h">
-            Switch edge mode to {{ edgeTargetMode }}?
+            {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
           </div>
           <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
-              The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
+              {{ t('settings.edgeBodyBefore') }} <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
             </p>
             <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
-              After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
+              {{ t('settings.edgeProxiedAfter') }}
             </p>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
+              {{ t('settings.edgeDnsOnlyAfter') }}
             </p>
             <p
               v-if="edgeTargetMode === 'proxied'"
               style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
             >
-              Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be <strong>Full</strong> or <strong>Full (strict)</strong>. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.
+              {{ t('settings.edgePreflightBefore') }} <strong>Full</strong> {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>. {{ t('settings.edgePreflightAfter') }}
             </p>
             <label>
-              <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
+              <span class="muted">{{ t('settings.typeToConfirm', { version: edgeTargetMode }) }}</span>
               <input
                 v-model="edgeSwitchText"
                 :placeholder="edgeTargetMode"
@@ -1033,9 +1041,9 @@ onBeforeUnmount(() => {
               />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
-                {{ edgeSwitching ? 'Starting…' : 'Switch edge mode' }}
+                {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
               </UiButton>
             </div>
           </form>

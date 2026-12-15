@@ -91,7 +91,7 @@ async function probe(it: R2BucketInfo, update = false) {
             : {},
         }
       ),
-    { success: 'Connection test queued' }
+    { success: t('r2.connectionTestQueued') }
   )
   if (result !== undefined) {
     rotate.value = null
@@ -133,7 +133,7 @@ async function testDraft() {
   if (!backend || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey) return
   const generation = ++testGeneration
   const cell = activeCell.value
-  probeMessage.value = 'Testing…'
+  probeMessage.value = t('r2.testing')
   testing.value = true
   try {
     const { opId } = await consoleApi<{ opId: string }>(
@@ -145,10 +145,10 @@ async function testDraft() {
       probeMessage.value =
         result.status === 'DONE'
           ? (result.result as { empty?: boolean } | null)?.empty === false
-            ? 'Prefix already contains objects'
+            ? t('r2.prefixNotEmpty')
             : writeTest.value
-            ? 'Read/write verified'
-            : 'List verified'
+            ? t('r2.readWriteVerified')
+            : t('r2.listVerified')
           : (result.error ?? result.status)
   } catch (e) {
     if (generation === testGeneration)
@@ -162,20 +162,20 @@ async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name)) {
-    createError.value = 'Invalid bucket name (3-63 chars: lowercase, digits, dots, dashes).'
+    createError.value = t('r2.error.invalidBucketName')
     return
   }
   const backend = backendInput()
   const done = await action.run(
     () => apiCreateR2(activeCell.value, activeTeam.value, name, backend),
-    { success: `bucket created` }
+    { success: t('r2.bucketCreated') }
   )
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
 
     await refresh()
-  } else createError.value = action.error.value ?? 'Create failed'
+  } else createError.value = action.error.value ?? t('r2.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: R2BucketInfo | null }>({
@@ -193,15 +193,15 @@ function openRowMenu(event: MouseEvent, it: R2BucketInfo) {
   rowMenu.open = true
 }
 const rowActions = computed(() => [
-  { key: 'open', label: 'Open', icon: 'chev' },
+  { key: 'open', label: t('r2.open'), icon: 'chev' },
   ...(rowMenu.item?.backend
     ? [
-        { key: 'probe', label: 'Test connection', icon: 'redo' },
-        { key: 'rotate', label: 'Rotate credentials', icon: 'key' },
+        { key: 'probe', label: t('r2.testConnection'), icon: 'redo' },
+        { key: 'rotate', label: t('r2.rotateCredentials'), icon: 'key' },
       ]
     : []),
-  { key: 'public', label: 'Public access', icon: 'globe' },
-  { key: 'delete', label: rowMenu.item?.backend ? 'Detach' : 'Delete', icon: 'trash', danger: true },
+  { key: 'public', label: t('r2.publicAccess'), icon: 'globe' },
+  { key: 'delete', label: rowMenu.item?.backend ? t('r2.detach') : t('common.delete'), icon: 'trash', danger: true },
 ])
 const router = useRouter()
 const confirmDelete = ref(false)
@@ -222,7 +222,7 @@ async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
   const done = await action.run(() => apiDeleteR2(activeCell.value, rowMenu.item!.bucket_name), {
-    success: it.backend ? 'Detach requested' : 'Bucket deleted',
+    success: it.backend ? t('r2.detachRequested') : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmDelete.value = false
@@ -269,7 +269,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
             <td><span>{{ b.backend?.type === 's3' ? 'Amazon S3' : b.backend ? 'Cloudflare R2' : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString() : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, b)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, b)" /></td>
           </UiLinkRow>
         </tbody>
       </table>
@@ -283,19 +283,19 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <label>{{ t('r2.backend') }} <UiSelect v-model="backendType" :aria-label="t('r2.backend')"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
             <template v-if="backendType!=='default'">
               <div class="dlg-row">
-                <label class="dlg-field">Remote bucket <input v-model.trim="remote.bucket" class="inp" required></label>
-                <label class="dlg-field">Prefix <input v-model.trim="remote.prefix" class="inp" placeholder="Automatic"></label>
+                <label class="dlg-field">{{ t('r2.remoteBucket') }} <input v-model.trim="remote.bucket" class="inp" required></label>
+                <label class="dlg-field">{{ t('r2.prefix') }} <input v-model.trim="remote.prefix" class="inp" :placeholder="t('r2.prefixPlaceholder')"></label>
               </div>
-              <label v-if="backendType==='s3'">AWS region <input v-model.trim="remote.region" class="inp" required></label>
+              <label v-if="backendType==='s3'">{{ t('r2.awsRegion') }} <input v-model.trim="remote.region" class="inp" required></label>
               <template v-else>
-                <label>Account ID <input v-model.trim="remote.accountId" class="inp mono" pattern="[0-9a-f]{32}" required></label>
-                <label>Jurisdiction <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
+                <label>{{ t('r2.accountId') }} <input v-model.trim="remote.accountId" class="inp mono" pattern="[0-9a-f]{32}" required></label>
+                <label>{{ t('r2.jurisdiction') }} <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
               </template>
-              <label>Access Key ID <input v-model="remote.accessKeyId" class="inp mono" autocomplete="off" required></label>
-              <label>Secret Access Key <input v-model="remote.secretAccessKey" class="inp" type="password" autocomplete="new-password" required></label>
+              <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" autocomplete="off" required></label>
+              <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" type="password" autocomplete="new-password" required></label>
               <div class="probe">
-                <label class="chk"><input v-model="writeTest" type="checkbox">Test write and cleanup</label>
-                <UiButton type="button" variant="secondary" size="sm" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">Test connection</UiButton>
+                <label class="chk"><input v-model="writeTest" type="checkbox">{{ t('r2.testWrite') }}</label>
+                <UiButton type="button" variant="secondary" size="sm" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">{{ t('r2.testConnection') }}</UiButton>
               </div>
               <output v-if="probeMessage" role="status" class="probe-out">{{ probeMessage }}</output>
             </template>
@@ -312,20 +312,20 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? t('r2.detachBody') : t('r2.deleteBody') }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? 'Detach' : t('common.delete') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? t('r2.detach') : t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>
-    <UiDialog :open="rotate" label="Rotate credentials" width="min(440px, 100%)" @close="rotate = null">
-      <template #title>Rotate credentials · {{ rotate!.bucket_name }}</template>
+    <UiDialog :open="rotate" :label="t('r2.rotateCredentials')" width="min(440px, 100%)" @close="rotate = null">
+      <template #title>{{ t('r2.rotateTitle', { name: rotate!.bucket_name }) }}</template>
       <form v-if="rotate" class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
-            <label>Access Key ID <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
-            <label>Secret Access Key <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
-            <p class="dlg-hint">The new keys are probed with a write test before they replace the stored ones.</p>
+            <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
+            <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
+            <p class="dlg-hint">{{ t('r2.rotateHint') }}</p>
             <p v-if="action.error.value" style="color: var(--err); font-size: 12.5px">{{ action.error.value }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="rotate = null">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Test and rotate</UiButton>
+              <UiButton variant="secondary" type="button" @click="rotate = null">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('r2.testAndRotate') }}</UiButton>
             </div>
           </form>
     </UiDialog>

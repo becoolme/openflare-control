@@ -36,38 +36,55 @@ export interface PasskeyStatus {
   items: PasskeyItem[]
 }
 
-export type PasskeySupport = { ok: true } | { ok: false; message: string }
+export type PasskeyBlockedCode = 'unavailable' | 'insecure' | 'unsupported' | 'wrongOrigin'
+
+export type PasskeySupport =
+  { ok: true } | { ok: false; code: PasskeyBlockedCode; origin?: string; message?: string }
 
 /** Whether this page can use passkeys: WebAuthn needs a secure context
  *  (HTTPS, or localhost) and a browser that implements it; the plane must
- *  have a relying party, and this page must be on its origin. */
+ *  have a relying party, and this page must be on its origin. The blocked
+ *  branch carries a reason code (plus the expected origin, or the plane's
+ *  own message) so callers can render it in their locale via `t()` —
+ *  see `passkeySupportText`. */
 export function passkeySupport(
   status?: Pick<PasskeyStatus, 'available' | 'origin' | 'unavailableMessage'> | null,
   env: { isSecureContext: boolean; origin: string; webauthn: boolean } = browserEnv()
 ): PasskeySupport {
   if (status && !status.available) {
-    return {
-      ok: false,
-      message: status.unavailableMessage ?? 'Passkeys are not configured on this control plane.',
-    }
+    return status.unavailableMessage
+      ? { ok: false, code: 'unavailable', message: status.unavailableMessage }
+      : { ok: false, code: 'unavailable' }
   }
   if (!env.isSecureContext) {
-    return {
-      ok: false,
-      message:
-        'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
-    }
+    return { ok: false, code: 'insecure' }
   }
   if (!env.webauthn) {
-    return { ok: false, message: 'This browser does not support passkeys.' }
+    return { ok: false, code: 'unsupported' }
   }
   if (status?.origin && status.origin !== env.origin) {
-    return {
-      ok: false,
-      message: `Passkeys work on ${status.origin} (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.`,
-    }
+    return { ok: false, code: 'wrongOrigin', origin: status.origin }
   }
   return { ok: true }
+}
+
+type TranslateFn = (key: string, params?: Record<string, string | number>) => string
+
+/** Render a blocked {@link PasskeySupport} verdict as a localized sentence.
+ *  The plane's own unavailable message is passed through verbatim when it
+ *  carries one; every other reason goes through its locale key. */
+export function passkeySupportText(support: PasskeySupport, t: TranslateFn): string {
+  if (support.ok) return ''
+  switch (support.code) {
+    case 'unavailable':
+      return support.message ?? t('signIn.passkey.unavailable')
+    case 'insecure':
+      return t('signIn.passkey.insecure')
+    case 'unsupported':
+      return t('signIn.passkey.unsupported')
+    case 'wrongOrigin':
+      return t('signIn.passkey.wrongOrigin', { origin: support.origin ?? '' })
+  }
 }
 
 function browserEnv() {

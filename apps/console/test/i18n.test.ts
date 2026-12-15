@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
@@ -99,6 +101,37 @@ describe('translate and useI18n', () => {
     expect(document.documentElement.lang).toBe('en')
   })
 
+  it('resolves the batched i18n keys in zh-CN instead of falling back to English', () => {
+    const samples: (keyof typeof en)[] = [
+      'hyperdrive.createConfig',
+      'hyperdrive.detail.rotateTitle',
+      'notifications.addChannel',
+      'notifications.secretTitle',
+      'r2.remoteBucket',
+      'r2.testAndRotate',
+      'settings.channelDialogHeading',
+      'settings.edgePreflightAfter',
+      'settings.scaleDialogHeadingEnable',
+      'signIn.passkey.wrongOrigin',
+      'worker.analytics.topPaths',
+      'worker.bindings.onActiveVersion',
+      'worker.containers.noContainersTitle',
+      'worker.cron.run.stillQueued',
+      'worker.domains.attached',
+      'worker.files.saveDeploy',
+      'worker.hostnames.dnsLeadAfter',
+      'workerSettings.redeploymentQueued',
+      'workflows.deleteTitle',
+      'workflowDetail.inspectSection',
+    ]
+    for (const key of samples) {
+      expect(translate('zh-CN', key, { name: 'x', target: 'y' }), key).not.toBe(
+        translate('en', key, { name: 'x', target: 'y' })
+      )
+      expect(translate('zh-CN', key), key).not.toBe(key)
+    }
+  })
+
   it('switches locale from the shared language picker', async () => {
     const wrapper = mount(LanguageSwitcher)
     const select = wrapper.get('select')
@@ -112,5 +145,85 @@ describe('translate and useI18n', () => {
       'English',
       '\u7b80\u4f53\u4e2d\u6587',
     ])
+  })
+})
+
+const LOCALIZED_SOURCES = [
+  'app/pages/hyperdrive/index.vue',
+  'app/pages/hyperdrive/[name].vue',
+  'app/pages/notifications.vue',
+  'app/pages/r2/index.vue',
+  'app/pages/settings.vue',
+  'app/pages/sign-in.vue',
+  'app/pages/workers/[name].vue',
+  'app/pages/workers/[name]/analytics.vue',
+  'app/pages/workers/[name]/bindings.vue',
+  'app/pages/workers/[name]/containers.vue',
+  'app/pages/workers/[name]/cron.vue',
+  'app/pages/workers/[name]/domains.vue',
+  'app/pages/workers/[name]/files.vue',
+  'app/pages/workers/[name]/settings.vue',
+  'app/pages/workflows/index.vue',
+  'app/pages/workflows/[name].vue',
+  'app/components/WorkerHostnames.vue',
+  'app/components/SecurityTwoFactor.vue',
+]
+
+describe('localized page sources', () => {
+  it('only references catalog keys that exist', () => {
+    const missing: string[] = []
+    for (const rel of LOCALIZED_SOURCES) {
+      const source = readFileSync(join(process.cwd(), rel), 'utf8')
+      for (const [, key] of source.matchAll(/\bt\(\s*'([^']+)'/g)) {
+        if (!(key in en)) missing.push(`${rel}: ${key}`)
+      }
+      for (const [, prefix] of source.matchAll(/\bt\(\s*`([^`$]+)\$\{/g)) {
+        if (!Object.keys(en).some((candidate) => candidate.startsWith(prefix)))
+          missing.push(`${rel}: ${prefix}*`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('has catalog entries for every dynamically built key family', () => {
+    const families: [string, string[]][] = [
+      ['worker.cron.phase', ['queued', 'done', 'failed', 'expired', 'pending']],
+      [
+        'workflowDetail.status',
+        ['queued', 'running', 'waiting', 'paused', 'errored', 'terminated', 'complete'],
+      ],
+      ['worker.hostnames.tls', ['untested', 'active', 'pending', 'failed']],
+      [
+        'notifications.hint',
+        [
+          'webhook',
+          'slack',
+          'discord',
+          'gotify',
+          'telegram',
+          'ntfy',
+          'pushover',
+          'lark',
+          'mattermost',
+        ],
+      ],
+    ]
+    for (const [prefix, suffixes] of families) {
+      for (const suffix of suffixes) {
+        expect(en, `${prefix}.${suffix}`).toHaveProperty(`${prefix}.${suffix}`)
+        expect(zhCN, `${prefix}.${suffix}`).toHaveProperty(`${prefix}.${suffix}`)
+      }
+    }
+    for (const key of [
+      'worker.cron.scheduleOne',
+      'worker.cron.scheduleMany',
+      'settings.scaleSwitchingEnable',
+      'settings.scaleSwitchingDisable',
+      'workflows.countOne',
+      'workflows.countMany',
+    ] as const) {
+      expect(en, key).toHaveProperty(key)
+      expect(zhCN, key).toHaveProperty(key)
+    }
   })
 })

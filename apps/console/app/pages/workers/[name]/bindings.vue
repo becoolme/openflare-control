@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { workerContainersPath } from '~/utils/containers'
 import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/utils/bindingSize'
+import { useI18n } from '~/composables/useI18n'
 
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
@@ -9,6 +10,7 @@ definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'bindings' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
@@ -135,10 +137,10 @@ const permissions = (b: BindingInfo) =>
   <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">Bindings</span><span class="muted" style="font-size: 12.5px">{{ bindings.length }} on the active version</span></div>
-      <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">No bindings on the active version.</div>
+      <div class="ch-h"><span class="t">{{ t('worker.tab.bindings') }}</span><span class="muted" style="font-size: 12.5px">{{ t('worker.bindings.onActiveVersion', { count: bindings.length }) }}</span></div>
+      <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.empty') }}</div>
       <table v-else class="tbl" style="margin-top: 8px">
-        <thead><tr><th>Name</th><th>Type</th><th>Resource</th><th>Size</th><th>Perms</th></tr></thead>
+        <thead><tr><th>{{ t('common.name') }}</th><th>{{ t('worker.bindings.type') }}</th><th>{{ t('worker.bindings.resource') }}</th><th>{{ t('worker.bindings.size') }}</th><th>{{ t('worker.bindings.perms') }}</th></tr></thead>
         <tbody>
           <tr v-for="b in bindings" :key="b.name">
             <td><div class="nm mono">{{ b.name }}</div></td>

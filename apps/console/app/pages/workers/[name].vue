@@ -233,7 +233,7 @@ async function submitDelete() {
           <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap">
             <template v-if="primaryHostname">
               <span style="color: var(--t2)">{{ primaryHostname }}</span>
-              <UiIconButton icon="copy" label="Copy URL" @click="copyUrl" />
+              <UiIconButton icon="copy" :label="t('workers.copyUrl')" @click="copyUrl" />
             </template>
             <span v-else class="dim">{{ t('worker.noIngress') }}</span>
             <span class="dim">·</span>{{ worker.activeVersionId ?? t('worker.noActiveVersion') }}
