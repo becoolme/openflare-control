@@ -167,6 +167,9 @@ const LOCALIZED_SOURCES = [
   'app/pages/workflows/[name].vue',
   'app/components/WorkerHostnames.vue',
   'app/components/HyperdriveConnectionDialog.vue',
+  'app/utils/passkeys.ts',
+  'app/utils/hostnames.ts',
+  'app/utils/bindingSize.ts',
 ]
 
 describe('localized page sources', () => {
@@ -191,9 +194,11 @@ describe('localized page sources', () => {
       /\.(?:ok|err)\(\s*['`][A-Za-z]/,
       /Error\.value\s*=\s*['`][A-Z]/,
       /message:\s*['`][A-Z]/,
-      // eslint-disable-next-line no-useless-escape
       /(?:^|[\s<])(?:label|aria-label)="(?![`{:/][^"]*$)[A-Z][^"]*"/,
     ]
+    // Capitalized multi-word sentence literals anywhere in the script
+    // section, including ternary branches the patterns above cannot reach.
+    const sentencePattern = /['`][A-Z][a-z]+(?: [a-z]+){2,}[^'\n]*['`]/
     const offenders: string[] = []
     for (const rel of LOCALIZED_SOURCES) {
       const source = readFileSync(join(process.cwd(), rel), 'utf8')
@@ -201,6 +206,10 @@ describe('localized page sources', () => {
         for (const match of source.matchAll(new RegExp(pattern.source, 'gm'))) {
           offenders.push(`${rel}: ${match[0].slice(0, 60)}`)
         }
+      }
+      const script = rel.endsWith('.vue') ? source.slice(0, source.indexOf('</script>')) : source
+      for (const match of script.matchAll(new RegExp(sentencePattern.source, 'gm'))) {
+        offenders.push(`${rel}: ${match[0].slice(0, 60)}`)
       }
     }
     expect(offenders).toEqual([])

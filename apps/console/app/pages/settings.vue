@@ -152,7 +152,11 @@ async function saveGitInstallation() {
   const editing = gitInstallationEditing.value
   const saved = await gitInstallationAction.run(
     () => apiPutGitInstallation(normalized.installationId, normalized.input),
-    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+    {
+      success: editing
+        ? t('settings.githubInstallationUpdated')
+        : t('settings.githubInstallationRegistered'),
+    }
   )
   if (saved !== undefined) {
     closeGitInstallationDialog()
@@ -176,7 +180,9 @@ async function transitionGitInstallation(
       ),
     {
       success:
-        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+        target === 'ACTIVE'
+          ? t('settings.githubInstallationActivated')
+          : t('settings.githubInstallationSuspended'),
     }
   )
   if (updated !== undefined) await refreshGitInstallations()

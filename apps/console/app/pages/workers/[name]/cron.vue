@@ -126,7 +126,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
     } else if (op.status === 'FAILED') {
       // 'unknown op kind' is what a cell whose runtime predates manual-trigger
       // support acks — say so plainly instead of echoing the wire error.
-      const detail = op.error ?? 'unknown error'
+      const detail = op.error ?? t('worker.cron.run.unknownError')
       setRun(target, {
         phase: 'failed',
         tone: 'err',

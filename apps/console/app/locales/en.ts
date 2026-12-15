@@ -496,6 +496,10 @@ export const en = {
   'settings.updateNotesLabel': 'Included in this upgrade',
   'settings.updateNotesAria': 'Included update entries',
   'settings.updateNotesEmpty': 'The changelog entry for this version has no summary bullets.',
+  'settings.githubInstallationUpdated': 'GitHub installation updated',
+  'settings.githubInstallationRegistered': 'GitHub installation registered',
+  'settings.githubInstallationActivated': 'GitHub installation activated',
+  'settings.githubInstallationSuspended': 'GitHub installation suspended',
 
   'd1.title': 'D1 SQL databases',
   'd1.subtitle':
@@ -744,6 +748,7 @@ export const en = {
     'execution failed — this cell’s runtime does not support manual cron triggers yet',
   'worker.cron.run.failed': 'execution failed — {detail}',
   'worker.cron.run.expired': 'expired before the cell could execute it',
+  'worker.cron.run.unknownError': 'unknown error',
   'worker.cron.run.stillQueued':
     'still queued — the cell did not pick it up. Manual triggers need a cell runtime with CRON_RUN support; unexecuted runs expire 10 minutes after enqueue.',
   'worker.cron.phase.queued': 'queued',
@@ -964,7 +969,6 @@ export const en = {
     'Hyperdrive configs live on a cell — select or add a cell to view',
   'hyperdrive.detail.back': '← Back to Hyperdrive',
   'hyperdrive.detail.notFoundTitle': 'Config not found',
-  'hyperdrive.detail.notFoundBody': 'No Hyperdrive config named {name} on this cell.',
   'hyperdrive.detail.notFoundBodyBefore': 'No Hyperdrive config named',
   'hyperdrive.detail.notFoundBodyAfter': 'on this cell.',
   'hyperdrive.detail.cacheFoot': 'recorded, not yet enforced',
@@ -1058,7 +1062,6 @@ export const en = {
   'workflows.deleteBody': 'This removes the workflow declaration and its management operations.',
 
   'workflowDetail.notFoundTitle': 'Workflow not found',
-  'workflowDetail.notFoundBody': 'No workflow named {name} on this cell.',
   'workflowDetail.back': '← Back to workflows',
   'workflowDetail.eyebrow': 'Workflow',
   'workflowDetail.classWord': 'class',

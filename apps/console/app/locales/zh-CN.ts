@@ -477,6 +477,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'settings.updateNotesLabel': '本次升级包含',
   'settings.updateNotesAria': '包含的更新条目',
   'settings.updateNotesEmpty': '此版本的更新日志没有摘要条目。',
+  'settings.githubInstallationUpdated': 'GitHub 安装已更新',
+  'settings.githubInstallationRegistered': 'GitHub 安装已注册',
+  'settings.githubInstallationActivated': 'GitHub 安装已激活',
+  'settings.githubInstallationSuspended': 'GitHub 安装已暂停',
 
   'd1.title': 'D1 SQL 数据库',
   'd1.subtitle':
@@ -715,6 +719,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.cron.run.failedUnsupported': '执行失败 — 此单元的运行时尚不支持手动定时触发',
   'worker.cron.run.failed': '执行失败 — {detail}',
   'worker.cron.run.expired': '在单元执行前已过期',
+  'worker.cron.run.unknownError': '未知错误',
   'worker.cron.run.stillQueued':
     '仍在排队 — 单元尚未接收。手动触发需要支持 CRON_RUN 的单元运行时；未执行的运行会在入队 10 分钟后过期。',
   'worker.cron.phase.queued': '排队中',
@@ -928,7 +933,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdrive.detail.noCellBodyBefore': 'Hyperdrive 配置位于某个单元上 — 请选择或添加单元以查看',
   'hyperdrive.detail.back': '← 返回 Hyperdrive',
   'hyperdrive.detail.notFoundTitle': '未找到配置',
-  'hyperdrive.detail.notFoundBody': '此单元上不存在名为 {name} 的 Hyperdrive 配置。',
   'hyperdrive.detail.notFoundBodyBefore': '此单元上不存在名为',
   'hyperdrive.detail.notFoundBodyAfter': '的 Hyperdrive 配置。',
   'hyperdrive.detail.cacheFoot': '已记录，尚未生效',
@@ -1018,7 +1022,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflows.deleteBody': '这会删除工作流声明及其管理操作。',
 
   'workflowDetail.notFoundTitle': '未找到工作流',
-  'workflowDetail.notFoundBody': '此单元上不存在名为 {name} 的工作流。',
   'workflowDetail.back': '← 返回工作流',
   'workflowDetail.eyebrow': '工作流',
   'workflowDetail.classWord': '类',
