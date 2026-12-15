@@ -341,6 +341,9 @@ const createSql = computed(() => {
   return `CREATE TABLE ${quoteIdent(t)} (\n  ${cols.join(',\n  ')}\n);`
 })
 const creating = ref(false)
+function closeCreate() {
+  if (!creating.value) createOpen.value = false
+}
 async function submitCreate() {
   createError.value = null
   if (!createSql.value) {
@@ -587,7 +590,7 @@ async function submitCreate() {
     </UiDialog>
 
     <!-- create table dialog -->
-    <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" @close="createOpen = false">
+    <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" :static="creating" @close="closeCreate">
       <template #title>{{ t('d1db.createTable') }}</template>
       <div class="dlg-body">
         <label>
@@ -611,7 +614,7 @@ async function submitCreate() {
         <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
         <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" :disabled="creating" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="!createSql || creating" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
         </div>
       </div>

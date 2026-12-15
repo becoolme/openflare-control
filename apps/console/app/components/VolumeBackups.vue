@@ -148,6 +148,7 @@ const history = ref<VolumeBackup[] | null>(null)
 const historyError = ref<string | null>(null)
 let historySeq = 0
 function closeHistory() {
+  if (action.pending.value) return
   ++historySeq
   historyFor.value = null
 }
@@ -360,6 +361,7 @@ async function toggleProtected(b: VolumeBackup) {
     :open="policyOpen"
     label="Set backup policy"
     width="min(560px, 100%)"
+    :static="action.pending.value"
     @close="closePolicy"
   >
     <template #title
@@ -521,6 +523,7 @@ async function toggleProtected(b: VolumeBackup) {
     :open="historyFor"
     label="Backup history"
     width="min(820px, 100%)"
+    :static="action.pending.value"
     @close="closeHistory"
   >
     <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>

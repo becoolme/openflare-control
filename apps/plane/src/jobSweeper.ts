@@ -154,11 +154,13 @@ export function startJobSweeper(opts: {
         r.git.requeuedDeploymentIds.length +
         r.git.failedDeploymentIds.length +
         r.git.canceledDeploymentIds.length +
+        r.git.succeededDeploymentIds.length +
         r.imageBuilds.requeuedBuildIds.length +
         r.imageBuilds.failedBuildIds.length +
         r.imageBuilds.canceledBuildIds.length +
         r.imageBuilds.supersededBuildIds.length +
         r.backups.failedJobIds.length +
+        r.backups.requeuedJobIds.length +
         r.publications.expired +
         r.publications.superseded +
         r.notifications.reclaimed +
@@ -168,10 +170,11 @@ export function startJobSweeper(opts: {
       if (touched > 0) {
         opts.log(
           `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
-            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length} ` +
+            `succeeded=${r.git.succeededDeploymentIds.length}; ` +
             `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length} ` +
             `canceled=${r.imageBuilds.canceledBuildIds.length} superseded=${r.imageBuilds.supersededBuildIds.length}; ` +
-            `backups failed=${r.backups.failedJobIds.length}; ` +
+            `backups failed=${r.backups.failedJobIds.length} requeued=${r.backups.requeuedJobIds.length}; ` +
             `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
             `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`

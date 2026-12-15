@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-members",
+  "version": 1,
+  "owner": "members",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/members",
+      "method": "GET",
+      "path": "/api/v1/members",
+      "fields": ["members[].grants.*", "members[].login", "members[].revokedAt"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

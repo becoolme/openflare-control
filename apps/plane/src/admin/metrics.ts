@@ -20,17 +20,28 @@ import {
 const DAY_MS = 86_400_000
 const MAX_SPAN_MS = 365 * DAY_MS
 
-const hostQuery = z.object({
+export const hostQuery = z.object({
   node: z.string().min(1).max(128).optional(),
-  from: z.coerce.number().int().nonnegative().safe().optional(),
-  to: z.coerce.number().int().nonnegative().safe().optional(),
-  step: z.coerce.number().int().min(1000).safe().optional(),
+  from: z.number().int().nonnegative().safe().optional(),
+  to: z.number().int().nonnegative().safe().optional(),
+  step: z.number().int().min(1000).safe().optional(),
 })
 
 /** Samples only a real machine reports (cell host report or plane sampler). */
 const HOST_MACHINE_METRICS = ['cpu_usage_ratio', 'mem_total_bytes', 'disk_total_bytes'] as const
 
-const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
+/** HTTP query values arrive as strings; convert the numeric members before
+ * the zod schema so bounds (and `null` rejection) stay authoritative. The
+ * conversion is wire-equivalent to coercion for every string input. */
+export function numericHostQuery(raw: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  for (const key of ['from', 'to', 'step'] as const) {
+    if (raw[key] !== undefined) out[key] = Number(raw[key])
+  }
+  return out
+}
+
+export const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
 
 const byKey = (s: Series) =>
   `${s.labels.cell ?? ''}\u0000${s.labels.node ?? ''}\u0000${s.labels.mount ?? ''}`
@@ -65,7 +76,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/metrics/host', (c) => {
-    const q = parse(hostQuery, c.req.query())
+    const q = parse(hostQuery, numericHostQuery(c.req.query()))
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
     if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')

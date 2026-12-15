@@ -37,7 +37,7 @@ import {
   type OfCellCapabilities,
   type OfPublicTcpCapability,
 } from 'openflare-control'
-import { listLogs, logQuery } from './logs.js'
+import { listLogs, logQuery, numericLogQuery } from './logs.js'
 import {
   type AdminDeps,
   type Row,
@@ -156,8 +156,11 @@ import {
   catalogTemplateDetail,
   catalogTemplateSummary,
   createFromCatalogTemplateInput,
+  expandCatalogStack,
   expandCatalogTemplate,
+  isCatalogStack,
   listCatalogTemplates,
+  type CreateFromCatalogTemplateInput,
   type ExpandedCatalogTemplate,
 } from '../appCatalog.js'
 import {
@@ -221,12 +224,23 @@ type Db = AdminDeps | PoolClient
 const DAY_MS = 86_400_000
 const MAX_METRICS_SPAN_MS = 365 * DAY_MS
 
-const metricsQuery = z.object({
+export const metricsQuery = z.object({
   instance: z.string().min(1).max(128).optional(),
-  from: z.coerce.number().int().nonnegative().safe().optional(),
-  to: z.coerce.number().int().nonnegative().safe().optional(),
-  step: z.coerce.number().int().min(1000).safe().optional(),
+  from: z.number().int().nonnegative().safe().optional(),
+  to: z.number().int().nonnegative().safe().optional(),
+  step: z.number().int().min(1000).safe().optional(),
 })
+
+/** HTTP query values arrive as strings; convert the numeric members before
+ * the zod schema so bounds (and `null` rejection) stay authoritative. The
+ * conversion is wire-equivalent to coercion for every string input. */
+export function numericMetricsQuery(raw: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  for (const key of ['from', 'to', 'step'] as const) {
+    if (raw[key] !== undefined) out[key] = Number(raw[key])
+  }
+  return out
+}
 
 const CONTAINER_METRICS = [
   'memory_bytes',
@@ -2312,6 +2326,67 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   }
 
   /**
+   * Create a set of containers in the given (dependency) order, all-or-nothing
+   * from the caller's view. Every body must already have passed
+   * `createContainerInput` and every name the conflict check, so failures
+   * here come from the create itself.
+   *
+   * Each container commits and publishes on its own, so a failure part-way
+   * leaves a half-deployed set whose names block any retry. Compensate in
+   * reverse order: delete what this call created, with the normal delete
+   * semantics (tombstone, publication, volume purge), so the same request can
+   * be retried after the cause is fixed. When compensation itself fails the
+   * error is a 500 `partialCode` naming what is still deployed.
+   */
+  async function deployContainerSet(
+    c: Context,
+    cell: string,
+    team: string,
+    planned: {
+      name: string
+      body: CreateContainerInput
+      template: ExpandedCatalogTemplate | null
+    }[],
+    label: string,
+    partialCode: string
+  ): Promise<{ name: string; result: Awaited<ReturnType<typeof createStandaloneContainer>> }[]> {
+    const created: {
+      name: string
+      result: Awaited<ReturnType<typeof createStandaloneContainer>>
+    }[] = []
+    try {
+      for (const { name, body, template } of planned) {
+        const result = await createStandaloneContainer(c, cell, team, body, { template })
+        created.push({ name, result })
+      }
+    } catch (error) {
+      const cleanupFailures: { name: string; reason: string }[] = []
+      for (const { name } of [...created].reverse()) {
+        try {
+          await deleteStandaloneContainer(c, { cell, team, name }, true)
+        } catch (cleanupError) {
+          const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          cleanupFailures.push({ name, reason })
+          console.error(
+            `[openflare-plane] ${label.toLowerCase()} could not delete '${name}' after a later service failed:`,
+            reason
+          )
+        }
+      }
+      if (cleanupFailures.length > 0)
+        throw new OfControlError(
+          500,
+          `${label} failed and left ${cleanupFailures
+            .map((failure) => `'${failure.name}' (${failure.reason})`)
+            .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
+          partialCode
+        )
+      throw error
+    }
+    return created
+  }
+
+  /**
    * Create a container from an uploaded build context (pipeline §9.3).
    * Ports, env, volumes and domains are validated before the shared enqueue
    * transaction starts; the container row and first BUILDING deployment are
@@ -2634,6 +2709,71 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
   }
 
+  /**
+   * Deploy every service of a multi-service catalog template into one
+   * project/environment: all names are checked and all bodies validated
+   * before the first create, services are created in dependency order, and a
+   * failure part-way deletes what was created. The response keeps the
+   * single-service shape for the primary and adds `services[]`.
+   */
+  async function createCatalogStack(
+    c: Context,
+    cell: string,
+    team: string,
+    input: CreateFromCatalogTemplateInput
+  ) {
+    const stack = expandCatalogStack(input, {
+      managedHostnameFor: (containerName, portName, _index, total) =>
+        catalogManagedHostname(deps, containerName, portName, total),
+      canonicalHostname: customHost,
+    })
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const names = stack.services.map((service) => service.expanded.body.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const conflicts = names.filter((name) => existing.has(name) || workers.has(name))
+    if (conflicts.length > 0)
+      throw new OfControlError(
+        409,
+        `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
+        'OF_TEMPLATE_NAME_CONFLICT'
+      )
+    const planned = stack.services.map((service) => {
+      // Name the failing service; only the field path is reported, never a value.
+      const parsed = createContainerInput.safeParse(service.expanded.body)
+      if (!parsed.success)
+        throw new OfControlError(
+          400,
+          `Invalid request: service '${service.key}': ${parsed.error.issues[0]?.path.join('.') ?? 'body'}`
+        )
+      return {
+        name: service.expanded.body.name,
+        body: parsed.data,
+        template: service.expanded,
+      }
+    })
+    const created = await deployContainerSet(
+      c,
+      cell,
+      team,
+      planned,
+      'Catalog stack deploy',
+      'OF_TEMPLATE_DEPLOY_PARTIAL'
+    )
+    const services = stack.services.map((service, index) => ({
+      key: service.key,
+      name: created[index]!.name,
+      container: created[index]!.result.container,
+      deployment: created[index]!.result.deployment,
+      revision: created[index]!.result.revision,
+    }))
+    const primary = created[stack.services.findIndex((service) => service.primary)]!
+    return { ...primary.result, generatedSecrets: stack.generatedSecrets, services }
+  }
+
   app.post(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
     const raw = await readJson(c)
@@ -2648,6 +2788,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         (templateField as { source?: unknown }).source === 'catalog'
       ) {
         const catalogInput = parse(createFromCatalogTemplateInput, raw)
+        if (isCatalogStack(catalogInput.template.id))
+          return c.json({ data: await createCatalogStack(c, cell, team, catalogInput) }, 201)
         template = expandCatalogTemplate(catalogInput, {
           managedHostnameFor: (portName, index, total) =>
             catalogManagedHostname(deps, catalogInput.name, portName, total),
@@ -2846,47 +2988,21 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       service,
       body: parse(createContainerInput, composeServiceCreateInput(service, target)),
     }))
-    const created = []
-    try {
-      for (const { service, body } of planned) {
-        const result = await createStandaloneContainer(c, cell, team, body)
-        created.push({
-          name: service.name,
-          composeName: service.composeName,
-          container: result.container,
-          deployment: result.deployment,
-          revision: result.revision,
-        })
-      }
-    } catch (error) {
-      // Each service commits and publishes on its own, so a failure part-way
-      // leaves a half-deployed stack whose names block any retry. Compensate
-      // in reverse order: delete what this request created, with the normal
-      // delete semantics (tombstone, publication, volume purge), so the same
-      // compose deploy can be retried after the cause is fixed.
-      const cleanupFailures: { name: string; reason: string }[] = []
-      for (const service of [...created].reverse()) {
-        try {
-          await deleteStandaloneContainer(c, { cell, team, name: service.name }, true)
-        } catch (cleanupError) {
-          const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-          cleanupFailures.push({ name: service.name, reason })
-          console.error(
-            `[openflare-plane] compose deploy could not delete '${service.name}' after a later service failed:`,
-            reason
-          )
-        }
-      }
-      if (cleanupFailures.length > 0)
-        throw new OfControlError(
-          500,
-          `Compose deploy failed and left ${cleanupFailures
-            .map((failure) => `'${failure.name}' (${failure.reason})`)
-            .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
-          'OF_COMPOSE_DEPLOY_PARTIAL'
-        )
-      throw error
-    }
+    const deployed = await deployContainerSet(
+      c,
+      cell,
+      team,
+      planned.map(({ service, body }) => ({ name: service.name, body, template: null })),
+      'Compose deploy',
+      'OF_COMPOSE_DEPLOY_PARTIAL'
+    )
+    const created = deployed.map(({ name, result }, index) => ({
+      name,
+      composeName: planned[index]!.service.composeName,
+      container: result.container,
+      deployment: result.deployment,
+      revision: result.revision,
+    }))
     return c.json(
       {
         data: {
@@ -3597,7 +3713,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   app.get(`${base}/:name/logs`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     // The owner is pinned to this container; a workerId query param is ignored.
-    const q = parse(logQuery, c.req.query())
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
     const row = await loadContainer(deps, team, cell, name)
     return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
   })
@@ -4296,7 +4412,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   app.get(`${base}/:name/metrics`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const row = await loadContainer(deps, team, cell, name)
-    const q = parse(metricsQuery, c.req.query())
+    const q = parse(metricsQuery, numericMetricsQuery(c.req.query()))
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
     if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')

@@ -578,11 +578,37 @@ const progress = computed(() => {
 })
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTick: (() => Promise<void>) | null = null
+let pollingJobId: string | null = null
+let inFlightJobId: string | null = null
 let disposed = false
-function stopPolling() {
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function clearPollTimer() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
 }
+function stopPolling() {
+  clearPollTimer()
+  pollTick = null
+  pollingJobId = null
+}
+function schedulePollTick() {
+  clearPollTimer()
+  if (disposed || !pollTick || isHidden()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    if (pollTick) void pollTick()
+  }, 1500)
+}
+function onPollVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && pollTick && pollingJobId && inFlightJobId !== pollingJobId) void pollTick()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onPollVisibilityChange)
 
 async function refreshStatus() {
   loadError.value = null
@@ -647,14 +673,19 @@ async function submitUpdate() {
 }
 
 async function pollJob(jobId: string) {
+  if (pollingJobId === jobId && pollTick) return
   stopPolling()
+  pollingJobId = jobId
   const tick = async () => {
-    if (disposed) return
+    if (disposed || pollingJobId !== jobId || isHidden() || inFlightJobId === jobId) return
+    inFlightJobId = jobId
     try {
       const found = await apiUpdateJob(jobId)
       // A request in flight at unmount must not touch page state or schedule
-      // the next tick: that is how polling used to outlive the page.
-      if (disposed) return
+      // the next tick: that is how polling used to outlive the page. If the tab
+      // has since hidden, discard this result and fetch fresh state on return.
+      if (disposed || pollingJobId !== jobId || isHidden()) return
+      if (inFlightJobId === jobId) inFlightJobId = null
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
@@ -693,14 +724,17 @@ async function pollJob(jobId: string) {
         return
       }
     } catch (error) {
-      if (disposed) return
+      if (disposed || pollingJobId !== jobId) return
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null
     }
-    if (disposed) return
-    pollTimer = setTimeout(tick, 1500)
+    if (disposed || pollingJobId !== jobId) return
+    schedulePollTick()
   }
+  pollTick = tick
   void tick()
 }
 
@@ -777,6 +811,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onPollVisibilityChange)
 })
 </script>
 
@@ -1105,7 +1141,7 @@ onBeforeUnmount(() => {
           </div>
     </UiDialog>
 
-      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert @close="confirmOpen = false">
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert :static="starting" @close="!starting && (confirmOpen = false)">
       <div class="dlg-h">
             {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
           </div>
@@ -1138,7 +1174,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="starting" @click="!starting && (confirmOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
               </UiButton>
@@ -1146,7 +1182,7 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert @close="channelSwitchOpen = false">
+      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert :static="channelSwitching" @close="!channelSwitching && (channelSwitchOpen = false)">
       <div class="dlg-h">
         {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
       </div>
@@ -1169,7 +1205,7 @@ onBeforeUnmount(() => {
         </label>
         <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="channelSwitching" @click="!channelSwitching && (channelSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
             {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
           </UiButton>
@@ -1177,7 +1213,7 @@ onBeforeUnmount(() => {
       </form>
     </UiDialog>
 
-      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert @close="scaleSwitchOpen = false">
+      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert :static="scaleSwitching" @close="!scaleSwitching && (scaleSwitchOpen = false)">
       <div class="dlg-h">
             {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
           </div>
@@ -1201,7 +1237,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="scaleSwitching" @click="!scaleSwitching && (scaleSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
                 {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
               </UiButton>
@@ -1209,7 +1245,7 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert @close="edgeSwitchOpen = false">
+      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert :static="edgeSwitching" @close="!edgeSwitching && (edgeSwitchOpen = false)">
       <div class="dlg-h">
             {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
           </div>
@@ -1239,7 +1275,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="edgeSwitching" @click="!edgeSwitching && (edgeSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
                 {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
               </UiButton>

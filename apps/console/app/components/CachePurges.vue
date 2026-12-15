@@ -48,15 +48,31 @@ async function purge() {
               .filter(Boolean),
           }
         : { pathPrefix: input.value.trim() }
-  await action.run(async () => {
-    const { opId } = await consoleApi<{ opId: string }>(base.value + '/purge', {
-      method: 'POST',
-      body,
-    })
-    confirming.value = false
-    await refresh()
-    await waitForOp(props.cell, opId, 5000)
-  })
+  await action.run(
+    async () => {
+      const { opId } = await consoleApi<{ opId: string }>(base.value + '/purge', {
+        method: 'POST',
+        body,
+      })
+      confirming.value = false
+      await refresh()
+      const op = await waitForOp(props.cell, opId, 5000)
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        throw new Error(
+          op.error
+            ? `Cache purge failed: ${op.error}`
+            : `Cache purge ${op.status.toLowerCase()} (op ${op.id})`
+        )
+      }
+      return op
+    },
+    {
+      success: (op) =>
+        op.status === 'DONE'
+          ? 'cache purge complete'
+          : `cache purge submitted — waiting for the cell (op ${op.id})`,
+    }
+  )
   await refresh()
 }
 watch(mode, () => {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsoleApi'
+import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
 
 const POLL_MS = 30 * 60 * 1000
@@ -11,8 +12,8 @@ function retryFeed() {
   feedErrorDismissed.value = false
   void refresh()
 }
-let timer: ReturnType<typeof setInterval> | undefined
-let stopped = false
+const pollingActive = ref(true)
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 
 const banners = computed(() => active.value.filter((advisory) => advisory.announce === 'banner'))
 const modal = computed(() => active.value.find((advisory) => advisory.announce === 'modal') ?? null)
@@ -40,15 +41,9 @@ async function acknowledge(advisory: SystemAdvisory) {
   }
 }
 
+useVisiblePolling(() => refresh(), POLL_MS, pollingActive)
 onMounted(() => {
-  void refresh()
-  timer = setInterval(() => {
-    if (!stopped) void refresh()
-  }, POLL_MS)
-})
-onBeforeUnmount(() => {
-  stopped = true
-  if (timer) clearInterval(timer)
+  if (!isHidden()) void refresh()
 })
 </script>
 
