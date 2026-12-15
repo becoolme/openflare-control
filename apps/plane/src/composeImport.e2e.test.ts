@@ -13,6 +13,11 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import {
+  COMPOSE_DEPLOY_RECOVERY_GRACE_MS,
+  composeDeployIntentId,
+  reconcileInterruptedComposeDeploys,
+} from './admin/standaloneContainers.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -63,6 +68,7 @@ maybe('compose import e2e', () => {
   const cell = `cmp-${suffix}`
   const team = `cmp-team-${suffix}`
   const cipher = createSecretsCipher('compose-secrets-key-0001')
+  const signing = resolvePlaneSigningKey('compose-signing-secret-0123456789abcdef')
   const base = `/api/v1/cells/${cell}/teams/${team}/compose`
 
   async function call(method: string, path: string, body?: unknown) {
@@ -85,7 +91,7 @@ maybe('compose import e2e', () => {
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: cipher,
-      signing: resolvePlaneSigningKey('compose-signing-secret-0123456789abcdef'),
+      signing,
       resolveImageDigest: async (image) => {
         if (image.includes('missing-image'))
           throw new OfControlError(422, `Could not resolve image '${image}'`, 'OF_IMAGE_UNRESOLVED')
@@ -254,16 +260,282 @@ services:
     expect(desiredBody.containers?.length ?? 2).toBeGreaterThanOrEqual(2)
   })
 
-  it('shows conflicts for services that already exist', async () => {
-    const res = await call('POST', `${base}/import`, { compose: COMPOSE })
+  it('marks an already deployed revision as resumable instead of conflicting', async () => {
+    const resumeCell = `cmp-resume-all-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [resumeCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [resumeCell]
+    )
+    const resumeCompose = `
+name: resume-all
+services:
+  api:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+`
+    const resumeBase = `/api/v1/cells/${resumeCell}/teams/${team}/compose`
+    const preview = await call('POST', `${resumeBase}/import`, { compose: resumeCompose })
+    const deployed = await call('POST', `${resumeBase}/deploy`, {
+      compose: resumeCompose,
+      revision: preview.body.data.revision,
+      confirm: true,
+    })
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+
+    const res = await call('POST', `${resumeBase}/import`, { compose: resumeCompose })
     expect(res.status).toBe(200)
-    expect(res.body.data.canDeploy).toBe(false)
+    expect(res.body.data.canDeploy).toBe(true)
     const api = res.body.data.services.find((s: any) => s.name === 'api')
-    expect(api.action).toBe('conflict')
+    expect(api.action).toBe('resume')
     expect(api.changes).toEqual([])
-    expect(res.body.data.issues).toEqual(
+    expect(res.body.data.issues).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'compose_service_exists' })])
     )
+  })
+
+  it('still rejects a same-name container that belongs to another deployment', async () => {
+    const conflictCell = `cmp-conflict-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [conflictCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [conflictCell]
+    )
+    const created = await call('POST', `/api/v1/cells/${conflictCell}/teams/${team}/containers`, {
+      name: 'api',
+      image: 'ghcr.io/acme/unrelated:1',
+      ports: [{ name: 'http', containerPort: 9000 }],
+      instance: 'basic',
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+
+    const conflictCompose = `
+name: conflict
+services:
+  api:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+`
+    const conflictBase = `/api/v1/cells/${conflictCell}/teams/${team}/compose`
+    const preview = await call('POST', `${conflictBase}/import`, { compose: conflictCompose })
+    expect(preview.status).toBe(200)
+    expect(preview.body.data.canDeploy).toBe(false)
+    expect(preview.body.data.services[0].action).toBe('conflict')
+    const deploy = await call('POST', `${conflictBase}/deploy`, {
+      compose: conflictCompose,
+      revision: preview.body.data.revision,
+      confirm: true,
+    })
+    expect(deploy.status).toBe(409)
+    expect(deploy.body.error?.code ?? deploy.body.code).toBe('OF_COMPOSE_NAME_CONFLICT')
+    const live = await pool.query(
+      `select name from plane_containers
+        where cluster_id=$1 and deleted_at is null order by name`,
+      [conflictCell]
+    )
+    expect(live.rows.map((row) => row.name)).toEqual(['api'])
+  })
+
+  it('adopts its own partial stack after a crash mid compose loop', async () => {
+    const resumeCell = `cmp-resume-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [resumeCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [resumeCell]
+    )
+    const resumeCompose = `
+name: resume
+services:
+  alpha:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+  beta:
+    image: ghcr.io/acme/api:1.2.4
+    expose: ["8081"]
+`
+    const resumeBase = `/api/v1/cells/${resumeCell}/teams/${team}/compose`
+    const preview = await call('POST', `${resumeBase}/import`, { compose: resumeCompose })
+    expect(preview.status).toBe(200)
+    const revision = preview.body.data.revision as string
+    const deployed = await call('POST', `${resumeBase}/deploy`, {
+      compose: resumeCompose,
+      revision,
+      confirm: true,
+    })
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+    const intentId = composeDeployIntentId(resumeCell, team, revision)
+    const alphaId = deployed.body.data.services.find((service: any) => service.name === 'alpha')
+      .container.containerId as string
+
+    // Model a plane death after alpha committed but before beta existed. The
+    // progress JSON is deliberately empty: the container's intent tag is the
+    // authoritative evidence and must be enough to adopt it.
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${resumeCell}/teams/${team}/containers/beta?purgeVolumes=1`
+        )
+      ).status
+    ).toBe(200)
+    await pool.query(
+      `update plane_compose_deploy_intents
+          set status='deploying', completed_names='[]'::jsonb,
+              completed_at=null, interrupted_at=null, error=null
+        where intent_id=$1`,
+      [intentId]
+    )
+
+    const retryPreview = await call('POST', `${resumeBase}/import`, { compose: resumeCompose })
+    expect(retryPreview.status).toBe(200)
+    expect(retryPreview.body.data.canDeploy).toBe(true)
+    expect(
+      retryPreview.body.data.services.map((service: any) => [service.name, service.action])
+    ).toEqual([
+      ['alpha', 'resume'],
+      ['beta', 'create'],
+    ])
+    const retry = await call('POST', `${resumeBase}/deploy`, {
+      compose: resumeCompose,
+      revision,
+      confirm: true,
+    })
+    expect(retry.status, JSON.stringify(retry.body)).toBe(201)
+    expect(retry.body.data.services.map((service: any) => service.name)).toEqual(['alpha', 'beta'])
+    expect(
+      retry.body.data.services.find((service: any) => service.name === 'alpha').container
+        .containerId
+    ).toBe(alphaId)
+    const betaLive = await pool.query(
+      `select name from plane_containers
+        where cluster_id=$1 and deleted_at is null order by name`,
+      [resumeCell]
+    )
+    expect(betaLive.rows.map((row) => row.name)).toEqual(['alpha', 'beta'])
+    const intent = await pool.query(
+      `select status, completed_names from plane_compose_deploy_intents where intent_id=$1`,
+      [intentId]
+    )
+    expect(intent.rows[0]).toMatchObject({
+      status: 'deployed',
+      completed_names: ['alpha', 'beta'],
+    })
+  })
+
+  it('marks an abandoned intent interrupted, then rolls back its tagged containers', async () => {
+    const orphanCell = `cmp-orphan-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [orphanCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [orphanCell]
+    )
+    const orphanCompose = `
+name: orphan
+services:
+  alpha:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+`
+    const orphanBase = `/api/v1/cells/${orphanCell}/teams/${team}/compose`
+    const preview = await call('POST', `${orphanBase}/import`, { compose: orphanCompose })
+    const revision = preview.body.data.revision as string
+    const deployed = await call('POST', `${orphanBase}/deploy`, {
+      compose: orphanCompose,
+      revision,
+      confirm: true,
+    })
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+    const intentId = composeDeployIntentId(orphanCell, team, revision)
+    await pool.query(
+      `update plane_compose_deploy_intents
+          set status='deploying', completed_names='[]'::jsonb,
+              completed_at=null, interrupted_at=null, error=null
+        where intent_id=$1`,
+      [intentId]
+    )
+
+    const recoveryDeps = { pool, signing, metrics: testMetricsStore() }
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('select pg_advisory_lock(hashtextextended($1, 0))', [
+        `compose-deploy:${orphanCell}:${team}:${revision}`,
+      ])
+      const active = await reconcileInterruptedComposeDeploys(recoveryDeps)
+      expect(active.active).toBeGreaterThanOrEqual(1)
+      const stillDeploying = await pool.query(
+        `select status from plane_compose_deploy_intents where intent_id=$1`,
+        [intentId]
+      )
+      expect(stillDeploying.rows[0].status).toBe('deploying')
+      expect(
+        (
+          await pool.query(
+            `select name from plane_containers
+              where cluster_id=$1 and deleted_at is null`,
+            [orphanCell]
+          )
+        ).rowCount
+      ).toBe(1)
+    } finally {
+      await blocker.query('select pg_advisory_unlock(hashtextextended($1, 0))', [
+        `compose-deploy:${orphanCell}:${team}:${revision}`,
+      ])
+      blocker.release()
+    }
+    const first = await reconcileInterruptedComposeDeploys(recoveryDeps)
+    expect(first.interrupted).toBeGreaterThanOrEqual(1)
+    const interrupted = await pool.query(
+      `select status, interrupted_at from plane_compose_deploy_intents where intent_id=$1`,
+      [intentId]
+    )
+    expect(interrupted.rows[0].status).toBe('interrupted')
+    expect(interrupted.rows[0].interrupted_at).not.toBeNull()
+    expect(
+      (
+        await pool.query(
+          `select name from plane_containers
+            where cluster_id=$1 and deleted_at is null`,
+          [orphanCell]
+        )
+      ).rowCount
+    ).toBe(1)
+
+    const second = await reconcileInterruptedComposeDeploys(recoveryDeps, {
+      now: Date.now() + COMPOSE_DEPLOY_RECOVERY_GRACE_MS,
+    })
+    expect(second.rolledBack).toBeGreaterThanOrEqual(1)
+    const rolledBack = await pool.query(
+      `select status from plane_compose_deploy_intents where intent_id=$1`,
+      [intentId]
+    )
+    expect(rolledBack.rows[0].status).toBe('rolled_back')
+    expect(
+      (
+        await pool.query(
+          `select name from plane_containers
+            where cluster_id=$1 and deleted_at is null`,
+          [orphanCell]
+        )
+      ).rowCount
+    ).toBe(0)
+    const audit = await pool.query(
+      `select action from plane_audit_events
+        where resource_kind='compose_deploy' and resource_id=$1
+        order by id`,
+      [intentId]
+    )
+    expect(audit.rows.map((row) => row.action)).toEqual([
+      'compose.deploy.interrupted',
+      'compose.deploy.rolled_back',
+    ])
   })
 
   it('compensates a partially deployed stack so the same file can be retried', async () => {

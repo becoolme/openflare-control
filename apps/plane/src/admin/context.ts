@@ -399,7 +399,7 @@ export type Row = Record<string, unknown>
  * (`OF_RESOURCE_BUSY`) instead of queueing forever and starving the pool.
  */
 export async function withAdvisoryLocks<T>(
-  deps: AdminDeps,
+  deps: Pick<AdminDeps, 'pool' | 'advisoryLockTimeoutMs'>,
   keys: readonly string[],
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {

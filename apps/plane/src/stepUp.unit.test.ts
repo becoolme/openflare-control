@@ -240,6 +240,31 @@ describe('step-up action catalog', () => {
       // A stored policy that predates the action takes the Recommended mode.
       expect(effectivePolicy({ actions: {} }).actions[id], id).toBe('grace')
     }
+    // Recovery reads of the same secrets are critical, non-mutation sensitive
+    // reads: Recommended grace, but never mistaken for a routine channel read.
+    for (const [method, route, id, category] of [
+      [
+        'POST',
+        '/api/v1/notifications/channels/:channelId/reveal-secret',
+        'notifications.channel.reveal_secret',
+        'sensitive_reads',
+      ],
+      [
+        'POST',
+        '/api/v1/teams/:teamId/notifications/channels/:channelId/reveal-secret',
+        'teams.notification_channel.reveal_secret',
+        'sensitive_reads',
+      ],
+    ] as const) {
+      expect(stepUpActionForRoute(method, route), route).toMatchObject({
+        id,
+        category,
+        risk: 'critical',
+        recommended: 'grace',
+        mutation: false,
+      })
+      expect(requiredStepUp(id, recommendedPolicy())?.mode, id).toBe('grace')
+    }
     // The team routes that return no secret stay routine under Recommended.
     for (const id of [
       'teams.notification_channel.update',

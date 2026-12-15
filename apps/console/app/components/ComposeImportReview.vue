@@ -125,6 +125,8 @@ async function deploy() {
 
 function changeSummary(service: ComposePreviewService): string {
   if (service.action === 'conflict') return 'already deployed — rename or remove it before import'
+  if (service.action === 'resume')
+    return 'matches an interrupted deploy of this exact revision — deploy will resume it'
   return 'new service'
 }
 </script>
@@ -272,7 +274,7 @@ function changeSummary(service: ComposePreviewService): string {
     >
       <div class="ch-h">
         <span class="t mono">{{ service.name }}</span>
-        <UiBadge :tone="service.action === 'create' ? 'ok' : 'warn'" dot>{{
+        <UiBadge :tone="service.action === 'conflict' ? 'warn' : 'ok'" dot>{{
           service.action
         }}</UiBadge>
       </div>
@@ -304,6 +306,10 @@ function changeSummary(service: ComposePreviewService): string {
       </table>
       <p v-else-if="service.action === 'conflict'" class="csf-hint"
         >The deployed spec matches this service, but import never updates an existing container.</p
+      >
+      <p v-else-if="service.action === 'resume'" class="csf-hint"
+        >This container belongs to the same compose revision; deploying adopts it instead of
+        conflicting, then creates only the services still missing.</p
       >
       <div class="nc-kv" style="margin-top: 10px">
         <div

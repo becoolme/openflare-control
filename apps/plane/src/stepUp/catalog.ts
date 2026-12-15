@@ -482,9 +482,9 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Set a Postgres database credential',
       [`PUT ${CELL}/pg/:pgId/credential`],
     ],
-    // Creating a team webhook channel returns its generated signing secret
-    // once, and rotating replaces it (invalidating the old secret). Both
-    // return secret material, like the installation siblings
+    // Creating a team webhook channel returns its generated signing secret,
+    // and rotating replaces it (invalidating the old secret). Both return
+    // secret material, like the installation siblings
     // (`notifications.channel.*`, installation category), so they sit in
     // this Recommended-grace category rather than the routine teams one.
     [
@@ -644,6 +644,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'critical',
       'Reveal a template database password',
       [`POST ${CONTAINER}/secrets/:key/reveal`],
+    ],
+    [
+      'notifications.channel.reveal_secret',
+      'critical',
+      "Reveal an installation notification channel's signing secret",
+      ['POST /api/v1/notifications/channels/:channelId/reveal-secret'],
+    ],
+    [
+      'teams.notification_channel.reveal_secret',
+      'critical',
+      "Reveal a team notification channel's signing secret",
+      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/reveal-secret'],
     ],
     [
       // Both preview-link POSTs only read, but for TOKEN previews the answer
