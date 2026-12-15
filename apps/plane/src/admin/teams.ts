@@ -4,6 +4,7 @@ import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
 import { lockTeamWorkerQuota } from '../teamQuotas.js'
+import { purgeTeamMetrics } from '../metrics/purge.js'
 import {
   DEFAULT_BUILD_CONCURRENCY,
   DEFAULT_BUILD_MINUTES_MONTH,
@@ -403,6 +404,19 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
             (error instanceof Error ? error.message : String(error))
         )
       }
+    }
+    // The SQLite metrics store is separate for the same reason; left
+    // behind, its tenant and worker series — keyed by the deterministic
+    // team and worker ids — reattach to a recreated team id and are
+    // readable through the per-worker metrics reads. Same loud failure as
+    // the logstore purge above: these rows stay queryable through the API.
+    try {
+      purgeTeamMetrics(deps.metrics, id)
+    } catch (error) {
+      console.error(
+        `team ${id} deleted but its metrics series survive: ` +
+          (error instanceof Error ? error.message : String(error))
+      )
     }
     if (assetRows && deps.assetStore) {
       // Best-effort, but never silent: with the row gone retention cannot see

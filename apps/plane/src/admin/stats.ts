@@ -159,10 +159,27 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const windowMs = windowFrom(c.req.query('windowMs'))
     const stepMs = windowMs <= 3_600_000 ? 60_000 : windowMs <= 86_400_000 ? 3_600_000 : 86_400_000
     const metric = c.req.query('metric') ?? 'traffic'
-    if (metric === 'latency')
+    if (metric === 'latency') {
+      // Series are keyed by the deterministic worker id, so samples from a
+      // previous team incarnation would reattach to a recycled team id.
+      // Clamp the read to this team's creation (the same guard the team
+      // usage route applies); a team row that is somehow absent reads as
+      // empty rather than leaking an unbounded window.
+      const [team] = await rows(deps, 'select created_at from plane_teams where team_id=$1', [
+        teamId,
+      ])
+      const createdMs = team?.created_at ? new Date(String(team.created_at)).getTime() : NaN
       return c.json({
-        data: workerLatencySeries(deps.metrics, cellId, workerId(teamId, name), windowMs, stepMs),
+        data: workerLatencySeries(
+          deps.metrics,
+          cellId,
+          workerId(teamId, name),
+          windowMs,
+          stepMs,
+          Number.isFinite(createdMs) ? createdMs : Date.now()
+        ),
       })
+    }
     if (metric !== 'traffic') throw new OfControlError(400, 'metric must be traffic or latency')
     // Subrequest counts ride the same meter entries as a binding_type->count
     // map (scraped from of-provider's own exposition via the cell's

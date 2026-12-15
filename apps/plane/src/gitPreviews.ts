@@ -46,6 +46,8 @@ import {
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
+import { purgeWorkerMetrics } from './metrics/purge.js'
+import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 
@@ -1194,6 +1196,10 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
 export interface PreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
+  /** When present, a torn-down preview worker's metrics series are dropped
+   * with it so a later preview reusing the deterministic worker id does not
+   * inherit them. Callers that hold no store simply skip the purge. */
+  metrics?: MetricsStore
 }
 
 /**
@@ -1410,6 +1416,18 @@ export async function teardownPreview(
           workerId,
           cellId,
         ])
+      }
+      // Same post-commit metrics purge as the worker delete route: the
+      // preview worker id is deterministic (pr-<n>--<worker>), so its
+      // series would reattach to the next preview of the same number.
+      try {
+        if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)
+      } catch (error) {
+        console.warn('preview worker metrics cleanup failed', {
+          cell: cellId,
+          worker: workerId,
+          error,
+        })
       }
     }
   }

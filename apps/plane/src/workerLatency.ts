@@ -11,20 +11,29 @@ const bySlot = (s: Series | undefined) => new Map((s?.points ?? []).map((p) => [
 
 /** Latency per step slot from the worker bucket. The store merges cumulative
  * counts across pods and reports before taking quantiles; during a bucket
- * layout change only bounds shared by every histogram in the slot count. */
+ * layout change only bounds shared by every histogram in the slot count.
+ * `notBeforeMs` (the owning team's creation time) clamps the read so a
+ * recycled deterministic worker id never surfaces a previous incarnation's
+ * samples: the slot grid still spans the full requested window, with
+ * pre-creation slots reading as empty. */
 export function workerLatencySeries(
   store: MetricsStore,
   cell: string,
   workerId: string,
   windowMs: number,
-  stepMs: number
+  stepMs: number,
+  notBeforeMs?: number
 ) {
   const untilMs = Date.now()
   const sinceMs = untilMs - windowMs
+  const fromMs =
+    notBeforeMs !== undefined && Number.isFinite(notBeforeMs)
+      ? Math.max(sinceMs, notBeforeMs)
+      : sinceMs
   // The window includes `untilMs`; the store reads [from, to).
   const range = {
     match: { cell, worker_id: workerId },
-    from: sinceMs,
+    from: fromMs,
     to: untilMs + 1,
     step: stepMs,
   }
