@@ -56,7 +56,11 @@ test('unrelated generated plan insertions merge without conflicts', () => {
       { id: 'mike', owner: 'test', entries: [] },
       { id: 'zulu', owner: 'test', entries: [] },
     ],
-    operations: [],
+    operations: [
+      { id: 'alpha.operation', method: 'GET', path: '/alpha' },
+      { id: 'mike.operation', method: 'GET', path: '/mike' },
+      { id: 'zulu.operation', method: 'GET', path: '/zulu' },
+    ],
     pairwise: [],
     derivedParser: { deferred: [] },
     cases: [
@@ -69,9 +73,11 @@ test('unrelated generated plan insertions merge without conflicts', () => {
   }
   const ours = structuredClone(base)
   ours.definitions.splice(1, 0, { id: 'bravo', owner: 'test', entries: [] })
+  ours.operations.splice(1, 0, { id: 'bravo.operation', method: 'GET', path: '/bravo' })
   ours.cases.splice(1, 0, { id: 'bravo.case', layer: 'structure' })
   const theirs = structuredClone(base)
   theirs.definitions.splice(2, 0, { id: 'yankee', owner: 'test', entries: [] })
+  theirs.operations.splice(2, 0, { id: 'yankee.operation', method: 'GET', path: '/yankee' })
   theirs.cases.splice(2, 0, { id: 'yankee.case', layer: 'structure' })
 
   const temp = mkdtempSync(path.join(tmpdir(), 'contract-matrix-merge-'))
@@ -97,6 +103,14 @@ test('unrelated generated plan insertions merge without conflicts', () => {
     )
     assert.equal(merged.status, 0, merged.stderr || merged.stdout)
     assert.ok(!merged.stdout.includes('<<<<<<<'))
+    const expected = structuredClone(base)
+    expected.definitions.splice(1, 0, { id: 'bravo', owner: 'test', entries: [] })
+    expected.definitions.splice(3, 0, { id: 'yankee', owner: 'test', entries: [] })
+    expected.operations.splice(1, 0, { id: 'bravo.operation', method: 'GET', path: '/bravo' })
+    expected.operations.splice(3, 0, { id: 'yankee.operation', method: 'GET', path: '/yankee' })
+    expected.cases.splice(1, 0, { id: 'bravo.case', layer: 'structure' })
+    expected.cases.splice(3, 0, { id: 'yankee.case', layer: 'structure' })
+    assert.equal(merged.stdout, renderPlan(expected))
     const plan = JSON.parse(merged.stdout)
     assert.deepEqual(
       plan.cases.map((testCase) => testCase.id),

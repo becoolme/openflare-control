@@ -37,8 +37,8 @@ surface discovery uses the actual imported Zod objects and route registrations r
 only matching source strings.
 
 The committed generated plan is designed for line-oriented three-way merges:
-`matrix.stable.json` uses sorted keys and writes each array entry, including each generated
-case, on its own canonical line. Committed artifacts omit whole-run volatile values such as
+`matrix.stable.json` uses sorted keys and writes each top-level array entry, including each
+generated case, on its own canonical line. Committed artifacts omit whole-run volatile values such as
 the plan digest, definitions digest, generated-case totals, and scoped-route totals.
 Consumers recompute the logical plan digest from the parsed plan when they need provenance.
 Do not reintroduce those summary fields to committed generated files; they make every
