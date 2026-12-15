@@ -55319,7 +55319,9 @@
               "durable-object",
               "container",
               "analytics-engine",
-              "r2"
+              "r2",
+              "workflow",
+              "queue"
             ]
           },
           "values": [
@@ -55331,7 +55333,9 @@
             "durable-object",
             "container",
             "analytics-engine",
-            "r2"
+            "r2",
+            "workflow",
+            "queue"
           ]
         }
       ],

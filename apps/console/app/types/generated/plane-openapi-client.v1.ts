@@ -5409,6 +5409,8 @@ export class PlaneOpenApiClient {
         | 'container'
         | 'analytics-engine'
         | 'r2'
+        | 'workflow'
+        | 'queue'
       git?: {
         installationId: string
         repositoryOwner: string

@@ -387,4 +387,57 @@ describe('alerts page edit', () => {
       forMs: 600_000,
     })
   })
+
+  it('attaches validation errors to every invalid field and focuses the first one', async () => {
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+
+    await w.get('input[aria-label="Metric"]').setValue('MemoryBytes')
+    await w.get('input[aria-label="Denominator metric"]').setValue('Bad-Metric')
+    await w.get('input[aria-label="Threshold"]').setValue('')
+    await w.get('input[aria-label="Duration minutes"]').setValue(0)
+    await w.get('input[aria-label="Match"]').setValue('not-a-pair')
+    expect(w.find('#alert-name-error').exists()).toBe(false)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const name = w.get('input[aria-label="Rule name"]')
+    const metric = w.get('input[aria-label="Metric"]')
+    const denominator = w.get('input[aria-label="Denominator metric"]')
+    const threshold = w.get('input[aria-label="Threshold"]')
+    const duration = w.get('input[aria-label="Duration minutes"]')
+    const match = w.get('input[aria-label="Match"]')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(name.attributes('aria-describedby')).toBe('alert-name-error')
+    expect(w.get('#alert-name-error').text()).toContain('Name is required')
+    expect(metric.attributes('aria-invalid')).toBe('true')
+    expect(metric.attributes('aria-describedby')).toBe('alert-metric-error')
+    expect(w.get('#alert-metric-error').text()).toContain('snake_case')
+    expect(denominator.attributes('aria-invalid')).toBe('true')
+    expect(denominator.attributes('aria-describedby')).toBe('alert-denominator-error')
+    expect(w.get('#alert-denominator-error').text()).toContain('snake_case')
+    expect(threshold.attributes('aria-invalid')).toBe('true')
+    expect(threshold.attributes('aria-describedby')).toBe('alert-threshold-error')
+    expect(w.get('#alert-threshold-error').text()).toContain('must be a number')
+    expect(duration.attributes('aria-invalid')).toBe('true')
+    expect(duration.attributes('aria-describedby')).toBe('alert-duration-error')
+    expect(w.get('#alert-duration-error').text()).toContain('between 1 minute and 24 hours')
+    expect(match.attributes('aria-invalid')).toBe('true')
+    expect(match.attributes('aria-describedby')).toBe('alert-match-error')
+    expect(w.get('#alert-match-error').text()).toContain('key=value')
+    expect(focused[0]).toBe(name.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'POST')).toBe(false)
+    focusSpy.mockRestore()
+  })
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef } from 'vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { formatBytes } from '~/utils/format'
 import {
@@ -11,6 +12,7 @@ import {
   restoreCommand,
   unavailableReason,
   type BackupableVolume,
+  type PolicyFieldErrorKey,
   type PolicyForm,
   type VolumeBackup,
   type VolumeBackupReadiness,
@@ -71,8 +73,28 @@ const fmtBytes = (n: number | null | undefined) => {
 
 // ---- batch policy dialog ----
 const policyOpen = ref(false)
+const policyFormEl = useTemplateRef<HTMLFormElement>('policyFormEl')
 const form = reactive<PolicyForm>(policyFormFrom([]))
 const policyErrors = ref<string[]>([])
+const policyFieldErrors = reactive<Record<PolicyFieldErrorKey, string>>({
+  intervalHours: '',
+  dailyAtUtc: '',
+  retentionCount: '',
+  retentionDays: '',
+  beforeDeployMode: '',
+})
+function clearPolicyFieldErrors() {
+  for (const key of Object.keys(policyFieldErrors) as PolicyFieldErrorKey[])
+    policyFieldErrors[key] = ''
+}
+function clearCadenceErrors() {
+  policyFieldErrors.intervalHours = ''
+  policyFieldErrors.dailyAtUtc = ''
+}
+async function focusFirstInvalidPolicyField() {
+  await nextTick()
+  policyFormEl.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
 const selectedVolumes = computed(() =>
   volumes.value.filter((v) => selected.value.includes(v.volumeId))
 )
@@ -81,6 +103,7 @@ function openPolicy() {
   confirmRemovePolicy.value = false
   Object.assign(form, policyFormFrom(selectedVolumes.value))
   policyErrors.value = []
+  clearPolicyFieldErrors()
   policyOpen.value = true
 }
 function closePolicy() {
@@ -90,8 +113,14 @@ function closePolicy() {
 }
 async function savePolicy() {
   const res = policyPayload(form, [...selected.value])
-  policyErrors.value = res.errors
-  if (!res.body) return
+  clearPolicyFieldErrors()
+  Object.assign(policyFieldErrors, res.fieldErrors)
+  const attached = new Set(Object.values(res.fieldErrors))
+  policyErrors.value = res.errors.filter((error) => !attached.has(error))
+  if (!res.body) {
+    await focusFirstInvalidPolicyField()
+    return
+  }
   const body = res.body
   const done = await action.run(
     () =>
@@ -377,7 +406,13 @@ async function toggleProtected(b: VolumeBackup) {
     <template #title
       >Backup policy · {{ selected.length }} volume{{ selected.length === 1 ? '' : 's' }}</template
     >
-    <form class="dlg-body" data-policy-form @submit.prevent="savePolicy">
+    <form
+      ref="policyFormEl"
+      class="dlg-body"
+      data-policy-form
+      novalidate
+      @submit.prevent="savePolicy"
+    >
       <label class="chk-inline">
         <input v-model="form.enabled" type="checkbox" aria-label="Scheduled backups enabled" />
         <span>Scheduled backups enabled</span>
@@ -385,7 +420,11 @@ async function toggleProtected(b: VolumeBackup) {
       <div class="dlg-row">
         <label class="dlg-field"
           >Schedule
-          <UiSelect v-model="form.cadence" aria-label="Schedule kind">
+          <UiSelect
+            v-model="form.cadence"
+            aria-label="Schedule kind"
+            @update:model-value="clearCadenceErrors"
+          >
             <option value="interval">Every N hours</option>
             <option value="daily">Daily at (UTC)</option>
           </UiSelect>
@@ -399,7 +438,19 @@ async function toggleProtected(b: VolumeBackup) {
             min="1"
             max="720"
             aria-label="Interval hours"
+            :aria-invalid="!!policyFieldErrors.intervalHours"
+            :aria-describedby="
+              policyFieldErrors.intervalHours ? 'volume-policy-interval-error' : undefined
+            "
+            @input="policyFieldErrors.intervalHours = ''"
           />
+          <span
+            v-if="policyFieldErrors.intervalHours"
+            id="volume-policy-interval-error"
+            class="vb-field-error"
+            role="alert"
+            >{{ policyFieldErrors.intervalHours }}</span
+          >
         </label>
         <label v-else class="dlg-field"
           >Hour (UTC)
@@ -410,7 +461,19 @@ async function toggleProtected(b: VolumeBackup) {
             min="0"
             max="23"
             aria-label="Daily hour UTC"
+            :aria-invalid="!!policyFieldErrors.dailyAtUtc"
+            :aria-describedby="
+              policyFieldErrors.dailyAtUtc ? 'volume-policy-daily-error' : undefined
+            "
+            @input="policyFieldErrors.dailyAtUtc = ''"
           />
+          <span
+            v-if="policyFieldErrors.dailyAtUtc"
+            id="volume-policy-daily-error"
+            class="vb-field-error"
+            role="alert"
+            >{{ policyFieldErrors.dailyAtUtc }}</span
+          >
         </label>
       </div>
       <label class="chk-inline">
@@ -432,10 +495,25 @@ async function toggleProtected(b: VolumeBackup) {
       </label>
       <label v-if="form.beforeDeploy" class="dlg-field">
         When
-        <UiSelect v-model="form.beforeDeployMode" aria-label="Pre-deploy backup mode">
+        <UiSelect
+          v-model="form.beforeDeployMode"
+          aria-label="Pre-deploy backup mode"
+          :aria-invalid="!!policyFieldErrors.beforeDeployMode"
+          :aria-describedby="
+            policyFieldErrors.beforeDeployMode ? 'volume-policy-deploy-mode-error' : undefined
+          "
+          @update:model-value="policyFieldErrors.beforeDeployMode = ''"
+        >
           <option value="always">Every deploy</option>
           <option value="image-major">Only when the image major version changes</option>
         </UiSelect>
+        <span
+          v-if="policyFieldErrors.beforeDeployMode"
+          id="volume-policy-deploy-mode-error"
+          class="vb-field-error"
+          role="alert"
+          >{{ policyFieldErrors.beforeDeployMode }}</span
+        >
       </label>
       <p class="dlg-hint" style="margin: 0">
         A failed or timed-out pre-deploy backup blocks the deploy instead of starting it on an
@@ -451,7 +529,19 @@ async function toggleProtected(b: VolumeBackup) {
             min="1"
             max="1000"
             aria-label="Keep count"
+            :aria-invalid="!!policyFieldErrors.retentionCount"
+            :aria-describedby="
+              policyFieldErrors.retentionCount ? 'volume-policy-retention-count-error' : undefined
+            "
+            @input="policyFieldErrors.retentionCount = ''"
           />
+          <span
+            v-if="policyFieldErrors.retentionCount"
+            id="volume-policy-retention-count-error"
+            class="vb-field-error"
+            role="alert"
+            >{{ policyFieldErrors.retentionCount }}</span
+          >
         </label>
         <label class="dlg-field"
           >Keep for (days, 0 = no limit)
@@ -462,7 +552,19 @@ async function toggleProtected(b: VolumeBackup) {
             min="0"
             max="3650"
             aria-label="Keep days"
+            :aria-invalid="!!policyFieldErrors.retentionDays"
+            :aria-describedby="
+              policyFieldErrors.retentionDays ? 'volume-policy-retention-days-error' : undefined
+            "
+            @input="policyFieldErrors.retentionDays = ''"
           />
+          <span
+            v-if="policyFieldErrors.retentionDays"
+            id="volume-policy-retention-days-error"
+            class="vb-field-error"
+            role="alert"
+            >{{ policyFieldErrors.retentionDays }}</span
+          >
         </label>
       </div>
       <p class="dlg-hint" style="margin: 0">
@@ -651,6 +753,10 @@ async function toggleProtected(b: VolumeBackup) {
   padding-left: 18px;
   color: var(--err);
   font-size: 12.5px;
+}
+.vb-field-error {
+  color: var(--err);
+  font-size: 12px;
 }
 .vb-history {
   max-height: 70vh;
