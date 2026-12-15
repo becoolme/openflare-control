@@ -22,7 +22,8 @@ describe('metrics failure honesty', () => {
     expect(src).toContain('sampleIntervalMs')
     expect(src).toContain("t('workers.foot.asOfEvery'")
     expect(src).toContain("t('workers.foot.asOf'")
-    expect(src).toContain('metricsFreshness ?')
+    // Requests, latency and CPU/wakes cards all carry the freshness label.
+    expect(src.match(/metricsFreshness \?/g)?.length).toBeGreaterThanOrEqual(3)
   })
 
   it('worker detail gates zero-valued metric cards on endpoint success', () => {
