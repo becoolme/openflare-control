@@ -433,7 +433,14 @@ test('smoke plan renders template env and Docker health/check commands', () => {
     mysqlPlan.health,
     'mysqladmin ping -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --silent'
   )
-  assert.equal(mysqlPlan.check, 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1"')
+  assert.equal(
+    mysqlPlan.check,
+    'test "$(mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -N -e "SELECT CURRENT_USER()")" = \'app@%\' && mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" app -e "CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke" >/dev/null && ! mysql -h 127.0.0.1 -uroot -p"$MYSQL_PASSWORD" -e "SELECT 1" >/dev/null 2>&1'
+  )
+  assert.deepEqual(mysqlPlan.command?.slice(0, 2), ['sh', '-c'])
+  assert.match(mysqlPlan.command?.[2] ?? '', /DROP USER IF EXISTS 'root'@'/)
+  assert.match(mysqlPlan.command?.[2] ?? '', /ALTER USER 'root'@'localhost' IDENTIFIED BY/)
+  assert.match(mysqlPlan.command?.[2] ?? '', /exec docker-entrypoint\.sh mysqld$/m)
 
   const mariadb = byId(templates, 'mariadb')
   const mariadbPlan = smokePlan(mariadb, mariadb.versions[0], {
@@ -449,7 +456,14 @@ test('smoke plan renders template env and Docker health/check commands', () => {
     mariadbPlan.health,
     'mariadb-admin ping -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" --silent'
   )
-  assert.equal(mariadbPlan.check, 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "SELECT 1"')
+  assert.equal(
+    mariadbPlan.check,
+    'test "$(mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -N -e "SELECT CURRENT_USER()")" = \'app@%\' && mariadb -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" app -e "CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke" >/dev/null && ! mariadb -h 127.0.0.1 -uroot -p"$MARIADB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1'
+  )
+  assert.deepEqual(mariadbPlan.command?.slice(0, 2), ['sh', '-c'])
+  assert.match(mariadbPlan.command?.[2] ?? '', /DROP USER IF EXISTS 'root'@'/)
+  assert.match(mariadbPlan.command?.[2] ?? '', /ALTER USER 'root'@'localhost' IDENTIFIED BY/)
+  assert.match(mariadbPlan.command?.[2] ?? '', /exec docker-entrypoint\.sh mariadbd$/m)
 
   const redis = byId(templates, 'redis')
   const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })

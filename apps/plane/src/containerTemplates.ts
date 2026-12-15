@@ -408,22 +408,98 @@ export interface TemplateConnection {
   readonly cli: string
 }
 
-const MARIADB_LEGACY_ROOT_SECRET = 'MARIADB_ROOT_PASSWORD'
-const MARIADB_APPLICATION_SECRET = 'MARIADB_PASSWORD'
+interface MysqlFamilyCredentialNames {
+  readonly legacyRootSecret: string
+  readonly applicationSecret: string
+  readonly userEnv: string
+  readonly randomRootEnv: string
+  readonly rootHostEnv: string
+}
+
+const MYSQL_FAMILY_CREDENTIALS: Readonly<Record<string, MysqlFamilyCredentialNames>> = {
+  mysql: {
+    legacyRootSecret: 'MYSQL_ROOT_PASSWORD',
+    applicationSecret: 'MYSQL_PASSWORD',
+    userEnv: 'MYSQL_USER',
+    randomRootEnv: 'MYSQL_RANDOM_ROOT_PASSWORD',
+    rootHostEnv: 'MYSQL_ROOT_HOST',
+  },
+  mariadb: {
+    legacyRootSecret: 'MARIADB_ROOT_PASSWORD',
+    applicationSecret: 'MARIADB_PASSWORD',
+    userEnv: 'MARIADB_USER',
+    randomRootEnv: 'MARIADB_RANDOM_ROOT_PASSWORD',
+    rootHostEnv: 'MARIADB_ROOT_HOST',
+  },
+}
 
 /**
- * MariaDB templates created before the application-user hardening carry only
- * the root secret. Secret names are authoritative when the plane has them;
- * the env marker keeps direct rendering and freshly expanded specs simple.
+ * MySQL-family templates created before the application-user hardening carry
+ * only the root secret, and their data volumes hold a root account that
+ * accepts logins from any host. Secret names are authoritative when the
+ * plane has them. Without secret names, only the legacy template's explicit
+ * any-host root marker counts: freshly expanded specs carry the application
+ * user env, and no other spec shape proves the volume predates hardening.
  */
-function legacyMariaDbRootCredential(
+function legacyMysqlFamilyRootCredential(
+  templateId: string,
   spec: Pick<ContainerSpec, 'env'>,
   secretNames: readonly string[]
 ): boolean {
-  const hasApplicationSecret = secretNames.includes(MARIADB_APPLICATION_SECRET)
-  if (secretNames.includes(MARIADB_LEGACY_ROOT_SECRET) && !hasApplicationSecret) return true
+  const credentials = MYSQL_FAMILY_CREDENTIALS[templateId]
+  if (!credentials) return false
+  const hasApplicationSecret = secretNames.includes(credentials.applicationSecret)
+  if (secretNames.includes(credentials.legacyRootSecret) && !hasApplicationSecret) return true
   if (hasApplicationSecret) return false
-  return !spec.env.some((entry) => entry.name === 'MARIADB_USER' && entry.value === 'app')
+  if (secretNames.length > 0) return false
+  return spec.env.some((entry) => entry.name === credentials.rootHostEnv && entry.value === '%')
+}
+
+export interface MysqlFamilyCredentialMigration {
+  readonly templateId: string
+  readonly legacySecret: string
+  readonly applicationSecret: string
+  readonly env: ContainerSpec['env']
+  readonly command: string[]
+}
+
+/**
+ * Rewrite for a pre-hardening MySQL/MariaDB template spec: the current
+ * template env/start command, applied on the next redeploy. The start
+ * command remediates the existing data volume in place before serving
+ * traffic. Returns null for current specs, for non-MySQL-family templates,
+ * and for specs that already carry the application secret next to the
+ * legacy one (operator-managed credentials, left untouched).
+ */
+export function mysqlFamilyCredentialMigration(
+  templateId: string,
+  spec: Pick<ContainerSpec, 'env' | 'command'>,
+  secretNames: readonly string[]
+): MysqlFamilyCredentialMigration | null {
+  const credentials = MYSQL_FAMILY_CREDENTIALS[templateId]
+  const template = containerTemplate(templateId)
+  const command = template?.command?.persistent
+  if (!credentials || !command?.length) return null
+  if (!secretNames.includes(credentials.legacyRootSecret)) return null
+  if (secretNames.includes(credentials.applicationSecret)) return null
+  const env = spec.env.filter(
+    (entry) =>
+      entry.name !== credentials.userEnv &&
+      entry.name !== credentials.randomRootEnv &&
+      entry.name !== credentials.rootHostEnv
+  )
+  env.push(
+    { name: credentials.userEnv, value: 'app' },
+    { name: credentials.randomRootEnv, value: 'yes' },
+    { name: credentials.rootHostEnv, value: 'localhost' }
+  )
+  return {
+    templateId,
+    legacySecret: credentials.legacyRootSecret,
+    applicationSecret: credentials.applicationSecret,
+    env,
+    command: [...command],
+  }
 }
 
 function connectionUser(
@@ -438,11 +514,7 @@ function connectionUser(
     !(spec.command ?? []).some((part) => part.includes('.openflare-application-role'))
   )
     return 'postgres'
-  if (
-    templateId === 'mariadb' &&
-    declaredUser === 'app' &&
-    legacyMariaDbRootCredential(spec, secretNames)
-  )
+  if (declaredUser === 'app' && legacyMysqlFamilyRootCredential(templateId, spec, secretNames))
     return 'root'
   return declaredUser
 }
@@ -455,8 +527,9 @@ export function templatePasswordEnv(
 ): string | null {
   const template = containerTemplate(templateId)
   if (!template) return null
-  if (templateId === 'mariadb' && legacyMariaDbRootCredential(spec, secretNames))
-    return MARIADB_LEGACY_ROOT_SECRET
+  const credentials = MYSQL_FAMILY_CREDENTIALS[templateId]
+  if (credentials && legacyMysqlFamilyRootCredential(templateId, spec, secretNames))
+    return credentials.legacyRootSecret
   return template.passwordSecret
 }
 

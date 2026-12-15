@@ -5,9 +5,12 @@ import { startJobHeartbeat } from '../lib/heartbeat.mjs'
 
 function manualTimers() {
   const timers = new Set()
+  const intervals = []
   return {
-    setIntervalImpl(fn) {
-      const t = { fn }
+    intervals,
+    setIntervalImpl(fn, intervalMs) {
+      const t = { fn, intervalMs }
+      intervals.push(intervalMs)
       timers.add(t)
       return t
     },
@@ -57,6 +60,58 @@ test('a plane without leases (no heartbeatIntervalMs) gets no heartbeat traffic'
   await timers.tick()
   hb.stop()
   assert.equal(called, false)
+})
+
+test('accepts the boundary heartbeat intervals without changing them', () => {
+  for (const heartbeatIntervalMs of [1_000, 3_600_000]) {
+    const timers = manualTimers()
+    const hb = startJobHeartbeat({
+      api: async () => {},
+      job: { id: 'job1', heartbeatIntervalMs },
+      log: () => {},
+      ...timers,
+    })
+    assert.equal(timers.size, 1)
+    assert.deepEqual(timers.intervals, [heartbeatIntervalMs])
+    hb.stop()
+  }
+})
+
+test('rejects unsafe or out-of-range heartbeat intervals instead of passing them to setInterval', async () => {
+  const invalidIntervals = [
+    null,
+    true,
+    '1000',
+    0,
+    1,
+    999,
+    1_000.5,
+    3_600_001,
+    2 ** 31,
+    Number.MAX_SAFE_INTEGER + 1,
+    Number.POSITIVE_INFINITY,
+    Number.NaN,
+  ]
+  for (const heartbeatIntervalMs of invalidIntervals) {
+    const timers = manualTimers()
+    const logs = []
+    let called = false
+    const hb = startJobHeartbeat({
+      api: async () => {
+        called = true
+      },
+      job: { id: 'job1', heartbeatIntervalMs },
+      log: (message) => logs.push(message),
+      ...timers,
+    })
+    assert.equal(timers.size, 0, `interval ${String(heartbeatIntervalMs)} must not create a timer`)
+    assert.deepEqual(timers.intervals, [])
+    await timers.tick()
+    hb.stop()
+    assert.equal(called, false)
+    assert.equal(logs.length, 1)
+    assert.match(logs[0], /heartbeats disabled/)
+  }
 })
 
 test('a reaped job (404) logs lease loss once, invokes the cancellation callback exactly once and stops heartbeating; other errors are logged and retried', async () => {
