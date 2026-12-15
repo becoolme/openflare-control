@@ -46,10 +46,23 @@ function run(env) {
     const child = spawn('sh', [bootstrap], { env })
     let stdout = ''
     let stderr = ''
+    // Every case is hermetic (pinned version, dry-run), so a bootstrap that
+    // does not exit promptly has regressed into real network/install work;
+    // fail the case instead of hanging the suite.
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(new Error(`bootstrap timed out\nstdout: ${stdout}\nstderr: ${stderr}`))
+    }, 10_000)
     child.stdout.on('data', (chunk) => (stdout += chunk))
     child.stderr.on('data', (chunk) => (stderr += chunk))
-    child.on('error', reject)
-    child.on('close', (status) => resolve({ status, stdout, stderr }))
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('close', (status) => {
+      clearTimeout(timer)
+      resolve({ status, stdout, stderr })
+    })
   })
 }
 
