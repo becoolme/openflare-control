@@ -125,6 +125,10 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     // the 63-character bucket-name maximum.
     if (body.template === 'r2' && body.name.length > 56)
       throw new OfControlError(400, 'R2 Worker names must be at most 56 characters')
+    // The queue template derives its queue name as `<name>-queue`, capped at
+    // the 63-character queue-name maximum.
+    if (body.template === 'queue' && body.name.length > 57)
+      throw new OfControlError(400, 'Queue Worker names must be at most 57 characters')
     if (body.name.startsWith('sys-'))
       throw new OfControlError(400, 'The sys- name prefix is reserved')
     if (isPreviewWorkerName(body.name))

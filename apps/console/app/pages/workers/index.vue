@@ -187,6 +187,19 @@ const allTemplates: WorkerTemplate[] = [
     maxNameLength: 56,
     requires: ['r2'],
   },
+  {
+    key: 'workflow',
+    titleKey: 'workers.template.workflow.title',
+    blurbKey: 'workers.template.workflow.blurb',
+    requires: ['workflows'],
+  },
+  {
+    key: 'queue',
+    titleKey: 'workers.template.queue.title',
+    blurbKey: 'workers.template.queue.blurb',
+    maxNameLength: 57,
+    requires: ['d1', 'queue'],
+  },
 ]
 
 const { has: cellHas } = useCellCapabilities()

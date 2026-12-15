@@ -1495,4 +1495,222 @@ maybe('version-scoped fields', () => {
       expect.objectContaining({ type: 'analyticsEngine', dataset: 'metrics' })
     )
   })
+
+  it('deploys the workflow and queue templates with capability, conflict and replay fences', async () => {
+    const target = 'tpl3-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + owner + '/workers/'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates3' })
+    await store.recordCellCapabilities(target, { cron: true, assets: true })
+    const create = (body: Record<string, unknown>) => call('POST', root + '/workers', body)
+
+    // A cell lacking the capability refuses before any Worker row exists.
+    const refusedWorkflow = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: randomUUID(),
+      template: 'workflow',
+    })
+    expect(refusedWorkflow.status).toBe(409)
+    expect(refusedWorkflow.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refusedWorkflow.body.error.message).toContain('workflows')
+    expect((await call('GET', path + 'orders')).status).toBe(404)
+    const refusedQueue = await create({
+      teamId: owner,
+      name: 'jobs',
+      creationKey: randomUUID(),
+      template: 'queue',
+    })
+    expect(refusedQueue.status).toBe(409)
+    expect(refusedQueue.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refusedQueue.body.error.message).toContain('d1')
+    expect(refusedQueue.body.error.message).toContain('queue')
+    expect((await call('GET', path + 'jobs')).status).toBe(404)
+
+    // The queue name is `<worker>-queue` (63 max), so the Worker name caps at 57.
+    const tooLong = await create({
+      teamId: owner,
+      name: 'a'.repeat(58),
+      creationKey: randomUUID(),
+      template: 'queue',
+    })
+    expect(tooLong.status).toBe(400)
+    expect(tooLong.body.error.message).toContain('57')
+
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      d1: true,
+      queue: true,
+      workflows: true,
+    })
+
+    // Queue: a pre-existing queue with the derived name conflicts and rolls
+    // back; freeing the name lets the same attempt deploy exactly one queue,
+    // bound as producer and registered as consumer on the first version.
+    const takenQueue = await call('POST', root + '/queues', {
+      teamId: owner,
+      name: 'taken-queue',
+    })
+    expect(takenQueue.status).toBe(201)
+    const takenKey = randomUUID()
+    const taken = await create({
+      teamId: owner,
+      name: 'taken',
+      creationKey: takenKey,
+      template: 'queue',
+    })
+    expect(taken.status).toBe(201)
+    const takenAttempt = taken.body.data.worker.pendingTemplate.attemptId
+    const finishTaken = () =>
+      call('POST', path + 'taken/template-deployment', { attemptId: takenAttempt })
+    const blockedTaken = await finishTaken()
+    expect(blockedTaken.status).toBe(409)
+    expect(blockedTaken.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    const takenPending = (await call('GET', path + 'taken')).body.data
+    expect(takenPending.worker.activeVersionId).toBeNull()
+    expect(takenPending.worker.pendingTemplate.attemptId).toBe(takenAttempt)
+    await pool.query('update plane_queues set name=$1 where queue_id=$2', [
+      'moved-taken-queue',
+      takenQueue.body.data.queue.queue_id,
+    ])
+    const deployedTaken = await finishTaken()
+    expect(deployedTaken.status).toBe(201)
+    const takenReceipt = deployedTaken.body.data
+    expect((await finishTaken()).body.data).toEqual(takenReceipt)
+    const resumedTaken = await create({
+      teamId: owner,
+      name: 'taken',
+      creationKey: takenKey,
+      template: 'queue',
+    })
+    expect(resumedTaken.status).toBe(200)
+    expect(resumedTaken.body.data.worker.activeVersionId).toBe(takenReceipt.versionId)
+    const provisionedQueues = () =>
+      pool.query(
+        'select queue_id from plane_queues where team_id=$1 and cluster_id=$2 and name=$3',
+        [owner, target, 'taken-queue']
+      )
+    const takenQueues = await provisionedQueues()
+    expect(takenQueues.rowCount).toBe(1)
+    expect(takenQueues.rows[0].queue_id).not.toBe(takenQueue.body.data.queue.queue_id)
+    const takenDetail = (await call('GET', path + 'taken')).body.data
+    expect(takenDetail.versions).toHaveLength(1)
+    expect(takenDetail.versions[0].bindings).toEqual([
+      expect.objectContaining({
+        name: 'QUEUE',
+        type: 'QUEUE',
+        resourceId: takenQueues.rows[0].queue_id,
+      }),
+    ])
+    expect(takenDetail.queueConsumers).toEqual([
+      expect.objectContaining({
+        queueId: takenQueues.rows[0].queue_id,
+        queueName: 'taken-queue',
+      }),
+    ])
+    const takenSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, takenReceipt.revision]
+    )
+    const takenWorkers = takenSnapshot.rows[0].envelope.payload.tenants.flatMap(
+      (t: any) => t.workers
+    )
+    const takenWire = takenWorkers.find((w: any) => w.workerId === owner + ':taken')
+    expect(takenWire.bindings).toContainEqual(
+      expect.objectContaining({
+        type: 'queue',
+        name: 'QUEUE',
+        queueId: takenQueues.rows[0].queue_id,
+      })
+    )
+    expect(takenWire.queueConsumers).toEqual([
+      expect.objectContaining({
+        queueId: takenQueues.rows[0].queue_id,
+        queueName: 'taken-queue',
+      }),
+    ])
+
+    // Workflow: a conflicting manual declaration blocks the template
+    // deployment; removing it lets the same attempt declare exactly one
+    // workflow, published with the first version.
+    const ordersKey = randomUUID()
+    const orders = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: ordersKey,
+      template: 'workflow',
+    })
+    expect(orders.status).toBe(201)
+    const ordersAttempt = orders.body.data.worker.pendingTemplate.attemptId
+    const finishOrders = () =>
+      call('POST', path + 'orders/template-deployment', { attemptId: ordersAttempt })
+    const manual = await call('POST', path + 'orders/workflows', {
+      name: 'order-workflow',
+      className: 'OtherFlow',
+      binding: 'OTHER',
+    })
+    expect(manual.status).toBe(201)
+    const blockedOrders = await finishOrders()
+    expect(blockedOrders.status).toBe(409)
+    expect(blockedOrders.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
+    const ordersPending = (await call('GET', path + 'orders')).body.data
+    expect(ordersPending.worker.activeVersionId).toBeNull()
+    expect(ordersPending.worker.pendingTemplate.attemptId).toBe(ordersAttempt)
+    expect((await call('DELETE', path + 'orders/workflows/order-workflow')).status).toBe(200)
+    const deployedOrders = await finishOrders()
+    expect(deployedOrders.status).toBe(201)
+    const ordersReceipt = deployedOrders.body.data
+    expect((await finishOrders()).body.data).toEqual(ordersReceipt)
+    const resumedOrders = await create({
+      teamId: owner,
+      name: 'orders',
+      creationKey: ordersKey,
+      template: 'workflow',
+    })
+    expect(resumedOrders.status).toBe(200)
+    expect(resumedOrders.body.data.worker.activeVersionId).toBe(ordersReceipt.versionId)
+    const workflowRows = await pool.query(
+      `select name, class_name, binding, unique_key, service_worker_id
+         from plane_workflows where worker_id=$1 order by name`,
+      [owner + ':orders']
+    )
+    expect(workflowRows.rowCount).toBe(1)
+    expect(workflowRows.rows[0]).toMatchObject({
+      name: 'order-workflow',
+      class_name: 'OrderWorkflow',
+      binding: 'ORDER_WORKFLOW',
+      service_worker_id: null,
+    })
+    expect(workflowRows.rows[0].unique_key).toMatch(/^[0-9a-f]{64}$/)
+    const listedWorkflows = (await call('GET', path + 'orders/workflows')).body.data.workflows
+    expect(listedWorkflows).toEqual([
+      expect.objectContaining({
+        name: 'order-workflow',
+        class_name: 'OrderWorkflow',
+        binding: 'ORDER_WORKFLOW',
+      }),
+    ])
+    const ordersDetail = (await call('GET', path + 'orders')).body.data
+    expect(ordersDetail.versions).toHaveLength(1)
+    expect(ordersDetail.versions[0].bindings).toEqual([])
+    const ordersSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, ordersReceipt.revision]
+    )
+    const ordersWorkers = ordersSnapshot.rows[0].envelope.payload.tenants.flatMap(
+      (t: any) => t.workers
+    )
+    const ordersWire = ordersWorkers.find((w: any) => w.workerId === owner + ':orders')
+    expect(ordersWire.workflows).toEqual([
+      expect.objectContaining({
+        name: 'order-workflow',
+        binding: 'ORDER_WORKFLOW',
+        className: 'OrderWorkflow',
+        uniqueKey: workflowRows.rows[0].unique_key,
+      }),
+    ])
+  })
 })
