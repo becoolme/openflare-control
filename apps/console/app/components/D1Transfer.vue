@@ -30,6 +30,7 @@ const exportBusy = ref(false)
 const exportError = ref('')
 const exportDone = ref<{ bytes: number; sha256: string; tables: number; opId: string } | null>(null)
 const exportPending = ref(false)
+const downloading = ref(false)
 const downloadNote = ref('')
 
 function parseTables(raw: string): string[] | null {
@@ -84,13 +85,15 @@ async function runExport() {
     exportError.value = e instanceof Error ? e.message : String(e)
   } finally {
     exportBusy.value = false
+    exportPending.value = false
   }
 }
 
 async function downloadExport() {
-  if (!exportDone.value) return
+  if (!exportDone.value || downloading.value) return
   exportError.value = ''
   downloadNote.value = ''
+  downloading.value = true
   try {
     const minted = await consoleApi<{ path: string }>(
       `${base.value}/exports/${encodeURIComponent(exportDone.value.opId)}/download-url`,
@@ -130,6 +133,8 @@ async function downloadExport() {
     URL.revokeObjectURL(url)
   } catch (e) {
     exportError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    downloading.value = false
   }
 }
 
@@ -209,6 +214,7 @@ async function runImport() {
     importError.value = e instanceof Error ? e.message : String(e)
   } finally {
     importBusy.value = false
+    importPending.value = false
   }
 }
 
@@ -343,6 +349,7 @@ async function runCsvImport() {
     csvError.value = e instanceof Error ? e.message : String(e)
   } finally {
     csvBusy.value = false
+    csvPending.value = false
   }
 }
 
@@ -393,7 +400,9 @@ const fmtBytes = (n: number) => {
           Export finished: {{ fmtBytes(exportDone.bytes) }}, {{ exportDone.tables }} table(s),
           sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
         </p>
-        <button class="btn btn-p" @click="downloadExport">Download .sql</button>
+        <button class="btn btn-p" :disabled="downloading" @click="downloadExport">{{
+          downloading ? 'Downloading…' : 'Download .sql'
+        }}</button>
         <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
       <p v-if="exportError" class="error">{{ exportError }}</p>

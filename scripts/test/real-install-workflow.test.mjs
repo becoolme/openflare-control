@@ -33,7 +33,8 @@ test('real-machine installer workflow is manual, env-gated and checksum-pinned',
   assert.equal(job.if, MAIN_GUARD, 'real-install must be main-only (github.ref == refs/heads/main)')
   assert.equal(job.environment, 'real-install')
   assert.equal(job['timeout-minutes'], 90)
-  assert.match(String(doc.concurrency.group), /real-machine-install/)
+  assert.equal(doc.concurrency.group, 'real-machine-install')
+  assert.equal(doc.concurrency['cancel-in-progress'], false)
 
   const steps = stepsOf(job)
   const verifyIndex = steps.findIndex((step) => step.name === VERIFY_STEP)
