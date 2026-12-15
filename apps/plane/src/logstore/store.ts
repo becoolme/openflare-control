@@ -2,6 +2,13 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { applyClientIpMode, applyClientIpModeToMeta } from './clientIp.js'
+import {
+  INTERNAL_LOG_KIND,
+  INTERNAL_POLL_HOSTS,
+  INTERNAL_POLL_PATHS,
+  INTERNAL_PROBE_ENTRYPOINT,
+  isInternalPollRecord,
+} from './internal.js'
 import { PRAGMAS, SCHEMA } from './schema.js'
 import type {
   ClientIpMode,
@@ -140,11 +147,52 @@ export function metaColumns(meta: Record<string, unknown> | null, clientIpMode: 
   }
 }
 
+/**
+ * SQL form of the internal-poll classifier (`internal.ts`): rows already
+ * relabelled at ingest match on `kind`, and rows stored before that
+ * relabelling — still `kind: 'outcome'` — match on their probe URL, the
+ * probe URL inside the rendered outcome message, or the probe
+ * entrypoint in meta. The URL/message arms stay behind the `outcome`
+ * gate the classifier applies, so a tenant log line mentioning a probe
+ * URL is never treated as a poll.
+ */
+const INTERNAL_POLL_SQL = ((): string => {
+  const urlArms: string[] = []
+  const messageArms: string[] = []
+  for (const scheme of ['http', 'https'] as const) {
+    for (const host of INTERNAL_POLL_HOSTS) {
+      for (const path of INTERNAL_POLL_PATHS) {
+        const base = `${scheme}://${host}${path}`
+        // `coalesce` keeps every arm boolean on rows with no URL: a NULL
+        // arm would make the whole predicate NULL, and `not <NULL>`
+        // filters the application rows out too.
+        urlArms.push(
+          `coalesce(url, '') = '${base}'`,
+          `coalesce(url, '') like '${base}?%'`,
+          `coalesce(url, '') like '${base}#%'`
+        )
+        messageArms.push(`message like '%${base}%'`)
+      }
+    }
+  }
+  return (
+    `(kind = '${INTERNAL_LOG_KIND}' or (kind in ('outcome', '') and ` +
+    `(${urlArms.join(' or ')} or ${messageArms.join(' or ')} or ` +
+    `coalesce(json_extract(meta, '$.entrypoint'), '') = '${INTERNAL_PROBE_ENTRYPOINT}')))`
+  )
+})()
+
 function rowToLog(row: RawRow, day: string, clientIpMode: ClientIpMode): WrittenLogRecord {
   // Rows written before the meta scrub, or while the mode was `full`, may
   // still hold the raw address; apply the current mode on the way out too.
   const meta = applyClientIpModeToMeta(parseJsonObject(row.meta), clientIpMode)
   const fields = parseJsonObject(row.fields)
+  // Rows stored before polls were relabelled at ingest still carry
+  // `kind: 'outcome'`; present them under the internal kind so a
+  // blank-message poll row is recognizable without reading its URL.
+  const kind = isInternalPollRecord({ kind: row.kind, message: row.message, url: row.url, meta })
+    ? INTERNAL_LOG_KIND
+    : row.kind
   return {
     id: `${day}:${row.id}`,
     rowId: row.id,
@@ -156,7 +204,7 @@ function rowToLog(row: RawRow, day: string, clientIpMode: ClientIpMode): Written
     seq: row.seq,
     tsMs: row.ts_ms,
     level: row.level,
-    kind: row.kind,
+    kind,
     message: row.message,
     outcome: row.outcome,
     status: row.status,
@@ -302,7 +350,20 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
   if (q.cellId) add('cell_id = ?', [q.cellId])
   if (q.invocationId) add('invocation_id = ?', [q.invocationId])
   if (q.level) add('level = ?', [q.level])
-  if (q.kind) add('kind = ?', [q.kind])
+  // Internal runtime polls are excluded from default listings; an
+  // explicit `kind=internal` (parameter or where clause) asks for only
+  // those rows, and `includeInternal` asks for the mixed view. The
+  // positive arm matches the poll predicate rather than the stored
+  // kind alone so rows stored before the ingest relabelling qualify.
+  const whereKindInternal = (q.where ?? []).some(
+    (clause) => clause.key === 'kind' && clause.op === '=' && clause.value === INTERNAL_LOG_KIND
+  )
+  const onlyInternal = q.kind === INTERNAL_LOG_KIND || whereKindInternal
+  if (onlyInternal) add(INTERNAL_POLL_SQL, [])
+  else {
+    if (q.kind) add('kind = ?', [q.kind])
+    if (!q.includeInternal) add(`not ${INTERNAL_POLL_SQL}`, [])
+  }
   if (q.outcome) add('outcome = ?', [q.outcome])
   if (q.q) add('instr(lower(message), lower(?)) > 0', [q.q])
   if (q.trigger) add('"trigger" = ?', [q.trigger])
@@ -319,6 +380,16 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
   if (q.since !== undefined) add('ts_ms >= ?', [q.since])
   if (q.until !== undefined) add('ts_ms <= ?', [q.until])
   for (const clause of q.where ?? []) {
+    // The positive poll predicate above already carries a `kind =
+    // internal` where clause; compiling it too would drop pre-relabelling
+    // rows whose stored kind is still `outcome`.
+    if (
+      onlyInternal &&
+      clause.key === 'kind' &&
+      clause.op === '=' &&
+      clause.value === INTERNAL_LOG_KIND
+    )
+      continue
     const compiled = compileWhere(clause)
     add(compiled.sql, compiled.params)
   }
@@ -487,6 +558,17 @@ export class LogStore {
           // object as well as on the dedicated column.
           const meta = applyClientIpModeToMeta(record.meta, clientIpMode)
           const columns = metaColumns(meta, clientIpMode)
+          // Relabel internal runtime polls here as well as in the push
+          // parser, so direct writeBatch callers store (and the live
+          // tail publishes) the distinct internal kind too.
+          const kind = isInternalPollRecord({
+            kind: record.kind,
+            message: record.message,
+            url: columns.url,
+            meta,
+          })
+            ? INTERNAL_LOG_KIND
+            : record.kind
           const inserted = insert.get(
             cellId,
             record.workerId,
@@ -495,7 +577,7 @@ export class LogStore {
             record.seq,
             record.tsMs,
             record.level,
-            record.kind,
+            kind,
             record.message,
             record.outcome,
             record.status,
@@ -517,6 +599,7 @@ export class LogStore {
           if (!inserted) continue
           written.push({
             ...record,
+            kind,
             // The live tail publishes this object, so it must carry the same
             // scrubbed meta that went to disk.
             meta,

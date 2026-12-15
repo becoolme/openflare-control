@@ -72,6 +72,8 @@ export function validValue(field) {
 
 function semanticValidValue(field) {
   if ((field.path === 'since' || field.path === 'until') && field.type === 'pipe') return 1
+  // Boolean query flags arrive as enum strings behind a transform.
+  if (field.path === 'includeInternal' && field.type === 'pipe') return 'true'
   if (field.path === 'template.tag') return '18.7'
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') return '/assets/'

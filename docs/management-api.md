@@ -1296,6 +1296,13 @@ parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
 
+Internal runtime poll rows (the platform's own wait-until and Durable Object
+usage probes) are stored under the distinct kind `internal` and excluded by
+default from the log listings, invocation summaries, log stats and the live
+tail. Ask for `kind=internal` to list only those rows, or pass
+`includeInternal=true` to include them mixed with application rows; the same
+parameters select the same views on the tail (`kind`, `includeInternal`).
+
 `invocations` and `logs/stats` aggregate matching rows, so they default to
 the last 24 hours when `since` is absent and reject windows older or wider
 than 7 days. Invocations are selected with a per-day SQL limit before the

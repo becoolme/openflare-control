@@ -56,6 +56,12 @@ export interface LogQueryInput {
   invocationId?: string
   level?: string
   kind?: string
+  /**
+   * Include internal runtime poll rows (`kind: 'internal'`) in the
+   * result. They are excluded by default; asking for `kind: 'internal'`
+   * returns only those rows instead.
+   */
+  includeInternal?: boolean
   outcome?: string
   q?: string
   status?: string

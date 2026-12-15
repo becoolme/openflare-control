@@ -11169,6 +11169,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -17518,6 +17525,13 @@
             "maxLength": 48,
             "check:custom": true
           }
+        },
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "kind",
@@ -26025,6 +26039,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -26252,6 +26273,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -26459,6 +26487,13 @@
             "minLength": 1,
             "maxLength": 128
           }
+        },
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "interval",
@@ -26959,6 +26994,24 @@
       "typed": true,
       "bodyFields": [],
       "queryFields": [
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
         {
           "path": "level",
           "type": "string",

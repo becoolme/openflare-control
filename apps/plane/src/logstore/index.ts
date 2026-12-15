@@ -14,6 +14,14 @@ export {
   MAX_STATS_GROUPS,
   MAX_STATS_ROWS,
 } from './store.js'
+export {
+  INTERNAL_LOG_KIND,
+  INTERNAL_POLL_HOSTS,
+  INTERNAL_POLL_PATHS,
+  INTERNAL_PROBE_ENTRYPOINT,
+  isInternalPollRecord,
+  isInternalPollUrl,
+} from './internal.js'
 export { TailHub, tailMatches } from './tail.js'
 export { applyClientIpMode } from './clientIp.js'
 export { testLogStore } from './testing.js'
