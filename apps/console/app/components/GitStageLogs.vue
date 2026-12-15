@@ -32,6 +32,7 @@ const operation = computed(() =>
 const opened = ref(false)
 const pending = ref(false)
 const error = ref('')
+const lastPollError = ref('')
 let generation = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
@@ -52,10 +53,18 @@ async function load(key = '', silent = false) {
       const result = await consoleApi<{ logs: Stage[] }>(base.value)
       if (generation === request) stages.value = result.logs
     }
+    // Only a fresh stage list clears the stale notice: a successful
+    // stage-content poll must not hide that the list itself failed to refresh.
+    if (request === generation && !key) lastPollError.value = ''
   } catch (e) {
     // A silent live refresh keeps the last good stage list/output visible;
     // only a user-triggered load reports the failure in place of the log.
-    if (request === generation && !silent) error.value = e instanceof Error ? e.message : String(e)
+    // Either way the failure is recorded so the retained logs are not
+    // mistaken for current ones.
+    if (request === generation) {
+      if (silent) lastPollError.value = e instanceof Error ? e.message : String(e)
+      else error.value = e instanceof Error ? e.message : String(e)
+    }
   } finally {
     if (request === generation) pending.value = false
   }
@@ -143,6 +152,10 @@ onBeforeUnmount(() => {
         <UiButton size="sm" :disabled="pending" @click="load()"
           ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
         ></div
+      >
+      <p v-if="lastPollError && !error" role="alert" class="pnl-note"
+        >Live refresh failed — showing last known logs: {{ lastPollError }}
+        <UiButton size="sm" @click="load()">Retry</UiButton></p
       >
       <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
       <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>
