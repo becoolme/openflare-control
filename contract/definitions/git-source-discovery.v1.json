@@ -121,7 +121,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered OpenAPI response schema GitDetectionPreview in apps/plane/src/openapi/registry.ts, shared with the operator detection preview; apps/plane/src/gitDetectionPreview.test.ts proves the first-team claim rule (an unclaimed installation is previewed, another team's claim is refused before GitHub is called) and apps/plane/src/authz.e2e.test.ts pins the containers write authorization through the real HTTP route with a real database."
+      "evidence": "Registered OpenAPI response schema GitDetectionPreview in apps/plane/src/openapi/registry.ts, shared with the operator detection preview; apps/plane/src/gitDetectionPreview.test.ts proves the stricter binding rule (an installation the team does not bind, whether unclaimed or claimed only by another team, is refused before GitHub is called) and apps/plane/src/authz.e2e.test.ts pins the containers write authorization through the real HTTP route with a real database."
     }
   ]
 }

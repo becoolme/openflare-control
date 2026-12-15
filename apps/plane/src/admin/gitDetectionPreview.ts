@@ -40,8 +40,8 @@ const installationIdParam = z.string().regex(/^[0-9]{1,39}$/)
  * The app GitHub import uses the member-scoped preview under the app source
  * discovery scope instead: it has the discovery routes' authorization
  * (`containers:write`, or a `deployer` member on a team that allows member
- * container deploys) and their first-team claim rule, so an installation the
- * picker offered can be previewed before the create claims it.
+ * container deploys) and the same bound-installation ownership rule. An
+ * unclaimed installation is not readable before a team claims it.
  */
 export function registerGitDetectionPreview(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview', async (c) => {
@@ -87,8 +87,7 @@ export function registerGitDetectionPreview(app: Hono, deps: AdminDeps): void {
         {
           ...(deps.gitDetection ?? {}),
           secrets: deps.secrets,
-        },
-        'usable'
+        }
       )
       c.header('Cache-Control', 'no-store')
       return c.json({ data: result })
