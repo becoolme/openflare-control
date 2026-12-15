@@ -494,6 +494,11 @@ jobs:
           pull_with_retries "$OF_CONTAINER_INTERCEPTOR_IMAGE"
           pull_with_retries "$CONTRACT_CONTAINER_IMAGE"
       - run: docker compose up -d --build
+      - name: Wait for the matrix stack to become healthy
+        # Same named-service wait the all-in-one lane uses after a reset:
+        # `up -d` alone returns before the plane accepts API calls, and
+        # the metric runner does not retry fixture setup.
+        run: docker compose up -d --wait --wait-timeout 300 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
       - name: Record matrix image identities
         run: |
           node --input-type=module <<'JS'

@@ -220,6 +220,10 @@ function checkPolicy(workflows) {
     'container metrics lane must preserve its metric report as evidence'
   )
   assert.ok(
+    (containerMetrics.steps ?? []).some((s) => s.run?.includes('docker compose up -d --wait')),
+    'container metrics lane must wait for the stack to become healthy before the metric run'
+  )
+  assert.ok(
     (containerMetrics.steps ?? []).some(
       (s) => s.if === 'always()' && s.run === 'docker compose down -v'
     ),
@@ -479,6 +483,14 @@ for (const [name, mutate, message] of [
         'nginx:latest'
     },
     /digest-pinned HTTP container image/,
+  ],
+  [
+    'container metrics lane drops the stack health wait',
+    (w) => {
+      const job = w['release-matrix'].jobs['e2e-container-metrics']
+      job.steps = job.steps.filter((s) => !s.run?.includes('docker compose up -d --wait'))
+    },
+    /must wait for the stack to become healthy/,
   ],
 ]) {
   test(`policy rejects ${name}`, () => {
