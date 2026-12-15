@@ -10,9 +10,11 @@ import {
   type GitInstallationInfo,
   type GitInstallationInput,
 } from '~/composables/useConsoleApi'
+import { translate } from '~/composables/useI18n'
 import {
   type GitInstallationDraft,
   gitInstallationInputFrom,
+  gitInstallationValidationKey,
   isValidGitInstallationId,
   isValidGitSecretReference,
   normalizeGitInstallationDraft,
@@ -132,18 +134,34 @@ describe('git installation validation', () => {
 
   it('returns concise field errors before any server request is needed', () => {
     expect(validateGitInstallationDraft({ ...validDraft, installationId: 'abc' })).toBe(
-      'Invalid installation ID.'
+      'invalidInstallationId'
     )
-    expect(validateGitInstallationDraft({ ...validDraft, appId: 'x777' })).toBe('Invalid app ID.')
+    expect(validateGitInstallationDraft({ ...validDraft, appId: 'x777' })).toBe('invalidAppId')
     expect(validateGitInstallationDraft({ ...validDraft, accountLogin: '   ' })).toBe(
-      'Invalid account login.'
+      'invalidAccountLogin'
     )
     expect(
       validateGitInstallationDraft({ ...validDraft, privateKeySecretRef: 'env:GITHUB_KEY' })
-    ).toBe('Invalid private key secret reference.')
+    ).toBe('invalidPrivateKeySecretRef')
     expect(
       validateGitInstallationDraft({ ...validDraft, webhookSecretRef: 'file:relative-secret' })
-    ).toBe('Invalid webhook secret reference.')
+    ).toBe('invalidWebhookSecretRef')
+  })
+
+  it('maps structural validation errors into both locale catalogs', () => {
+    for (const error of [
+      'invalidInstallationId',
+      'invalidAppId',
+      'invalidAccountLogin',
+      'invalidAccountType',
+      'invalidStatus',
+      'invalidPrivateKeySecretRef',
+      'invalidWebhookSecretRef',
+    ] as const) {
+      const key = gitInstallationValidationKey(error)
+      expect(translate('en', key)).not.toBe(key)
+      expect(translate('zh-CN', key)).not.toBe(translate('en', key))
+    }
   })
 
   it('builds row-transition upserts that only replace status', () => {

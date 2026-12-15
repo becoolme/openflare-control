@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
-import { opSubmitter, requireMasterToken } from './context.js'
+import { opSubmitter, requireBearerMasterToken, requireMasterToken } from './context.js'
 
 const ADMIN = 'context-admin-token-0123456789'
 
@@ -91,6 +91,64 @@ describe('requireMasterToken', () => {
       code: 'OF_CUSTOM_MASTER_ONLY',
       message: 'This surface is master-only',
     })
+  })
+})
+
+describe('requireBearerMasterToken', () => {
+  function bearerGate(deps: { adminToken?: string }, options: GateOptions = {}): Hono {
+    const app = new Hono()
+    app.use('/gate', async (c, next) => {
+      if (options.masterPrincipal) c.set('masterPrincipal', true)
+      await next()
+    })
+    app.post('/gate', (c) => {
+      requireBearerMasterToken(c, deps, options.code, options.message)
+      return c.json({ ok: true })
+    })
+    app.onError((error, c) => {
+      if (!(error instanceof OfControlError)) throw error
+      return c.json({ code: error.errorCode, message: error.message }, error.status as 403)
+    })
+    return app
+  }
+
+  it('accepts only the configured master bearer token', async () => {
+    const res = await call(bearerGate({ adminToken: ADMIN }), {
+      authorization: `Bearer ${ADMIN}`,
+    })
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ ok: true })
+  })
+
+  it('rejects an admin console session resolved to the master principal', async () => {
+    // A session principal carries `Authorization: Session …`, never a
+    // master bearer, and must not pass even though isMaster(c) is true.
+    const headerSets: Record<string, string>[] = [
+      { authorization: 'Session ofs_0123456789abcdef0123456789abcdef0123456789abcdef0123456789' },
+      {},
+    ]
+    for (const headers of headerSets) {
+      const res = await call(bearerGate({ adminToken: ADMIN }, { masterPrincipal: true }), headers)
+      expect(res.status, JSON.stringify(headers)).toBe(403)
+      expect(res.body.code).toBe('OF_CREDENTIAL_MASTER_ONLY')
+    }
+  })
+
+  it('rejects every bearer when the deployment has no admin token', async () => {
+    const res = await call(bearerGate({}, { masterPrincipal: true }), {
+      authorization: `Bearer ${ADMIN}`,
+    })
+    expect(res.status).toBe(403)
+    expect(res.body.code).toBe('OF_CREDENTIAL_MASTER_ONLY')
+  })
+
+  it('uses the caller-provided error code and message', async () => {
+    const res = await call(
+      bearerGate({ adminToken: ADMIN }, { masterPrincipal: true, code: 'OF_AUDIT_MASTER_ONLY' }),
+      { authorization: 'Session ofs_0123456789abcdef0123456789abcdef0123456789abcdef0123456789' }
+    )
+    expect(res.status).toBe(403)
+    expect(res.body.code).toBe('OF_AUDIT_MASTER_ONLY')
   })
 })
 

@@ -133,7 +133,10 @@ request text is refused before the audit row is written.
 
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`
-actions so it cannot forge plane history.
+actions so it cannot forge plane history. Reporting requires the master
+bearer token specifically — an admin console session, which may read the
+log, is refused — so a non-owner platform admin cannot plant `console.*`
+or `update.*` rows attributed to another operator.
 
 ## Secrets never reach the table
 

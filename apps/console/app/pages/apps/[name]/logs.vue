@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Container stdout/stderr: plane_logs rows shipped by the cell for this
  *  container (worker id `ctr:<containerId>`, one boot id per instance), polled. */
+import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import {
   formatLogTime as fmtTs,
@@ -14,12 +15,13 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
     {
-      label: paramText(r.params.name),
+      label: paramText(r.params.name), dynamic: true,
       to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'logs' },
   ],
 })
+const { t } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { apiPath } = useStandaloneContainer(name)
@@ -46,7 +48,7 @@ const { logs, loading, fetchError, nextCursor, live, historical, hasEndTime, for
     :historical="historical"
     :has-end-time="hasEndTime"
     :form="form"
-    empty-text="No matching logs. Output appears a few seconds after the app writes to stdout or stderr."
+    :empty-text="t('appLogs.empty')"
     @update:live="live = $event"
     @refresh="load('latest')"
     @apply="applyFilters"
@@ -54,17 +56,17 @@ const { logs, loading, fetchError, nextCursor, live, historical, hasEndTime, for
     @latest="load('latest')"
   >
     <template #filters>
-      <UiSelect v-model="form.kind" aria-label="Stream"
-        ><option value="">All streams</option
+      <UiSelect v-model="form.kind" :aria-label="t('appLogs.stream')"
+        ><option value="">{{ t('appLogs.allStreams') }}</option
         ><option v-for="k in ['stdout', 'stderr', 'system']" :key="k">{{ k }}</option></UiSelect
       >
     </template>
     <template #columns>
-      <th style="width: 100px">Time</th>
-      <th style="width: 80px">Level</th>
-      <th style="width: 80px">Stream</th>
-      <th>Message</th>
-      <th style="width: 150px">Instance</th>
+      <th style="width: 100px">{{ t('common.time') }}</th>
+      <th style="width: 80px">{{ t('common.level') }}</th>
+      <th style="width: 80px">{{ t('appLogs.stream') }}</th>
+      <th>{{ t('common.message') }}</th>
+      <th style="width: 150px">{{ t('appLogs.instance') }}</th>
     </template>
     <template #row="{ row: l }">
       <td class="mono sm">{{ fmtTs(l.tsMs) }}</td>

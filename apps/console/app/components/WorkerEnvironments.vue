@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
+
 const props = defineProps<{ cell: string; team: string; worker: string }>()
+const { t } = useI18n()
 interface Member {
   cellId: string
   name: string
@@ -77,11 +80,13 @@ const comparison = computed(
 )
 function settings(member: Member) {
   const values = new Map<string, string>()
-  for (const b of member.bindings) values.set('Binding · ' + b.name, JSON.stringify(b))
+  for (const b of member.bindings)
+    values.set(t('workerEnvironments.bindingRow', { name: b.name }), JSON.stringify(b))
   for (const [k, v] of Object.entries({ ...member.vars, ...member.jsonVars }))
-    values.set('Variable · ' + k, JSON.stringify(v))
-  for (const key of member.secretKeys) values.set('Secret · ' + key, 'Configured')
-  values.set('Hostnames', member.hostnames.join(', '))
+    values.set(t('workerEnvironments.variableRow', { name: k }), JSON.stringify(v))
+  for (const key of member.secretKeys)
+    values.set(t('workerEnvironments.secretRow', { name: key }), t('workerEnvironments.configured'))
+  values.set(t('workerEnvironments.hostnames'), member.hostnames.join(', '))
   return values
 }
 const diff = computed(() => {
@@ -97,10 +102,10 @@ const diff = computed(() => {
 <template>
   <section class="card pnl environments" :class="{ 'env-wait': !data }">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Project environments</h3
+      ><h3 class="pnl-t">{{ t('workerEnvironments.title') }}</h3
       ><div class="pnl-acts"
         ><UiButton size="sm" :disabled="editing || !data" @click="edit">{{
-          data?.project ? 'Edit' : 'Assign environment'
+          data?.project ? t('jsonEditor.edit') : t('workerEnvironments.assign')
         }}</UiButton></div
       ></header
     >
@@ -112,12 +117,12 @@ const diff = computed(() => {
         size="sm"
         style="margin-left: 10px"
         @click="refresh()"
-        >Retry</UiButton
+        >{{ t('common.retry') }}</UiButton
       ></p
     >
     <form v-if="editing" class="pnl-form control-row" @submit.prevent="save()">
       <label class="control-field"
-        >Project
+        >{{ t('workerEnvironments.project') }}
         <input
           v-model.trim="project"
           required
@@ -125,42 +130,59 @@ const diff = computed(() => {
           placeholder="my-app"
       /></label>
       <label class="control-field"
-        >Environment
+        >{{ t('workerEnvironments.environment') }}
         <input
           v-model.trim="environment"
           required
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="staging"
       /></label>
-      <UiButton type="submit" variant="primary" :disabled="action.pending.value">Save</UiButton
-      ><UiButton size="sm" :disabled="action.pending.value" @click="cancelEditing">Cancel</UiButton>
+      <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
+        t('runtimeSettings.save')
+      }}</UiButton><UiButton size="sm" :disabled="action.pending.value" @click="cancelEditing">{{
+        t('common.cancel')
+      }}</UiButton>
       <template v-if="data?.project && !confirmUnlink">
         <UiButton
           size="sm"
           class="danger env-unlink"
           :disabled="action.pending.value"
           @click="confirmUnlink = true"
-          >Unlink Worker</UiButton
+          >{{ t('workerEnvironments.unlink') }}</UiButton
         >
       </template>
       <template v-else-if="data?.project">
-        <span class="pnl-note" role="alertdialog" aria-label="Confirm unlink worker">
-          Unlink this worker from {{ data.project }}/{{ data.environment }}?
-          <UiButton size="sm" class="danger" :disabled="action.pending.value" @click="save(true)"
-            >Confirm unlink</UiButton
-          >
-          <UiButton size="sm" :disabled="action.pending.value" @click="confirmUnlink = false"
-            >Cancel</UiButton
-          >
+        <span
+          class="pnl-note"
+          role="alertdialog"
+          :aria-label="t('workerEnvironments.confirmUnlinkAria')"
+        >
+          {{
+            t('workerEnvironments.confirmUnlinkPrompt', {
+              project: data.project,
+              environment: data.environment ?? '',
+            })
+          }}
+          <UiButton size="sm" class="danger" :disabled="action.pending.value" @click="save(true)">{{
+            t('workerEnvironments.confirmUnlink')
+          }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="confirmUnlink = false">{{
+            t('common.cancel')
+          }}</UiButton>
         </span>
       </template>
     </form>
-    <UiSkeleton v-if="!data && !error" :lines="3" label="Loading environments…" />
+    <UiSkeleton v-if="!data && !error" :lines="3" :label="t('workerEnvironments.loading')" />
     <template v-else-if="data?.project">
       <p class="pnl-note">{{ data.project }} / {{ data.environment }}</p>
       <table class="tbl"
         ><thead
-          ><tr><th>Environment</th><th>Worker</th><th>Cell</th><th>Active version</th></tr></thead
+          ><tr
+            ><th>{{ t('workerEnvironments.environment') }}</th
+            ><th>{{ t('secretReferences.worker') }}</th
+            ><th>{{ t('common.cell') }}</th
+            ><th>{{ t('workerEnvironments.activeVersion') }}</th></tr
+          ></thead
         >
         <tbody
           ><tr v-for="m in data.members" :key="m.environment"
@@ -173,11 +195,11 @@ const diff = computed(() => {
         >
       </table>
       <details v-if="comparison" class="env-compare"
-        ><summary>Compare environments</summary>
+        ><summary>{{ t('workerEnvironments.compare') }}</summary>
         <div class="env-compare-body">
           <div class="control-row"
             ><label class="control-field"
-              >Compare with
+              >{{ t('workerEnvironments.compareWith') }}
               <UiSelect
                 :value="comparison.environment"
                 @change="other = ($event.target as HTMLSelectElement).value"
@@ -187,13 +209,12 @@ const diff = computed(() => {
               ></label
             ></div
           >
-          <p v-if="!diff.length" class="pnl-note"
-            >Bindings, variables, secret names and domains match.</p
-          >
+          <p v-if="!diff.length" class="pnl-note">{{ t('workerEnvironments.match') }}</p>
           <table v-else class="tbl"
             ><thead
               ><tr
-                ><th>Setting</th><th>{{ data.environment }}</th
+                ><th>{{ t('workerEnvironments.setting') }}</th
+                ><th>{{ data.environment }}</th
                 ><th>{{ comparison.environment }}</th></tr
               ></thead
             ><tbody

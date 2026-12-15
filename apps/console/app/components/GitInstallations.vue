@@ -4,8 +4,10 @@ import type {
   GitInstallationInfo,
   GitInstallationStatus,
 } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { formatGitTimestamp } from '~/utils/gitDeploy'
 
+const { t } = useI18n()
 const props = defineProps<{
   installations: GitInstallationInfo[]
   loading: boolean
@@ -71,7 +73,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
         border-bottom: 1px solid var(--b1);
       "
     >
-      <span class="sec-t" style="font-size: 14px">GitHub installations</span>
+      <span class="sec-t" style="font-size: 14px">{{ t('gitInstallations.title') }}</span>
       <span class="mono dim" style="font-size: 12px">{{ installations.length }}</span>
       <div style="flex: 1"></div>
       <UiButton
@@ -80,27 +82,31 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
         :disabled="loading || unavailable || pending"
         @click="emit('add')"
       >
-        Add installation
+        {{ t('gitInstallations.add') }}
       </UiButton>
     </div>
 
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
-    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
+    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">
+      {{ t('gitDeployments.notConfigured') }}
+    </div>
     <table v-else class="tbl">
       <thead>
         <tr>
-          <th>Installation</th>
-          <th>App</th>
-          <th>Secret references</th>
-          <th>Bindings</th>
-          <th>Status</th>
-          <th>Updated</th>
+          <th>{{ t('gitInstallations.installation') }}</th>
+          <th>{{ t('gitInstallations.app') }}</th>
+          <th>{{ t('gitInstallations.secretReferences') }}</th>
+          <th>{{ t('gitInstallations.bindings') }}</th>
+          <th>{{ t('common.status') }}</th>
+          <th>{{ t('gitInstallations.updated') }}</th>
           <th></th>
         </tr>
       </thead>
       <tbody>
         <tr v-if="installations.length === 0">
-          <td colspan="7" class="muted" style="padding: 14px 16px">No installations</td>
+          <td colspan="7" class="muted" style="padding: 14px 16px">
+            {{ t('gitInstallations.empty') }}
+          </td>
         </tr>
         <tr v-for="installation in installations" :key="installation.installationId">
           <td>
@@ -118,17 +124,17 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 style="white-space: normal; word-break: break-all; margin-top: 0"
                 :title="installation.privateKeySecretRef ?? ''"
               >
-                key {{ installation.privateKeySecretRef }}
+                {{ t('gitInstallations.keyRef') }} {{ installation.privateKeySecretRef }}
               </div>
               <div
                 class="sm mono"
                 style="white-space: normal; word-break: break-all"
                 :title="installation.webhookSecretRef ?? ''"
               >
-                webhook {{ installation.webhookSecretRef }}
+                {{ t('gitInstallations.webhookRef') }} {{ installation.webhookSecretRef }}
               </div>
             </template>
-            <span v-else class="sm muted">Managed by the App credentials</span>
+            <span v-else class="sm muted">{{ t('gitInstallations.managedCredentials') }}</span>
           </td>
           <td class="num">{{ installation.bindings ?? '—' }}</td>
           <td>
@@ -144,7 +150,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 size="sm"
                 :disabled="pending"
                 @click="emit('edit', installation)"
-                >Edit</UiButton
+                >{{ t('jsonEditor.edit') }}</UiButton
               >
               <UiButton
                 v-if="installation.status === 'ACTIVE'"
@@ -152,7 +158,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 size="sm"
                 :disabled="pending"
                 @click="emit('transition', installation, 'SUSPENDED')"
-                >Suspend</UiButton
+                >{{ t('gitInstallations.suspend') }}</UiButton
               >
               <UiButton
                 v-else-if="installation.status === 'SUSPENDED'"
@@ -160,7 +166,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 size="sm"
                 :disabled="pending"
                 @click="emit('transition', installation, 'ACTIVE')"
-                >Activate</UiButton
+                >{{ t('gitInstallations.activate') }}</UiButton
               >
             </div></td
           >
@@ -187,13 +193,13 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     <Teleport to="body">
       <UiDialog
         :open="dialogOpen"
-        :label="editing ? 'Edit installation' : 'Add installation'"
+        :label="editing ? t('gitInstallations.editTitle') : t('gitInstallations.addTitle')"
         width="620px"
         :static="pending"
         @close="!pending && emit('cancel')"
       >
         <div class="dlg-h">
-          {{ editing ? 'Edit installation' : 'Add installation' }}
+          {{ editing ? t('gitInstallations.editTitle') : t('gitInstallations.addTitle') }}
         </div>
         <form class="dlg-body" @submit.prevent="emit('save')">
           <GitInstallationPicker
@@ -203,7 +209,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
           />
           <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
             <label class="control-field">
-              <span class="muted">Installation ID</span>
+              <span class="muted">{{ t('gitInstallations.installationId') }}</span>
               <input
                 v-model="installationId"
                 inputmode="numeric"
@@ -213,22 +219,22 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               />
             </label>
             <label class="control-field">
-              <span class="muted">App ID</span>
+              <span class="muted">{{ t('githubApp.appId') }}</span>
               <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
             </label>
             <label class="control-field">
-              <span class="muted">Account login</span>
+              <span class="muted">{{ t('gitInstallations.accountLogin') }}</span>
               <input v-model="accountLogin" autocomplete="off" class="mono" />
             </label>
             <label class="control-field">
-              <span class="muted">Account type</span>
+              <span class="muted">{{ t('gitInstallations.accountType') }}</span>
               <UiSelect v-model="accountType">
-                <option value="Organization">Organization</option>
-                <option value="User">User</option>
+                <option value="Organization">{{ t('githubApp.ownerOrganization') }}</option>
+                <option value="User">{{ t('githubApp.ownerUser') }}</option>
               </UiSelect>
             </label>
             <label v-if="editing" class="control-field">
-              <span class="muted">Status</span>
+              <span class="muted">{{ t('common.status') }}</span>
               <UiSelect v-model="status">
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
@@ -237,7 +243,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
             </label>
           </div>
           <label class="control-field">
-            <span class="muted">Private key secret reference</span>
+            <span class="muted">{{ t('gitInstallations.privateKeySecretRef') }}</span>
             <input
               v-model="privateKeySecretRef"
               placeholder="file:/run/secrets/github_app_private_key"
@@ -247,7 +253,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
             />
           </label>
           <label class="control-field">
-            <span class="muted">Webhook secret reference</span>
+            <span class="muted">{{ t('gitInstallations.webhookSecretRef') }}</span>
             <input
               v-model="webhookSecretRef"
               placeholder="env-file:GITHUB_WEBHOOK_SECRET_FILE"
@@ -264,10 +270,10 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
           </div>
           <div class="dlg-acts">
             <UiButton variant="secondary" type="button" :disabled="pending" @click="emit('cancel')">
-              Cancel
+              {{ t('common.cancel') }}
             </UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending">
-              {{ editing ? 'Save' : 'Register' }}
+              {{ editing ? t('runtimeSettings.save') : t('gitInstallations.register') }}
             </UiButton>
           </div>
         </form>

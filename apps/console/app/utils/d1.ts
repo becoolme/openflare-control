@@ -1,5 +1,8 @@
 /** Helpers shared by the D1 detail page and its components. */
 import { ConsoleApiError, consoleApi, waitForOp } from '../composables/useConsoleApi'
+import type { InterpolationParams } from '../composables/useI18n'
+
+type Translate = (key: string, params?: InterpolationParams) => string
 
 export type D1Row = Record<string, unknown>
 
@@ -92,12 +95,35 @@ export function toCsv(rows: D1Row[], cols = columnsOf(rows, rows.length)): strin
 }
 
 /** One-line summary of a statement's meta: `1 row · 0 changes · 1 read · 3 ms`. */
-export function statementSummary(s: D1Statement): string {
-  const n = `${s.rows.length} row${s.rows.length === 1 ? '' : 's'}`
+export function statementSummary(s: D1Statement, translate?: Translate): string {
+  const rowCount = s.rows.length
+  const n = translate
+    ? translate(rowCount === 1 ? 'd1db.summary.rowOne' : 'd1db.summary.rowMany', {
+        count: rowCount,
+      })
+    : `${rowCount} row${rowCount === 1 ? '' : 's'}`
   const m = s.meta
   if (!m) return n
   const duration = (m.duration ?? m.duration_ms) as number | undefined
-  return `${n} · ${(m.changes ?? 0) as number} changes · ${(m.rows_read ?? '—') as number | string} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
+  if (!translate) {
+    return `${n} · ${(m.changes ?? 0) as number} changes · ${(m.rows_read ?? '—') as number | string} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
+  }
+  const changeCount = (m.changes ?? 0) as number
+  const changes = translate(
+    changeCount === 1 ? 'd1db.summary.changeOne' : 'd1db.summary.changeMany',
+    { count: changeCount }
+  )
+  const read = translate('d1db.summary.rowsRead', {
+    count: (m.rows_read ?? '—') as number | string,
+  })
+  return duration !== undefined
+    ? translate('d1db.statementSummaryDuration', {
+        rows: n,
+        changes,
+        read,
+        duration: Math.round(duration),
+      })
+    : translate('d1db.statementSummary', { rows: n, changes, read })
 }
 
 /** Trigger a browser download of text content. */
@@ -136,10 +162,16 @@ export async function runD1Query(
 }
 
 /** Human message for a query op that did not finish DONE. */
-export function opFailure(op: D1OpResult): string {
-  return op.status === 'PENDING'
-    ? 'query op is still PENDING — no cell is connected to execute it'
-    : (op.error ?? `op ${op.status}`)
+export function opFailure(op: D1OpResult, translate?: Translate): string {
+  if (op.status === 'PENDING') {
+    return (
+      translate?.('d1db.opPending') ??
+      'query op is still PENDING — no cell is connected to execute it'
+    )
+  }
+  return (
+    op.error ?? (translate ? translate('d1db.opStatus', { status: op.status }) : `op ${op.status}`)
+  )
 }
 
 /** True for the plane's 409 `OF_D1_OPS_PENDING`: a D1 write op (migrations,

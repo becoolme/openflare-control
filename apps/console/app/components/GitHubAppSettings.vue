@@ -8,6 +8,7 @@ import {
   type GitHubAppInfo,
 } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
 import { useToasts } from '~/composables/useToast'
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ refresh: [] }>()
 
+const { t } = useI18n()
 const action = useAction()
 const { ok, err } = useToasts()
 const dialog = ref<'create' | 'connect' | 'rotate' | null>(null)
@@ -84,7 +86,7 @@ async function readPem(event: Event, target: { privateKeyPem: string }) {
   const file = input.files?.[0]
   if (!file) return
   if (file.size > 32 * 1024) {
-    const message = 'Private key files must be at most 32 KiB.'
+    const message = t('githubApp.error.privateKeySize')
     if (target === connectForm) connectErrors.privateKeyPem = message
     else formError.value = message
     target.privateKeyPem = ''
@@ -99,7 +101,7 @@ async function readPem(event: Event, target: { privateKeyPem: string }) {
 async function submitCreate() {
   formError.value = null
   if (createForm.ownerType === 'Organization' && !createForm.organization.trim()) {
-    formError.value = 'An organization login is required.'
+    formError.value = t('githubApp.error.organizationRequired')
     return
   }
   const target = await action.run(
@@ -134,11 +136,11 @@ async function submitConnect() {
   formError.value = null
   clearConnectErrors()
   if (!/^[0-9]{1,39}$/.test(connectForm.appId.trim()))
-    connectErrors.appId = 'Enter the numeric GitHub App ID.'
+    connectErrors.appId = t('githubApp.error.numericAppId')
   if (!connectForm.privateKeyPem.includes('PRIVATE KEY'))
-    connectErrors.privateKeyPem = 'Upload the GitHub App private key (.pem).'
+    connectErrors.privateKeyPem = t('githubApp.error.uploadPrivateKey')
   if (connectForm.webhookSecret.trim().length < 16)
-    connectErrors.webhookSecret = 'Enter the webhook secret (at least 16 characters).'
+    connectErrors.webhookSecret = t('githubApp.error.webhookSecretLength')
   const firstInvalid = (['appId', 'privateKeyPem', 'webhookSecret'] as const).find(
     (field) => connectErrors[field]
   )
@@ -158,7 +160,7 @@ async function submitConnect() {
           ? { clientSecret: connectForm.clientSecret.trim() }
           : {}),
       }),
-    { success: 'GitHub App connected' }
+    { success: t('githubApp.connected') }
   )
   if (saved === undefined) {
     formError.value = action.error.value
@@ -171,12 +173,12 @@ async function submitConnect() {
 async function submitRotate() {
   formError.value = null
   if (!rotateForm.privateKeyPem.includes('PRIVATE KEY')) {
-    formError.value = 'Upload the new private key (.pem).'
+    formError.value = t('githubApp.error.uploadNewPrivateKey')
     return
   }
   const saved = await action.run(
     () => apiRotateGitHubAppKey(rotateForm.appId, rotateForm.privateKeyPem),
-    { success: 'GitHub App key rotated' }
+    { success: t('githubApp.keyRotated') }
   )
   if (saved === undefined) {
     formError.value = action.error.value
@@ -184,14 +186,14 @@ async function submitRotate() {
   }
   close()
   emit('refresh')
-  ok('Revoke the previous key in the GitHub App settings')
+  ok(t('githubApp.revokePreviousKey'))
 }
 
 async function startInstall(app: GitHubAppInfo | null = activeApp()) {
   if (!app) return
   const target = await action.run(() => apiStartGitHubAppInstall(app.appId), { silent: true })
   if (!target) {
-    err(action.error.value ?? 'GitHub App install could not start')
+    err(action.error.value ?? t('githubApp.installStartFailed'))
     return
   }
   window.location.assign(target.url)
@@ -212,10 +214,10 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
       <span class="sec-t" style="font-size: 14px">GitHub App</span>
       <div style="flex: 1"></div>
       <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="openConnect">
-        Connect existing
+        {{ t('githubApp.connectExisting') }}
       </UiButton>
       <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="openCreate">
-        Create GitHub App
+        {{ t('githubApp.create') }}
       </UiButton>
     </div>
 
@@ -228,25 +230,25 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         style="margin-left: 10px"
         :disabled="loading"
         @click="emit('refresh')"
-        >Retry</UiButton
+        >{{ t('common.retry') }}</UiButton
       ></div
     >
     <div v-else-if="apps.length === 0" class="muted" style="padding: 14px 16px">
-      No GitHub App yet. Create one through GitHub's manifest flow, or connect an existing App.
+      {{ t('githubApp.empty') }}
     </div>
     <div v-else style="padding: 14px 16px">
       <div v-for="app in apps" :key="app.appId" class="git-app-row">
         <div>
           <div class="nm">{{ app.slug ?? app.appId }}</div>
           <div class="sm mono">
-            {{ app.appId }} · {{ app.ownerLogin ?? 'unknown owner' }}
+            {{ app.appId }} · {{ app.ownerLogin ?? t('githubApp.unknownOwner') }}
             <span v-if="app.ownerType"> ({{ app.ownerType }})</span>
           </div>
         </div>
         <UiBadge :tone="app.status === 'ACTIVE' ? 'ok' : 'neu'" dot>{{ app.status }}</UiBadge>
         <div class="muted" style="font-size: 12px; white-space: normal">
-          {{ app.credentialSource.toLowerCase() }} credentials
-          <span v-if="app.hasPrivateKey"> · key sealed</span>
+          {{ t('githubApp.credentials', { source: app.credentialSource.toLowerCase() }) }}
+          <span v-if="app.hasPrivateKey"> · {{ t('githubApp.keySealed') }}</span>
         </div>
         <div style="flex: 1"></div>
         <UiButton
@@ -255,7 +257,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           :disabled="action.pending.value || !app.slug"
           @click="startInstall(app)"
         >
-          Install
+          {{ t('githubApp.install') }}
         </UiButton>
         <UiButton
           variant="secondary"
@@ -263,13 +265,11 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           :disabled="action.pending.value"
           @click="openRotate(app)"
         >
-          Rotate key
+          {{ t('githubApp.rotateKey') }}
         </UiButton>
       </div>
       <p class="dlg-hint" style="margin-top: 10px">
-        The plane seals the private key, webhook secret and client secret with the plane secrets
-        key. They are never returned by the API. Rotating the key does not revoke the old key on
-        GitHub; revoke it in the App settings after the new key works.
+        {{ t('githubApp.securityHint') }}
       </p>
     </div>
 
@@ -278,31 +278,35 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
     </div>
 
     <Teleport to="body">
-      <UiDialog :open="dialog === 'create'" label="Create GitHub App" width="560px" @close="close">
-        <div class="dlg-h">Create GitHub App</div>
+      <UiDialog
+        :open="dialog === 'create'"
+        :label="t('githubApp.create')"
+        width="560px"
+        @close="close"
+      >
+        <div class="dlg-h">{{ t('githubApp.create') }}</div>
         <form class="dlg-body" @submit.prevent="submitCreate">
           <p class="dlg-hint">
-            GitHub opens an App creation form pre-filled with the OpenFlare name, webhook,
-            permissions and callbacks. Review it on GitHub and create the App.
+            {{ t('githubApp.createHint') }}
           </p>
           <label class="control-field">
-            <span class="muted">Owner</span>
+            <span class="muted">{{ t('githubApp.owner') }}</span>
             <UiSelect v-model="createForm.ownerType">
-              <option value="User">Personal account</option>
-              <option value="Organization">Organization</option>
+              <option value="User">{{ t('githubApp.ownerPersonal') }}</option>
+              <option value="Organization">{{ t('githubApp.ownerOrganization') }}</option>
             </UiSelect>
           </label>
           <label v-if="createForm.ownerType === 'Organization'" class="control-field">
-            <span class="muted">Organization login</span>
+            <span class="muted">{{ t('githubApp.organizationLogin') }}</span>
             <input v-model="createForm.organization" autocomplete="off" class="mono" />
           </label>
           <span v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">Cancel</UiButton>
+            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
-              Continue to GitHub
+              {{ t('githubApp.continueToGitHub') }}
             </UiButton>
           </div>
         </form>
@@ -310,14 +314,14 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
 
       <UiDialog
         :open="dialog === 'connect'"
-        label="Connect GitHub App"
+        :label="t('githubApp.connectTitle')"
         width="620px"
         @close="close"
       >
-        <div class="dlg-h">Connect existing GitHub App</div>
+        <div class="dlg-h">{{ t('githubApp.connectTitle') }}</div>
         <form class="dlg-body" novalidate @submit.prevent="submitConnect">
           <label class="control-field">
-            <span class="muted">App ID</span>
+            <span class="muted">{{ t('githubApp.appId') }}</span>
             <input
               id="github-connect-appId"
               v-model="connectForm.appId"
@@ -338,7 +342,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             >
           </label>
           <label class="control-field">
-            <span class="muted">Private key (.pem)</span>
+            <span class="muted">{{ t('githubApp.privateKey') }}</span>
             <input
               id="github-connect-privateKeyPem"
               type="file"
@@ -359,7 +363,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             >
           </label>
           <label class="control-field">
-            <span class="muted">Webhook secret</span>
+            <span class="muted">{{ t('githubApp.webhookSecret') }}</span>
             <input
               id="github-connect-webhookSecret"
               v-model="connectForm.webhookSecret"
@@ -383,11 +387,11 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           </label>
           <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
             <label class="control-field">
-              <span class="muted">Client ID (optional)</span>
+              <span class="muted">{{ t('githubApp.clientIdOptional') }}</span>
               <input v-model="connectForm.clientId" autocomplete="off" class="mono" />
             </label>
             <label class="control-field">
-              <span class="muted">Client secret (optional)</span>
+              <span class="muted">{{ t('githubApp.clientSecretOptional') }}</span>
               <input
                 v-model="connectForm.clientSecret"
                 type="password"
@@ -399,23 +403,27 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">Cancel</UiButton>
+            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
-              Connect and verify
+              {{ t('githubApp.connectAndVerify') }}
             </UiButton>
           </div>
         </form>
       </UiDialog>
 
-      <UiDialog :open="dialog === 'rotate'" label="Rotate key" width="620px" @close="close">
-        <div class="dlg-h">Rotate App private key</div>
+      <UiDialog
+        :open="dialog === 'rotate'"
+        :label="t('githubApp.rotateKey')"
+        width="620px"
+        @close="close"
+      >
+        <div class="dlg-h">{{ t('githubApp.rotateTitle') }}</div>
         <form class="dlg-body" @submit.prevent="submitRotate">
           <p class="dlg-hint">
-            The plane verifies the uploaded key with GitHub before replacing the stored key. GitHub
-            cannot revoke a key by API; revoke the old key in the App settings afterwards.
+            {{ t('githubApp.rotateHint') }}
           </p>
           <label class="control-field">
-            <span class="muted">New private key (.pem)</span>
+            <span class="muted">{{ t('githubApp.newPrivateKey') }}</span>
             <input
               type="file"
               accept=".pem,.key,application/x-pem-file"
@@ -426,9 +434,9 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
             {{ formError }}
           </span>
           <div class="dlg-acts">
-            <UiButton variant="secondary" @click="close">Cancel</UiButton>
+            <UiButton variant="secondary" @click="close">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
-              Verify and replace
+              {{ t('githubApp.verifyAndReplace') }}
             </UiButton>
           </div>
         </form>

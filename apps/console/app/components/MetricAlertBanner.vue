@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { MetricAlert } from '../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
 
@@ -11,6 +12,7 @@ import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
  * showing keeps those alerts and flags the list as stale instead of making
  * it look as if the alerts had resolved.
  */
+const { t } = useI18n()
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
@@ -41,7 +43,10 @@ onBeforeUnmount(() => {
 
 const route = useRoute()
 const onAlertsPage = computed(() => route.path === '/alerts')
-const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
+const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, null, t)
+const valueLabel = (a: MetricAlert) => alertValue(a, t)
+const startedLabel = (a: MetricAlert) => sinceLabel(a.startedAt, Date.now(), t)
+const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
 </script>
 
 <template>
@@ -55,25 +60,29 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
         @click="open = !open"
       >
         <UiIcon name="warn" :size="15" class="mab-ic" />
-        <b class="mab-count"
-          >{{ alerts.length }} firing {{ alerts.length === 1 ? 'alert' : 'alerts' }}</b
-        >
+        <b class="mab-count">{{
+          alerts.length === 1
+            ? t('metricAlerts.firingOne', { count: alerts.length })
+            : t('metricAlerts.firingMany', { count: alerts.length })
+        }}</b>
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
-      <span v-if="updatesUnavailable" class="mab-stale" data-alert-stale
-        >updates unavailable — showing last known alerts</span
-      >
-      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">View alerts</NuxtLink>
+      <span v-if="updatesUnavailable" class="mab-stale" data-alert-stale>{{
+        t('metricAlerts.updatesUnavailable')
+      }}</span>
+      <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">{{
+        t('metricAlerts.viewAlerts')
+      }}</NuxtLink>
     </div>
     <ul v-if="open" class="mab-list" data-alert-list>
       <li v-for="a in alerts" :key="`${a.rule}:${a.subject}`" data-alert-item>
-        <span class="mab-rule">{{ alertRuleLabel(a) }}</span>
+        <span class="mab-rule">{{ ruleLabel(a) }}</span>
         <span class="mono mab-subj">{{ a.subject }}</span>
-        <span v-if="alertValue(a)" class="mono mab-meta">{{ alertValue(a) }}</span>
-        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()"
-          >since {{ sinceLabel(a.startedAt) }}</span
-        >
+        <span v-if="valueLabel(a)" class="mono mab-meta">{{ valueLabel(a) }}</span>
+        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()">{{
+          t('metricAlerts.since', { time: startedLabel(a) })
+        }}</span>
       </li>
     </ul>
   </div>

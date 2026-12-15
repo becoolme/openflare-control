@@ -6,14 +6,25 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import type { ActionErrorInfo } from '~/composables/useAction'
-import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
+import {
+  gitBindingValidationKey,
+  normalizeGitBindingDraft,
+  validateGitBindingDraft,
+} from '~/utils/gitDeploy'
 import { useI18n } from '~/composables/useI18n'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+  crumbs: (r) => [
+    { label: 'workers', to: '/workers' },
+    {
+      label: paramText(r.params.name), dynamic: true,
+      to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
+    },
+    { label: 'settings' },
+  ],
 })
 const { t } = useI18n()
 const route = useRoute()
@@ -122,7 +133,8 @@ async function saveGitBinding() {
   const current = worker.value
   if (!current) return
   gitActionError.value = null
-  gitError.value = validateGitBindingDraft(gitForm)
+  const validationError = validateGitBindingDraft(gitForm)
+  gitError.value = validationError ? t(gitBindingValidationKey(validationError)) : null
   if (gitError.value) return
   const hadBinding = Boolean(git.binding.value)
   const input: GitBindingInput = normalizeGitBindingDraft(gitForm)
@@ -208,13 +220,11 @@ async function cancelGitJob() {
 const gitInlineError = computed(
   () => gitActionError.value?.message ?? gitError.value ?? git.error.value
 )
-
 </script>
 
 <template>
-  <UiSkeletonPage v-if="pending && !detail"/>
+  <UiSkeletonPage v-if="pending && !detail" />
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
-
     <WorkerGitDeploy
       v-model:provider="gitForm.provider"
       v-model:installation-id="gitForm.installationId"
@@ -254,13 +264,40 @@ const gitInlineError = computed(
         <div v-if="detail.versionMetadata" class="kv-line"><span class="muted">{{ t('workerSettings.versionMetadataBinding') }}</span><span class="mono">{{ detail.versionMetadata }}</span></div>
       </div>
     </section>
-    <WorkerExecutionLimits v-if="worker && activeCell" :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <WorkerApiTokens v-if="worker && activeCell" :key="'tokens:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <DoMigrations v-if="worker && activeCell" :key="'do:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <WorkerEnvironments v-if="worker && activeCell" :key="'env:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <CachePurges v-if="worker && activeCell" :key="activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-
-
-
+    <WorkerExecutionLimits
+      v-if="worker && activeCell"
+      :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <WorkerApiTokens
+      v-if="worker && activeCell"
+      :key="'tokens:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <DoMigrations
+      v-if="worker && activeCell"
+      :key="'do:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <WorkerEnvironments
+      v-if="worker && activeCell"
+      :key="'env:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
+    <CachePurges
+      v-if="worker && activeCell"
+      :key="activeCell + worker.workerId"
+      :cell="activeCell"
+      :team="worker.teamId"
+      :worker="worker.name"
+    />
   </div>
 </template>

@@ -3,6 +3,8 @@
  *  the SQL console, metric history, migrations and settings. Queries run as
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
+import { useI18n } from '~/composables/useI18n'
+import { formatCount } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import type { D1BoundWorker } from '~/components/D1Settings.vue'
 import {
@@ -22,8 +24,9 @@ definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
   key: (route) => `${route.path}?id=${String(route.query.id ?? '')}`,
   nav: 'D1',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: paramText(r.params.db) }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: paramText(r.params.db), dynamic: true }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell } = useCellSelection()
@@ -39,21 +42,33 @@ const canWriteD1 = computed(
 const snapshotBrowse = computed(() => Boolean(route.query.bookmark ?? route.query.at))
 
 /* ---------- tabs ---------- */
-const TABS = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'tables', label: 'Tables' },
-  { key: 'console', label: 'Console' },
-  { key: 'metrics', label: 'Metrics' },
-  { key: 'insights', label: 'Insights' },
-  { key: 'migrations', label: 'Migrations' },
-  { key: 'time-travel', label: 'Time Travel' },
-  { key: 'transfer', label: 'Transfer' },
-  { key: 'settings', label: 'Settings' },
-] as const
-type TabKey = (typeof TABS)[number]['key']
+const TABS = computed(
+  () =>
+    [
+      { key: 'overview', label: t('d1db.tab.overview') },
+      { key: 'tables', label: t('d1db.tab.tables') },
+      { key: 'console', label: t('d1db.tab.console') },
+      { key: 'metrics', label: t('d1db.tab.metrics') },
+      { key: 'insights', label: t('d1db.tab.insights') },
+      { key: 'migrations', label: t('d1db.tab.migrations') },
+      { key: 'time-travel', label: t('d1db.tab.timeTravel') },
+      { key: 'transfer', label: t('d1db.tab.transfer') },
+      { key: 'settings', label: t('d1db.tab.settings') },
+    ] as const
+)
+type TabKey =
+  | 'overview'
+  | 'tables'
+  | 'console'
+  | 'metrics'
+  | 'insights'
+  | 'migrations'
+  | 'time-travel'
+  | 'transfer'
+  | 'settings'
 const tab = computed<TabKey>(() => {
-  const t = String(route.query.tab ?? '')
-  return (TABS.find((x) => x.key === t)?.key ?? 'overview') as TabKey
+  const key = String(route.query.tab ?? '')
+  return (TABS.value.find((x) => x.key === key)?.key ?? 'overview') as TabKey
 })
 const tabTo = (key: TabKey, extra: Record<string, string> = {}) => {
   const query: Record<string, string> = {}
@@ -135,9 +150,18 @@ async function loadStats() {
   }
 }
 const ago = (iso: string | null) => {
-  if (!iso) return 'never'
+  if (!iso) return t('d1db.never')
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
-  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`
+  const count =
+    s < 60
+      ? s
+      : s < 3600
+        ? Math.round(s / 60)
+        : s < 86400
+          ? Math.round(s / 3600)
+          : Math.round(s / 86400)
+  const unit = s < 60 ? 's' : s < 3600 ? 'm' : s < 86400 ? 'h' : 'd'
+  return t(`d1db.ago.${unit}`, { count })
 }
 
 /* ---------- bound workers ---------- */
@@ -192,7 +216,7 @@ watch(db, () => {
 async function copyId() {
   if (!db.value) return
   await navigator.clipboard.writeText(db.value.database_id)
-  useToasts().ok('database id copied')
+  useToasts().ok(t('d1db.databaseIdCopied'))
 }
 
 /* ---------- SQL console ---------- */
@@ -213,7 +237,7 @@ async function execute() {
   const op = await query(sql.value)
   running.value = false
   if (op.status !== 'DONE') {
-    queryError.value = opFailure(op)
+    queryError.value = opFailure(op, t)
     return
   }
   lastRawResult.value = op.result
@@ -276,11 +300,11 @@ function openViewer(title: string, value: unknown) {
 }
 async function copyViewer() {
   await navigator.clipboard.writeText(viewerText.value)
-  useToasts().ok('copied')
+  useToasts().ok(t('common.copiedToast'))
 }
 function openRawResult() {
   if (lastRawResult.value == null) return
-  openViewer('Raw query result', lastRawResult.value)
+  openViewer(t('d1db.rawQueryResult'), lastRawResult.value)
 }
 
 /* ---------- create table ---------- */
@@ -320,7 +344,7 @@ const creating = ref(false)
 async function submitCreate() {
   createError.value = null
   if (!createSql.value) {
-    createError.value = 'Table name and at least one column are required.'
+    createError.value = t('d1db.createTableRequired')
     return
   }
   creating.value = true
@@ -331,35 +355,35 @@ async function submitCreate() {
     createOpen.value = false
     createName.value = ''
     createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
-    useToasts().ok('table created')
+    useToasts().ok(t('d1db.tableCreated'))
     await loadSchema()
     void navigateTo(tabTo('tables', { table: name }))
   } else {
-    createError.value = opFailure(op)
+    createError.value = opFailure(op, t)
   }
 }
 </script>
 
 <template><div class="wrap pg-d1">
     <div v-if="loadError" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Database could not be loaded</h1>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.loadFailedTitle') }}</h1>
       <p class="muted" role="alert" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
-      <UiButton variant="primary" size="sm" @click="resolveDb">Retry</UiButton>
-      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px; margin-left: 10px">← Back to D1</NuxtLink>
+      <UiButton variant="primary" size="sm" @click="resolveDb">{{ t('common.retry') }}</UiButton>
+      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px; margin-left: 10px">{{ t('d1db.backToD1') }}</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Database not found</h1>
-      <p class="muted" style="font-size: 13.5px">No D1 database named <span class="mono">{{ dbName }}</span> on this cell.</p>
-      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">← Back to D1</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.notFoundTitle') }}</h1>
+      <p class="muted" style="font-size: 13.5px">{{ t('d1db.notFoundBefore') }} <span class="mono">{{ dbName }}</span> {{ t('d1db.notFoundAfter') }}</p>
+      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">{{ t('d1db.backToD1') }}</NuxtLink>
     </div>
     <template v-else>
     <div>
-      <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />D1 database</div>
+      <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />{{ t('d1db.eyebrow') }}</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
         <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ db?.database_id }}</span>
-        <UiIconButton icon="copy" label="Copy ID" @click="copyId" />
-        <span v-if="db">team <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
+        <UiIconButton icon="copy" :label="t('d1db.copyId')" @click="copyId" />
+        <span v-if="db">{{ t('d1db.team') }} <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
       </p>
     </div>
 
@@ -369,23 +393,23 @@ async function submitCreate() {
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
       <div class="d1-ov">
-        <UiMetricCard label="Database size">
+        <UiMetricCard :label="t('d1db.databaseSize')">
           <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
-          <UiMetricFoot>{{ stats?.sampledAt ? `sampled ${ago(stats.sampledAt)}` : 'not reported yet' }}</UiMetricFoot>
+          <UiMetricFoot>{{ stats?.sampledAt ? t('d1db.sampledAgo', { time: ago(stats.sampledAt) }) : t('d1db.notReported') }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Tables">
+        <UiMetricCard :label="t('d1db.tab.tables')">
           <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
-          <UiMetricFoot>{{ stats?.indexCount ?? '—' }} indexes</UiMetricFoot>
+          <UiMetricFoot>{{ t('d1db.indexes', { count: stats?.indexCount ?? '—' }) }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Operations">
+        <UiMetricCard :label="t('d1db.operations')">
           <template #value><UiNum :value="stats?.ops ?? null" /></template>
-          <UiMetricFoot>last {{ ago(stats?.lastOpAt ?? null) }}</UiMetricFoot>
+          <UiMetricFoot>{{ t('d1db.lastOperation', { time: ago(stats?.lastOpAt ?? null) }) }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Failed / pending ops">
+        <UiMetricCard :label="t('d1db.failedPendingOps')">
           <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
-          <UiMetricFoot>control-plane op ledger</UiMetricFoot>
+          <UiMetricFoot>{{ t('d1db.opLedger') }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Reads / writes (24h)">
+        <UiMetricCard :label="t('d1db.readsWrites24h')">
           <template #value>
             <template v-if="stats?.queries24h">
               <UiNum :value="stats.queries24h.reads" /><small> / </small><UiNum :value="stats.queries24h.writes" />
@@ -394,36 +418,39 @@ async function submitCreate() {
           </template>
           <UiMetricFoot>
             <template v-if="stats?.queries24h">
-              <UiNum :value="stats.queries24h.rowsRead" /> rows read · <UiNum :value="stats.queries24h.rowsWritten" /> written<template v-if="errorTotal(stats.queries24h)">
-                · <span style="color: var(--err)"><UiNum :value="errorTotal(stats.queries24h)" /> errors</span></template>
+              {{ t('d1db.rowsReadWritten', {
+                read: formatCount(stats.queries24h.rowsRead),
+                written: formatCount(stats.queries24h.rowsWritten),
+              }) }}<template v-if="errorTotal(stats.queries24h)">
+                · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
-            <template v-else>not reported yet</template>
+            <template v-else>{{ t('d1db.notReported') }}</template>
           </UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Query latency (24h)">
+        <UiMetricCard :label="t('d1db.queryLatency24h')">
           <template #value><UiNum :value="stats?.queries24h?.p50Ms ?? null" kind="duration" /><small> p50</small></template>
           <UiMetricFoot>
             <template v-if="stats?.queries24h">
-              p99 <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> · bucket upper bound
+              {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
             </template>
-            <template v-else>not reported yet</template>
+            <template v-else>{{ t('d1db.notReported') }}</template>
           </UiMetricFoot>
         </UiMetricCard>
       </div>
       <div class="d1-2col">
         <section class="card d1-panel">
-          <div class="d1-ph"><span class="sec-t">Tables</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">Explore tables →</NuxtLink></div>
-          <div v-if="schemaError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">Could not load schema: {{ schemaError }} <UiButton size="sm" @click="loadSchema">Retry</UiButton></div>
-          <div v-else-if="tablesLoaded && tables.length === 0" class="muted d1-pad">No user tables yet.</div>
+          <div class="d1-ph"><span class="sec-t">{{ t('d1db.tab.tables') }}</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">{{ t('d1db.exploreTables') }}</NuxtLink></div>
+          <div v-if="schemaError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
+          <div v-else-if="tablesLoaded && tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
           <div v-else class="d1-chips">
             <NuxtLink v-for="t in tables.slice(0, 24)" :key="t" :to="tabTo('tables', { table: t })" class="mono d1-chip">{{ t }}</NuxtLink>
-            <span v-if="tables.length > 24" class="dim" style="font-size: 12px">+{{ tables.length - 24 }} more</span>
+            <span v-if="tables.length > 24" class="dim" style="font-size: 12px">{{ t('d1db.moreCount', { count: tables.length - 24 }) }}</span>
           </div>
         </section>
         <section class="card d1-panel">
-          <div class="d1-ph"><span class="sec-t">Bound Workers</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">Settings →</NuxtLink></div>
-          <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">Retry</UiButton></div>
-          <div v-else-if="workers && workers.length === 0" class="muted d1-pad">No Worker binds this database yet.</div>
+          <div class="d1-ph"><span class="sec-t">{{ t('d1db.boundWorkers') }}</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">{{ t('d1db.settingsLink') }}</NuxtLink></div>
+          <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">{{ t('common.retry') }}</UiButton></div>
+          <div v-else-if="workers && workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
           <div v-else-if="workers" class="d1-chips">
             <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
           </div>
@@ -434,9 +461,9 @@ async function submitCreate() {
     <!-- ============ tables ============ -->
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
-        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><UiIconButton icon="redo" label="Reload" @click="loadSchema" /></div>
-        <div v-if="schemaError" role="alert" style="font-size: 12.5px; color: var(--err)">Could not load schema: {{ schemaError }} <UiButton size="sm" @click="loadSchema">Retry</UiButton></div>
-        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? 'No user tables yet.' : 'Loading schema…' }}</div>
+        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">{{ t('d1db.tab.tables') }}</span><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></div>
+        <div v-if="schemaError" role="alert" style="font-size: 12.5px; color: var(--err)">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
+        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? t('d1db.noUserTables') : t('d1db.loadingSchema') }}</div>
         <NuxtLink
           v-for="t in tables"
           :key="t"
@@ -445,7 +472,7 @@ async function submitCreate() {
           :class="{ on: selectedTable === t }"
           :aria-current="selectedTable === t ? 'true' : undefined"
         >{{ t }}</NuxtLink>
-        <UiButton variant="secondary" size="sm" style="margin-top: 8px; width: 100%" @click="createOpen = true"><UiIcon name="plus" :size="12" />New table</UiButton>
+        <UiButton variant="secondary" size="sm" style="margin-top: 8px; width: 100%" @click="createOpen = true"><UiIcon name="plus" :size="12" />{{ t('d1db.newTable') }}</UiButton>
       </section>
       <D1TableExplorer
         v-if="selectedTable"
@@ -458,14 +485,14 @@ async function submitCreate() {
         @query="openInConsole"
         @inspect="openViewer"
       />
-      <section v-else class="card d1-pad muted" style="font-size: 13px">Select a table to browse its rows and schema.</section>
+      <section v-else class="card d1-pad muted" style="font-size: 13px">{{ t('d1db.selectTable') }}</section>
     </div>
 
     <!-- ============ console ============ -->
     <section v-else-if="tab === 'console'" class="card" style="padding: 0">
       <div class="d1-ph">
-        <span class="sec-t">SQL console</span>
-        <span class="muted" style="font-size: 12px">executes as a cell op against the real SQLite file</span>
+        <span class="sec-t">{{ t('d1db.sqlConsole') }}</span>
+        <span class="muted" style="font-size: 12px">{{ t('d1db.sqlConsoleHint') }}</span>
       </div>
       <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
         <textarea
@@ -473,35 +500,35 @@ async function submitCreate() {
           rows="6"
           spellcheck="false"
           class="mono"
-          aria-label="SQL"
+          :aria-label="t('d1db.sql')"
           @keydown.meta.enter="execute"
           @keydown.ctrl.enter="execute"
         />
         <div style="display: flex; align-items: center; gap: 10px">
-          <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? 'Running…' : 'Run query' }}</UiButton>
-          <span class="muted" style="font-size: 12px">⌘⏎ to run · separate statements with <span class="mono">;</span></span>
+          <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
+          <span class="muted" style="font-size: 12px">{{ t('d1db.runShortcutBefore') }} <span class="mono">;</span></span>
           <div style="flex: 1"></div>
-          <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">raw json</a>
-          <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">History<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>
+          <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">{{ t('d1db.rawJson') }}</a>
+          <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">{{ t('d1db.history') }}<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>
         </div>
-        <div v-if="historyOpen" class="d1-hist" role="list" aria-label="Query history">
-          <div v-if="history.length === 0" class="muted" style="padding: 10px; font-size: 12.5px">No queries yet — they are kept in this browser.</div>
+        <div v-if="historyOpen" class="d1-hist" role="list" :aria-label="t('d1db.queryHistory')">
+          <div v-if="history.length === 0" class="muted" style="padding: 10px; font-size: 12.5px">{{ t('d1db.noQueries') }}</div>
           <button v-for="(h, i) in history" :key="i" type="button" role="listitem" class="mono d1-hist-i" :title="h" @click="pickHistory(h)">{{ h }}</button>
-          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a class="lnk" href="#" style="font-size: 12px" @click.prevent="clearHistory">Clear history</a></div>
+          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a class="lnk" href="#" style="font-size: 12px" @click.prevent="clearHistory">{{ t('d1db.clearHistory') }}</a></div>
         </div>
         <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
       </div>
-      <div v-for="(s, si) in statements ?? []" :key="si" class="d1-stmt" :aria-label="`Statement ${si + 1} result`">
+      <div v-for="(s, si) in statements ?? []" :key="si" class="d1-stmt" :aria-label="t('d1db.statementResult', { number: si + 1 })">
         <div class="d1-stmt-h">
-          <span v-if="statements!.length > 1" class="sec-t" style="font-size: 12.5px">Statement {{ si + 1 }}</span>
-          <span class="mono dim">{{ statementSummary(s) }}</span>
+          <span v-if="statements!.length > 1" class="sec-t" style="font-size: 12.5px">{{ t('d1db.statementNumber', { number: si + 1 }) }}</span>
+          <span class="mono dim">{{ statementSummary(s, t) }}</span>
           <div style="flex: 1"></div>
           <template v-if="s.rows.length">
-            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'csv')">Export CSV</UiButton>
-            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'json')">Export JSON</UiButton>
+            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'csv')">{{ t('d1db.exportCsv') }}</UiButton>
+            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'json')">{{ t('d1db.exportJson') }}</UiButton>
           </template>
         </div>
-        <div v-if="s.rows.length > MAX_ROWS" class="d1-trunc">Showing the first {{ MAX_ROWS }} of {{ s.rows.length.toLocaleString('en-US') }} rows — export to get all of them.</div>
+        <div v-if="s.rows.length > MAX_ROWS" class="d1-trunc">{{ t('d1db.showingRows', { shown: MAX_ROWS, total: s.rows.length.toLocaleString('en-US') }) }}</div>
         <div v-if="s.rows.length > 0" style="overflow-x: auto">
           <table class="tbl">
             <thead><tr><th v-for="c in s.cols" :key="c" class="mono">{{ c }}</th></tr></thead>
@@ -512,16 +539,16 @@ async function submitCreate() {
                     type="button"
                     class="d1-cell-btn"
                     :class="{ dim: row[c] === null }"
-                    :aria-label="`Inspect ${c} in row ${i + 1}`"
-                    title="Inspect full value"
-                    @click="openViewer(`${c} — row ${i + 1}`, row[c])"
+                    :aria-label="t('d1db.inspectCellAria', { column: c, row: i + 1 })"
+                    :title="t('d1db.inspectFullValue')"
+                    @click="openViewer(t('d1db.columnRowTitle', { column: c, row: i + 1 }), row[c])"
                   >{{ cellText(row[c]) }}</button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div v-else class="muted" style="padding: 12px 14px; font-size: 13px">Query succeeded — no rows returned.</div>
+        <div v-else class="muted" style="padding: 12px 14px; font-size: 13px">{{ t('d1db.queryNoRows') }}</div>
       </div>
     </section>
 
@@ -546,30 +573,30 @@ async function submitCreate() {
     </template>
 
     <!-- cell / raw json viewer -->
-    <UiDialog :open="viewerOpen" label="Value viewer" width="560px" @close="viewerOpen = false">
+    <UiDialog :open="viewerOpen" :label="t('d1db.valueViewer')" width="560px" @close="viewerOpen = false">
       <div class="dlg-h">
         <span>{{ viewerTitle }}</span>
-        <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" label="Copy" @click="copyViewer" /></span>
+        <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" :label="t('d1db.copy')" @click="copyViewer" /></span>
       </div>
       <div class="dlg-body">
         <pre class="dlg-pre mono" style="max-height: 56vh">{{ viewerText }}</pre>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="viewerOpen = false">Close</UiButton>
+          <UiButton variant="secondary" @click="viewerOpen = false">{{ t('common.close') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- create table dialog -->
-    <UiDialog :open="createOpen" label="Create table" width="560px" @close="createOpen = false">
-      <template #title>Create table</template>
+    <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" @close="createOpen = false">
+      <template #title>{{ t('d1db.createTable') }}</template>
       <div class="dlg-body">
         <label>
-          Table name
+          {{ t('d1db.tableName') }}
           <input v-model="createName" class="inp mono" placeholder="users" />
         </label>
         <div class="dlg-field">
-          Columns
-          <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
+          {{ t('d1db.columns') }}
+          <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>{{ t('d1db.column') }}</span><span>{{ t('d1db.type') }}</span><span>{{ t('d1db.pk') }}</span><span>{{ t('d1db.notNull') }}</span><span></span></div>
           <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
             <input v-model="col.name" class="inp mono" placeholder="name" />
             <UiSelect v-model="col.type" class="mono">
@@ -577,15 +604,15 @@ async function submitCreate() {
             </UiSelect>
             <input v-model="col.pk" type="checkbox" style="justify-self: center" />
             <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
-            <UiIconButton icon="trash" label="Remove column" :disabled="createCols.length <= 1" @click="removeCol(i)" />
+            <UiIconButton icon="trash" :label="t('d1db.removeColumn')" :disabled="createCols.length <= 1" @click="removeCol(i)" />
           </div>
-          <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />Add column</UiButton>
+          <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />{{ t('d1db.addColumn') }}</UiButton>
         </div>
         <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
         <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="createOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" :disabled="!createSql || creating" @click="submitCreate">Create table</UiButton>
+          <UiButton variant="secondary" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" :disabled="!createSql || creating" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
         </div>
       </div>
     </UiDialog>

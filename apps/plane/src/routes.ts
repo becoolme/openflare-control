@@ -126,6 +126,9 @@ export interface AppDeps {
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override for plane-dialed backup requests.
+      Production uses the pinned `private-network` lookup at connect time. */
+  backupS3Transport?: import('./s3Client.js').S3TransportOptions
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number

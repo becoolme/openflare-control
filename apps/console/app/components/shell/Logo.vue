@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 
 /*
  * Hovering (or focusing) the mark sets the flame alight: it sways, breathes, glows and sheds
@@ -7,6 +8,7 @@ import { computed, onBeforeUnmount, ref, useId } from 'vue'
  * enter and settles back to the static mark on leave; nothing runs while idle, and
  * prefers-reduced-motion keeps the mark still.
  */
+const { t: translate } = useI18n()
 const glowId = `logo-glow-${useId()}`
 const t = ref(0) // seconds of burn
 const amp = ref(0) // 0 = static mark, 1 = fully alight
@@ -77,7 +79,7 @@ const FLAME =
   <NuxtLink
     to="/"
     class="logo"
-    aria-label="OpenFlare home"
+    :aria-label="translate('shell.home')"
     @mouseenter="ignite"
     @mouseleave="douse"
     @focus="ignite"

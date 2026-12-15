@@ -1,3 +1,9 @@
+export type HyperdriveParamIssue =
+  | { kind: 'unsupportedParam'; key: string }
+  | { kind: 'duplicateParam'; key: string }
+  | { kind: 'invalidSslmode'; value: string }
+  | { kind: 'invalidSslrootcert' }
+
 export interface ParsedHyperdriveOrigin {
   /**
    * Postgres URL with any embedded userinfo removed — the shape the plane
@@ -16,6 +22,8 @@ export interface ParsedHyperdriveOrigin {
    * paste mistake is visible before submitting rather than after a round trip.
    */
   paramIssues: string[]
+  /** Machine-readable form of `paramIssues`, for localized presentation. */
+  paramIssueDetails: HyperdriveParamIssue[]
 }
 
 /** libpq `sslmode` wire vocabulary — exactly what the runtime accepts. */
@@ -57,38 +65,55 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
   const user = decodeUserinfo(url.username)
   const password = decodeUserinfo(url.password)
   const paramIssues: string[] = []
+  const paramIssueDetails: HyperdriveParamIssue[] = []
+  const issue = (detail: HyperdriveParamIssue, text: string) => {
+    paramIssueDetails.push(detail)
+    paramIssues.push(text)
+  }
   const seen = new Set<string>()
   for (const [key, value] of url.searchParams) {
     if (!SUPPORTED_PARAMS.has(key)) {
-      paramIssues.push(
+      issue(
+        { kind: 'unsupportedParam', key },
         `"${key}" is not supported — the runtime applies sslmode and sslrootcert only`
       )
       continue
     }
     if (seen.has(key)) {
-      paramIssues.push(`"${key}" appears twice — a TLS posture must be unambiguous`)
+      issue(
+        { kind: 'duplicateParam', key },
+        `"${key}" appears twice — a TLS posture must be unambiguous`
+      )
       continue
     }
     seen.add(key)
     if (key === 'sslmode' && !SSLMODE_VALUES.has(value))
-      paramIssues.push(
+      issue(
+        { kind: 'invalidSslmode', value },
         `sslmode "${value}" is invalid — expected disable, allow, prefer, require, verify-ca or verify-full`
       )
     if (key === 'sslrootcert' && !value.includes('-----BEGIN CERTIFICATE-----'))
-      paramIssues.push(
+      issue(
+        { kind: 'invalidSslrootcert' },
         'sslrootcert must be percent-encoded PEM certificate content, not a file path'
       )
   }
-  if (!url.username && !url.password) return { origin: raw, user: '', password: '', paramIssues }
+  if (!url.username && !url.password)
+    return { origin: raw, user: '', password: '', paramIssues, paramIssueDetails }
   url.username = ''
   url.password = ''
-  return { origin: url.toString(), user, password, paramIssues }
+  return { origin: url.toString(), user, password, paramIssues, paramIssueDetails }
 }
 
 /** Port postgres listens on when the origin names none. */
 export const DEFAULT_POSTGRES_PORT = '5432'
 
 const USERINFO_ESCAPES: Record<string, string> = { '#': '%23', '/': '%2F', '?': '%3F' }
+
+export interface HyperdriveUserinfoEncodingProblem {
+  characters: string[]
+  fixes: string
+}
 
 /**
  * A password (or username) pasted into a connection URL unencoded breaks the
@@ -98,7 +123,9 @@ const USERINFO_ESCAPES: Record<string, string> = { '#': '%23', '/': '%2F', '?': 
  * the first authority terminator — and explain the fix instead of a generic
  * "not a postgres URL". Returns null when the userinfo looks fine.
  */
-export function userinfoEncodingProblem(raw: string): string | null {
+export function userinfoEncodingProblemDetails(
+  raw: string
+): HyperdriveUserinfoEncodingProblem | null {
   const m = /^postgres(?:ql)?:\/\/(.*)$/i.exec(raw.trim())
   if (!m) return null
   const rest = m[1]!
@@ -114,7 +141,13 @@ export function userinfoEncodingProblem(raw: string): string | null {
   const bad = [...new Set(userinfo.match(/[#/?]/g) ?? [])]
   if (bad.length === 0) return null
   const fixes = bad.map((c) => `${c} → ${USERINFO_ESCAPES[c]}`).join(', ')
-  return `The username or password contains ${bad.join(' ')} unencoded — percent-encode it in the URL (${fixes}), or leave the credentials out of the URL and use the Username/Password fields`
+  return { characters: bad, fixes }
+}
+
+export function userinfoEncodingProblem(raw: string): string | null {
+  const problem = userinfoEncodingProblemDetails(raw)
+  if (!problem) return null
+  return `The username or password contains ${problem.characters.join(' ')} unencoded — percent-encode it in the URL (${problem.fixes}), or leave the credentials out of the URL and use the Username/Password fields`
 }
 
 export interface HyperdriveOriginSummary {

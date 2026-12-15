@@ -190,6 +190,18 @@ export interface CompletedObjectS3 {
   deleteObject: typeof deleteObject
 }
 
+/** The completed-object S3 operations, bound to the caller's transport
+ *  policy when one is configured (tests against a loopback stub). */
+function completedObjectS3(deps: VolumeBackupDeps): CompletedObjectS3 {
+  const transport = deps.backupS3Transport
+  if (!transport) return { headObject, getObjectSha256, deleteObject }
+  return {
+    headObject: (dest, key) => headObject(dest, key, transport),
+    getObjectSha256: (dest, key, maxBytes) => getObjectSha256(dest, key, maxBytes, transport),
+    deleteObject: (dest, key) => deleteObject(dest, key, transport),
+  }
+}
+
 /** Independent measurement of a completed multipart object before anything
  * is recorded: it must exist with exactly the declared size, its SHA-256
  * over the streamed object bytes must equal the declared digest, and — when
@@ -308,7 +320,7 @@ export function registerCellVolumeBackupRoutes(
       const key = volumeObjectKey(target.dest, row)
       let uploadId: string
       try {
-        uploadId = await createMultipartUpload(target.dest, key)
+        uploadId = await createMultipartUpload(target.dest, key, deps.backupS3Transport)
       } catch (error) {
         throw s3Failure(error)
       }
@@ -468,7 +480,12 @@ export function registerCellVolumeBackupRoutes(
         // cleared with it — a later DONE ack must not certify it. A row a
         // DONE ack finished while this re-hash ran keeps its record.
         try {
-          await verifyCompletedObject(target.dest, String(row.object_key), body)
+          await verifyCompletedObject(
+            target.dest,
+            String(row.object_key),
+            body,
+            completedObjectS3(deps)
+          )
         } catch (error) {
           if (error instanceof OfControlError && OBJECT_MISMATCH_CODES.has(error.errorCode ?? '')) {
             await deps.pool.query(
@@ -515,7 +532,8 @@ export function registerCellVolumeBackupRoutes(
           target.dest,
           String(row.object_key),
           String(row.upload_id),
-          body.parts
+          body.parts,
+          deps.backupS3Transport
         )
       } catch (error) {
         // NoSuchUpload on a retry: an earlier attempt may already have
@@ -524,7 +542,12 @@ export function registerCellVolumeBackupRoutes(
         // object; a missing object fails the HEAD below as a retryable error.
         if (!isNoSuchUpload(error)) throw s3Failure(error)
       }
-      await verifyCompletedObject(target.dest, String(row.object_key), body)
+      await verifyCompletedObject(
+        target.dest,
+        String(row.object_key),
+        body,
+        completedObjectS3(deps)
+      )
       await deps.pool.query(
         `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()
           where id=$1 and upload_completed_at is null`,

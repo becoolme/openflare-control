@@ -411,12 +411,24 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/gitConnections.ts',
-    why: 'forge connection tokens and webhook secrets are sealed at rest and never returned',
+    why: 'forge connection tokens and webhook secrets are sealed at rest, never returned, and connection create/patch are master-only',
     tokens: [
       'deps.secrets.encrypt(body.accessToken)',
       'deps.secrets.encrypt(secret)',
       'hasAccessToken: true',
+      'OF_GIT_CONNECTION_MASTER_ONLY',
+      { token: 'requireMaster(c, deps)', min: 2 },
     ],
+  },
+  {
+    file: 'apps/plane/src/admin/audit.ts',
+    why: 'audit reporting trusts caller-supplied actor identity, so POST requires the master bearer token and refuses session principals',
+    tokens: ['requireBearerMasterToken', "c.req.method === 'POST'"],
+  },
+  {
+    file: 'apps/plane/src/s3Client.ts',
+    why: 'plane-dialed backup S3 requests pin DNS at connect time under the private-network policy and never follow redirects to an unvetted host',
+    tokens: ['createPinnedLookup', 'privateNetworkOrPublicIp', 'loopbackOrMetadataHostname'],
   },
   {
     file: 'apps/plane/src/admin/config.ts',

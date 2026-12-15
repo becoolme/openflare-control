@@ -1322,7 +1322,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
     ).toBe(201)
     const page = await openPage('/workers/' + worker + '/settings?team=' + team)
     try {
+      // Opening the panel loads the token list; the form's fieldset stays
+      // disabled until that request settles, so wait before interacting.
+      const listed = page.waitForResponse(
+        (r) => r.url().endsWith(base + '/api-tokens') && r.request().method() === 'GET'
+      )
       await page.locator('summary', { hasText: 'Worker API tokens' }).click()
+      await listed
+      await page.locator('details.tokens fieldset:not([disabled])').waitFor()
       await page.getByLabel('Token label').fill('CI release')
       await page.getByLabel('Deploy code').check()
       await page.getByRole('button', { name: 'Create token' }).click()
