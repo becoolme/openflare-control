@@ -154,13 +154,26 @@ validate_scale_zero_inputs_or_die() {
 }
 
 validate_backup_timeout_inputs_or_die() {
-  local name value
-  for name in OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS; do
+  local name value min max
+  for name in \
+    OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS \
+    OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS \
+    OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS \
+    OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS \
+    OPENFLARE_BACKUP_JOB_TIMEOUT_MS; do
     value=${!name}
+    # Connect is the one fast-fail budget with a tighter ceiling: a connect
+    # that cannot succeed within ten minutes is a network failure, never a
+    # slow-but-healthy dump. The whole-job bound instead has a higher floor:
+    # below a minute no real backup pipeline can even start, so a smaller
+    # value is operator error, not a wedge bound.
+    min=1000 max=86400000
+    if [[ $name == OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS ]]; then max=600000; fi
+    if [[ $name == OPENFLARE_BACKUP_JOB_TIMEOUT_MS ]]; then min=60000 max=604800000; fi
     [[ $value =~ ^[0-9]{1,9}$ ]] || \
       die_input 'E_BACKUP_TIMEOUT_INPUT' "$name must be an integer number of milliseconds"
-    ((10#$value >= 1000 && 10#$value <= 86400000)) || \
-      die_input 'E_BACKUP_TIMEOUT_INPUT' "$name must be between 1000 and 86400000"
+    ((10#$value >= min && 10#$value <= max)) || \
+      die_input 'E_BACKUP_TIMEOUT_INPUT' "$name must be between $min and $max"
     printf -v "$name" '%s' "$((10#$value))"
   done
 }
