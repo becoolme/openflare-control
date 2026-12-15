@@ -485,3 +485,96 @@ test('plane client scopes a commit-status installation token to the delivery', a
     repositoryName: 'site',
   })
 })
+
+test('stage log replay waits a bounded jittered backoff after a plane 5xx', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    stageLogRetryDelayMs: 40,
+    // Deterministic jitter: base 40ms + 0.5 * 40ms = 60ms before the replay.
+    randomImpl: () => 0.5,
+    fetchImpl: async () => {
+      attempts += 1
+      return attempts === 1
+        ? jsonResponse(503, {
+            data: null,
+            error: { code: 'OF_PLANE_UNAVAILABLE', message: 'down' },
+          })
+        : jsonResponse(200, { data: {} })
+    },
+  })
+  const started = Date.now()
+  await client.putStageLog(
+    testDeploymentId,
+    'build',
+    { stdout: 'out' },
+    new AbortController().signal
+  )
+  const elapsed = Date.now() - started
+  assert.equal(attempts, 2)
+  assert.equal(elapsed >= 40, true, `replay must wait for its backoff (took ${elapsed}ms)`)
+  assert.equal(elapsed < 5000, true, `backoff must stay bounded (took ${elapsed}ms)`)
+})
+
+test('stage log replay is cancelled promptly when the signal aborts during backoff', async () => {
+  let attempts = 0
+  /** @type {() => void} */
+  let notifyFirstAttempt = () => {}
+  const firstAttempt = new Promise((resolve) => {
+    notifyFirstAttempt = () => resolve(undefined)
+  })
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    stageLogRetryDelayMs: 30_000,
+    randomImpl: () => 0,
+    fetchImpl: async () => {
+      attempts += 1
+      notifyFirstAttempt()
+      return jsonResponse(503, {
+        data: null,
+        error: { code: 'OF_PLANE_UNAVAILABLE', message: 'down' },
+      })
+    },
+  })
+  const controller = new AbortController()
+  const started = Date.now()
+  const pending = client.putStageLog(
+    testDeploymentId,
+    'build',
+    { stdout: 'out' },
+    controller.signal
+  )
+  await firstAttempt
+  controller.abort()
+  await assert.rejects(pending, (error) => {
+    const object = /** @type {{ status?: number }} */ (error)
+    assert.equal(object.status, 503, 'the original failure surfaces when the replay is aborted')
+    return true
+  })
+  assert.equal(attempts, 1, 'no replay is sent after abort')
+  assert.equal(Date.now() - started < 5000, true, 'abort must not wait out the backoff')
+})
+
+test('stage log failures that are not plane 5xx or network errors are not replayed', async () => {
+  let attempts = 0
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    stageLogRetryDelayMs: 1,
+    randomImpl: () => 0,
+    fetchImpl: async () => {
+      attempts += 1
+      return jsonResponse(400, {
+        data: null,
+        error: { code: 'OF_BAD_LOG', message: 'bad request' },
+      })
+    },
+  })
+  await assert.rejects(
+    client.putStageLog(testDeploymentId, 'build', { stdout: 'out' }, new AbortController().signal),
+    (error) => /** @type {{ status?: number }} */ (error).status === 400
+  )
+  assert.equal(attempts, 1)
+})

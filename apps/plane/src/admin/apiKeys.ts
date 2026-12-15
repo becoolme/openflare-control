@@ -50,6 +50,7 @@ export const API_KEY_RESOURCES = [
   'd1',
   'r2',
   'queues',
+  'k2',
   'hyperdrive',
   'pg',
   'workflows',
@@ -110,12 +111,14 @@ interface OpAuthorizationInput {
  * - DROP/STORAGE_PURGE need their server-minted payload discriminator. Those
  *   kinds are not accepted by the client-facing generic op endpoint, so that
  *   discriminator is control-plane attestation rather than a client claim.
- * - K2/vectorize do not yet have first-class API-key resources. Their purge
- *   operations remain under the deliberately broad `cells:write` scope, the
- *   same effective scope their management paths had when this matrix was
- *   introduced. CACHE_PURGE is a team-level lifecycle mutation because its
- *   endpoint is team-scoped; AE_QUERY remains the cell-level read surface it
- *   had before resource scopes existed.
+ * - K2 has its own first-class API-key resource, so a DROP with payload
+ *   kind `k2` needs `k2:write`, matching the stream management routes.
+ *   Vectorize does not yet have one: its purge operation remains under the
+ *   deliberately broad `cells:write` scope, the same effective scope its
+ *   management path had when this matrix was introduced. CACHE_PURGE is a
+ *   team-level lifecycle mutation because its endpoint is team-scoped;
+ *   AE_QUERY remains the cell-level read surface it had before resource
+ *   scopes existed.
  */
 export function opScope(input: OpAuthorizationInput): string | null {
   if (input.channel === 'd1') return 'd1:write'
@@ -176,7 +179,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
           : undefined
       if (kind === 'd1') return 'd1:write'
       if (kind === 'queue') return 'queues:write'
-      if (kind === 'k2') return 'cells:write'
+      if (kind === 'k2') return 'k2:write'
       return null
     }
     case 'STORAGE_PURGE': {
@@ -204,6 +207,7 @@ const CELL_OP_LEDGER_SCOPES = [
   'd1:write',
   'queues:read',
   'queues:write',
+  'k2:write',
   'workflows:read',
   'workflows:write',
   'workers:read',

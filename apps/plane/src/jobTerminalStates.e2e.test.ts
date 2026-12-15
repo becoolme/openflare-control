@@ -61,6 +61,7 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
       gitRunnerToken: GIT_RUNNER,
       gitRunnerLeaseMs: 60_000,
       githubWebhookSecret: WEBHOOK_SECRET,
+      githubAppId: '123456',
       backupToken: BACKUP_RUNNER,
       gitBinding: githubBinding.deps,
     })
