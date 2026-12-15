@@ -479,6 +479,53 @@ describe('live tail stream', () => {
     }
   })
 
+  it('holds back internal poll records unless kind=internal is requested', async () => {
+    vi.useFakeTimers()
+    const hub = new TailHub()
+    const state = baseState()
+    const app = tailApp(state, hub, asMemberKey)
+    const poll = {
+      id: '2026-01-10:2',
+      seq: 2,
+      kind: 'outcome',
+      message: 'GET http://of-wu/of/waituntil',
+      meta: { url: 'http://of-wu/of/waituntil' },
+    } as Partial<WrittenLogRecord>
+
+    const res = await app.request('/api/v1/observability/tail?team=team-a', {
+      headers: { authorization: 'Bearer ofp_tail' },
+    })
+    expect(res.status).toBe(200)
+    const reader = res.body!.getReader()
+    try {
+      expect(decode((await reader.read()).value)).toContain(': connected')
+      hub.publish([logRecord(poll), logRecord({ id: '2026-01-10:3', seq: 3, message: 'app-row' })])
+      const chunk = decode((await reader.read()).value)
+      expect(chunk).toContain('app-row')
+      expect(chunk).not.toContain('waituntil')
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+
+    const internalRes = await app.request('/api/v1/observability/tail?team=team-a&kind=internal', {
+      headers: { authorization: 'Bearer ofp_tail' },
+    })
+    expect(internalRes.status).toBe(200)
+    const internalReader = internalRes.body!.getReader()
+    try {
+      expect(decode((await internalReader.read()).value)).toContain(': connected')
+      hub.publish([
+        logRecord({ id: '2026-01-10:4', seq: 4, message: 'app-row-2' }),
+        logRecord({ ...poll, id: '2026-01-10:5', seq: 5 }),
+      ])
+      const chunk = decode((await internalReader.read()).value)
+      expect(chunk).toContain('waituntil')
+      expect(chunk).not.toContain('app-row-2')
+    } finally {
+      await internalReader.cancel().catch(() => {})
+    }
+  })
+
   it('intersects the member key team subset when the tail scope is computed', async () => {
     const hub = new TailHub()
     const state = baseState()

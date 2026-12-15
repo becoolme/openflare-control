@@ -1,3 +1,4 @@
+import { internalPollKind } from './internal.js'
 import { REQUEST_BODY_HARD_MAX_BYTES, sanitizeRequestBody } from './requestBody.js'
 import type { LogWriteRecord, RequestBodyMode } from './types.js'
 
@@ -216,7 +217,10 @@ export function parsePushRecords(
       tsMs:
         Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs <= nowMs + MAX_FUTURE_SKEW_MS ? tsMs : nowMs,
       level: cleanText(r.level ?? 'info', 16),
-      kind: cleanText(r.kind ?? '', 32),
+      // Internal runtime polls arrive as outcome rows; relabel them at
+      // ingest so stored rows (and the queries over them) can tell them
+      // apart from application traffic without matching URL text.
+      kind: internalPollKind(cleanText(r.kind ?? '', 32), { message, meta }),
       message,
       outcome: typeof r.outcome === 'string' ? cleanText(r.outcome, 32) : null,
       status:

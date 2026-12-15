@@ -10,6 +10,7 @@ import { ingestTraffic } from '../traffic/store.js'
 import type { Pool } from 'pg'
 import { withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
+import { INTERNAL_LOG_KIND, isInternalPollRecord } from '../logstore/internal.js'
 import { parsePushRecords } from '../logstore/push.js'
 
 import type { AppDeps } from '../routes.js'
@@ -215,13 +216,19 @@ export function registerCellTelemetryRoutes(
         if (!worker || worker.includes('\0') || !Number.isSafeInteger(seq) || seq < 0) continue
         const ts = Math.trunc(Number(r.tsMs))
         const status = Number(r.status)
+        const kind = field(String(r.kind ?? ''), 32)
+        const message = field(String(r.message ?? ''), 4096)
         const row = [
           worker,
           seq,
           Number.isSafeInteger(ts) ? ts : Date.now(),
           field(String(r.level ?? 'info'), 16),
-          field(String(r.kind ?? ''), 32),
-          field(String(r.message ?? ''), 4096),
+          // Same ingest relabelling as the log-store parser: internal
+          // runtime polls are stored under the distinct internal kind.
+          // This fallback table carries no meta, so the rendered
+          // outcome message is the available poll signal.
+          isInternalPollRecord({ kind, message }) ? INTERNAL_LOG_KIND : kind,
+          message,
           typeof r.outcome === 'string' ? field(r.outcome, 32) : null,
           Number.isInteger(status) && status >= -2147483648 && status <= 2147483647 ? status : null,
           typeof r.code === 'string' ? field(r.code, 64) : null,

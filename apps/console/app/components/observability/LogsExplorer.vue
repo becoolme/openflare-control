@@ -753,8 +753,8 @@ const timelineMetaOf = (row: LogRow) => {
       >
       <UiSelect v-model="form.kind" :aria-label="t('ops.kind')"
         ><option value="">{{ t('ops.allKinds') }}</option
-        ><option>log</option><option>exception</option><option>outcome</option
-        ><option>cron</option></UiSelect
+        ><option>log</option><option>exception</option><option>outcome</option><option>cron</option
+        ><option>internal</option></UiSelect
       >
       <input
         v-model="form.status"

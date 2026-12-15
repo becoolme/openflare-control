@@ -35,6 +35,7 @@
       "fields": [
         "afterId",
         "before",
+        "includeInternal",
         "kind",
         "level",
         "limit",
