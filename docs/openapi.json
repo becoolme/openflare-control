@@ -828,6 +828,85 @@
         "x-mcp": false
       }
     },
+    "/api/v1/auth/invites/accept": {
+      "post": {
+        "operationId": "post_auth_invites_accept",
+        "summary": "Accept an invitation as your existing member user",
+        "description": "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^ofi_[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "teamId": {
+                          "type": "string"
+                        },
+                        "teamRole": {
+                          "type": "string",
+                          "enum": [
+                            "deployer",
+                            "viewer"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "teamId",
+                        "teamRole"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/auth/member-api-keys": {
       "get": {
         "operationId": "get_auth_member_api_keys",
@@ -2453,6 +2532,157 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/auth/password-reset": {
+      "post": {
+        "operationId": "post_auth_password_reset",
+        "summary": "Ask for a password reset link by email",
+        "description": "Unauthenticated. Always 202, whether or not the address has a user. With SMTP and CONSOLE_PUBLIC_ORIGIN configured (`emailDelivery`), the enabled user that owns the address gets a single-use `ofr_` link valid for one hour. Requests are limited per client address (429 OF_RATE_LIMITED with Retry-After) and per email address (silently: no further email).",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "emailDelivery": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "accepted",
+                        "emailDelivery"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/auth/password-reset/complete": {
+      "post": {
+        "operationId": "post_auth_password_reset_complete",
+        "summary": "Set a new password with a reset link",
+        "description": "Unauthenticated. Sets the password of the link's user and ends every session it has (for an owner or admin also the `ofk_` API keys its sessions minted; for a member its credential-derived MCP grants). Second factors stay. The link and the user's other open links stop working. 404 OF_PASSWORD_RESET_INVALID for an unknown, used or expired link or a disabled user, limited per client address (429 OF_RATE_LIMITED); weak passwords 400 OF_PASSWORD_WEAK. Audited as `auth.password_reset.completed`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^ofr_[0-9a-f]{64}$"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "token",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "sessionsRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "sessionsRevoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -28971,6 +29201,767 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/invites": {
+      "get": {
+        "operationId": "get_invites",
+        "summary": "List invitations",
+        "description": "Owner or admin only. The newest 200, any status.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "invites": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "email": {
+                                "type": "string"
+                              },
+                              "platformRole": {
+                                "type": "string",
+                                "enum": [
+                                  "admin",
+                                  "member"
+                                ]
+                              },
+                              "teamId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "teamRole": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "deployer",
+                                      "viewer"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "accepted",
+                                  "revoked",
+                                  "expired"
+                                ]
+                              },
+                              "createdBy": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "expiresAt": {
+                                "type": "string"
+                              },
+                              "acceptedBy": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "acceptedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "revokedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "email",
+                              "platformRole",
+                              "teamId",
+                              "teamRole",
+                              "status",
+                              "createdBy",
+                              "createdAt",
+                              "expiresAt",
+                              "acceptedBy",
+                              "acceptedAt",
+                              "revokedAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "invites"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_invites",
+        "summary": "Invite someone to become a console user",
+        "description": "Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "platformRole": {
+                    "type": "string",
+                    "enum": [
+                      "admin",
+                      "member"
+                    ]
+                  },
+                  "teamId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "teamRole": {
+                    "type": "string",
+                    "enum": [
+                      "deployer",
+                      "viewer"
+                    ]
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "invite": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "platformRole": {
+                              "type": "string",
+                              "enum": [
+                                "admin",
+                                "member"
+                              ]
+                            },
+                            "teamId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "teamRole": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "deployer",
+                                    "viewer"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "accepted",
+                                "revoked",
+                                "expired"
+                              ]
+                            },
+                            "createdBy": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            },
+                            "acceptedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "acceptedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "email",
+                            "platformRole",
+                            "teamId",
+                            "teamRole",
+                            "status",
+                            "createdBy",
+                            "createdAt",
+                            "expiresAt",
+                            "acceptedBy",
+                            "acceptedAt",
+                            "revokedAt"
+                          ]
+                        },
+                        "token": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "emailSent": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "invite",
+                        "token",
+                        "url",
+                        "path",
+                        "emailSent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/invites/{id}": {
+      "delete": {
+        "operationId": "delete_invites_by_id",
+        "summary": "Revoke an invitation",
+        "description": "Owner or admin only; an admin invitation needs an owner. Only a pending invitation can be revoked (409 OF_INVITE_NOT_PENDING). Audited as `invite.revoke`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "invite": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "platformRole": {
+                              "type": "string",
+                              "enum": [
+                                "admin",
+                                "member"
+                              ]
+                            },
+                            "teamId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "teamRole": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "deployer",
+                                    "viewer"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "accepted",
+                                "revoked",
+                                "expired"
+                              ]
+                            },
+                            "createdBy": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            },
+                            "acceptedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "acceptedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "email",
+                            "platformRole",
+                            "teamId",
+                            "teamRole",
+                            "status",
+                            "createdBy",
+                            "createdAt",
+                            "expiresAt",
+                            "acceptedBy",
+                            "acceptedAt",
+                            "revokedAt"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "invite"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/invites/accept": {
+      "post": {
+        "operationId": "post_invites_accept",
+        "summary": "Accept an invitation as a new console user",
+        "description": "Unauthenticated. Creates the user with the invitation's email and role, the chosen login and password, and for a member the invitation's team grant; then sign in with `POST /api/v1/auth/sign-in`. The token works once (404 OF_INVITE_INVALID otherwise, limited per client address like inspect). Taken, retired or reserved logins are refused (409 OF_USER_EXISTS), as is an email that meanwhile has a user (409 OF_USER_EMAIL_TAKEN); weak passwords 400 OF_PASSWORD_WEAK. Audited as `invite.accept`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^ofi_[0-9a-f]{64}$"
+                  },
+                  "login": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "displayName": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "token",
+                  "login",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "login": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "displayName": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "owner",
+                                "admin",
+                                "member"
+                              ]
+                            },
+                            "disabled": {
+                              "type": "boolean"
+                            },
+                            "disabledAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "hasPassword": {
+                              "type": "boolean"
+                            },
+                            "hasSecondFactor": {
+                              "type": "boolean"
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "createdBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastSignInAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "passwordUpdatedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "login",
+                            "email",
+                            "displayName",
+                            "role",
+                            "disabled",
+                            "disabledAt",
+                            "hasPassword",
+                            "hasSecondFactor",
+                            "createdAt",
+                            "createdBy",
+                            "lastSignInAt",
+                            "passwordUpdatedAt"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "user"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/invites/inspect": {
+      "post": {
+        "operationId": "post_invites_inspect",
+        "summary": "Describe an invitation by its token",
+        "description": "Unauthenticated. 404 OF_INVITE_INVALID for an unknown, used, revoked or expired token; failures are limited per client address (429 OF_RATE_LIMITED with Retry-After). `existingUser` means the email already has a user, which signs in and accepts with `POST /api/v1/auth/invites/accept`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^ofi_[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "platformRole": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "member"
+                          ]
+                        },
+                        "teamId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "teamName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "teamRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "deployer",
+                                "viewer"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "invitedBy": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "existingUser": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "platformRole",
+                        "teamId",
+                        "teamName",
+                        "teamRole",
+                        "invitedBy",
+                        "expiresAt",
+                        "existingUser"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/maintenance/prune": {
       "post": {
         "operationId": "post_maintenance_prune",
@@ -36790,6 +37781,86 @@
                         "createdBy",
                         "lastSignInAt",
                         "passwordUpdatedAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/users/{login}/password-reset-link": {
+      "post": {
+        "operationId": "post_users_by_login_password_reset_link",
+        "summary": "Generate a password reset link for a console user",
+        "description": "Owner or admin only; an owner or admin target needs an owner (403 OF_USERS_OWNER_REQUIRED). For installations without SMTP: hand the single-use link over yourself. It is valid for 24 hours and returned once. Disabled users are refused (409 OF_USER_DISABLED). Audited as `user.password_reset_link`.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "token": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "token",
+                        "url",
+                        "path",
+                        "expiresAt"
                       ]
                     }
                   },
