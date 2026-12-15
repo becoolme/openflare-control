@@ -1405,6 +1405,9 @@ test('backup-runner defaults to requiring encryption and maps the explicit opt-o
   assert.equal(env.BACKUP_ALLOW_PLAINTEXT, '${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-0}')
   assert.equal(env.BACKUP_PG_DUMP_TIMEOUT_MS, '${OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS:-3600000}')
   assert.equal(env.BACKUP_ARCHIVE_TIMEOUT_MS, '${OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS:-21600000}')
+  assert.equal(env.BACKUP_PG_CONNECT_TIMEOUT_MS, '${OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS:-30000}')
+  assert.equal(env.BACKUP_PG_LOCK_TIMEOUT_MS, '${OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS:-300000}')
+  assert.equal(env.BACKUP_JOB_TIMEOUT_MS, '${OPENFLARE_BACKUP_JOB_TIMEOUT_MS:-28800000}')
 })
 
 test('plane mounts the backup-runner artifact volume at PLANE_BACKUP_DIR (read-only)', () => {

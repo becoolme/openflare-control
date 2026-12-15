@@ -1,6 +1,35 @@
 import { conciseText, PlaneApiError } from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
+/** Base delay before the single stage-log replay; jitter adds up to this much more. */
+const STAGE_LOG_RETRY_BASE_DELAY_MS = 250
+
+/**
+ * Resolve after `ms`, or reject as soon as `signal` aborts so a cancelled job
+ * never waits out a retry backoff.
+ *
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('delay aborted'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('delay aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /**
  * Decode the plane error envelope out of a non-ok JSON response without ever
  * copying the response body wholesale into the error.
@@ -36,13 +65,19 @@ function planeErrorForResponse(status, payload, step) {
  */
 export class PlaneClient {
   /**
-   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch }} options
+   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch, stageLogRetryDelayMs?: number, randomImpl?: () => number }} options
    */
   constructor(options) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.token = options.token
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.fetchImpl = options.fetchImpl ?? fetch
+    const retryDelayMs = options.stageLogRetryDelayMs
+    this.stageLogRetryDelayMs =
+      retryDelayMs !== undefined && Number.isFinite(retryDelayMs) && retryDelayMs >= 0
+        ? retryDelayMs
+        : STAGE_LOG_RETRY_BASE_DELAY_MS
+    this.randomImpl = options.randomImpl ?? Math.random
   }
 
   /**
@@ -271,7 +306,23 @@ export class PlaneClient {
         (error.status !== 0 && error.status < 500)
       )
         throw error
-      // Replaying the same attempt and bytes also covers a lost success response.
+      // Replaying the same attempt and bytes also covers a lost success
+      // response, but an instant replay doubles the diagnostic write load on
+      // an already-overloaded plane fleet-wide. Wait a small bounded,
+      // jittered backoff first (base delay plus up to one base delay of
+      // jitter, decorrelating runners); an abort during the wait cancels
+      // the replay and surfaces the original failure instead.
+      const randomSample = Number(this.randomImpl())
+      const jitterFraction = Number.isFinite(randomSample)
+        ? Math.min(1, Math.max(0, randomSample))
+        : 0
+      const delayMs = this.stageLogRetryDelayMs + this.stageLogRetryDelayMs * jitterFraction
+      try {
+        await abortableDelay(delayMs, signal)
+      } catch {
+        throw error
+      }
+      if (signal.aborted) throw error
       await save()
     }
   }

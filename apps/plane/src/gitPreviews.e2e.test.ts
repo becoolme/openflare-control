@@ -73,6 +73,7 @@ maybe('pull request previews', () => {
       adminToken: TOKEN,
       secrets: CIPHER,
       githubWebhookSecret: WEBHOOK_SECRET,
+      githubAppId: '123456',
       gitRunnerToken: RUNNER_TOKEN,
       previewDomain: PREVIEW_DOMAIN,
       gitBinding: githubBinding.deps,

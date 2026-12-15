@@ -20,7 +20,11 @@ import { registerCellVolumeBackupRoutes } from '../cellVolumeBackups.js'
 import { registerCellVolumeRestoreRoutes } from '../cellVolumeRestores.js'
 
 import { registerCellArtifactRoutes } from './cellArtifactRoutes.js'
-import { registerCellOpsAckRoutes, registerCellOpsReadRoutes } from './cellOpsRoutes.js'
+import {
+  parseCellOpsPullLimit,
+  registerCellOpsAckRoutes,
+  registerCellOpsReadRoutes,
+} from './cellOpsRoutes.js'
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
 
 import type { AppDeps } from '../routes.js'
@@ -482,17 +486,21 @@ export function registerInternalCellRoutes(
   })
 
   // D1 ops: PENDING, unexpired rows in SERIAL order. The cell dedupes by id;
-  // the ACK moves the row terminal.
+  // the ACK moves the row terminal. The `?limit=` contract is the same one
+  // as the generic cell-ops pull (default 64, hard cap 100, invalid values
+  // are a 400) — the cell asks for 64 here too, and strict seq order keeps
+  // per-database write order on this channel.
   app.get('/api/internal/clusters/:clusterId/of/d1-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      const limit = parseCellOpsPullLimit(c.req.query('limit'))
       const { rows } = await deps.pool.query(
         `select id, seq, database_id, kind, payload, expires_at
            from plane_d1_ops
           where cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
-          order by seq limit 100`,
-        [cellId]
+          order by seq limit $2`,
+        [cellId, limit]
       )
       return c.json({
         data: {

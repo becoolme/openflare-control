@@ -707,7 +707,9 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       // invalid schedule ID
       await id.fill('bad id!')
       await addBtn.click()
-      expect(await alert.textContent()).toBe('Invalid schedule ID')
+      expect(await alert.textContent()).toBe(
+        'Invalid schedule ID — use letters, digits, . _ : - only, up to 128 characters.'
+      )
       // invalid expression is rejected by the preview on save
       await id.fill('broken')
       await expr.fill('not a cron')

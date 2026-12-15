@@ -307,9 +307,15 @@ function listenerLabel(p: ContainerPublicPort): string {
             <span v-else class="mono dim">{{ p.allowCidrs.join(', ') }}</span>
           </td>
           <td>
-            <UiBadge :tone="listenerTone(p)" dot :title="p.listener?.error ?? undefined">{{
-              listenerLabel(p)
-            }}</UiBadge>
+            <UiBadge :tone="listenerTone(p)" dot>{{ listenerLabel(p) }}</UiBadge>
+            <div
+              v-if="p.listener?.error"
+              class="spa-listener-error"
+              role="alert"
+              :data-listener-error="p.portName"
+            >
+              {{ p.listener.error }}
+            </div>
           </td>
           <td style="text-align: right; white-space: nowrap">
             <UiButton variant="secondary" size="sm" @click="openEdit(p)">Edit</UiButton>
@@ -444,5 +450,12 @@ function listenerLabel(p: ContainerPublicPort): string {
   font-size: 12px;
   padding: 0 16px 12px;
   margin: 0;
+}
+.spa-listener-error {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--err);
+  overflow-wrap: anywhere;
 }
 </style>

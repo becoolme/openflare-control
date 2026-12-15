@@ -53,9 +53,6 @@ jobs:
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
       - run: pnpm --filter openflare-backup-runner test
-      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
-      # harness must run explicitly because node --test does not discover it.
-      - run: bash scripts/install/test/run-tests.sh
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
@@ -78,6 +75,31 @@ jobs:
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
+
+  # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
+  # harness must run explicitly because node --test does not discover it.
+  # Sharded like ci.yml's installer job: unsharded, the harness alone
+  # outgrew the quality job's 15-minute budget.
+  installer:
+    name: installer (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/install/test/run-tests.sh
+        env:
+          INSTALLER_TEST_SHARD: ${{ matrix.shard }}/3
 
   static-invariants:
     runs-on: ubuntu-24.04

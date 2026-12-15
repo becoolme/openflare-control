@@ -1091,6 +1091,22 @@ test('release publication is blocked by release-quality checks and green main CI
   ]) {
     assert.ok(qualitySteps.includes(command), `release quality gate is missing ${command}`)
   }
+  const installer = security.jobs.installer
+  assert.ok(installer, 'release security workflow must run the installer harness')
+  const shards = installer.strategy?.matrix?.shard ?? []
+  const harness = installer.steps.find(
+    (step) => step.run === 'bash scripts/install/test/run-tests.sh'
+  )
+  assert.ok(harness, 'release installer gate must run scripts/install/test/run-tests.sh')
+  const shardSpec = harness.env?.INSTALLER_TEST_SHARD
+  assert.equal(shardSpec, `\${{ matrix.shard }}/${shards.length}`)
+  assert.deepEqual(
+    shards,
+    Array.from({ length: shards.length }, (_, i) => i + 1),
+    'every installer shard must run before a release publishes'
+  )
+  assert.notEqual(installer['continue-on-error'], true)
+  assert.equal(installer.if, undefined, 'the release installer gate must not be skippable')
 
   const images = parseYaml(
     readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')

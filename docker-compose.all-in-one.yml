@@ -1024,6 +1024,9 @@ services:
       # policy): changing them recreates the runner through Compose.
       BACKUP_PG_DUMP_TIMEOUT_MS: ${OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS:-3600000}
       BACKUP_ARCHIVE_TIMEOUT_MS: ${OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS:-21600000}
+      BACKUP_PG_CONNECT_TIMEOUT_MS: ${OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS:-30000}
+      BACKUP_PG_LOCK_TIMEOUT_MS: ${OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS:-300000}
+      BACKUP_JOB_TIMEOUT_MS: ${OPENFLARE_BACKUP_JOB_TIMEOUT_MS:-28800000}
       # Public age recipients (age1… or ssh-ed25519 …, comma-separated). Set,
       # every artifact is sealed as .tar.gz.age; the matching identity stays
       # OFF this host and is only needed by scripts/restore.sh. Empty makes

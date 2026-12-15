@@ -38,6 +38,7 @@ const confirmPublish = ref(false)
 const busy = ref(false)
 const uploading = ref(false)
 const failure = ref('')
+const failureDetail = ref('')
 const result = ref('')
 function openOrReload() {
   if (!modules.value.length || !dirty.value) {
@@ -54,6 +55,7 @@ async function edit() {
   modules.value = []
   snapshot.value = ''
   failure.value = ''
+  failureDetail.value = ''
   result.value = ''
   try {
     const state = await consoleApi<{ activeVersionId: string | null }>(base + '/deployment-state')
@@ -76,7 +78,9 @@ async function edit() {
     main.value = file.value = src.mainModule
     snapshot.value = JSON.stringify({ modules: modules.value, main: main.value })
   } catch (e) {
-    failure.value = e instanceof Error ? e.message : String(e)
+    failure.value =
+      'Could not load the source — try opening the source editor again. If it keeps failing, check the worker’s cell is reachable, then escalate with the detail below.'
+    failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
   }
@@ -85,6 +89,7 @@ async function deploy() {
   confirmPublish.value = false
   busy.value = true
   failure.value = ''
+  failureDetail.value = ''
   try {
     const response = await apiDeploySource(props.cell, props.team, props.name, {
       baseVersionId: baseline.value,
@@ -97,7 +102,9 @@ async function deploy() {
     modules.value = []
     snapshot.value = ''
   } catch (e) {
-    failure.value = e instanceof Error ? e.message : String(e)
+    failure.value =
+      'Publish failed — your edits are kept. Fix the error and publish again, or re-open the source editor to reload the active version.'
+    failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
   }
@@ -120,7 +127,13 @@ async function deploy() {
         ></div
       >
     </div>
-    <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
+    <UiBanner v-if="error" tone="err" icon="warn" role="alert">
+      <span>Could not load activity — try Refresh. </span>
+      <details>
+        <summary>Details</summary>
+        {{ error.message }}
+      </details>
+    </UiBanner>
     <template v-else-if="data"
       ><p v-if="!data.logs.length" class="pnl-empty">No log entries</p>
       <table v-else class="tbl"
@@ -194,7 +207,13 @@ async function deploy() {
       ></fieldset
     >
     <p v-else class="pnl-empty">Open the source editor to load the active modules.</p>
-    <UiBanner v-if="failure" tone="err" icon="warn" role="alert">{{ failure }}</UiBanner>
+    <UiBanner v-if="failure" tone="err" icon="warn" role="alert">
+      <span>{{ failure }} </span>
+      <details v-if="failureDetail">
+        <summary>Details</summary>
+        {{ failureDetail }}
+      </details>
+    </UiBanner>
     <p v-if="result" class="pnl-note" role="status">{{ result }}</p>
   </section>
 </template>

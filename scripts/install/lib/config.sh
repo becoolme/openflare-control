@@ -71,7 +71,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
-  OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+  OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
+  OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -334,6 +335,9 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_ALLOW_PLAINTEXT
   reconfigure_load_env_key OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_JOB_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
   reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
@@ -1312,8 +1316,26 @@ render_env_content() {
     ((10#$archive_timeout_ms < 1000 || 10#$archive_timeout_ms > 86400000)); then
     die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS must be 1000..86400000, got $archive_timeout_ms"
   fi
+  local pg_connect_timeout_ms=${OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS:-30000}
+  local pg_lock_timeout_ms=${OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS:-300000}
+  if [[ ! $pg_connect_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$pg_connect_timeout_ms < 1000 || 10#$pg_connect_timeout_ms > 600000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS must be 1000..600000, got $pg_connect_timeout_ms"
+  fi
+  if [[ ! $pg_lock_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$pg_lock_timeout_ms < 1000 || 10#$pg_lock_timeout_ms > 86400000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS must be 1000..86400000, got $pg_lock_timeout_ms"
+  fi
+  local job_timeout_ms=${OPENFLARE_BACKUP_JOB_TIMEOUT_MS:-28800000}
+  if [[ ! $job_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$job_timeout_ms < 60000 || 10#$job_timeout_ms > 604800000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_JOB_TIMEOUT_MS must be 60000..604800000, got $job_timeout_ms"
+  fi
   content+="OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=$((10#$pg_dump_timeout_ms))"$'\n'
   content+="OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=$((10#$archive_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS=$((10#$pg_connect_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS=$((10#$pg_lock_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_JOB_TIMEOUT_MS=$((10#$job_timeout_ms))"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides
   # must keep exactly that policy across in-panel updates, because the
@@ -1400,6 +1422,8 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRUST_MODE
     OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
+    OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS
+    OPENFLARE_BACKUP_JOB_TIMEOUT_MS
     OF_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD
@@ -1593,18 +1617,57 @@ github_secret_copy_must_match_if_present() {
   local source=$1
   local target=$2
   local label=$3
+  local source_sample target_sample cmp_rc=0
+  local source_bytes target_bytes source_sample_bytes target_sample_bytes
 
-  [[ ! -L $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input must not be a symlink: $source"
-  [[ -f $source && -r $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input is not a readable regular file: $source"
-  LC_ALL=C grep -q '[^[:space:]]' "$source" 2>/dev/null || \
-    die_input 'E_GITDEPLOY_INPUT' "$label input must not be empty: $source"
+  validate_github_secret_file_or_die "$label input" "$source"
 
   if [[ ! -e $target && ! -L $target ]]; then
     return 0
   fi
   [[ ! -L $target ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $target"
   [[ -f $target && -r $target ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $target"
-  if ! cmp -s -- "$source" "$target"; then
+
+  # Bound the comparison as well as the copy. `cmp -n` is a GNU extension
+  # (missing from BusyBox), so compare at most limit+1 bytes materialized with
+  # portable dd in the installer-private scratch directory instead. The extra
+  # byte is the oversize witness for a file replaced after validation.
+  source_bytes=$(installer_file_size_bytes "$source") || \
+    die_unavailable 'E_SECRET_FILE' "unable to size secret input file: $source"
+  if ((source_bytes > INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES)); then
+    die_input 'E_GITDEPLOY_INPUT' "$label input exceeds the 1 MiB installer limit: $source"
+  fi
+  target_bytes=$(installer_file_size_bytes "$target") || \
+    die_unavailable 'E_SECRET_FILE' "unable to size secret file: $target"
+  if ((source_bytes != target_bytes)); then
+    die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
+  fi
+
+  source_sample=$(mktemp "$INSTALLER_TMPDIR/github-secret-source.XXXXXX") || \
+    die_unavailable 'E_SECRET_FILE' 'unable to create bounded secret comparison sample'
+  target_sample=$(mktemp "$INSTALLER_TMPDIR/github-secret-target.XXXXXX") || {
+    rm -f -- "$source_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to create bounded secret comparison sample'
+  }
+  if ! dd if="$source" of="$source_sample" \
+       bs=$((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) count=1 2>/dev/null || \
+     ! dd if="$target" of="$target_sample" \
+       bs=$((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) count=1 2>/dev/null; then
+    rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to read bounded secret comparison samples'
+  fi
+  source_sample_bytes=$(installer_file_size_bytes "$source_sample") || source_sample_bytes=-1
+  target_sample_bytes=$(installer_file_size_bytes "$target_sample") || target_sample_bytes=-1
+  if ((source_sample_bytes != source_bytes || target_sample_bytes != source_bytes)); then
+    rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to read complete bounded secret comparison samples'
+  fi
+  cmp -s "$source_sample" "$target_sample" || cmp_rc=$?
+  rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+  if ((cmp_rc > 1)); then
+    die_unavailable 'E_SECRET_FILE' 'unable to compare bounded secret comparison samples'
+  fi
+  if ((cmp_rc != 0)); then
     die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
   fi
 }
@@ -1633,20 +1696,22 @@ write_github_secret_files() {
   fi
   preflight_github_secret_files
   if [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]]; then
-    atomic_copy_file \
+    atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
-      0600
+      0600 \
+      "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
     # The plane (uid 1000) imports this key into its sealed App store at boot;
     # a root-owned copy is unreadable there. The git runner runs as root and
     # can read it either way.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   fi
   if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
-    atomic_copy_file \
+    atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
-      0600
+      0600 \
+      "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
     # The plane validates webhook signatures against this copy and runs as
     # uid 1000.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
@@ -1668,7 +1733,7 @@ write_acme_ca_certificate_files() {
 
   for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
     target="$dir/ca-$index.pem"
-    atomic_copy_file "$host_path" "$target" 0600
+    atomic_copy_file_bounded "$host_path" "$target" 0600 "$INSTALLER_ACME_CA_PEM_MAX_BYTES"
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
       validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
     fi

@@ -509,13 +509,30 @@ remove_github_webhook_route_or_die() {
   log_verbose 'disabled GitHub webhook route removed'
 }
 
+validate_github_webhook_render_or_die() {
+  local tmp=$1
+  local expected_rule_fragment forge_provider
+
+  if grep -Fq '/api/v1' "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render exposes the plane management API path'
+  fi
+  expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)"
+  if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render is not limited to the exact POST webhook path'
+  fi
+  for forge_provider in gitlab gitea; do
+    expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && PathRegexp(\`^/api/integrations/$forge_provider/webhook/gc[a-z0-9]{24}\$\`) && Method(\`POST\`)"
+    if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
+      die_input 'E_TEMPLATE_RENDER' "$forge_provider webhook route render is not limited to the exact POST connection webhook path"
+    fi
+  done
+}
+
 render_github_webhook_configuration_or_die() {
   local template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/github-webhook.template.yml"
-  local tmp="$INSTALLER_TMPDIR/github-webhook.rendered.yml"
-  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+  local tmp=$1
 
   if [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} != 1 ]]; then
-    remove_github_webhook_route_or_die
     return 0
   fi
 
@@ -531,20 +548,24 @@ render_github_webhook_configuration_or_die() {
     die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route requires an exact host'
 
   template_render_file_or_die "$template" "$tmp"
-  if grep -Fq '/api/v1' "$tmp"; then
-    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render exposes the plane management API path'
+  validate_github_webhook_render_or_die "$tmp"
+}
+
+publish_github_webhook_configuration_or_die() {
+  local tmp=$1
+  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+
+  if [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} != 1 ]]; then
+    remove_github_webhook_route_or_die
+    return 0
   fi
-  local expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)"
-  if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
-    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render is not limited to the exact POST webhook path'
-  fi
-  local forge_provider
-  for forge_provider in gitlab gitea; do
-    expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && PathRegexp(\`^/api/integrations/$forge_provider/webhook/gc[a-z0-9]{24}\$\`) && Method(\`POST\`)"
-    if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
-      die_input 'E_TEMPLATE_RENDER' "$forge_provider webhook route render is not limited to the exact POST connection webhook path"
+  if [[ ! -f $tmp ]]; then
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+      log_info 'dry-run: would publish the GitHub webhook route when the target release template is available'
+      return 0
     fi
-  done
+    die_unavailable 'E_TEMPLATE_RENDER' 'internal error: validated GitHub webhook render is missing'
+  fi
   atomic_copy_file "$tmp" "$output" 0644
   log_verbose 'GitHub webhook route rendered'
 }
@@ -554,6 +575,11 @@ render_traefik_configuration() {
   local dynamic_template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/edge-routes.template.yml"
   local static_tmp="$INSTALLER_TMPDIR/traefik.static.rendered.yml"
   local dynamic_tmp="$INSTALLER_TMPDIR/edge-routes.rendered.yml"
+  local webhook_tmp="$INSTALLER_TMPDIR/github-webhook.rendered.yml"
+
+  # The render/publish split must never reuse a temp file validated by an
+  # earlier renderer invocation in the same installer process.
+  rm -f -- "$webhook_tmp" 2>/dev/null || true
 
   release_assert_m3_template_inputs
   if [[ ! -f $static_template || ! -f $dynamic_template ]]; then
@@ -567,6 +593,10 @@ render_traefik_configuration() {
   prepare_traefik_template_values_or_die
   template_render_file_or_die "$static_template" "$static_tmp"
   template_render_file_or_die "$dynamic_template" "$dynamic_tmp"
+  # Render and validate the webhook route before publishing any piece of the
+  # Traefik configuration set. A webhook template/validation failure must not
+  # strand a new static+dynamic pair beside a stale webhook route.
+  render_github_webhook_configuration_or_die "$webhook_tmp"
 
   # Detect a static-content change before the atomic replacement publishes it:
   # a reused Traefik container can keep serving the pre-replacement inode, so
@@ -579,6 +609,6 @@ render_traefik_configuration() {
   fi
   atomic_copy_file "$static_tmp" "$OPENFLARE_TRAEFIK_STATIC_CONFIG" 0644
   atomic_copy_file "$dynamic_tmp" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml" 0644
-  render_github_webhook_configuration_or_die
+  publish_github_webhook_configuration_or_die "$webhook_tmp"
   log_verbose 'Traefik static and dynamic configuration rendered'
 }

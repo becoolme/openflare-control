@@ -44,7 +44,7 @@ async function submitCreate() {
     createOpen.value = false
     createName.value = ''
     await refresh()
-  } else createError.value = t('kv.createFailed')
+  } else createError.value = action.error.value || t('kv.createFailed')
 }
 
 /* row menu + delete */
