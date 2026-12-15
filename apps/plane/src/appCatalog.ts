@@ -14,7 +14,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { CONTAINER_NAME_RE, OfControlError } from 'openflare-control'
 import {
   containerName,
   envName,
@@ -106,8 +106,11 @@ const tokenSchema = z
       'jwt',
       'username',
       'email',
+      'serviceHost',
     ]),
     sensitive: z.boolean(),
+    /** serviceHost only: the stack service key whose container host this token names. */
+    service: z.string().optional(),
     length: z.number().int().positive().optional(),
     bytes: z.number().int().positive().optional(),
     at: z.string().optional(),
@@ -170,6 +173,24 @@ const recipeSchema = z
   })
   .strict()
 
+const stackServiceSchema = z
+  .looseObject({
+    key: z.string().regex(CONTAINER_NAME_RE),
+    primary: z.boolean().optional(),
+    dependsOn: z.array(z.string()),
+    recipe: recipeSchema,
+  })
+  .strict()
+
+const stackSchema = z
+  .looseObject({
+    tokens: z.array(tokenSchema),
+    services: z.array(stackServiceSchema).min(1),
+  })
+  .strict()
+export type CatalogStack = z.infer<typeof stackSchema>
+export type CatalogStackService = CatalogStack['services'][number]
+
 const templateSchema = z.looseObject({
   id: z.string(),
   name: z.string(),
@@ -201,6 +222,7 @@ const templateSchema = z.looseObject({
     })
   ),
   recipe: recipeSchema.optional(),
+  stack: stackSchema.optional(),
 })
 
 const catalogSchema = z.looseObject({
@@ -229,6 +251,83 @@ function emptyCatalog(): Catalog {
     },
     templates: [],
   }
+}
+
+function validateStack(id: string, stack: CatalogStack) {
+  const keys = new Set<string>()
+  for (const service of stack.services) {
+    if (keys.has(service.key))
+      throw new Error(`catalog template ${id} has duplicate service ${service.key}`)
+    keys.add(service.key)
+  }
+  const primaries = stack.services.filter((service) => service.primary === true)
+  if (primaries.length !== 1)
+    throw new Error(`catalog template ${id} must have exactly one primary service`)
+  for (const service of stack.services)
+    for (const dep of service.dependsOn)
+      if (!keys.has(dep))
+        throw new Error(`catalog template ${id} service ${service.key} depends on unknown ${dep}`)
+
+  // Depth-first search; a node reached again while still on the stack is a cycle.
+  const state = new Map<string, 'visiting' | 'done'>()
+  const deps = new Map(stack.services.map((service) => [service.key, service.dependsOn]))
+  const visit = (key: string) => {
+    if (state.get(key) === 'done') return
+    if (state.get(key) === 'visiting')
+      throw new Error(`catalog template ${id} has a dependsOn cycle through ${key}`)
+    state.set(key, 'visiting')
+    for (const dep of deps.get(key) ?? []) visit(dep)
+    state.set(key, 'done')
+  }
+  for (const key of keys) visit(key)
+
+  const stackTokens = new Set(stack.tokens.map((token) => token.token))
+  if (stackTokens.size !== stack.tokens.length)
+    throw new Error(`catalog template ${id} repeats a stack token`)
+  for (const service of stack.services)
+    for (const token of service.recipe.tokens)
+      if (stackTokens.has(token.token))
+        throw new Error(
+          `catalog template ${id} token ${token.token} is declared at stack and service level`
+        )
+  for (const token of [...stack.tokens, ...stack.services.flatMap((s) => s.recipe.tokens)]) {
+    if (token.helper === 'serviceHost' && (!token.service || !keys.has(token.service)))
+      throw new Error(
+        `catalog template ${id} serviceHost token ${token.token} names an unknown service`
+      )
+  }
+}
+
+/**
+ * Sensitive tokens (token.sensitive, the same flag that decides
+ * generatedSecrets) may only be materialized into secrets, never into env,
+ * command, args or domain requests, where they would be readable.
+ */
+function validateSensitiveTokenPlacement(
+  id: string,
+  recipe: z.infer<typeof recipeSchema>,
+  stackTokens: CatalogToken[]
+) {
+  const sensitive = [...stackTokens, ...recipe.tokens]
+    .filter((token) => token.sensitive)
+    .map((token) => token.token)
+  if (sensitive.length === 0) return
+  const exposed = [
+    ...recipe.env.map((entry) => entry.value),
+    ...(recipe.command ?? []),
+    ...(recipe.args ?? []),
+    ...recipe.domainRequests.map((request) => request.requestedHost),
+    ...recipe.settings.filter((s) => s.kind === 'env').map((s) => s.value),
+  ]
+  for (const value of exposed)
+    for (const token of sensitive)
+      if (value.includes(token))
+        throw new Error(`catalog template ${id} uses sensitive token ${token} outside secrets`)
+}
+
+/** The stack of a multi-service template, or null for a single-service one. */
+export function catalogStackOf(template: CatalogTemplate): CatalogStack | null {
+  return template.stack ?? null
 }
 
 /**
@@ -264,10 +363,27 @@ function loadCatalog(): Catalog {
   for (const template of parsed.data.templates) {
     if (ids.has(template.id)) throw new Error(`duplicate catalog template id ${template.id}`)
     ids.add(template.id)
-    if (template.status === 'compatible-current' && !template.recipe)
+    if (template.recipe && template.stack)
+      throw new Error(`catalog template ${template.id} carries both a recipe and a stack`)
+    if (template.status === 'compatible-current' && !template.recipe && !template.stack)
       throw new Error(`compatible catalog template ${template.id} has no recipe`)
-    if (template.status !== 'compatible-current' && template.recipe)
+    if (template.status !== 'compatible-current' && (template.recipe || template.stack))
       throw new Error(`unsupported catalog template ${template.id} carries a recipe`)
+    if (template.stack) validateStack(template.id, template.stack)
+    // Blocked templates describe multi-service upstreams without carrying a stack.
+    if (
+      template.status === 'compatible-current' &&
+      template.features.multiService !== Boolean(template.stack)
+    )
+      throw new Error(`catalog template ${template.id} features.multiService disagrees with stack`)
+    if (template.stack && template.features.serviceCount !== template.stack.services.length)
+      throw new Error(`catalog template ${template.id} features.serviceCount disagrees with stack`)
+    for (const recipe of template.stack
+      ? template.stack.services.map((service) => service.recipe)
+      : template.recipe
+        ? [template.recipe]
+        : [])
+      validateSensitiveTokenPlacement(template.id, recipe, template.stack?.tokens ?? [])
   }
   catalogCache = { file, catalog: parsed.data }
   return parsed.data
@@ -544,6 +660,9 @@ function generateTokenValue(
       return `user${randomBytes(4).toString('hex')}`
     case 'email':
       return `user${randomBytes(4).toString('hex')}@example.test`
+    case 'serviceHost':
+      // Resolved by stack expansion, which knows the container names.
+      throw new Error(`serviceHost token ${token.token} is only valid in a stack template`)
   }
 }
 
