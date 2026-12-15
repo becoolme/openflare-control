@@ -5400,7 +5400,15 @@ export class PlaneOpenApiClient {
       name: string
       creationKey?: string
       template?:
-        'hello' | 'json-api' | 'redirect' | 'kv-d1' | 'cron' | 'durable-object' | 'container'
+        | 'hello'
+        | 'json-api'
+        | 'redirect'
+        | 'kv-d1'
+        | 'cron'
+        | 'durable-object'
+        | 'container'
+        | 'analytics-engine'
+        | 'r2'
       git?: {
         installationId: string
         repositoryOwner: string

@@ -421090,7 +421090,9 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2"
           ]
         },
         "values": [
@@ -421100,7 +421102,9 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2"
         ]
       },
       "base": {
@@ -421169,7 +421173,9 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2"
           ]
         },
         "values": [
@@ -421179,7 +421185,9 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2"
         ]
       },
       "base": {
@@ -421245,7 +421253,9 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2"
           ]
         },
         "values": [
@@ -421255,7 +421265,9 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2"
         ]
       },
       "base": {
@@ -421321,7 +421333,9 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2"
           ]
         },
         "values": [
@@ -421331,7 +421345,9 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2"
         ]
       },
       "base": {

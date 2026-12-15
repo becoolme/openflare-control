@@ -144,6 +144,16 @@ alter table plane_backup_jobs add column if not exists uploads jsonb not null de
 -- by the job sweeper instead of staying 'running' (and blocking enqueue).
 alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
 alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
+-- Lease-expiry reconciliation (#1773): a claim increments attempt_count, a
+-- first lease expiry requeues the job (bounded by BACKUP_MAX_ATTEMPTS), and a
+-- done report that arrives after requeue/terminal reap but inside the late
+-- grace window records its artifact flagged late instead of being fenced out.
+alter table plane_backup_jobs add column if not exists attempt_count int not null default 0;
+alter table plane_backup_jobs add column if not exists late boolean not null default false;
+alter table plane_backup_jobs add column if not exists requeued_at timestamptz;
+-- Rows already running when the column was added were claimed once already;
+-- starting them at zero would grant them an extra requeue beyond the bound.
+update plane_backup_jobs set attempt_count=1 where attempt_count=0 and status='running';
 -- Backups are serialized infrastructure work: at most one job may be pending or
 -- running. Both enqueue paths insert straight into this table, so this partial
 -- unique index — not a check-then-insert read — is what makes enqueue
