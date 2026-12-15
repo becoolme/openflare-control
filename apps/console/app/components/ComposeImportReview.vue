@@ -126,7 +126,7 @@ async function deploy() {
 function changeSummary(service: ComposePreviewService): string {
   if (service.action === 'conflict') return 'already deployed — rename or remove it before import'
   if (service.action === 'resume')
-    return 'matches an interrupted deploy of this exact revision — deploy will resume it'
+    return 'belongs to this exact revision — deploy adopts it instead of conflicting'
   return 'new service'
 }
 </script>
