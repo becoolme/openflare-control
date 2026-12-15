@@ -150,7 +150,10 @@ function when(t: number): string {
 const plot = ref<HTMLElement | null>(null)
 const hoverT = ref<number | null>(null)
 const valuesId = `mc-values-${Math.random().toString(36).slice(2, 9)}`
+const instructionsId = `${valuesId}-instructions`
+const keyboardInspect = ref(false)
 function onMove(e: PointerEvent) {
+  keyboardInspect.value = false
   const box = plot.value?.getBoundingClientRect()
   if (!box || box.width <= 0) return
   const frac = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))
@@ -163,6 +166,7 @@ function onMove(e: PointerEvent) {
   hoverT.value = best
 }
 function onLeave() {
+  keyboardInspect.value = false
   hoverT.value = null
 }
 function visibleBuckets() {
@@ -174,6 +178,8 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (hoverT.value !== null) {
       event.preventDefault()
+      event.stopPropagation()
+      keyboardInspect.value = false
       hoverT.value = null
     }
     return
@@ -197,6 +203,7 @@ function onKeydown(event: KeyboardEvent) {
   else if (event.key === 'End') next = buckets.length - 1
   if (next === null) return
   event.preventDefault()
+  keyboardInspect.value = true
   hoverT.value = buckets[next]!
 }
 const hover = computed(() => {
@@ -213,7 +220,7 @@ const hover = computed(() => {
 })
 const bucketText = computed(() => {
   const current = hover.value
-  if (!current) return 'Use the arrow keys to inspect values; Home and End move to the ends.'
+  if (!keyboardInspect.value || !current) return ''
   const values = current.rows
     .map((row) => `${row.label}: ${row.v === null ? 'no sample' : fmt(row.v)}`)
     .join('; ')
@@ -240,12 +247,15 @@ const bucketText = computed(() => {
       data-plot
       tabindex="0"
       :aria-label="`${title}. Interactive chart values.`"
-      :aria-describedby="valuesId"
+      :aria-describedby="`${instructionsId} ${valuesId}`"
       @pointermove="onMove"
       @pointerdown="onMove"
       @pointerleave="onLeave"
       @keydown="onKeydown"
     >
+      <span :id="instructionsId" class="sr-only"
+        >Use the arrow keys to inspect values; Home and End move to the ends.</span
+      >
       <span :id="valuesId" class="sr-only" aria-live="polite">{{ bucketText }}</span>
       <!-- A fixed ceiling (100% for ratios) is implied by the unit; only an
            auto-scaled axis needs its top labelled. -->

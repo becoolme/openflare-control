@@ -218,10 +218,12 @@ describe('MetricChart keyboard inspection', () => {
     })
     const plot = w.get('[data-plot]')
     expect(plot.attributes('tabindex')).toBe('0')
-    const describedBy = plot.attributes('aria-describedby')
-    expect(describedBy).toBeTruthy()
-    const live = document.getElementById(describedBy!)!
-    expect(live.textContent).toContain('arrow keys')
+    const describedBy = plot.attributes('aria-describedby')?.split(/\s+/)
+    expect(describedBy).toHaveLength(2)
+    const instructions = document.getElementById(describedBy![0]!)!
+    const live = document.getElementById(describedBy![1]!)!
+    expect(instructions.textContent).toContain('arrow keys')
+    expect(live.textContent).toBe('')
 
     keydown(plot.element, 'ArrowLeft')
     await nextTick()
@@ -233,9 +235,26 @@ describe('MetricChart keyboard inspection', () => {
     keydown(plot.element, 'End')
     await nextTick()
     expect(w.get('[data-tooltip]').text()).toContain('30%')
+    let escapedToParent = false
+    plot.element.parentElement!.addEventListener('keydown', () => (escapedToParent = true))
     keydown(plot.element, 'Escape')
     await nextTick()
     expect(w.find('[data-tooltip]').exists()).toBe(false)
+    expect(live.textContent).toBe('')
+    expect(escapedToParent).toBe(false)
+
+    // Pointer hover remains visual-only: continuously mirroring it into the
+    // live region would flood screen readers with announcements.
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(live.textContent).toContain('30%')
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 600 }) as DOMRect
+    plot.element.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: 600 })
+    )
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(true)
+    expect(live.textContent).toBe('')
     w.unmount()
   })
 })
