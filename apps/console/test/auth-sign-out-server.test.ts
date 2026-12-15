@@ -8,8 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 /**
  * Boots the real console server against a fake plane whose sign-out answer
- * is controlled per test, then exercises POST /api/v1/auth/sign-out: only a
- * plane-confirmed revocation may clear the cookie and report success.
+ * is controlled per test, then exercises POST /api/v1/auth/sign-out and a
+ * sign-in that replaces a previous session: only a plane-confirmed
+ * revocation may clear the cookie, report success, or issue a new cookie.
  */
 
 let consoleProc: ChildProcess
@@ -18,13 +19,30 @@ let publicDir = ''
 let consolePort = 0
 let planeBehavior: { status: number; hang?: boolean } = { status: 200 }
 const planeRequests: string[] = []
+const PREVIOUS_TOKEN = 'ofs_' + 'a'.repeat(64)
+const NEW_TOKEN = 'ofs_' + 'b'.repeat(64)
 
 beforeAll(async () => {
   publicDir = await mkdtemp(join(tmpdir(), 'openflare-console-signout-'))
   await writeFile(join(publicDir, 'index.html'), '<!doctype html><title>console</title>')
 
   plane = createServer((req, res) => {
-    planeRequests.push(`${req.method} ${req.url}`)
+    planeRequests.push(`${req.method} ${req.url} ${req.headers.authorization ?? ''}`)
+    if (req.url?.includes('/api/v1/auth/sign-in')) {
+      res.writeHead(201, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          data: {
+            token: NEW_TOKEN,
+            principal: { kind: 'admin', login: 'admin' },
+            session: { expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+            secondFactorRequired: false,
+            secondFactorMethods: [],
+          },
+        })
+      )
+      return
+    }
     if (planeBehavior.hang) {
       // A dead mid-flight connection is the fast, deterministic form of a
       // network failure for the console's fetch.
@@ -82,9 +100,32 @@ function signOutRequest() {
     method: 'POST',
     headers: {
       'x-openflare-console-request': '1',
-      cookie: 'of_session=ofs_' + 'a'.repeat(64),
+      cookie: `of_session=${PREVIOUS_TOKEN}`,
     },
   })
+}
+
+function signInRequest(withPrevious = true) {
+  return fetch(`http://127.0.0.1:${consolePort}/api/v1/auth/sign-in`, {
+    method: 'POST',
+    headers: {
+      'x-openflare-console-request': '1',
+      'content-type': 'application/json',
+      ...(withPrevious ? { cookie: `of_session=${PREVIOUS_TOKEN}` } : {}),
+    },
+    body: JSON.stringify({ login: 'admin', password: 'console-signout-password' }),
+  })
+}
+
+function setCookies(res: Response) {
+  const headers = res.headers as Headers & { getSetCookie?: () => string[] }
+  return headers.getSetCookie?.().join('\n') ?? res.headers.get('set-cookie') ?? ''
+}
+
+function planeSawSignOut(token: string) {
+  return planeRequests.some(
+    (r) => r.includes('/api/v1/auth/sign-out') && r.includes(`Session ${token}`)
+  )
 }
 
 describe('console server sign-out', () => {
@@ -120,5 +161,56 @@ describe('console server sign-out', () => {
     const res = await signOutRequest()
     expect(res.status).toBe(502)
     expect(res.headers.get('set-cookie') ?? '').not.toMatch(/of_session=;/)
+  })
+})
+
+describe('console server sign-in replacing a previous session', () => {
+  it('issues the new cookie when the plane confirms the previous session ended', async () => {
+    planeBehavior = { status: 200 }
+    planeRequests.length = 0
+    const res = await signInRequest()
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.data.principal.login).toBe('admin')
+    expect(JSON.stringify(body)).not.toContain(NEW_TOKEN)
+    expect(setCookies(res)).toContain(`of_session=${NEW_TOKEN}`)
+    expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
+  })
+
+  it('issues no new cookie and answers 502 when the plane does not confirm the previous session ended', async () => {
+    planeBehavior = { status: 500 }
+    planeRequests.length = 0
+    const res = await signInRequest()
+    expect(res.status).toBe(502)
+    const body = await res.json()
+    expect(body.error.code).toBe('OF_SIGN_IN_FAILED')
+    const cookies = setCookies(res)
+    // No new session reaches the browser, and the previous cookie is kept
+    // so the user can retry the sign-in instead of being told it replaced
+    // a session that is still live on the plane.
+    expect(cookies).not.toContain(NEW_TOKEN)
+    expect(cookies).not.toMatch(/of_session=;/)
+    expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
+    // The just-issued token is revoked again rather than left live but
+    // undisclosed.
+    expect(planeSawSignOut(NEW_TOKEN)).toBe(true)
+  })
+
+  it('issues no new cookie and answers 502 when revoking the previous session cannot reach the plane', async () => {
+    planeBehavior = { status: 200, hang: true }
+    planeRequests.length = 0
+    const res = await signInRequest()
+    expect(res.status).toBe(502)
+    expect(setCookies(res)).not.toContain(NEW_TOKEN)
+    expect(planeSawSignOut(PREVIOUS_TOKEN)).toBe(true)
+  })
+
+  it('signs in without any revocation when there is no previous session', async () => {
+    planeBehavior = { status: 500 }
+    planeRequests.length = 0
+    const res = await signInRequest(false)
+    expect(res.status).toBe(201)
+    expect(setCookies(res)).toContain(`of_session=${NEW_TOKEN}`)
+    expect(planeRequests.some((r) => r.includes('/api/v1/auth/sign-out'))).toBe(false)
   })
 })

@@ -152,8 +152,7 @@ async function verify() {
             method.value = methods.value[0] ?? 'recovery'
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
-            startOver()
-            error.value = t('signIn.error.expired')
+            if (await startOver()) error.value = t('signIn.error.expired')
             return
           }
           // Unavailable: the notice under the hint already says why.
@@ -182,8 +181,7 @@ async function verify() {
     }
     const ended = ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(body?.error?.code ?? '')
     if (ended) {
-      startOver()
-      error.value = t('signIn.error.expired')
+      if (await startOver()) error.value = t('signIn.error.expired')
       return
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
@@ -205,19 +203,32 @@ const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
   recovery: t('signIn.method.recovery'),
 }))
 
-/** Back to the password step; the half-finished session is dropped. */
-function startOver() {
+/** Back to the password step, once the half-finished session is confirmed
+ *  ended. On failure the second-factor step stays up with an error: the
+ *  cookie still presents that session, so claiming a fresh start would be
+ *  wrong. Returns whether the password step was restored. */
+async function startOver(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/v1/auth/sign-out', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'x-openflare-console-request': '1' },
+    })
+    const body = (await res.json().catch(() => null)) as {
+      data?: { signedOut?: boolean }
+    } | null
+    if (!res.ok || body?.data?.signedOut !== true) throw new Error('sign-out not confirmed')
+  } catch {
+    error.value = t('signIn.error.unreachablePlane')
+    return false
+  }
   step.value = 'password'
   method.value = 'totp'
   reported.value = undefined
   passkeyBlocked.value = null
   code.value = ''
   error.value = null
-  void fetch('/api/v1/auth/sign-out', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'x-openflare-console-request': '1' },
-  }).catch(() => {})
+  return true
 }
 </script>
 
