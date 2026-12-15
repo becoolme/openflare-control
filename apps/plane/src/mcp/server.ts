@@ -125,7 +125,12 @@ export class SandboxConcurrencyLimiter {
     if (opts.signal?.aborted) {
       throw new SandboxError('sandbox execution cancelled before it started')
     }
-    if (opts.timeoutMs !== undefined && (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0)) {
+    if (
+      opts.timeoutMs !== undefined &&
+      (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0 || opts.timeoutMs > 2_147_483_647)
+    ) {
+      // The upper bound is setTimeout's representable range; beyond it Node
+      // clamps the delay to 1ms, which would expire waiters immediately.
       throw new Error('sandbox acquire timeout must be a non-negative finite number')
     }
     // Eligible queued waiters get first claim on free capacity. A caller may
