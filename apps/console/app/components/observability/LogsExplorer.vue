@@ -152,7 +152,7 @@ const hasLoadedRows = computed(() =>
 )
 const errorBannerText = computed(() =>
   hasLoadedRows.value
-    ? `Couldn't refresh ${view.value === 'events' ? 'logs' : 'invocations'} — showing the last loaded results. Press Retry to try again.`
+    ? `Couldn't refresh ${view.value === 'events' ? 'logs' : 'invocations'} — showing the last loaded results, which may not match the current filters. Press Retry to try again.`
     : `Couldn't load ${view.value === 'events' ? 'logs' : 'invocations'}.`
 )
 
@@ -165,6 +165,12 @@ async function load() {
   loadingMore.value = false
   loadMoreError.value = ''
   try {
+    // Fetch the page and the histogram before assigning either, so a partial
+    // failure cannot leave new rows beside the previous filter's stats (or
+    // vice versa); on any failure the previous results stay untouched.
+    let fetchedLogs: LogRow[] | null = null
+    let fetchedInvocations: InvocationRow[] | null = null
+    let fetchedCursor: string | null = null
     if (snapshotView === 'events') {
       const p = new URLSearchParams(snapshotParams)
       p.set('limit', '200')
@@ -172,8 +178,8 @@ async function load() {
         `/api/v1/observability/logs?${p}`
       )
       if (seq !== requestSeq) return
-      logs.value = data.logs
-      nextCursor.value = data.nextCursor
+      fetchedLogs = data.logs
+      fetchedCursor = data.nextCursor
     } else {
       const p = new URLSearchParams(snapshotParams)
       p.set('limit', '100')
@@ -181,8 +187,8 @@ async function load() {
         `/api/v1/observability/invocations?${p}`
       )
       if (seq !== requestSeq) return
-      invocations.value = data.invocations
-      invocationCursor.value = data.nextCursor
+      fetchedInvocations = data.invocations
+      fetchedCursor = data.nextCursor
     }
     const sp = new URLSearchParams(snapshotParams)
     sp.set('groupBy', 'level')
@@ -191,6 +197,13 @@ async function load() {
       `/api/v1/observability/logs/stats?${sp}`
     )
     if (seq !== requestSeq) return
+    if (fetchedLogs) {
+      logs.value = fetchedLogs
+      nextCursor.value = fetchedCursor
+    } else if (fetchedInvocations) {
+      invocations.value = fetchedInvocations
+      invocationCursor.value = fetchedCursor
+    }
     stats.value = st.buckets
     error.value = ''
   } catch (e) {
@@ -299,6 +312,14 @@ async function openInvocation(invocationId: string) {
     query: { ...route.query, invocation: invocationId },
   })
   if (drawer.value?.invocationId !== invocationId) await loadInvocation(invocationId)
+}
+/** Retry keeps focus inside the drawer: the Retry button itself unmounts
+ *  when the error clears, which would otherwise drop focus to the page. */
+function retryInvocation() {
+  const invocationId = drawer.value?.invocationId
+  if (!invocationId) return
+  void loadInvocation(invocationId)
+  drawerPanel.value?.focus({ preventScroll: true })
 }
 async function closeInvocation() {
   ++drawerSeq
@@ -795,6 +816,13 @@ const timelineMetaOf = (row: LogRow) => {
             height="14px"
             style="margin-left: auto"
           />
+          <span
+            v-else-if="pending && hasLoadedRows"
+            class="muted"
+            style="margin-left: auto; font-size: 12px"
+            role="status"
+            >Loading…</span
+          >
         </div>
         <div
           v-if="error && hasLoadedRows"
@@ -1141,9 +1169,7 @@ const timelineMetaOf = (row: LogRow) => {
           "
         >
           <span>{{ drawerError }}</span>
-          <UiButton size="sm" variant="secondary" @click="loadInvocation(drawer.invocationId)"
-            >Retry</UiButton
-          >
+          <UiButton size="sm" variant="secondary" @click="retryInvocation">Retry</UiButton>
         </div>
         <section v-else-if="drawer.logs.length" class="inv-sec" aria-label="Log timeline">
           <h3 class="inv-sec-t">Log timeline</h3>

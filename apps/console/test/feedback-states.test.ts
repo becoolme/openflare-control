@@ -260,6 +260,8 @@ describe('live tail stale error', () => {
     await nextTick()
     expect(wrapper.text()).toContain('post-filter row')
     expect(wrapper.text()).not.toContain('pre-filter row')
+    const cell = wrapper.findAll('td').find((td) => td.text() === 'post-filter row')
+    expect(cell?.attributes('title')).toBe('post-filter row')
   })
 
   it('counts records skipped while paused and keeps the note after resuming', async () => {

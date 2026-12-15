@@ -602,6 +602,38 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).not.toContain('showing the last loaded results')
   })
 
+  it('does not replace rows when the stats fetch fails', async () => {
+    let phase = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats'))
+        return phase === 0
+          ? Promise.resolve({ buckets: [] })
+          : Promise.reject(new Error('stats down'))
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({
+          logs: [
+            logRow({
+              id: `phase-${phase}`,
+              message: phase === 0 ? 'original row' : 'unstated row',
+            }),
+          ],
+          nextCursor: null,
+        })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+
+    phase = 1
+    await buttonByText(wrapper, 'Refresh')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+    expect(wrapper.text()).not.toContain('unstated row')
+    expect(wrapper.text()).toContain('showing the last loaded results')
+  })
+
   it('shows Retry instead of the empty state when the first load fails', async () => {
     let fail = true
     api.mockImplementation((path: string) => {
@@ -734,10 +766,15 @@ describe('observability logs URL state', () => {
 
   it('traps focus in the drawer and returns it to the opener on close', async () => {
     const row = logRow({ invocationId: 'inv-1', message: 'boom' })
+    let attempts = 0
     api.mockImplementation((path: string) => {
       if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
       if (path.includes('/fields')) return Promise.resolve({ fields: [] })
-      if (path.includes('/observability/invocations/inv-1')) return Promise.resolve({ logs: [row] })
+      if (path.includes('/observability/invocations/inv-1')) {
+        attempts++
+        if (attempts === 1) return Promise.reject(new Error('invocation down'))
+        return Promise.resolve({ logs: [row] })
+      }
       if (path.includes('/observability/logs?'))
         return Promise.resolve({ logs: [row], nextCursor: null })
       return Promise.resolve({ invocations: [], nextCursor: null })
@@ -753,6 +790,17 @@ describe('observability logs URL state', () => {
     await flush()
 
     const drawerEl = wrapper.find('[aria-label="Invocation detail"]').element as HTMLElement
+    expect(drawerEl.contains(document.activeElement)).toBe(true)
+
+    // Retrying unmounts the Retry button; focus must stay inside the drawer.
+    const retry = Array.from(drawerEl.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Retry'
+    )!
+    retry.focus()
+    retry.click()
+    await flush()
+    expect(attempts).toBe(2)
+    expect(drawerEl.textContent).toContain('boom')
     expect(drawerEl.contains(document.activeElement)).toBe(true)
     const focusables = Array.from(
       drawerEl.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]')
