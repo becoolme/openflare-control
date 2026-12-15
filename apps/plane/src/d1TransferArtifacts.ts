@@ -29,6 +29,57 @@ export const DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES = 4 * DEFAULT_D1_TRANSFER_MAX_
  * when every artifact is tiny. */
 export const DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS = 64
 
+type D1TransferQuotaRunner = {
+  query(text: string, values: unknown[]): Promise<{ rows: Record<string, unknown>[] }>
+}
+
+/** Process-local reservation ledger for the shared transfer artifact quota.
+ * Durable bytes are counted from `plane_d1_transfer_artifacts`; this ledger
+ * covers the window between the admission check and the metadata row insert.
+ * The map mutation is synchronous after the usage query resolves, so requests
+ * in one plane process cannot interleave between check and reservation. */
+export class D1TransferQuota {
+  private readonly inflight = new Map<string, { bytes: number; artifacts: number }>()
+
+  constructor(
+    private readonly byteCap: number = DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES,
+    private readonly countCap: number = DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS
+  ) {}
+
+  /** Reserve one in-flight artifact and `reservation` bytes, or return null
+   * when the team has no room left. The release callback is idempotent. */
+  async reserve(
+    runner: D1TransferQuotaRunner,
+    team: string,
+    reservation: number
+  ): Promise<(() => void) | null> {
+    const { rows } = await runner.query(
+      `select coalesce(sum(bytes),0)::bigint as bytes, count(*)::int as n
+         from plane_d1_transfer_artifacts where team_id=$1`,
+      [team]
+    )
+    const usage = rows[0]
+    const current = this.inflight.get(team) ?? { bytes: 0, artifacts: 0 }
+    if (Number(usage?.n ?? 0) + current.artifacts >= this.countCap) return null
+    if (Number(usage?.bytes ?? 0) + current.bytes + reservation > this.byteCap) return null
+    this.inflight.set(team, {
+      bytes: current.bytes + reservation,
+      artifacts: current.artifacts + 1,
+    })
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const now = this.inflight.get(team)
+      if (!now) return
+      const bytes = now.bytes - reservation
+      const artifacts = now.artifacts - 1
+      if (bytes > 0 && artifacts > 0) this.inflight.set(team, { bytes, artifacts })
+      else this.inflight.delete(team)
+    }
+  }
+}
+
 const cellShape = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const D1_TRANSFER_ARTIFACT_ID_SHAPE = /^[0-9a-z]{26}$/
 const digestShape = /^[0-9a-f]{64}$/
