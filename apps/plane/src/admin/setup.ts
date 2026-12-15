@@ -172,7 +172,7 @@ export function registerSetup(app: Hono, deps: AdminDeps): void {
       )
       if (!owner) throw new OfControlError(409, 'No owner to set up', 'OF_SETUP_NO_OWNER')
       const login = String(owner.login)
-      const problem = passwordProblem(body.password, login)
+      const problem = passwordProblem(body.password, login, body.email)
       if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
       const passwordHash = await hashPassword(body.password)
       await db
