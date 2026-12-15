@@ -223,8 +223,12 @@ export async function pruneOrphanedAssetFiles(
   let manifests = 0
   let objects = 0
   for (const [teamId, teamFiles] of byTeam) {
-    await withTeamAssetLock(pool, teamId, async (client) => {
-      for (const batch of chunks(teamFiles, ORPHAN_FILE_QUERY_BATCH)) {
+    // Reclaim the lock per bounded batch rather than for a team's whole
+    // backlog. Each recheck+delete batch stays atomic against uploads, while
+    // a slow object store cannot head-of-line block that team's uploads for
+    // an unbounded number of orphaned files.
+    for (const batch of chunks(teamFiles, ORPHAN_FILE_QUERY_BATCH)) {
+      await withTeamAssetLock(pool, teamId, async (client) => {
         const live = new Set<string>()
         for (const kind of ['manifests', 'objects'] as const) {
           const digests = [
@@ -248,8 +252,8 @@ export async function pruneOrphanedAssetFiles(
           if (file.kind === 'manifests') manifests++
           else objects++
         }
-      }
-    })
+      })
+    }
   }
   return { manifests, objects }
 }

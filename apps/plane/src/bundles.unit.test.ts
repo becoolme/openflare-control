@@ -12,9 +12,16 @@ class RecordingBundles implements BundleStore {
   loseBytesAfterFirstPut = false
   private puts = 0
 
+  constructor(private readonly events?: string[]) {}
+
+  private record(call: string): void {
+    this.calls.push(call)
+    this.events?.push(call)
+  }
+
   async put(key: string, body: Uint8Array) {
     this.puts += 1
-    this.calls.push(`put${this.puts}`)
+    this.record(`put${this.puts}`)
     if (this.failFirstPut && this.puts === 1) throw new Error('object store unavailable')
     this.present = !(this.loseBytesAfterFirstPut && this.puts === 1)
     return { key, sha256: sha256(body) }
@@ -23,11 +30,11 @@ class RecordingBundles implements BundleStore {
     return null
   }
   async has() {
-    this.calls.push('has')
+    this.record('has')
     return this.present
   }
   async delete() {
-    this.calls.push('delete')
+    this.record('delete')
     this.present = false
   }
 }
@@ -39,7 +46,7 @@ function deps(
 ) {
   const client = {
     query: async (text: string) => {
-      events.push(`db:${text.split(/\s+/)[0]}`)
+      events.push(text.includes('pg_advisory_xact_lock') ? 'db:lock' : `db:${text.split(/\s+/)[0]}`)
       if (text.includes('as referenced')) return { rows: [{ referenced: false }], rowCount: 1 }
       return { rows: [], rowCount: 0 }
     },
@@ -88,15 +95,22 @@ describe('uploadPlaneBundle durability', () => {
   it('repairs bytes under the mutation lock before committing registration', async () => {
     const bytes = new TextEncoder().encode('bundle bytes')
     const digest = sha256(bytes)
-    const bundles = new RecordingBundles()
     const events: string[] = []
+    const bundles = new RecordingBundles(events)
     bundles.loseBytesAfterFirstPut = true
 
     await uploadPlaneBundle(deps(bundles, events), digest, bytes)
     expect(bundles.calls).toEqual(['put1', 'has', 'put2'])
-    expect(events).toContain('register')
-    expect(events.indexOf('db:begin')).toBeLessThan(events.indexOf('register'))
-    expect(events.indexOf('register')).toBeLessThan(events.indexOf('db:commit'))
+    expect(events).toEqual([
+      'put1',
+      'db:begin',
+      'db:lock',
+      'has',
+      'put2',
+      'register',
+      'db:commit',
+      'release',
+    ])
     expect(bundleKeyFor(digest)).toContain(digest)
   })
 })

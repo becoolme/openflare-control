@@ -6,7 +6,11 @@ import { pruneAssets, pruneOrphanedAssetFiles } from './assetRetention.js'
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
-function poolWithAssetRows(manifestDigests: readonly string[], objectDigests: readonly string[]) {
+function poolWithAssetRows(
+  manifestDigests: readonly string[],
+  objectDigests: readonly string[],
+  counts?: { connects: number }
+) {
   const client = {
     query: async (text: string) => {
       if (text.includes('from plane_asset_manifests')) {
@@ -23,7 +27,10 @@ function poolWithAssetRows(manifestDigests: readonly string[], objectDigests: re
     release: () => undefined,
   } as unknown as PoolClient
   return {
-    connect: async () => client,
+    connect: async () => {
+      if (counts) counts.connects += 1
+      return client
+    },
   } as unknown as Pool
 }
 
@@ -63,6 +70,24 @@ describe('orphaned asset file sweep', () => {
     expect(await store.hasManifest(team, orphanManifestDigest)).toBe(false)
     expect(await store.hasObject(team, liveObjectDigest)).toBe(true)
     expect(await store.hasManifest(team, liveManifestDigest)).toBe(true)
+  })
+
+  it('reacquires the team lock for each bounded orphan batch', async () => {
+    const store = new MemoryAssetStore()
+    const team = 'team-orphan-batches'
+    // 501 is one over the sweep's 500-file query batch. Unique content gives
+    // each MemoryAssetStore entry its valid content-addressed digest.
+    for (let index = 0; index < 501; index++) {
+      const bytes = new TextEncoder().encode(`orphan-${index}`)
+      await store.putObject(team, sha(bytes), bytes)
+    }
+    const writeTimes = (store as unknown as { writeTimes: Map<string, number> }).writeTimes
+    for (const key of writeTimes.keys()) writeTimes.set(key, Date.now() - 2 * 86_400_000)
+    const counts = { connects: 0 }
+
+    const result = await pruneOrphanedAssetFiles(poolWithAssetRows([], [], counts), store)
+    expect(result.objects).toBe(501)
+    expect(counts.connects).toBe(2)
   })
 
   it('still sweeps aged orphans when row retention is disabled', async () => {
