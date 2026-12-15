@@ -11,7 +11,7 @@ it must fail if any boundary below is widened.
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)            | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`             | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                                     |
-| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                              | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                                                                                                         |
+| MCP OAuth client | OAuth access token → delegated master token, operator API key, member credential or worker token                                  | `mcp/`                                              | The same model as the delegated credential; `execute` replays requests through the admin app with it. Member API keys are not accepted as delegated MCP credentials. A delegated member `ofm_` bearer keeps that credential's step-up enforcement.                                                                                                                                                                                                                                     |
 | Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
 | Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
 | Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. Membership, role, revocation, expiry and policy are re-read on every request.                                                                                                                                                              |
@@ -236,10 +236,14 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   nothing on their own.
 
 - **Not covered by the second factor.** The admin Bearer token used by
-  automation, operator API keys (`ofk_`), member API keys (`ofp_`), worker tokens (`ofw_`) and MCP
-  calls are **not** asked for a second factor, at sign-in or at step-up;
-  treat them as secrets that bypass it. Issuing each of them is itself a
-  protected step-up action ([Step-up](#step-up)).
+  automation, operator API keys (`ofk_`), member API keys (`ofp_`) and worker
+  tokens (`ofw_`) are **not** asked for a second factor, at sign-in or at
+  step-up; treat them as secrets that bypass it. Issuing each of them is
+  itself a protected step-up action ([Step-up](#step-up)). MCP calls that
+  delegate one of those credentials inherit the same exemption. An MCP grant
+  cannot delegate an `ofp_` key, and a grant delegating a member `ofm_`
+  bearer does not bypass step-up: the bearer cannot prove a factor through
+  OAuth consent, so protected actions keep their direct REST behavior.
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
@@ -315,8 +319,10 @@ secret and stays routine (`off` under Recommended).
     protected action is refused with `methods: []`, unless the policy sets
     `memberBearerAllowed`. The MCP consent form refuses a member credential
     the same way.
-  - The master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
-    and MCP calls are not enforced.
+  - The master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
+    (`ofw_`) are not enforced. MCP calls that delegate one of those
+    credentials keep the exemption; MCP calls delegating a member `ofm_`
+    bearer are enforced exactly like the direct bearer request.
 - **Exempt from the middleware.** Removing a factor and regenerating
   recovery codes check a fresh proof carried in the body (above), which is
   stronger than either mode. Adding a factor next to an existing one
