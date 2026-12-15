@@ -44,7 +44,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, a missing endpoint-change acknowledgement when the public TCP address changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover."
+      "evidence": "Production strict zod schema confirmContainerMigrationCutoverInput in apps/plane/src/admin/containerMigrations.ts. apps/plane/src/containerMigrations.e2e.test.ts covers a mismatched digest, missing endpoint-change acknowledgement when the public TCP address changes or a same-address target port changes, acknowledgement-free confirmation with no exposures, repeat confirmation refusal and rollback refusal after cutover; apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirmation after an active or cooling-down target port invalidates the confirmed mapping."
     }
   ],
   "responseCoverage": [
@@ -71,6 +71,12 @@
         "migration.imageDigest",
         "migration.migrationId",
         "migration.publicTcpPlan",
+        "migration.publicTcpPlan.ports[].portName",
+        "migration.publicTcpPlan.ports[].sourceHostPort",
+        "migration.publicTcpPlan.ports[].targetHostPort",
+        "migration.publicTcpPlan.ports[].allowCidrs[]",
+        "migration.publicTcpPlan.sourceAddress",
+        "migration.publicTcpPlan.targetAddress",
         "migration.retryCount",
         "migration.rollbackOriginState",
         "migration.sourceCellId",
@@ -90,7 +96,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
+      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan with its exact target host-port mapping and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, cooldown-aware target-port planning and target public-port pool exhaustion, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -115,6 +121,12 @@
         "migration.imageDigest",
         "migration.migrationId",
         "migration.publicTcpPlan",
+        "migration.publicTcpPlan.ports[].portName",
+        "migration.publicTcpPlan.ports[].sourceHostPort",
+        "migration.publicTcpPlan.ports[].targetHostPort",
+        "migration.publicTcpPlan.ports[].allowCidrs[]",
+        "migration.publicTcpPlan.sourceAddress",
+        "migration.publicTcpPlan.targetAddress",
         "migration.retryCount",
         "migration.rollbackOriginState",
         "migration.sourceCellId",
@@ -145,7 +157,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404)."
+      "evidence": "Registered ContainerMigration and ContainerMigrationStep response schemas in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the migration with its persisted step attempts and verifies container scoping (another container's migration answers 404); apps/plane/src/containerMigrationCutover.e2e.test.ts reads back the refreshed target-port plan, confirmation reset and conflict evidence after a post-confirmation port race."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
@@ -170,6 +182,12 @@
         "migration.imageDigest",
         "migration.migrationId",
         "migration.publicTcpPlan",
+        "migration.publicTcpPlan.ports[].portName",
+        "migration.publicTcpPlan.ports[].sourceHostPort",
+        "migration.publicTcpPlan.ports[].targetHostPort",
+        "migration.publicTcpPlan.ports[].allowCidrs[]",
+        "migration.publicTcpPlan.sourceAddress",
+        "migration.publicTcpPlan.targetAddress",
         "migration.retryCount",
         "migration.rollbackOriginState",
         "migration.sourceCellId",
@@ -213,6 +231,12 @@
         "migration.imageDigest",
         "migration.migrationId",
         "migration.publicTcpPlan",
+        "migration.publicTcpPlan.ports[].portName",
+        "migration.publicTcpPlan.ports[].sourceHostPort",
+        "migration.publicTcpPlan.ports[].targetHostPort",
+        "migration.publicTcpPlan.ports[].allowCidrs[]",
+        "migration.publicTcpPlan.sourceAddress",
+        "migration.publicTcpPlan.targetAddress",
         "migration.retryCount",
         "migration.rollbackOriginState",
         "migration.sourceCellId",
@@ -231,7 +255,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, and apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover."
+      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts covers entering cutover with the persisted confirmation digest, apps/plane/src/containerMigrationDriver.test.ts covers confirmation only from awaiting-cutover and stale-digest refusal under the migration lock, and apps/plane/src/containerMigrationCutover.e2e.test.ts covers reconfirming a refreshed endpoint plan after target-port invalidation."
     }
   ]
 }
