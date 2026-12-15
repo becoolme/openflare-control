@@ -25,6 +25,9 @@ function consoleRoutes(namespace: string) {
     '/queues/[name]': '/queues/shop-queue',
     '/workflows/[name]': '/workflows/shop-flow',
     '/hyperdrive/[name]': '/hyperdrive/shop-pg',
+    // public account pages: an unknown link renders their invalid state
+    '/invite/[token]': '/invite/ofi_' + '0'.repeat(64),
+    '/reset-password/[token]': '/reset-password/ofr_' + '0'.repeat(64),
   }
   const paths = new Set<string>()
   for (const file of readdirSync(resolve('app/pages'), { recursive: true, encoding: 'utf8' })) {
