@@ -422,6 +422,13 @@ async function download(job: BackupJob) {
                   :title="
                     dest.enabled ? t('backups.disableDestination') : t('backups.enableDestination')
                   "
+                  :aria-label="
+                    dest.enabled
+                      ? t('backups.disableDestinationAria', { name: dest.name })
+                      : t('backups.enableDestinationAria', { name: dest.name })
+                  "
+                  :aria-pressed="dest.enabled"
+                  :disabled="action.pending.value"
                   @click="toggleDestination(dest)"
                 >
                   <span class="st" :class="dest.enabled ? 'ok' : ''"
@@ -440,6 +447,7 @@ async function download(job: BackupJob) {
                   size="sm"
                   class="danger"
                   :disabled="action.pending.value"
+                  :aria-label="t('backups.removeDestinationAria', { name: dest.name })"
                   @click="removeTarget = dest"
                   >{{ t('jsonEditor.remove') }}</UiButton
                 >

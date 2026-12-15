@@ -507,7 +507,7 @@ onMounted(() => {
             <td class="num"><UiNum :value="workerMetrics[w.workerId]?.requests" /></td>
             <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''"><UiNum :value="workerMetrics[w.workerId]?.errors" /></td>
             <td class="num dim"><UiNum :value="workerMetrics[w.workerId]?.latency.p99" kind="duration" /></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('workers.moreActions')" @click.stop="openRowMenu($event, w)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: w.name })" @click.stop="openRowMenu($event, w)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

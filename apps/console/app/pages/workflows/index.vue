@@ -197,7 +197,7 @@ async function submitDelete() {
             <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.ops ?? '—') }}</td>
             <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.pendingOps ?? '—') }}</td>
             <td class="num muted">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : t('workflows.waiting')) }}</td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, w)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: w.name })" @click.stop="openRowMenu($event, w)" /></td>
           </tr>
         </tbody>
       </table>

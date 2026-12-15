@@ -315,7 +315,7 @@ async function submitDelete() {
               ><UiIconButton
                 icon="more"
                 :size="15"
-                :label="t('common.more')"
+                :label="t('common.moreActionsFor', { name: db.name })"
                 @click.stop="openRowMenu($event, db)"
             /></td>
           </UiLinkRow>

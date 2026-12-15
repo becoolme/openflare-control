@@ -19,6 +19,7 @@ export const en = {
   'common.delete': 'Delete',
   'common.loading': 'Loading…',
   'common.more': 'More',
+  'common.moreActionsFor': 'More actions for {name}',
   'common.noMatches': 'No matches.',
   'common.clearFilters': 'Clear filters',
   'common.noOptions': 'No options available',
@@ -476,6 +477,7 @@ export const en = {
   'worker.deployLabel': 'Deploy worker',
   'worker.loadingSource': 'Loading source…',
   'worker.module': 'Module',
+  'worker.moduleSource': 'Source code for {name}',
   'worker.binaryModule': 'Binary module · {name}',
   'worker.templateReplaced':
     'The {name} template was never deployed. This is starter code, not the template; deploying it replaces the template.',
@@ -785,6 +787,11 @@ export const en = {
   'd1db.pk': 'pk',
   'd1db.notNull': 'not null',
   'd1db.removeColumn': 'Remove column',
+  'd1db.columnNameAria': 'Column {index} name',
+  'd1db.columnTypeAria': 'Column {index} type',
+  'd1db.columnPkAria': 'Column {index} primary key',
+  'd1db.columnNotNullAria': 'Column {index} not null',
+  'd1db.removeColumnFor': 'Remove column {index}',
   'd1db.addColumn': 'Add column',
   'd1.title': 'D1 SQL databases',
   'd1.subtitle':
@@ -1334,6 +1341,7 @@ export const en = {
   'envVars.mountAsFile': 'Mount as file',
   'envVars.mountAsFileAt': 'Mount as file at /run/secrets/{key}',
   'envVars.pasteInto': 'Paste .env into {target}',
+  'envVars.pasteContentsFor': 'Paste .env contents for {target}',
   'envVars.pastePlaceholder': 'KEY=value\nOTHER=some value\n# comments and blank lines are ignored',
   'envVars.targetVars': 'vars',
   'envVars.targetSecrets': 'secrets',
@@ -1416,6 +1424,7 @@ export const en = {
   'apiKeys.lastUsed': 'Last used',
   'apiKeys.revokedBadge': 'revoked',
   'apiKeys.revoke': 'Revoke',
+  'apiKeys.revokeAria': 'Revoke {label}',
   'apiKeys.empty': 'No member API keys yet.',
   'apiKeys.permissionsHint':
     'A key can only use teams and permissions you currently have. Removing you from a team or changing your role applies to existing keys immediately.',
@@ -2519,6 +2528,9 @@ export const en = {
   'backups.keyPrefix': 'Key prefix',
   'backups.disableDestination': 'Disable destination',
   'backups.enableDestination': 'Enable destination',
+  'backups.disableDestinationAria': 'Disable destination {name}',
+  'backups.enableDestinationAria': 'Enable destination {name}',
+  'backups.removeDestinationAria': 'Remove destination {name}',
   'backups.enabled': 'enabled',
   'backups.disabled': 'disabled',
   'backups.noDestinations':

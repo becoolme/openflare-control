@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { nextTick, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
-
 /** Member API keys (`ofp_`): the member's self-service automation credentials.
  * Creation goes through the normal console API helper, so a required fresh
  * second-factor confirmation opens the shared step-up dialog automatically. */
@@ -170,15 +170,44 @@ function createKey() {
   })
 }
 const confirmRevoke = ref('')
-function revokeKey(key: MemberApiKey) {
+// Arming replaces the clicked Revoke button with the confirmation bar, so
+// the element that had focus is destroyed. Remember its row: the row itself
+// survives the swap, and the re-rendered Revoke button inside it is where
+// focus goes back on cancel (or on a failed revoke).
+let armedRevokeRow: HTMLElement | null = null
+function armRevoke(event: MouseEvent, key: MemberApiKey) {
+  const trigger =
+    (event.currentTarget as HTMLElement | null) ??
+    (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  armedRevokeRow = trigger?.closest<HTMLElement>('[data-member-api-key]') ?? null
+  confirmRevoke.value = key.id
+}
+watch(confirmRevoke, async (id) => {
+  if (!id) return
+  await nextTick()
+  armedRevokeRow?.querySelector<HTMLElement>('[data-test="confirm-revoke-member-api-key"]')?.focus()
+})
+async function restoreRevokeFocus() {
+  await nextTick()
+  const row = armedRevokeRow
+  armedRevokeRow = null
+  row?.querySelector<HTMLElement>('[data-test="revoke-member-api-key"]')?.focus()
+}
+function cancelRevoke() {
+  if (busy.value) return
   confirmRevoke.value = ''
-  return run(async () => {
+  void restoreRevokeFocus()
+}
+async function revokeKey(key: MemberApiKey) {
+  confirmRevoke.value = ''
+  await run(async () => {
     await consoleApi(`/api/v1/auth/member-api-keys/${encodeURIComponent(key.id)}`, {
       method: 'DELETE',
     })
     note.value = t('apiKeys.revoked', { label: key.label })
     await reload()
   })
+  await restoreRevokeFocus()
 }
 async function copyToken() {
   if (!createdToken.value) return
@@ -382,7 +411,10 @@ const teamText = (key: MemberApiKey) =>
               <td>{{ when(key.expiresAt) }}</td>
               <td>{{ when(key.lastUsedAt) }}</td>
               <td style="text-align: right; white-space: nowrap">
-                <template v-if="!key.revokedAt && confirmRevoke === key.id">
+                <span
+                  v-if="!key.revokedAt && confirmRevoke === key.id"
+                  @keydown.esc.prevent="cancelRevoke"
+                >
                   <UiButton
                     size="sm"
                     class="danger"
@@ -395,16 +427,17 @@ const teamText = (key: MemberApiKey) =>
                     @click="revokeKey(key)"
                     >{{ t('apiKeys.confirmRevoke') }}</UiButton
                   >
-                  <UiButton size="sm" :disabled="busy" @click="confirmRevoke = ''">{{
+                  <UiButton size="sm" :disabled="busy" @click="cancelRevoke">{{
                     t('common.cancel')
                   }}</UiButton>
-                </template>
+                </span>
                 <UiButton
                   v-else-if="!key.revokedAt"
                   size="sm"
                   data-test="revoke-member-api-key"
                   :disabled="busy"
-                  @click="confirmRevoke = key.id"
+                  :aria-label="t('apiKeys.revokeAria', { label: key.label })"
+                  @click="armRevoke($event, key)"
                   >{{ t('apiKeys.revoke') }}</UiButton
                 >
               </td>

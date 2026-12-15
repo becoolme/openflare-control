@@ -488,6 +488,7 @@ async function copyEnv() {
         rows="10"
         spellcheck="false"
         class="mono"
+        :aria-label="t('envVars.pasteContentsFor', { target: pasteTargetLabel })"
         :placeholder="t('envVars.pastePlaceholder')"
       />
       <p class="dlg-hint">{{

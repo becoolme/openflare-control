@@ -318,6 +318,71 @@ describe('destructive confirmations', () => {
     expect(wrapper.text()).toContain('Published revision 7')
   })
 
+  it('MemberWorker moves focus into the reload and publish confirmations and back', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/deployment-state')) return { activeVersionId: 'v1' }
+      if (path.endsWith('/versions/v1/source'))
+        return {
+          mainModule: 'main.js',
+          modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+        }
+      throw new Error('unexpected ' + path)
+    })
+    deploySource.mockResolvedValue({ revision: 7 })
+    const wrapper = mount(MemberWorker, {
+      props: { cell: 'cell-1', team: 'team-1', name: 'shop', role: 'deployer' },
+      global,
+      attachTo: document.body,
+    })
+    await button(wrapper, 'Open source editor').trigger('click')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('export default { fetch() {} }')
+    // Reload bar: focus moves in on arm, Escape cancels without refetching,
+    // and focus returns to the Reload button.
+    const fetches = api.mock.calls.length
+    const reloadButton = () => button(wrapper, 'Reload source')
+    ;(reloadButton().element as HTMLElement).focus()
+    await reloadButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="member-confirm-reload"]').element)
+    expect(api.mock.calls.length).toBe(fetches)
+    await wrapper.get('[data-test="member-confirm-reload"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="member-confirm-reload"]').exists()).toBe(false)
+    expect(api.mock.calls.length).toBe(fetches)
+    expect(document.activeElement).toBe(reloadButton().element)
+    // Confirming the reload also returns focus to the Reload button.
+    await reloadButton().trigger('click')
+    await flushPromises()
+    await button(wrapper, 'Confirm reload').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(reloadButton().element)
+    // Publish bar: same in-and-back behaviour around its Cancel button.
+    const publishButton = () => button(wrapper, 'Publish source')
+    ;(publishButton().element as HTMLElement).focus()
+    await publishButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="member-confirm-publish"]').element)
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="member-confirm-publish"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(publishButton().element)
+    expect(deploySource).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('EnvVarsSecrets names the paste-.env textarea for its target', async () => {
+    api.mockResolvedValue({ revision: 3 })
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [], secretKeys: [] },
+      global,
+    })
+    // The UiDialog stub renders its slot unconditionally, so the textarea is
+    // present; its accessible name must say which target it pastes into.
+    expect(wrapper.get('textarea').attributes('aria-label')).toBe('Paste .env contents for vars')
+    wrapper.unmount()
+  })
+
   it('R2PublicAccessDialog confirms enabling public access and removing a domain', async () => {
     const bucket = {
       bucket_name: 'files',
@@ -460,6 +525,129 @@ describe('destructive confirmations', () => {
     await wrapper.get('[data-test="confirm-revoke-session"]').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/auth/sessions/s2', { method: 'DELETE' })
+  })
+
+  it('SecurityApiKeys moves focus into the revoke confirmation and back on cancel and Escape', async () => {
+    const key = {
+      id: 'k1',
+      label: 'ci-deploy',
+      prefix: 'ofp_abc',
+      scopes: ['workers:read'],
+      teams: null,
+      createdAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      lastUsedAt: null,
+    }
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path === '/api/v1/auth/member-api-keys' && !options.method)
+        return {
+          keys: [key],
+          policy: { enabled: true, maxExpiryDays: 90, maxKeysPerMember: 5 },
+          requiresPassword: false,
+        }
+      if (path === '/api/v1/identity/workers') return { teams: [] }
+      if (options.method === 'DELETE') return {}
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(SecurityApiKeys, { global, attachTo: document.body })
+    await flushPromises()
+    const revokeButton = () => wrapper.get('[data-test="revoke-member-api-key"]')
+    const confirmButton = () => wrapper.get('[data-test="confirm-revoke-member-api-key"]')
+    expect(revokeButton().attributes('aria-label')).toBe('Revoke ci-deploy')
+    ;(revokeButton().element as HTMLElement).focus()
+    await revokeButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirmButton().element)
+    // Cancel returns focus to the re-rendered Revoke button in the same row.
+    const row = wrapper.get('[data-member-api-key="k1"]')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="confirm-revoke-member-api-key"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(revokeButton().element)
+    // Escape cancels the same way and submits nothing.
+    ;(revokeButton().element as HTMLElement).focus()
+    await revokeButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirmButton().element)
+    await confirmButton().trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="confirm-revoke-member-api-key"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(revokeButton().element)
+    expect(
+      api.mock.calls.some(([, o]) => (o as { method?: string } | undefined)?.method === 'DELETE')
+    ).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('SecuritySessions moves focus into both confirmations and back on cancel, Escape and confirm', async () => {
+    vi.stubGlobal('useConsoleAuth', () => ({
+      legacyBasicAuth: ref(false),
+      refresh: vi.fn(),
+    }))
+    const sessions = [
+      {
+        id: 's1',
+        current: true,
+        userAgent: 'Chrome',
+        ip: '1.2.3.4',
+        createdAt: null,
+        lastSeenAt: null,
+      },
+      {
+        id: 's2',
+        current: false,
+        userAgent: 'Firefox',
+        ip: '5.6.7.8',
+        createdAt: null,
+        lastSeenAt: null,
+      },
+    ]
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path === '/api/v1/auth/sessions' && !options.method) return sessions
+      if (path.endsWith('/revoke-others')) return { revoked: 1 }
+      if (options.method === 'DELETE') return {}
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(SecuritySessions, { global, attachTo: document.body })
+    await flushPromises()
+    // The sign-out-others bar: focus in on arm, Escape cancels and restores.
+    const othersButton = () => wrapper.get('[data-test="revoke-others"]')
+    ;(othersButton().element as HTMLElement).focus()
+    await othersButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="confirm-revoke-others"]').element)
+    await wrapper.get('[data-test="confirm-revoke-others"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="confirm-revoke-others"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(othersButton().element)
+    // The per-session bar replaces its button; cancel restores to the new one.
+    const row = () => wrapper.get('[data-session="s2"]')
+    const revokeButton = () => row().get('[data-test="revoke-session"]')
+    expect(revokeButton().attributes('aria-label')).toContain('Revoke Firefox session')
+    ;(revokeButton().element as HTMLElement).focus()
+    await revokeButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="confirm-revoke-session"]').element)
+    await row()
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="confirm-revoke-session"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(revokeButton().element)
+    // Confirming sign-out-others returns focus to the (still mounted) header button.
+    ;(othersButton().element as HTMLElement).focus()
+    await othersButton().trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="confirm-revoke-others"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/auth/sessions/revoke-others', { method: 'POST' })
+    expect(document.activeElement).toBe(othersButton().element)
+    wrapper.unmount()
   })
 
   it('SecuritySessions disarms sign-out-everywhere when no other sessions remain', async () => {
@@ -650,6 +838,13 @@ describe('destructive confirmations', () => {
       },
     })
     await flushPromises()
+    // The enable/disable toggle names its destination and current state, and
+    // the row's Remove button names the destination too.
+    const toggle = wrapper.get('.st-toggle')
+    expect(toggle.attributes('aria-label')).toBe('Disable destination offsite-1')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(toggle.attributes('title')).toBe('Disable destination')
+    expect(button(wrapper, 'Remove').attributes('aria-label')).toBe('Remove destination offsite-1')
     await button(wrapper, 'Remove').trigger('click')
     expect(wrapper.text()).toContain("Remove 'offsite-1'?")
     expect(api).not.toHaveBeenCalled()

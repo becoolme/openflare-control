@@ -308,6 +308,7 @@ async function submitDelete() {
                 rows="12"
                 spellcheck="false"
                 class="mono dd-code"
+                :aria-label="t('worker.moduleSource', { name: selectedModule.name })"
               />
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>

@@ -302,6 +302,23 @@ describe('SecurityStepUp', () => {
     })
   })
 
+  it('moves focus into the preset confirmation on arm and back on Escape', async () => {
+    const panel = mount(SecurityStepUp, { global, attachTo: document.body })
+    await flushPromises()
+    await panel.get('select[data-test="step-up-mode-workers.delete"]').setValue('always')
+    const preset = panel.get('[data-test="step-up-preset-strict"]')
+    ;(preset.element as HTMLElement).focus()
+    await preset.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(panel.get('[data-test="step-up-preset-confirm"]').element)
+    await panel.get('[data-test="step-up-preset-confirm"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(panel.find('[data-test="step-up-preset-confirm"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(preset.element)
+    panel.unmount()
+    document.body.innerHTML = ''
+  })
+
   it('clears an armed preset confirmation when the draft is saved instead', async () => {
     const panel = mount(SecurityStepUp, { global })
     await flushPromises()

@@ -220,7 +220,7 @@ async function submitDelete() {
             <td><span class="wk">{{ h.team_id }}</span></td>
             <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? t('hyperdrive.credential.configured') : t('hyperdrive.credential.missing') }}</UiBadge></td>
             <td><UiBadge tone="neu" :title="t('hyperdrive.cacheTitle')">{{ h.caching ? t('hyperdrive.cacheOn') : t('hyperdrive.cacheOff') }}</UiBadge></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, h)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: h.name })" @click.stop="openRowMenu($event, h)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

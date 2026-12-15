@@ -598,13 +598,13 @@ async function submitCreate() {
           {{ t('d1db.columns') }}
           <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>{{ t('d1db.column') }}</span><span>{{ t('d1db.type') }}</span><span>{{ t('d1db.pk') }}</span><span>{{ t('d1db.notNull') }}</span><span></span></div>
           <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
-            <input v-model="col.name" class="inp mono" placeholder="name" />
-            <UiSelect v-model="col.type" class="mono">
+            <input v-model="col.name" class="inp mono" placeholder="name" :aria-label="t('d1db.columnNameAria', { index: i + 1 })" />
+            <UiSelect v-model="col.type" class="mono" :aria-label="t('d1db.columnTypeAria', { index: i + 1 })">
               <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
             </UiSelect>
-            <input v-model="col.pk" type="checkbox" style="justify-self: center" />
-            <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
-            <UiIconButton icon="trash" :label="t('d1db.removeColumn')" :disabled="createCols.length <= 1" @click="removeCol(i)" />
+            <input v-model="col.pk" type="checkbox" style="justify-self: center" :aria-label="t('d1db.columnPkAria', { index: i + 1 })" />
+            <input v-model="col.notNull" type="checkbox" style="justify-self: center" :aria-label="t('d1db.columnNotNullAria', { index: i + 1 })" />
+            <UiIconButton icon="trash" :label="t('d1db.removeColumnFor', { index: i + 1 })" :disabled="createCols.length <= 1" @click="removeCol(i)" />
           </div>
           <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />{{ t('d1db.addColumn') }}</UiButton>
         </div>
