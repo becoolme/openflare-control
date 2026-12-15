@@ -170,8 +170,8 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).not.toContain('No management operations match')
     const refresh = wrapper.findAll('button').find((b) => b.text() === 'Refresh')!
     const apply = wrapper.findAll('button').find((b) => b.text() === 'Apply')!
-    expect(refresh.attributes('loading')).toBeDefined()
-    expect(apply.attributes('loading')).toBeDefined()
+    expect(refresh.attributes('disabled')).toBeDefined()
+    expect(apply.attributes('disabled')).toBeDefined()
     expect(wrapper.get('[aria-busy="true"]').exists()).toBe(true)
     resolveLoad?.({ operations: [], nextCursor: null, hasMore: false })
     await flush()

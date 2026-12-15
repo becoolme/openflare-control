@@ -43,22 +43,36 @@ const writer = ref<WriterState | null>(null)
 const lastPromotion = ref<PromotionRow | null>(null)
 const writerError = ref('')
 const writerLoading = ref(true)
+let writerSeq = 0
 async function loadWriter() {
+  const mine = ++writerSeq
+  const forBase = base.value
   writerLoading.value = true
   writerError.value = ''
   try {
     const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(
-      `${base.value}/promotions`
+      `${forBase}/promotions`
     )
+    if (mine !== writerSeq || forBase !== base.value) return
     writer.value = d.writer
     lastPromotion.value = d.promotions[0] ?? null
   } catch (e) {
-    writerError.value = e instanceof Error ? e.message : String(e)
+    if (mine === writerSeq && forBase === base.value)
+      writerError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    writerLoading.value = false
+    if (mine === writerSeq) writerLoading.value = false
   }
 }
-watch(base, () => void loadWriter(), { immediate: true })
+watch(
+  base,
+  () => {
+    // A different database must not keep showing the previous writer.
+    writer.value = null
+    lastPromotion.value = null
+    void loadWriter()
+  },
+  { immediate: true }
+)
 
 const promoteOpen = ref(false)
 const promoteReason = ref('')

@@ -57,7 +57,7 @@ function onLiveChange(event: Event) {
         t('logs.rows', { count: logs.length })
       }}</span>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" :loading="loading" @click="emit('refresh')"
+      <UiButton variant="secondary" size="sm" :disabled="loading" @click="emit('refresh')"
         ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
       >
     </div>
@@ -105,7 +105,7 @@ function onLiveChange(event: Event) {
             @change="onLiveChange"
           />{{ t('logs.live') }}</label
         >
-        <UiButton type="submit" variant="primary" size="sm" :loading="loading">{{
+        <UiButton type="submit" variant="primary" size="sm" :disabled="loading">{{
           t('common.apply')
         }}</UiButton>
       </div>
@@ -125,7 +125,7 @@ function onLiveChange(event: Event) {
       <span
         >{{ fetchError }}<template v-if="logs.length"> {{ t('logs.stale') }}</template></span
       >
-      <UiButton variant="secondary" size="sm" :loading="loading" @click="emit('refresh')">{{
+      <UiButton variant="secondary" size="sm" :disabled="loading" @click="emit('refresh')">{{
         t('logs.retry')
       }}</UiButton>
     </div>
@@ -151,7 +151,7 @@ function onLiveChange(event: Event) {
       </tbody>
     </table>
     <div v-if="historical || nextCursor" class="log-pager">
-      <UiButton v-if="historical" size="sm" :loading="loading" @click="emit('latest')">{{
+      <UiButton v-if="historical" size="sm" :disabled="loading" @click="emit('latest')">{{
         t('logs.latest')
       }}</UiButton>
       <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="emit('older')">{{

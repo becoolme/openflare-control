@@ -45,23 +45,27 @@ const error = ref('')
 const toggling = ref(false)
 const note = ref('')
 
+let loadSeq = 0
 async function load() {
   if (!props.path) return
+  const mine = ++loadSeq
   loading.value = true
   error.value = ''
   try {
     const params = new URLSearchParams({ window: window.value, sort: sort.value, limit: '50' })
     if (source.value) params.set('source', source.value)
     const data = await consoleApi<InsightsResponse>(`${props.path}/insights?${params}`)
+    if (mine !== loadSeq) return
     rows.value = data.queries
     const { queries: _queries, ...rest } = data
     meta.value = rest
   } catch (e) {
+    if (mine !== loadSeq) return
     error.value = e instanceof Error ? e.message : String(e)
     rows.value = []
     meta.value = null
   } finally {
-    loading.value = false
+    if (mine === loadSeq) loading.value = false
   }
 }
 

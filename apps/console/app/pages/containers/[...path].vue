@@ -69,7 +69,7 @@ const { data, pending, error } = useLazyAsyncData(
       <div style="font-weight: 600">{{ !className ? 'No container class given' : 'Select a cell' }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">
         <template v-if="!className">This link does not name a container class. Open <NuxtLink to="/workers">Workers</NuxtLink> and choose a worker, then open its Containers tab.</template>
-        <template v-else>Select a cell above to find the worker that declares <span class="mono">{{ className }}</span>, or open <NuxtLink to="/workers">Workers</NuxtLink> directly.</template>
+        <template v-else>Select a cell to find the worker that declares <span class="mono">{{ className }}</span>, or open <NuxtLink to="/workers">Workers</NuxtLink> directly.</template>
       </p>
     </section>
     <UiSkeletonPage v-else-if="pending || !data || data.state === 'redirect'" label="Finding the worker that declares this container…" />

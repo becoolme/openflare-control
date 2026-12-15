@@ -17,11 +17,17 @@ const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
 const domains = ref<StandaloneDomain[]>([])
 const loaded = ref(false)
+const loadedPath = ref('')
 const { copy } = useCopy()
 const loadError = ref<string | null>(null)
 async function load() {
   const path = apiPath.value
   if (!path) return
+  // A different app must not keep showing (or acting on) the previous app's domains.
+  if (path !== loadedPath.value) {
+    loaded.value = false
+    domains.value = []
+  }
   loadError.value = null
   try {
     const res = await consoleApi<{ domains: StandaloneDomain[] }>(`${path}/domains`)
@@ -29,7 +35,10 @@ async function load() {
   } catch (e) {
     if (path === apiPath.value) loadError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    if (path === apiPath.value) loaded.value = true
+    if (path === apiPath.value) {
+      loaded.value = true
+      loadedPath.value = path
+    }
   }
 }
 watch(apiPath, () => void load(), { immediate: true })

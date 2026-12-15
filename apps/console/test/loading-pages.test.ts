@@ -83,6 +83,38 @@ describe('app domains loading', () => {
     expect(w.text()).toContain('No public domain')
     expect(w.text()).not.toContain('Loading domains…')
   })
+
+  it('does not keep showing the previous app domains after a switch', async () => {
+    const apiPath = ref('/api/v1/cells/cell-1/teams/team-1/containers/shop')
+    const calls: ReturnType<typeof deferred<{ domains: unknown[] }>>[] = []
+    api.mockImplementation(() => {
+      const call = deferred<{ domains: unknown[] }>()
+      calls.push(call)
+      return call.promise
+    })
+    vi.stubGlobal('useStandaloneContainer', () => ({
+      detail: ref({
+        container: { ports: [{ name: 'web', containerPort: 8080, protocol: 'http' }] },
+      }),
+      apiPath,
+      refresh: vi.fn(),
+    }))
+    const w = mount(DomainsPage, {
+      global: { components: { UiBadge, UiButton, UiSkeleton }, stubs: { teleport: true } },
+    })
+    calls[0]!.resolve({ domains: [{ hostname: 'shop.example.com', portName: 'web' }] })
+    await flushPromises()
+    expect(w.text()).toContain('shop.example.com')
+    apiPath.value = '/api/v1/cells/cell-1/teams/team-1/containers/other'
+    await nextTick()
+    await flushPromises()
+    expect(w.text()).toContain('Loading domains…')
+    expect(w.text()).not.toContain('shop.example.com')
+    expect(w.text()).not.toContain('No public domain')
+    calls[1]!.resolve({ domains: [] })
+    await flushPromises()
+    expect(w.text()).toContain('No public domain')
+  })
 })
 
 describe('app metrics loading', () => {
@@ -215,8 +247,8 @@ describe('worker analytics loading', () => {
     await nextTick()
     // The meta line still names the loaded selection, selects are locked,
     // and an updating badge is showing.
-    expect(w.text()).toContain('a.example.com')
-    expect(w.text()).not.toContain('b.example.com · last')
+    expect(w.get('.ta-meta').text()).toContain('a.example.com · last')
+    expect(w.get('.ta-meta').text()).not.toContain('b.example.com')
     expect(w.text()).toContain('Updating…')
     expect((w.get('select[aria-label="Hostname"]').element as HTMLSelectElement).disabled).toBe(
       true
@@ -226,7 +258,7 @@ describe('worker analytics loading', () => {
     for (const resolve of resolvers.splice(0)) resolve(analyticsPayload(222))
     await flushPromises()
     await nextTick()
-    expect(w.text()).toContain('b.example.com · last')
+    expect(w.get('.ta-meta').text()).toContain('b.example.com · last')
     expect(w.text()).toContain('222')
     expect(w.text()).not.toContain('Updating…')
   })

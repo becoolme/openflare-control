@@ -22,6 +22,7 @@ import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import UiError from '~/components/ui/Error.vue'
 import UiMetricCard from '~/components/ui/MetricCard.vue'
 import UiMetricFoot from '~/components/ui/MetricFoot.vue'
+import UiKeyValueRow from '~/components/ui/KeyValueRow.vue'
 
 enableAutoUnmount(afterEach)
 
@@ -65,6 +66,7 @@ const ui = {
   UiIconButton,
   UiMetricCard,
   UiMetricFoot,
+  UiKeyValueRow,
   UiSkeleton,
   UiSkeletonPage,
   UiSkeletonRows,
@@ -166,6 +168,45 @@ describe('D1Settings writer loading', () => {
     })
     await flushPromises()
     expect(w.findComponent(UiSkeletonRows).exists()).toBe(false)
+    expect(w.text()).toContain('Epoch')
+    expect(w.text()).toContain('3')
+  })
+
+  it('does not keep showing the previous database writer after a switch', async () => {
+    const calls: ReturnType<typeof deferred<unknown>>[] = []
+    api.mockImplementation(() => {
+      const call = deferred<unknown>()
+      calls.push(call)
+      return call.promise
+    })
+    const db = (id: string, name: string) => ({
+      database_id: id,
+      team_id: 'team-1',
+      cluster_id: 'cell-1',
+      name,
+    })
+    const w = mount(D1Settings, {
+      props: { cell: 'cell-1', db: db('db-1', 'one'), workers: [], workersError: '' },
+      global: { components: ui, stubs: { teleport: true } },
+    })
+    calls[0]!.resolve({
+      writer: { epoch: 3, addr: null, lsn: 9, updatedAt: null },
+      promotions: [],
+    })
+    await flushPromises()
+    expect(w.text()).toContain('Epoch')
+    await w.setProps({ db: db('db-2', 'two') })
+    await nextTick()
+    // The previous writer is cleared while the new database loads.
+    expect(w.findComponent(UiSkeletonRows).exists()).toBe(true)
+    expect(w.text()).not.toContain('Epoch')
+    calls[1]!.resolve({
+      writer: { epoch: 8, addr: null, lsn: 1, updatedAt: null },
+      promotions: [],
+    })
+    await flushPromises()
+    expect(w.findComponent(UiSkeletonRows).exists()).toBe(false)
+    expect(w.text()).toContain('8')
   })
 })
 
