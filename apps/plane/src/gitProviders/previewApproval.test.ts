@@ -1,5 +1,5 @@
 import { createServer } from 'node:net'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import type { Pool } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import { createSecretsCipher } from '../secretsCipher.js'
@@ -126,8 +126,11 @@ async function withTcpListener(
   run: (port: number, connections: () => number) => Promise<void>
 ): Promise<void> {
   let count = 0
+  const sockets = new Set<Socket>()
   const server = createServer((socket) => {
     count += 1
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
     socket.destroy()
   })
   await new Promise<void>((resolve, reject) => {
@@ -137,6 +140,7 @@ async function withTcpListener(
   try {
     await run((server.address() as AddressInfo).port, () => count)
   } finally {
+    for (const socket of sockets) socket.destroy()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }

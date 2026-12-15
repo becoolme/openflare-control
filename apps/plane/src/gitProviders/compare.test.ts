@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   createGitHubAppJwt,
   createPinnedForgeFetch,
@@ -279,5 +279,12 @@ describe('createPinnedForgeFetch', () => {
   it('refuses plain http', async () => {
     const fetchImpl = createPinnedForgeFetch(async () => [{ address: '10.0.0.5', family: 4 }])
     await expect(fetchImpl('http://forge.internal/api')).rejects.toThrow(/https/)
+  })
+
+  it('resolves internal forge hostnames under the private-network policy', async () => {
+    const resolve = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }])
+    const fetchImpl = createPinnedForgeFetch(resolve)
+    await expect(fetchImpl('https://git.corp.internal/api')).rejects.toThrow()
+    expect(resolve).toHaveBeenCalledWith('git.corp.internal', { all: true, verbatim: true })
   })
 })
