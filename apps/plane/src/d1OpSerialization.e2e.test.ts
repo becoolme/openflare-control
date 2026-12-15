@@ -197,6 +197,35 @@ maybe('d1 op serialization', () => {
     expect(await pendingOpCount(databaseId)).toBe(1)
   })
 
+  it('serializes concurrent generic and dedicated submissions (#883)', async () => {
+    // The sequential cases above would also pass with an assertion outside
+    // the transaction; racing the two registration sites pins the shared
+    // row lock, so exactly one submission wins either way.
+    const first = await createDatabase()
+    const genericExecute = () =>
+      call('POST', `${base}/d1-ops`, {
+        databaseId: first,
+        kind: 'EXECUTE',
+        payload: { sql: 'select 1' },
+      })
+    const raced = await Promise.all([genericExecute(), promote(first)])
+    const racedStatuses = raced.map((response) => response.status).sort((a, b) => a - b)
+    expect([201, 202]).toContain(racedStatuses[0])
+    expect(racedStatuses[1]).toBe(409)
+    expect(await pendingOpCount(first)).toBe(1)
+
+    const second = await createDatabase()
+    const genericPromote = () =>
+      call('POST', `${base}/d1-ops`, { databaseId: second, kind: 'PROMOTE', payload: {} })
+    const racedStructural = await Promise.all([genericPromote(), timeTravel(second)])
+    const structuralStatuses = racedStructural
+      .map((response) => response.status)
+      .sort((a, b) => a - b)
+    expect([201, 202]).toContain(structuralStatuses[0])
+    expect(structuralStatuses[1]).toBe(409)
+    expect(await pendingOpCount(second)).toBe(1)
+  })
+
   it('serializes concurrent import and export requests across op channels', async () => {
     const databaseId = await createDatabase()
     const assetId = randomBytes(13).toString('hex')
