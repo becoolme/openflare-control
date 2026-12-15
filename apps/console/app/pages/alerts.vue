@@ -100,6 +100,8 @@ const platformBuckets = ['host', 'cell', 'container', 'worker', 'tenant', 'resou
 watch(
   () => draft.value.scope,
   (scope) => {
+    // In edit mode bucket is a locked identity field: never rewrite it here.
+    if (editingRule.value) return
     if (scope && !teamBuckets.includes(draft.value.bucket)) draft.value.bucket = 'container'
   }
 )
@@ -346,11 +348,16 @@ const matchText = (rule: AlertRule) =>
           <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule">
             <option value="">Platform-wide (admin only)</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
+            <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
+            <option
+              v-if="editingRule && draft.scope && !teams.some((t) => t.teamId === draft.scope)"
+              :value="draft.scope"
+            >Team: {{ draft.scope }}</option>
           </UiSelect>
         </label>
         <label class="control-field">Bucket
           <UiSelect v-model="draft.bucket" aria-label="Bucket" :disabled="!!editingRule">
-            <option v-for="b in (draft.scope ? teamBuckets : platformBuckets)" :key="b" :value="b">{{ b }}</option>
+            <option v-for="b in (editingRule || !draft.scope ? platformBuckets : teamBuckets)" :key="b" :value="b">{{ b }}</option>
           </UiSelect>
           <span v-if="draft.scope" class="csf-hint">Team rules read container and tenant metrics.</span>
         </label>

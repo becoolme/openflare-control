@@ -172,6 +172,25 @@ describe('alerts page edit', () => {
     expect(rule.name).toBe(' Memory high ')
   })
 
+  it('shows stored scope and bucket values that fall outside the create-mode lists', async () => {
+    const rule = ruleFixture({ teamId: 'gone-team', bucket: 'host' })
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+    expect((w.get('select[aria-label="Scope"]').element as HTMLSelectElement).value).toBe(
+      'gone-team'
+    )
+    expect((w.get('select[aria-label="Bucket"]').element as HTMLSelectElement).value).toBe('host')
+    await w.get('input[aria-label="Threshold"]').setValue(0.7)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
+    // The locked identity fields are displayed but never sent.
+    expect(patch[1].body).toEqual({ threshold: 0.7 })
+    expect(rule.bucket).toBe('host')
+    expect(rule.teamId).toBe('gone-team')
+  })
+
   it('refuses to save with no changes and makes no PATCH call', async () => {
     const w = mountPage(ruleFixture())
     await flushPromises()
