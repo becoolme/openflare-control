@@ -1079,16 +1079,16 @@ describe('tool result truncation', () => {
     let input: unknown = 'x'.repeat(64 * 1024)
     for (let depth = 0; depth < 400; depth += 1) input = [input]
     const output = truncateResponse(input, 4_000)
-    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output.length).toBeLessThanOrEqual(4_000)
     expect(output).toContain('--- TRUNCATED ---')
     expect(output).toContain('Response was ~')
     expect(output.startsWith('[[[')).toBe(true)
   })
 
   it('falls back to text slicing for enormously oversized results', () => {
-    const input = { data: 'y'.repeat(512 * 1024) }
+    const input = { data: 'y'.repeat(9 * 1024 * 1024) }
     const output = truncateResponse(input, 4_000)
-    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output.length).toBeLessThanOrEqual(4_000)
     expect(output).toContain('--- TRUNCATED ---')
     expect(output).toContain('Response was ~')
   })
@@ -1096,8 +1096,17 @@ describe('tool result truncation', () => {
   it('falls back to text slicing when the node count is enormous', () => {
     const input = Array.from({ length: 100_001 }, () => 0)
     const output = truncateResponse(input, 4_000)
-    expect(output.length).toBeLessThanOrEqual(4_000 + 128)
+    expect(output.length).toBeLessThanOrEqual(4_000)
     expect(output).toContain('Response was ~')
+  })
+
+  it('keeps the whole management catalog as valid JSON within the budget', () => {
+    const catalog = buildManagementCatalog(createAdminApp(adminDeps as never))
+    expect(JSON.stringify(catalog).length).toBeGreaterThan(256 * 1024)
+    const output = truncateResponse(catalog, 24_000)
+    expect(output.length).toBeLessThanOrEqual(24_000)
+    expect(output).toContain('--- TRUNCATED ---')
+    expect(() => JSON.parse(output)).not.toThrow()
   })
 
   it('structurally truncates a string that itself contains JSON', () => {

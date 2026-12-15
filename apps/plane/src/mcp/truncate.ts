@@ -24,8 +24,12 @@ const MIN_SLOT = 128
  * instead) when the compact form is enormous relative to the budget, or
  * when the value is too deep / has too many nodes to walk safely.
  */
+// Sizes are memoized, so shrinking is linear in the input; the size guard
+// only has to stop multi-megabyte parses. It must stay well above real
+// results such as the whole management catalog (~600 KB), which agents rely
+// on getting back as valid JSON.
 const STRUCTURAL_SHRINK_MULTIPLE = 16
-const STRUCTURAL_SHRINK_MIN_CHARS = 256 * 1024
+const STRUCTURAL_SHRINK_MIN_CHARS = 8 * 1024 * 1024
 const MAX_STRUCTURAL_DEPTH = 256
 const MAX_STRUCTURAL_NODES = 100_000
 
@@ -100,7 +104,9 @@ export function truncateResponse(content: unknown, maxChars = DEFAULT_MAX_CHARS)
 
 function truncateText(text: string, maxChars: number): string {
   const estimatedTokens = Math.ceil(text.length / CHARS_PER_TOKEN)
-  return `${text.slice(0, maxChars)}\n\n${TRUNCATION_MARKER}\nResponse was ~${estimatedTokens.toLocaleString()} tokens. Use more specific queries to reduce response size.`
+  const notice = `\n\n${TRUNCATION_MARKER}\nResponse was ~${estimatedTokens.toLocaleString()} tokens. Use more specific queries to reduce response size.`
+  // The notice counts against the budget so the result never exceeds it.
+  return `${text.slice(0, Math.max(0, maxChars - notice.length))}${notice}`
 }
 
 /** Parse text holding a JSON object or array. Anything else is plain text. */
