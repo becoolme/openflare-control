@@ -212,11 +212,13 @@ export interface FollowD1OpOptions {
 }
 
 /** Follow a submitted D1 op to its terminal state without user action.
- *  Transient poll failures are already retried inside `waitForOp`; an
- *  unknown-outcome round just starts another one. Resolves null when
- *  aborted. The loop is bounded by the op expiry (plus grace): a delivered
- *  op whose ack never lands returns its last PENDING state instead of
- *  polling forever. */
+ *  Transient poll failures are already retried inside `waitForOp`; any
+ *  failed poll round (unknown outcome or a refusal) just starts another
+ *  one — declaring FAILED here would clear the caller's idempotency key
+ *  while the op may still execute. Resolves null when aborted. The loop
+ *  is always bounded: by the op expiry (plus grace) when known, else by
+ *  one hour from the start (the plane's default op TTL). Past the bound
+ *  the last state comes back unresolved (PENDING / outcome-unknown). */
 export async function followD1Op(
   cell: string,
   opId: string,
@@ -227,26 +229,18 @@ export async function followD1Op(
   const deadline =
     options.expiresAt != null
       ? new Date(options.expiresAt).getTime() + (options.graceMs ?? 5 * 60_000)
-      : null
+      : now() + 65 * 60_000
   for (;;) {
     if (options.isAborted?.()) return null
     try {
       const op = await waitForOp(cell, opId, 30_000)
       const result: D1OpResult = { ...op, id: op.id ?? opId }
       if (result.status !== 'PENDING') return result
-      if (deadline !== null && now() > deadline) return result
-    } catch (e) {
-      if (e instanceof OpOutcomeUnknownError) {
-        if (deadline !== null && now() > deadline)
-          return { status: 'PENDING', id: opId, outcomeUnknown: true }
-        await sleep(1_000)
-        continue
-      }
-      return {
-        status: 'FAILED',
-        id: opId,
-        error: e instanceof Error ? e.message : String(e),
-      }
+      if (now() > deadline) return result
+    } catch {
+      if (now() > deadline) return { status: 'PENDING', id: opId, outcomeUnknown: true }
+      await sleep(1_000)
+      continue
     }
     await sleep(250)
   }

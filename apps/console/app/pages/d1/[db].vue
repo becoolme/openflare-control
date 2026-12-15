@@ -235,9 +235,13 @@ const lastRawResult = ref<unknown>(null)
 const pendingQuery = ref<{ opId: string; sql: string } | null>(null)
 const submittedNotice = ref<string | null>(null)
 const consoleKey = ref<{ key: string; sql: string } | null>(null)
-let queryFollowGen = 0
+/** Separate generations for the console run and the create-table submit:
+ *  starting one must never abort the other's background follow. */
+let executeGen = 0
+let createGen = 0
 onBeforeUnmount(() => {
-  queryFollowGen += 1
+  executeGen += 1
+  createGen += 1
 })
 function keyForConsole(text: string): string {
   if (!consoleKey.value || consoleKey.value.sql !== text)
@@ -250,10 +254,21 @@ function showQueryResult(result: unknown) {
 }
 async function execute() {
   const text = sql.value.trim()
-  if (!text || !db.value || running.value || pendingQuery.value) return
+  if (!text || !db.value || running.value) return
+  if (pendingQuery.value) {
+    // Same SQL still in flight: resending would duplicate it. Different
+    // SQL (e.g. opened from the table explorer) abandons the follow and
+    // the retained key explicitly — the earlier op may still land on the
+    // plane, so its submitted notice stays visible in the op history.
+    if (pendingQuery.value.sql === text) return
+    executeGen += 1
+    pendingQuery.value = null
+    submittedNotice.value = null
+    consoleKey.value = null
+  }
   const cell = activeCell.value
   const databaseId = db.value.database_id
-  const gen = ++queryFollowGen
+  const gen = ++executeGen
   running.value = true
   queryError.value = null
   submittedNotice.value = null
@@ -263,7 +278,7 @@ async function execute() {
   const op = await runD1Query(cell, databaseId, sql.value, {
     idempotencyKey: keyForConsole(text),
   })
-  if (gen !== queryFollowGen) return
+  if (gen !== executeGen) return
   running.value = false
   if (op.status === 'DONE') {
     consoleKey.value = null
@@ -277,10 +292,10 @@ async function execute() {
       : t('d1db.opSubmittedPending', { opId: op.id })
     void (async () => {
       const latest = await followD1Op(cell, op.id!, {
-        isAborted: () => gen !== queryFollowGen,
+        isAborted: () => gen !== executeGen,
         expiresAt: op.expiresAt ?? null,
       })
-      if (latest === null || gen !== queryFollowGen) return
+      if (latest === null || gen !== executeGen) return
       if (latest.status === 'DONE') {
         pendingQuery.value = null
         submittedNotice.value = null
@@ -429,12 +444,12 @@ async function submitCreate() {
   if (!createKey.value || createKey.value.sql !== createText)
     createKey.value = { key: newD1SubmissionKey(), sql: createText }
   const name = createName.value.trim()
-  const gen = ++queryFollowGen
+  const gen = ++createGen
   creating.value = true
   const op = await runD1Query(cell, databaseId, createText, {
     idempotencyKey: createKey.value.key,
   })
-  if (gen !== queryFollowGen) return
+  if (gen !== createGen) return
   creating.value = false
   if (op.status === 'DONE') {
     finishCreate(name)
@@ -449,10 +464,10 @@ async function submitCreate() {
       : t('d1db.opSubmittedPending', { opId: op.id })
     void (async () => {
       const latest = await followD1Op(cell, op.id!, {
-        isAborted: () => gen !== queryFollowGen,
+        isAborted: () => gen !== createGen,
         expiresAt: op.expiresAt ?? null,
       })
-      if (latest === null || gen !== queryFollowGen) return
+      if (latest === null || gen !== createGen) return
       if (latest.status === 'DONE') {
         finishCreate(name)
       } else if (latest.status === 'PENDING') {
@@ -468,6 +483,19 @@ async function submitCreate() {
   createError.value = opFailure(op, t)
   if (op.id && !op.outcomeUnknown) createKey.value = null
 }
+/** A cell switch abandons background follows (their ops belong to the old
+ *  cell's database) so the new cell's console is never blocked by them. */
+watch(activeCell, () => {
+  executeGen += 1
+  createGen += 1
+  running.value = false
+  pendingQuery.value = null
+  submittedNotice.value = null
+  consoleKey.value = null
+  creating.value = false
+  createPending.value = null
+  createKey.value = null
+})
 </script>
 
 <template><div class="wrap pg-d1">

@@ -2,7 +2,7 @@
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
-import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
+import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -222,6 +222,13 @@ function newSendKey(): string {
 const sendUnknownOpId = ref<string | null>(null)
 const sendChecking = ref(false)
 const sendCheckError = ref<string | null>(null)
+/** Editing the form after an ambiguous submit failure is a new intent:
+ *  drop the retained key so the next Publish mints a fresh one instead of
+ *  replaying a different payload under the old key (plane 409). While an
+ *  unknown outcome is pending Publish is disabled, so edits keep the key. */
+watch([sendBody, sendContentType, sendEncoding, sendDelay], () => {
+  if (!sendUnknownOpId.value) sendKey.value = null
+})
 type SendOutcome = { kind: 'done' | 'pending' | 'unknown'; opId: string }
 function closeSendDialog() {
   showSend.value = false
@@ -271,23 +278,33 @@ async function submitSend() {
   const done = await action.run(
     async (): Promise<SendOutcome> => {
       const key = (sendKey.value ??= newSendKey())
-      const submitted = await consoleApi<{ opId: string }>(
-        base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
-        {
-          method: 'POST',
-          body: {
-            messages: [
-              {
-                body: sendBody.value,
-                contentType: sendContentType.value,
-                ...(sendEncoding.value === 'base64' ? { encoding: 'base64' } : {}),
-                delaySecs: sendDelay.value || 0,
-              },
-            ],
-            idempotencyKey: key,
-          },
-        }
-      )
+      let submitted: { opId: string }
+      try {
+        submitted = await consoleApi<{ opId: string }>(
+          base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
+          {
+            method: 'POST',
+            body: {
+              messages: [
+                {
+                  body: sendBody.value,
+                  contentType: sendContentType.value,
+                  ...(sendEncoding.value === 'base64' ? { encoding: 'base64' } : {}),
+                  delaySecs: sendDelay.value || 0,
+                },
+              ],
+              idempotencyKey: key,
+            },
+          }
+        )
+      } catch (e) {
+        // The plane refused this key for a different payload: the retained
+        // key can never succeed for the current form, so drop it and let
+        // the next Publish mint a fresh one.
+        if (e instanceof ConsoleApiError && e.serverMessage.includes('different payload'))
+          sendKey.value = null
+        throw e
+      }
       let op
       try {
         op = await waitForOp(cell, submitted.opId, 8000)

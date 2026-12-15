@@ -362,6 +362,15 @@ maybe('d1 op serialization', () => {
     expect(data<{ opId: string }>(replay).opId).toBe(firstId)
     expect(await executeCount()).toBe(1)
 
+    // Omitting `params` on the retry is the same statement, not a mismatch.
+    const omitted = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: 'insert into t values (1)',
+      idempotencyKey: 'retry-1',
+    })
+    expect(omitted.status).toBe(202)
+    expect(data<{ opId: string }>(omitted).opId).toBe(firstId)
+    expect(await executeCount()).toBe(1)
+
     // The same key with a different payload is a client bug, not a retry.
     expect((await send('retry-1', 'insert into t values (2)')).status).toBe(409)
     expect(await executeCount()).toBe(1)

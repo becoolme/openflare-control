@@ -69,7 +69,10 @@ const pendingNotice = ref<string | null>(null)
  *  survive an unknown-outcome exit (so a retry replays instead of
  *  duplicating) and are dropped once every statement is known-terminal. */
 const insertKeys = ref<string[]>([])
-const insertKeyFingerprint = ref<string | null>(null)
+/** Per-statement sql+params prints the keys were minted for: a key is only
+ *  reused when its statement is unchanged, so editing one row cannot turn
+ *  an already-committed prefix into duplicate inserts on retry. */
+const insertKeyPrints = ref<string[]>([])
 interface PendingInsert {
   statements: ReturnType<typeof buildInsertStatements>
   index: number
@@ -91,7 +94,8 @@ function resetForms() {
   pendingInsert.value = null
   pendingNotice.value = null
   insertKeys.value = []
-  insertKeyFingerprint.value = null
+  insertKeyPrints.value = []
+  busy.value = false
   single.value = initialInsertFields(props.columns)
   grid.value = makeGrid()
   fieldErrors.value = {}
@@ -101,7 +105,7 @@ function resetForms() {
   success.value = null
   expanded.value = {}
 }
-watch(() => props.table, resetForms, { immediate: true })
+watch(() => [props.table, props.cell, props.database], resetForms, { immediate: true })
 
 const columnFor = (name: string) => props.columns.find((c) => c.name === name)
 const foreignKeyFor = (name: string) => props.foreignKeys.find((fk) => fk.from === name)
@@ -224,7 +228,7 @@ async function followPendingInsert(gen: number) {
   pendingInsert.value = null
   pendingNotice.value = null
   insertKeys.value = []
-  insertKeyFingerprint.value = null
+  insertKeyPrints.value = []
   busy.value = false
   failInsert(latest, committed)
 }
@@ -278,7 +282,7 @@ async function runStatements(
     }
     // Terminal FAILED/EXPIRED op: known-finished, next submit is a new intent.
     insertKeys.value = []
-    insertKeyFingerprint.value = null
+    insertKeyPrints.value = []
     busy.value = false
     failInsert(op, committed)
     return
@@ -286,7 +290,7 @@ async function runStatements(
   if (gen !== insertGen) return
   busy.value = false
   insertKeys.value = []
-  insertKeyFingerprint.value = null
+  insertKeyPrints.value = []
   success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
   emit('inserted', committed)
   single.value = clearInsertValues(single.value)
@@ -304,14 +308,13 @@ async function insertRows(rows: InsertField[][]) {
   const gen = ++insertGen
   try {
     const statements = buildInsertStatements(props.table, props.columns, rows)
-    const fingerprint = JSON.stringify(statements.map((s) => [s.sql, s.params]))
-    if (
-      insertKeyFingerprint.value !== fingerprint ||
-      insertKeys.value.length !== statements.length
-    ) {
-      insertKeys.value = statements.map(() => newD1SubmissionKey())
-      insertKeyFingerprint.value = fingerprint
-    }
+    const prints = statements.map((s) => JSON.stringify([s.sql, s.params]))
+    insertKeys.value = statements.map((_, i) =>
+      insertKeyPrints.value[i] === prints[i] && insertKeys.value[i]
+        ? insertKeys.value[i]!
+        : newD1SubmissionKey()
+    )
+    insertKeyPrints.value = prints
     await runStatements(statements, 0, 0, gen)
   } catch (e) {
     if (gen !== insertGen) return

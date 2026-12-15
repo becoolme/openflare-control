@@ -116,6 +116,14 @@ describe('followD1Op', () => {
     expect(result?.status).toBe('DONE')
   })
 
+  it('does not declare FAILED on a poll refusal: the next round can still land DONE', async () => {
+    mocks.waitForOp
+      .mockRejectedValueOnce(new mocks.ConsoleApiError(403, 'forbidden'))
+      .mockResolvedValueOnce({ status: 'DONE', id: 'op-1', result: { results: [] } })
+    const result = await followD1Op('cell-1', 'op-1', { sleep: async () => {} })
+    expect(result?.status).toBe('DONE')
+  })
+
   it('resolves null when aborted', async () => {
     let aborted = false
     mocks.waitForOp.mockImplementation(async () => {

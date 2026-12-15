@@ -439,6 +439,12 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     // nothing. The original expiry stands on replay.
     const opId = body.idempotencyKey ? d1QueryOpId(cellId, id, body.idempotencyKey) : randomUUID()
     await withD1OpTransaction(deps, cellId, id, async (client, database) => {
+      // Canonical payload for replay comparison: a retry that omits
+      // `params` and one that sends an empty array are the same statement.
+      const canonical = (value: unknown): unknown => {
+        const p = (value ?? {}) as { sql?: unknown; params?: unknown }
+        return { sql: p.sql, params: p.params ?? [] }
+      }
       const replayMatches = async (): Promise<boolean> => {
         const existing = (
           await client.query(
@@ -452,7 +458,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           existing.cell_id !== cellId ||
           existing.database_id !== id ||
           existing.kind !== 'EXECUTE' ||
-          !isDeepStrictEqual(existing.payload, payload)
+          !isDeepStrictEqual(canonical(existing.payload), canonical(payload))
         ) {
           throw new OfControlError(409, 'Idempotency-Key reused with a different payload')
         }
