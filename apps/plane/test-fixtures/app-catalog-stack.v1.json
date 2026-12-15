@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "test-fixtures/app-catalog",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "license": "test-fixture",
+    "contentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "templates": [
+    {
+      "id": "acme-demo-stack",
+      "name": "Acme Demo Stack",
+      "version": "1.0",
+      "description": "Two-service stack fixture: web app plus Postgres database.",
+      "logo": null,
+      "tags": ["stack"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 2,
+        "activeServiceCount": 2,
+        "multiService": true
+      },
+      "diagnostics": [],
+      "stack": {
+        "tokens": [
+          {
+            "token": "__OPENFLARE_GENERATED_1__",
+            "helper": "password",
+            "length": 24,
+            "sensitive": true
+          },
+          {
+            "token": "__OPENFLARE_GENERATED_2__",
+            "helper": "serviceHost",
+            "service": "db",
+            "sensitive": false
+          }
+        ],
+        "services": [
+          {
+            "key": "db",
+            "dependsOn": [],
+            "recipe": {
+              "autoDomain": false,
+              "domainRequests": [],
+              "env": [
+                {
+                  "name": "POSTGRES_USER",
+                  "value": "demo"
+                },
+                {
+                  "name": "POSTGRES_DB",
+                  "value": "demo"
+                }
+              ],
+              "secrets": [
+                {
+                  "name": "POSTGRES_PASSWORD",
+                  "value": "__OPENFLARE_GENERATED_1__"
+                }
+              ],
+              "instance": "basic",
+              "replicas": 1,
+              "restartPolicy": "always",
+              "volumes": [
+                {
+                  "name": "db-data",
+                  "mountPath": "/var/lib/postgresql/data",
+                  "readOnly": false,
+                  "sizeGb": 1
+                }
+              ],
+              "tokens": [],
+              "settings": [
+                {
+                  "key": "POSTGRES_PASSWORD",
+                  "kind": "secret",
+                  "sensitive": true,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "__OPENFLARE_GENERATED_1__"
+                }
+              ],
+              "inputPlaceholders": [],
+              "ports": [
+                {
+                  "containerPort": 5432,
+                  "name": "p5432",
+                  "protocol": "tcp"
+                }
+              ],
+              "image": "docker.io/library/postgres:16"
+            }
+          },
+          {
+            "key": "web",
+            "primary": true,
+            "dependsOn": ["db"],
+            "recipe": {
+              "autoDomain": true,
+              "domainRequests": [
+                {
+                  "portName": "http",
+                  "requestedHost": "__OPENFLARE_GENERATED_3__"
+                }
+              ],
+              "env": [
+                {
+                  "name": "PUBLIC_URL",
+                  "value": "https://__OPENFLARE_GENERATED_3__/"
+                }
+              ],
+              "secrets": [
+                {
+                  "name": "DATABASE_URL",
+                  "value": "postgres://demo:__OPENFLARE_GENERATED_1__@__OPENFLARE_GENERATED_2__:5432/demo"
+                }
+              ],
+              "instance": "basic",
+              "replicas": 1,
+              "restartPolicy": "always",
+              "volumes": [],
+              "tokens": [
+                {
+                  "token": "__OPENFLARE_GENERATED_3__",
+                  "helper": "domain",
+                  "sensitive": false
+                }
+              ],
+              "settings": [
+                {
+                  "key": "DATABASE_URL",
+                  "kind": "secret",
+                  "sensitive": true,
+                  "required": false,
+                  "inputPlaceholder": false,
+                  "generated": true,
+                  "value": "postgres://demo:__OPENFLARE_GENERATED_1__@__OPENFLARE_GENERATED_2__:5432/demo"
+                }
+              ],
+              "inputPlaceholders": [],
+              "ports": [
+                {
+                  "containerPort": 8080,
+                  "name": "http",
+                  "protocol": "http"
+                }
+              ],
+              "image": "docker.io/acme/demo-web:1.0"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
