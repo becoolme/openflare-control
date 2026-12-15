@@ -1047,6 +1047,82 @@ maybe('container migration cutover/rollback e2e', () => {
     }
   )
 
+  it('requires reconfirmation for a legacy plan that never named the target port', async () => {
+    const fixture = await createFixture(`legacyplan${suffix}`, { hostPort: 40009 })
+    await advanceTo(fixture.migrationId, 'awaiting-cutover')
+
+    const initial = await call(
+      'GET',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+    )
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+    const currentPlan = initial.body.data.migration.publicTcpPlan
+    const legacyPlan = {
+      ...currentPlan,
+      ports: (currentPlan.ports as any[]).map((port) => {
+        const { targetHostPort: _targetHostPort, ...legacyPort } = port
+        return legacyPort
+      }),
+    }
+    await pool.query(
+      'update plane_container_migrations set public_tcp_plan=$2::jsonb where migration_id=$1',
+      [fixture.migrationId, JSON.stringify(legacyPlan)]
+    )
+
+    const before = await call(
+      'GET',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+    )
+    expect(before.status, JSON.stringify(before.body)).toBe(200)
+    expect(before.body.data.migration.publicTcpPlan.ports[0].targetHostPort).toBeUndefined()
+    const staleDigest = before.body.data.migration.endpointDiffDigest as string
+    const confirmed = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/confirm-cutover`,
+      { endpointDiffDigest: staleDigest, acknowledgeEndpointChange: true }
+    )
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      state: 'awaiting-cutover',
+      stepKey: 'cutover',
+    })
+    expect(await containerCell(fixture.containerId)).toBe(source)
+    const sourcePort = await pool.query(
+      `select released_at from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2 and port_name='raw'`,
+      [fixture.containerId, source]
+    )
+    expect(sourcePort.rows[0].released_at).toBeNull()
+    const targetPorts = await pool.query(
+      `select count(*)::int as n from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2 and released_at is null`,
+      [fixture.containerId, target]
+    )
+    expect(targetPorts.rows[0].n).toBe(0)
+
+    const invalidated = await call(
+      'GET',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+    )
+    expect(invalidated.status, JSON.stringify(invalidated.body)).toBe(200)
+    expect(invalidated.body.data.migration).toMatchObject({
+      state: 'awaiting-cutover',
+      confirmationDigest: null,
+      errorCode: 'MIGRATION_ENDPOINT_PLAN_CHANGED',
+    })
+    expect(invalidated.body.data.migration.publicTcpPlan.ports).toEqual([
+      {
+        portName: 'raw',
+        sourceHostPort: 40009,
+        targetHostPort: 40009,
+        allowCidrs: ['127.0.0.1/32'],
+      },
+    ])
+    expect(invalidated.body.data.migration.endpointDiffDigest).not.toBe(staleDigest)
+  })
+
   it('rolls back from verifying: target shadow stops before the source serves again', async () => {
     const fixture = await createFixture(`rbv${suffix}`)
     await advanceTo(fixture.migrationId, 'deploying')
