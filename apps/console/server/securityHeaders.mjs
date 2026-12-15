@@ -97,18 +97,18 @@ export function contentSecurityPolicy(scriptHashes = []) {
     .sort()
   const scriptSrc = `'self'${hashes.length ? ` ${hashes.map((h) => `'sha256-${h}'`).join(' ')}` : ''}`
   return [
-    `default-src 'self'`,
+    "default-src 'self'",
     `script-src ${scriptSrc}`,
-    `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
-    `font-src 'self' https://fonts.gstatic.com`,
-    `img-src 'self' data: blob:`,
-    `connect-src 'self'`,
-    `worker-src 'self'`,
-    `frame-src 'none'`,
-    `object-src 'none'`,
-    `base-uri 'self'`,
-    `form-action 'self'`,
-    `frame-ancestors 'none'`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
   ].join('; ')
 }
 
