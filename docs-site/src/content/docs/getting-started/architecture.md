@@ -8,7 +8,7 @@ An OpenFlare Docker deployment is one Compose project (`openflare-all-in-one`) m
 - the **control plane**: Postgres, the plane (HTTP API), the console (web UI), and the backup runner;
 - one **cell**: the runtime that serves your workers (`of-host`, `cell-controller`, `cell-router`, `of-provider`, `of-sql`, plus Redis and an S3-compatible store for binding data).
 
-The control plane is **never on the request path** for your workers' traffic. It publishes signed desired state; the cell pulls it, serves traffic from it, and keeps serving the last snapshot it accepted if the control plane goes away (the protocol maximum is 24 hours, after which the cell fails closed and refuses new work).
+The control plane is **never on the request path** for your workers' traffic. It publishes signed *desired state* (the signed snapshot of what should be running); the cell pulls it, serves traffic from it, and keeps serving the last snapshot it accepted if the control plane goes away (the protocol maximum is 24 hours, after which the cell fails closed and refuses new work).
 
 ## Overview diagram
 
@@ -25,7 +25,7 @@ The control plane is **never on the request path** for your workers' traffic. It
   +---------------------------------------------------------------------------+
         |                       |                          |
         v                       v                          v
-  +-----------+   Basic auth  +---------+            +----------------------------------+
+  +-----------+    sign-in    +---------+            +----------------------------------+
   | console   |-------------->| plane   |<-- pull ---| CELL                              |
   | :8788     |  /api/v1      | :8787   |  (signed   |  of-host :8080  (ingress, one    |
   +-----------+  (same origin)|         |   desired, |     workerd process per tenant)   |
@@ -59,6 +59,8 @@ In TLS mode the tenant wildcard terminates at the `cell-router` (internal `:8791
 
 ### Cell (the runtime)
 
+A *tenant* is one team's set of workers; `of-host` runs one `workerd` process per tenant and keeps tenants isolated from each other.
+
 | Component | Image / service | What it does |
 | --- | --- | --- |
 | `of-host` | `openflare-host` (ingress `:8080`) | Supervises one `workerd` process per tenant, selects the worker from the request `Host` header, wakes frozen tenants on demand, runs cron and queue delivery, and collects logs. In TLS mode the `cell-router` is the peer that connects to it. |
@@ -76,6 +78,8 @@ In TLS mode the tenant wildcard terminates at the `cell-router` (internal `:8791
 :::
 
 ### Optional services (Compose profiles)
+
+A Compose *profile* is an opt-in group of services, enabled with `--profile <name>` or `COMPOSE_PROFILES` in `.env`; services in a profile do not start unless the profile is enabled.
 
 | Profile | Services | Purpose |
 | --- | --- | --- |
@@ -126,7 +130,7 @@ Key properties:
 - **Failed signing never publishes.** If signing fails the transaction rolls back and the previous revision keeps serving.
 - **Bundle access is scoped.** Bundle bytes are served only for digests referenced by a retained publication.
 
-When you push to GitHub with `gitdeploy` enabled, the flow is the same after the build: the webhook reaches the plane, the plane queues a job, `git-runner` clones the exact commit and runs the build in an ephemeral container with no credentials and no Docker socket, validates the output artifact, and deploys it through the plane like any other bundle.
+When you push to GitHub with `gitdeploy` enabled, the deploy flow above (steps 1–8) is the same after the build: the webhook reaches the plane, the plane queues a job, `git-runner` clones the exact commit and runs the build in an ephemeral container with no credentials and no Docker socket, validates the output artifact, and deploys it through the plane like any other bundle.
 
 ## Networks and isolation
 

@@ -16,9 +16,11 @@ printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url http://127.0.0.1:8787 --team a
 of whoami
 ```
 
+You should see your saved profile, its plane URL, cell and team. Everything below assumes you run the `of` commands from the worker's project directory (the one containing the config file from step 1), so `.` means that directory.
+
 ## 1. Write a worker
 
-A worker is an ES module with a default export, as on Cloudflare Workers.
+Create the project directory and put both files below in it. A worker is an ES module with a default export, as on Cloudflare Workers.
 
 ```js title="src/index.js"
 export default {
@@ -65,7 +67,7 @@ You can also create them in the [console](/guides/console/) or through the [mana
 of check .
 ```
 
-`of check` runs configuration normalization, bundling and validation without contacting the plane, and prints a JSON report. Use it as a CI gate.
+`of check` runs configuration normalization, bundling and validation without contacting the plane, and prints a JSON report. Use it as a CI gate. You should see a successful report naming the worker and its bundle; fix anything it flags before deploying.
 
 Bundling is done by `of-bundler`, a helper (built on rolldown) that is embedded in the `of` binary. It bundles `main` and everything it imports into one ES module. `cloudflare:*` and `node:*` imports stay external, dynamic `import()` is split into extra chunks, and files matched by `rules` ship as separate modules. Setting `no_bundle = true` in config turns bundling off and ships the directory contents instead.
 
@@ -145,6 +147,8 @@ of hostnames add --worker hello hello.example.com
 of hostnames ls  --worker hello
 ```
 
+The `ls` output should list `hello.example.com` as a pending custom hostname. It is not routed yet — you still have to publish the DNS record and verify it (next paragraph).
+
 A custom hostname starts as a **pending claim**. The API returns a verification record: a TXT-style name `_openflare.<hostname>` and a token value that expires after 24 hours. Publish that record in DNS, then verify the hostname from the console or with `POST .../hostnames/{hostname}/verify`. Hostnames must be fully-qualified names with at least two labels, no wildcards, and at most 253 characters. International names are accepted as Unicode IDNA and normalized to punycode by the plane. Managed hostnames must sit under the platform's configured base domain, and reserved labels are refused with `OF_HOSTNAME_NOT_ALLOWED`.
 
 You can also declare hostnames in config (`routes = [{ pattern = "hello.example.com", custom_domain = true }]`). On a first deploy they are attached before the version is activated; on later deploys after. A plain (non-`custom_domain`) route pattern must refer to a hostname that is already attached and verified. `of deploy` never deletes a hostname: a custom hostname on the worker that your config does not list makes the deploy fail until you declare it or run `of hostnames rm`.
@@ -174,7 +178,7 @@ With no explicit file list, the CLI reads the database's `migrations_dir` (defau
 
 ## Deploying via the API
 
-Without the CLI, you can deploy by sending module source to the plane, which builds the runtime bundle server side:
+Without the CLI, you can deploy by sending module source to the plane, which builds the runtime bundle server side. This assumes `$PLANE`, `$CELL` and `$TEAM` are already set as in the [Management API guide](/guides/management-api/) (`$PLANE` is the plane address, `$CELL` your cell id, `$TEAM` your team id), and that the worker `hello` already exists (see step 3, "Create a worker", there):
 
 ```sh
 curl -sS -X POST \
@@ -201,7 +205,7 @@ In **Workers**, open a worker and press **Deploy** to paste or edit modules, or 
 
 ### Deploying with a scoped worker token
 
-For CI, create a per-worker API token with the `code:deploy` scope (see the [console guide](/guides/console/#settings-and-api-tokens)). Such a token can only call the deploy-source endpoint and a few read endpoints for that one worker, and every deploy must send the `baseVersionId` it was built from:
+For CI, create a per-worker API token with the `code:deploy` scope (see the [console guide](/guides/console/#settings-and-api-tokens)). Such a token can only call the deploy-source endpoint and a few read endpoints for that one worker, and every deploy must send the `baseVersionId` it was built from — so read the current active version first (the `deployment-state` call below; on a first deploy there is none, so send `"baseVersionId": null`):
 
 ```sh
 curl -sS -X POST \

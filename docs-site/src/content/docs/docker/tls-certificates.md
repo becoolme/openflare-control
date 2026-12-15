@@ -3,7 +3,7 @@ title: TLS and certificates
 description: How the Traefik edge issues wildcard and exact certificates through Cloudflare DNS-01, what it publishes, how renewal and backup work, and how to use a private ACME CA.
 ---
 
-When you install with TLS, OpenFlare runs a Traefik edge in front of the stack. This page describes what it serves, how certificates are issued and stored, and how to verify it. DNS prerequisites are in [DNS and Cloudflare](/docker/dns-cloudflare/).
+When you install with TLS, OpenFlare runs a Traefik *edge* (the public entry point that terminates TLS and routes requests) in front of the stack. This page describes what the edge serves, how certificates are issued and stored, and how to verify it. DNS prerequisites are in [DNS and Cloudflare](/docker/dns-cloudflare/).
 
 ## What the edge is
 
@@ -37,7 +37,7 @@ The log level is `TRAEFIK_LOG_LEVEL` (default `WARN`; one of `DEBUG`, `INFO`, `W
 
 ## Certificates
 
-Certificates for the platform zones are issued by ACME using the **DNS-01** challenge through the Cloudflare provider. DNS-01 is what works when records are proxied and needs no inbound validation traffic, so it covers the wildcard and the exact console/API/webhook hosts. Verified **custom hostnames** are the exception: the `tls-materializer` service writes an exact-host router per hostname carrying the HTTP-01 resolver (`le-http`), so those certificates are issued by HTTP-01 on first handshake. Credentials for DNS-01 come from the two Cloudflare tokens described in [DNS and Cloudflare](/docker/dns-cloudflare/#cloudflare-api-tokens).
+Certificates for the platform zones are issued by ACME (the automated certificate protocol Traefik speaks to the CA) using the **DNS-01** challenge (proof of domain control via a DNS TXT record) through the Cloudflare provider. DNS-01 is what works when records are proxied and needs no inbound validation traffic, so it covers the wildcard and the exact console/API/webhook hosts. Verified **custom hostnames** are the exception: the `tls-materializer` service writes an exact-host router per hostname carrying the HTTP-01 resolver (`le-http`), so those certificates are issued by HTTP-01 on first handshake. Credentials for DNS-01 come from the two Cloudflare tokens described in [DNS and Cloudflare](/docker/dns-cloudflare/#cloudflare-api-tokens).
 
 | Certificate | Covers | Used by |
 |---|---|---|
@@ -69,7 +69,7 @@ The webhook host exposes a single path and method, nothing else.
 
 ### Unknown hosts
 
-A request for a host that is not in any route (for example a name not under your wildcard) is not served by a dedicated certificate. A name under the wildcard handshakes with the wildcard certificate, and Traefik does not request a new certificate for it. The tenant router passes it to `of-host`, which answers with an error status for unknown workers. The exact status is determined by the worker runtime.
+A request for a host that is not in any route (for example a name not under your wildcard) is not served by a dedicated certificate. A name under the wildcard handshakes with the wildcard certificate, and Traefik does not request a new certificate for it. The tenant route passes it through the `cell-router` to `of-host`, which answers with an error status for unknown workers. The exact status is determined by the worker runtime.
 
 ## Renewal and backup
 
@@ -86,7 +86,7 @@ docker run --rm -v traefik-acme:/acme -v "$PWD":/backup alpine \
   cp /acme/acme.json /backup/acme.json.bak
 ```
 
-Docker may prefix the volume name with the compose project name; list volumes with `docker volume ls` to confirm the exact name.
+Docker may prefix the volume name with the compose project name, so confirm the exact name first — for example with `docker volume ls | grep traefik-acme` — and use the full name it prints in the copy command above.
 
 ## Private and test ACME CAs
 
@@ -108,6 +108,8 @@ Browsers do not trust staging or private CAs. Use them to rehearse an install, t
 
 ## Verifying
 
+Run these from any machine that can reach the host on port 443, replacing `example.com` with your own base domain:
+
 ```bash
 # Certificate presented for the console host
 openssl s_client -connect console.example.com:443 -servername console.example.com </dev/null 2>/dev/null \
@@ -125,7 +127,7 @@ The wildcard certificate should list `*.example.com` and not the apex. The insta
 
 Check Traefik's own logs with `docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls logs traefik`. Raise `TRAEFIK_LOG_LEVEL` to `DEBUG` while diagnosing ACME problems.
 
-## Related
+## Next steps
 
 - [DNS and Cloudflare](/docker/dns-cloudflare/)
 - [Services and ports](/docker/services-and-ports/)

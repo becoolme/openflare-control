@@ -12,7 +12,7 @@ Anyone with write access to a connected repository can run code inside the build
 ## How it works
 
 1. You create a GitHub App and install it on a repository.
-2. GitHub sends `push` events to your webhook host (`hooks.<base>` by default).
+2. GitHub sends `push` events to your webhook host (`hooks.<base>` by default; a *webhook* is the public URL GitHub calls to notify OpenFlare of the push).
 3. The plane verifies the signature, finds the worker bound to that repository and branch, and queues a deployment.
 4. The `git-runner` service clones the commit, runs the build in a locked-down per-job container, verifies the resulting artifact, and uploads it.
 5. The plane activates the new version and the runner verifies the deployment. A commit status is posted back to GitHub.
@@ -31,6 +31,7 @@ Services involved: `plane`, the optional `git-runner` (compose profile `gitdeplo
 
 - A TLS install with a reachable webhook host that resolves to your server (it is covered by your wildcard when it sits under the worker base domain). See [DNS and Cloudflare](/docker/dns-cloudflare/).
 - Docker on the host (the runner uses the Docker socket).
+- A GitHub account that is allowed to create a GitHub App and install it on the repositories you will connect (or, for the console-created App path, permission to use Settings → GitHub App in the console).
 
 ## Create the GitHub App
 
@@ -51,7 +52,16 @@ The exact permission set above follows the design of the feature; adjust only if
 
 ## Installer inputs
 
-Enable it with `--enable-git-deploy` (or `OPENFLARE_ENABLE_GIT_DEPLOY=1`); `--disable-git-deploy` turns it off.
+Enable it with `--enable-git-deploy` (or `OPENFLARE_ENABLE_GIT_DEPLOY=1`); `--disable-git-deploy` turns it off. Add the flag to your normal install command — for example, a non-interactive install with a legacy installer-supplied App adds these flags:
+
+```sh
+sudo -E bash install.sh --non-interactive \
+  --release-tag v0.17.0 --base-domain example.com --acme-email admin@example.com \
+  --enable-git-deploy \
+  --github-app-id 123456 \
+  --github-app-private-key-path /secure/github-app.pem \
+  --github-webhook-secret-path /secure/webhook-secret.txt
+```
 
 | Input | Flag | Notes |
 |---|---|---|
@@ -59,8 +69,9 @@ Enable it with `--enable-git-deploy` (or `OPENFLARE_ENABLE_GIT_DEPLOY=1`); `--di
 | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | `--github-app-private-key-path` | Optional; absolute path, not a symlink, readable, non-empty |
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | `--github-webhook-secret-path` | Optional; same rules |
 
-The three App inputs are optional as a set: omit all of them and create or connect the App in the console (Settings → GitHub App) instead. If any one of the three is supplied (flag or environment), all three become required. The webhook host is still required so the console-created App has a public webhook URL.
 | `OPENFLARE_GITHUB_WEBHOOK_HOST` | `--github-webhook-host` | Optional; default `hooks.<base>` |
+
+The three App inputs are optional as a set: omit all of them and create or connect the App in the console (Settings → GitHub App) instead. If any one of the three is supplied (flag or environment), all three become required. The webhook host is still required so the console-created App has a public webhook URL.
 
 For the legacy installer-supplied App, the installer copies the key and secret into `$OPENFLARE_CONFIG_ROOT/secrets` (mode `0600`) and mounts them as compose secrets (`/run/secrets/github_app_private_key`, `/run/secrets/github_webhook_secret`); with a console-created App those files are not written and the plane holds the credentials instead. Either way the installer generates a runner token at `secrets/git_runner_token` (at least 32 characters). That token is never rotated automatically.
 
@@ -90,7 +101,7 @@ In the [console](/guides/console/), connect GitHub, choose the repository, branc
 
 The console labels may differ slightly between releases; the bindable fields are repository owner and name, branch, root directory, and optional install and build commands.
 
-Deployment states: `QUEUED`, `CLONING`, `BUILDING`, `UPLOADING`, `DEPLOYING`, `VERIFYING`, then `SUCCEEDED`, or `FAILED`, `SUPERSEDED`, `CANCELED`, `SKIPPED` (no relevant changes). Logs show only the tail and redact secrets.
+Deployment states: `QUEUED`, `CLONING`, `BUILDING`, `UPLOADING`, `DEPLOYING`, `VERIFYING`, then `SUCCEEDED`, or `FAILED`, `SUPERSEDED`, `CANCELED`, `SKIPPED` (no relevant changes). After a push you should see the deployment move through those states in order and finish at `SUCCEEDED`. Logs show only the tail and redact secrets.
 
 ### Bindings and resources
 
@@ -132,7 +143,7 @@ After activation the runner checks the worker over public HTTPS. Failures are cl
 |---|---|
 | Push does nothing | The branch is not bound, the webhook URL or secret is wrong, or the hooks host does not resolve. Check GitHub's App delivery log. |
 | Webhook 401 or 403 | Secret mismatch between GitHub and the installer-provided file |
-| Build fails fetching packages | Egress is `internal`; see above |
+| Build fails fetching packages | Egress is `internal` (see [Network egress](#network-egress) above); switch to `bridge` only for trusted repositories |
 | Build killed | Hit the memory, pids or timeout limit; raise the matching input |
 | `409 OF_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED` | The worker's active version changed during the deployment. Use Redeploy or push again. |
 | `409 OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT` | Active installations do not share the same app id, private key and webhook secret |

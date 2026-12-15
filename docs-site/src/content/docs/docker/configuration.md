@@ -6,7 +6,7 @@ description: The main environment variables of the OpenFlare all-in-one Docker s
 All configuration of the Docker stack lives in one env file: `.env` in the compose directory for [manual setups](/docker/manual-compose/), or `<config-root>/.env` (default `/var/lib/openflare/.env`) for the [installer](/docker/one-click-install/). Compose substitutes these values into `docker-compose.all-in-one.yml`. This page covers the variables operators normally touch; the compose file also interpolates additional backup, image-build, advisory-feed and installer-policy variables (for example `OPENFLARE_BACKUP_*`, `PLANE_IMAGE_BUILDS`, `OPENFLARE_SCALE_TO_ZERO`) whose defaults are shown by `docker compose config`.
 
 :::tip
-You rarely need to edit most of these. The installer writes the keys it manages; the sections below tell you which are safe to change. After editing, apply changes with `docker compose up -d` (Compose recreates only the affected services).
+You rarely need to edit most of these. The installer writes the keys it manages; the sections below tell you which are safe to change. After editing, apply changes by running `docker compose up -d` from the directory that holds the compose file and `.env` (or pass `--env-file <path>`); Compose recreates only the affected services, and you should see only those services reported as recreated.
 :::
 
 ## Secrets as files (_FILE)
@@ -43,7 +43,7 @@ Rules applied by the plane when it reads a secret named `<NAME>`:
 | `github_webhook_secret` | File named by `OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE` | plane |
 | `git_runner_token` | File named by `OPENFLARE_GIT_RUNNER_TOKEN_SOURCE` | plane, git-runner |
 
-The three push-deploy sources are optional. When push deploy is off they point at an empty placeholder file shipped in the repository, and the plane treats the feature as disabled.
+The three GitHub push-deploy sources (`github_app_private_key`, `github_webhook_secret`, `git_runner_token`) are optional. When push deploy is off they point at an empty placeholder file shipped in the repository, and the plane treats the feature as disabled.
 
 Some values are still passed as plain environment variables because the underlying images expect them: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY`, `OF_R2_BINDING_ACCESS_KEY`, `OF_R2_BINDING_SECRET_KEY`, and `OPENFLARE_UPDATER_TOKEN` for the console. (`PLANE_BACKUP_TOKEN` likewise lives in `.env` as the source of the file-backed `plane_backup_token` secret.) Protect the env file accordingly: mode `0600`, never committed, never in a shared location.
 
@@ -68,7 +68,7 @@ These are read by Compose itself. They are optional unless stated.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `COMPOSE_PROFILES` | none | Comma-separated profiles to enable (`tls`, `update`, `gitdeploy`). The installer writes `tls[,update][,gitdeploy]`. |
+| `COMPOSE_PROFILES` | none | Comma-separated profiles (opt-in groups of services) to enable (`tls`, `update`, `gitdeploy`, `builds`). The installer writes `tls[,update][,gitdeploy]` (plus `containers` when Containers support is enabled). |
 | `OPENFLARE_REGISTRY` | `ghcr.io/becoolme` | Registry prefix for all OpenFlare images. |
 | `OPENFLARE_IMAGE_TAG` | the release the checkout was built for | Tag for all OpenFlare images. The updater edits this key when you upgrade. |
 | `OPENFLARE_CONFIG_ROOT` | none (required) | Host directory holding generated config and secret files. |
@@ -167,7 +167,7 @@ The plane application also understands the settings below, but the all-in-one co
 | `OF_CACHE_UPPER_URL` | empty | Optional upstream cache URL for the edge host. |
 | `OF_KVROCKS_URL` | `redis://:${REDIS_PASSWORD}@redis:6379` | Key-value store URL used by the controller and provider. |
 | `OF_R2_BINDING_ACCESS_KEY` | required | Access key given to workers' object-storage bindings. |
-| `OF_R2_BINDING_SECRET_KEY` | required | Secret key for the same. |
+| `OF_R2_BINDING_SECRET_KEY` | required | Secret key for the same bucket identity. |
 
 ### Object storage (silo)
 

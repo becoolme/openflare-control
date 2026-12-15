@@ -5,6 +5,8 @@ description: The thirteen OpenFlare release images, their registry and tag schem
 
 OpenFlare is distributed as a **release train**: one git tag `vX.Y.Z` produces one matching tag on every release image, and the platform only supports running images from a single train. This page describes the images, how they are published, and how to pin and verify them.
 
+Two terms used throughout: an image **digest** is its immutable content ID (`sha256:…`) — the tag is just a label pointing at a digest; and **digest evidence** is the release's signed `image-digests.txt` record that the updater and installer check pulled images against. A **manifest list** is the multi-arch index under a tag that points at the per-architecture images.
+
 ## The thirteen images
 
 | Image | Role |
@@ -55,13 +57,13 @@ A manual dispatch of the workflow can set a different registry, tag or pinned bu
 
 | | Stable | Prerelease |
 |---|---|---|
-| Tag shape | strictly `vMAJOR.MINOR.PATCH` (no suffix, no leading zeros) | anything else, for example `v0.8.0-rc.3` |
+| Tag shape | strictly `vMAJOR.MINOR.PATCH` (no suffix, no leading zeros) | strict `vMAJOR.MINOR.PATCH-rc.N`, for example `v0.8.0-rc.3` (the updater's rc channel accepts no other prerelease shape) |
 | Images published | all thirteen | all thirteen |
 | Release assets | Full set: `install.sh`, `ofctl`, `install` bootstrap (each with `.sha256` + `.sigstore.json`), signed `image-digests.txt`, `upgrade-fixture.json`, SBOMs, provenance attestations | Evidence set only: signed `image-digests.txt`, `upgrade-fixture.json` and SBOMs — no installer assets |
 | Offered by the in-panel update check | Yes, in the stable channel | Only to rc-track deployments, in the opt-in rc channel |
 | Installable by the updater | Yes (deployment pinned to a stable tag) | Yes, rc-to-rc only (deployment pinned to a strict rc tag in the rc channel); stable↔rc crossing is refused |
 
-Release candidates exist to prove the supply chain and installer on real infrastructure before a stable version. Run them if you want to test, and upgrade between them by hand. See [Upgrades](/operations/upgrades/#manual-upgrade).
+Release candidates exist to prove the supply chain and the installer on real infrastructure before a stable version. Run them if you want to test: install one manually (see [Manual upgrade](/operations/upgrades/#manual-upgrade) for the hand sequence), or upgrade rc-to-rc in-panel by selecting the opt-in rc channel. Never mix rc and stable images in one install.
 
 ## Release assets
 
@@ -77,10 +79,14 @@ Stable releases publish the following assets on their GitHub release page; rc re
 | `sboms/*.spdx.json` (+ `.sigstore.json` each, plus `sboms.manifest.txt`) | SPDX SBOM for every release-train image, signed; each image also carries a BuildKit SBOM attestation |
 | Build provenance attestation | GitHub attestation over the evidence/installer assets (`gh attestation verify`) |
 
-Verify and run the installer:
+**Before you run it:** download `install.sh` and `install.sh.sha256` from the same release page, and have `cosign` available if you want to verify the sigstore bundle (see the caution below). Verify, then run:
 
 ```bash
-sha256sum -c install.sh.sha256
+sha256sum -c install.sh.sha256   # you should see: install.sh: OK
+cosign verify-blob --bundle install.sh.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install.sh                      # you should see the bundle verified against that identity
 bash install.sh   # run as root; the installer requires it
 ```
 
@@ -105,17 +111,22 @@ cat /var/lib/openflare/image-digests.txt
 # Digests of local images
 docker image ls --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' | grep openflare-
 
-# Published record for the same tag (stable releases only)
-curl -fsSL https://github.com/<owner>/<repo>/releases/download/<tag>/image-digests.txt
+# Published record for the same tag (published for stable and rc releases)
+curl -fsSL https://github.com/becoolme/openflare-control/releases/download/<tag>/image-digests.txt
 ```
 
-Replace the release URL with the one from the GitHub release page of the project. Each repository line in both files should show the same `sha256:` value. A mismatch means the tag now points at different content than the build recorded, so do not run those images.
+Replace `<tag>` with your release tag (for example `v0.17.0`). Each repository line in both files should show the same `sha256:` value. A mismatch means the tag now points at different content than the build recorded, so do not run those images.
 
 ## Pinning
 
 To keep an install on an exact release:
 
-- Leave `OPENFLARE_IMAGE_TAG` set to the exact tag in `/var/lib/openflare/.env`. The updater and the installer both write only this key when the version changes.
+- Leave `OPENFLARE_IMAGE_TAG` set to the exact tag in `/var/lib/openflare/.env`. The updater and the installer both write only this key when the version changes. Check the pin and the checkout agree with:
+
+  ```bash
+  grep '^OPENFLARE_IMAGE_TAG=' /var/lib/openflare/.env   # for example OPENFLARE_IMAGE_TAG=v0.17.0
+  git -C /opt/openflare describe --tags                  # should print the same tag
+  ```
 - Keep `/opt/openflare` checked out at the same tag, because the compose file, templates and required-configuration manifest are versioned together.
 - To pin a train by digest for your own tooling, use the entries from `image-digests.txt`. The in-panel updater, however, requires stable tag references and refuses a digest-pinned deployment, because it needs a version it can roll back to.
 - Never mix tags from different releases.

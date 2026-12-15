@@ -5,6 +5,8 @@ description: Health endpoints, container healthchecks, logs, per-resource statis
 
 This page describes what you can observe on a running Docker install, what each health signal means, and what to alert on.
 
+Terms used below: a **cell** is the runtime host that runs worker processes; a **tenant** is one worker's isolated process on a cell; **desired state** is the signed configuration snapshot the plane pushes to a cell; the **edge** is Traefik, where public HTTPS traffic enters.
+
 :::note
 The all-in-one Compose stack does not ship a Prometheus server or alert rules. The plane stores metrics in its own SQLite store (the `plane-metrics` volume) and can optionally expose them to your own scraper: set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and the plane serves `GET /metrics` on port 8787 over loopback or a private network, bounded by `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000); with the token unset the endpoint does not exist. Otherwise observability comes from container healthchecks, container logs and the usage and statistics APIs that the console and management API expose. Alerting is something you wire up yourself on top of the signals below.
 :::
@@ -18,6 +20,8 @@ docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.y
 
 ## Health endpoints
 
+**Before you use the `/metrics` row:** the endpoint exists only when `PLANE_PROMETHEUS_TOKEN` (≥32 characters) is set in the env file and the `plane` service has been recreated to pick it up (`docker compose … up -d plane`). Without the token there is nothing to scrape — the other rows below work with no setup.
+
 | Service | Endpoint | Auth | Healthy response |
 |---|---|---|---|
 | Control plane | `GET /healthz` on port 8787 | none | `{"ok":true}` |
@@ -30,7 +34,11 @@ By default the plane and the console are bound to loopback (`PLANE_BIND` 127.0.0
 ```bash
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8788/console-healthz
+# Optional, only when PLANE_PROMETHEUS_TOKEN is set (see above):
+curl -fsS -H "Authorization: Bearer $PLANE_PROMETHEUS_TOKEN" http://127.0.0.1:8787/metrics | head
 ```
+
+You should see `{"ok":true}` printed by each health command, and Prometheus text lines (for example `plane_table_rows{...}`) from the scrape example. A connection error or non-200 means that service is down — check `$DC ps` below.
 
 The console health endpoint is also published at the console host through Traefik, so an external uptime monitor can poll `https://<console-host>/console-healthz`. The management API (`/api/v1`) must never be reachable from the public internet. A healthy external monitor therefore checks the console URL only. See [Security](/operations/security/).
 
@@ -68,6 +76,8 @@ Quick overall check:
 ```bash
 docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'
 ```
+
+You should see every long-running service in state `running` with health `healthy` (one-shot `cell-init`/`silo-init` show `exited (0)`). Anything `unhealthy`, `restarting` or stuck in `starting` is the service to investigate in the table above.
 
 For service roles and ports, see [Services and ports](/docker/services-and-ports/).
 

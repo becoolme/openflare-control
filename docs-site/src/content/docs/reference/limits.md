@@ -3,7 +3,7 @@ title: Limits
 description: Execution, size, quota, naming and cache limits enforced by a self-hosted OpenFlare.
 ---
 
-Limits come from the runtime and the control plane. Values marked "default" can be changed by the operator through environment variables.
+Limits come from the runtime and the control plane. Values marked "default" can be changed by the operator through environment variables. Terms used below: a **cell** is a runtime host running workers, and a **tenant** is one worker's isolated process on a cell. To see the values your specific install enforces, query `GET /api/v1/worker-compatibility` (compatibility date/flags) or read the worker detail in the console (execution quotas).
 
 ## Worker execution
 

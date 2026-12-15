@@ -5,6 +5,8 @@ description: What state an OpenFlare Docker install holds, how to back up and re
 
 An OpenFlare install keeps its state in a handful of Docker volumes plus files under the configuration root. This page lists each piece, what it contains, and concrete commands to back it up and restore it.
 
+Terms used below: a **cell** is the runtime host that actually runs worker processes (in this Docker install, the `of-host`/`cell-controller` services); a **tenant** is one worker's isolated process on that cell; the **plane** is the control plane (the `plane` service) that stores teams, workers and publications and pushes signed **desired state** — the configuration snapshot a cell applies — to each cell.
+
 :::caution
 The supported system backup is the shipped `backup-runner` service (console **Backups** page, scheduled or manual, or `POST /api/v1/backups`), which produces one age-encrypted archive containing the Postgres dump, bundles, assets and installer state, restored with the shipped `scripts/restore.sh`. The manual `pg_dump`/volume-tar commands below cover cell-local volumes and disasters the archive cannot; treat them as fallback procedures and rehearse a restore on a scratch host before you depend on them.
 :::
@@ -56,6 +58,7 @@ Store both in your password manager or secrets vault, separately from the databa
 ```bash
 sudo tar --numeric-owner -czpf openflare-config-$(date +%F).tar.gz -C / var/lib/openflare
 sudo chmod 600 openflare-config-*.tar.gz
+ls -l openflare-config-*.tar.gz   # you should see the new archive listed, mode -rw------- after the chmod
 ```
 
 Treat this archive like a credential store. It contains the master secrets and the Cloudflare API tokens.
@@ -68,11 +71,15 @@ Treat this archive like a credential store. It contains the master secrets and t
 $DC exec -T postgres pg_dump -U of -d of_plane | gzip > plane-$(date +%F-%H%M).sql.gz
 ```
 
-This takes a consistent dump while the plane keeps running. The plane state is small. Protect the file, because it holds worker secret ciphertext.
+This takes a consistent dump while the plane keeps running. The plane state is small. Protect the file, because it holds worker secret ciphertext. You should see a non-empty new `plane-*.sql.gz` file afterwards — check with `ls -lh plane-*.sql.gz`; an empty file means `pg_dump` failed (check `$DC logs postgres`).
 
 ### Restore
 
-Restore into an empty database of a matching OpenFlare version. A dump from a different release train can carry a schema the running plane does not expect.
+:::caution[Before you drop the database — read this first]
+Step 2 below **destroys the current plane database**. Before running it, confirm all three: (1) you have the dump file you intend to load, from the **same OpenFlare release** that will run against it (a dump from a different release train can carry a schema the plane does not expect); (2) the `PLANE_SECRETS_KEY` in the env file is the key the dump was taken under, or every stored secret becomes unreadable; and (3) you have a second copy of the dump somewhere other than this host.
+:::
+
+Restore into an empty database of a matching OpenFlare version, as follows:
 
 ```bash
 # 1. Stop the services that use the database
@@ -98,11 +105,11 @@ docker run --rm -v openflare-all-in-one_updater-state:/state -v "$PWD":/out alpi
   sh -c 'ls -1 /state/*-postgres.sql* && cp /state/*-postgres.sql* /out/'
 ```
 
-For the encrypted form, decrypt before loading it: `age -d -i <identity-file> <job-id>-postgres.sql.age | $DC exec -T postgres psql -U of -d of_plane` (same-version database only). Treat that dump as a safety point taken just before an upgrade, not as your regular backup.
-
-:::caution[Age recipients are required]
-The shipped `backup-runner` fails every system backup job before writing anything unless `OPENFLARE_BACKUP_AGE_RECIPIENTS` holds at least one age recipient (`age1…` or an SSH public key); a plaintext archive contains `PLANE_SECRETS_KEY`, so it is never written silently. The only opt-out is the explicit `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`, for a deliberate, risk-accepted migration — do not leave it set in production. Keep the matching age identity off this host.
+:::caution[Age recipients are required — check this before you need the dump]
+The shipped `backup-runner` fails every system backup job before writing anything unless `OPENFLARE_BACKUP_AGE_RECIPIENTS` holds at least one age recipient (`age1…` or an SSH public key); a plaintext archive contains `PLANE_SECRETS_KEY`, so it is never written silently. The only opt-out is the explicit `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`, for a deliberate, risk-accepted migration — do not leave it set in production. Keep the matching age identity off this host, and know where it is before an upgrade writes an encrypted dump.
 :::
+
+For the encrypted form you need that age **identity** (private key) file before you can restore it — decrypt first, then load: `age -d -i <identity-file> <job-id>-postgres.sql.age | $DC exec -T postgres psql -U of -d of_plane`, where `<identity-file>` is your offline age key and `<job-id>` is the upgrade job that wrote the dump (same-version database only). Treat that dump as a safety point taken just before an upgrade, not as your regular backup.
 
 ## Volumes
 
@@ -120,7 +127,7 @@ docker run --rm -v openflare-all-in-one_plane-bundles:/data -v "$PWD":/backup al
   sh -c 'cd /data && tar -xzpf /backup/plane-bundles-2026-12-02.tar.gz'
 ```
 
-Substitute the volume name and archive name for `plane-assets`, `traefik-acme` and the others.
+Substitute the volume name and archive name for `plane-assets`, `traefik-acme` and the others. For example, for static assets: replace `openflare-all-in-one_plane-bundles` with `openflare-all-in-one_plane-assets` and `plane-bundles-$(date +%F).tar.gz` with `plane-assets-$(date +%F).tar.gz` in both commands. You should see a non-empty `.tar.gz` in `$PWD` after archiving; list it with `ls -lh *.tar.gz`.
 
 ### ACME state
 
@@ -156,14 +163,21 @@ To restore any of these, stop the same services, restore the archive into the (e
 
 ### Full restore onto a new host
 
-For a shipped system backup archive, prefer the supported one-command path, which verifies the archive against the independently supplied digest before decrypting or extracting anything:
+For a shipped system backup archive, prefer the supported one-command path, which verifies the archive against the independently supplied digest before decrypting or extracting anything.
+
+**Before you run it** — have all of these ready, because the script is destructive (it replaces the installer state under the config root, though it refuses a non-empty one):
+
+1. A complete release checkout on this host (you run `./scripts/restore.sh` from it; the Compose files always come from this checkout, never from the archive).
+2. An **empty** config root (`/var/lib/openflare` must not already hold an install).
+3. For an encrypted archive: the age **identity** file matching the recipient the backup was sealed to, kept off the backup host (for example `./openflare-backup.agekey`).
+4. The archive's `artifactSha256` copied from the console **Backups** page or the backups API — not the `.sha256` sidecar sitting next to the archive, which only detects corruption in the same trust domain.
 
 ```bash
 sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
   --sha256 <artifactSha256-from-console-or-API> --identity ./openflare-backup.agekey
 ```
 
-`restore.sh` runs from a complete release checkout on the fresh host: it unpacks the archive, restores the installer state, starts only Postgres, loads the dump with `pg_restore`, rebuilds the bundle/asset volumes and starts the full stack. It refuses a non-empty config root. Plaintext (pre-age) archives restore the same way without `--identity`, with a warning.
+`restore.sh` runs from a complete release checkout on the fresh host: it unpacks the archive, restores the installer state, starts only Postgres, loads the dump with `pg_restore`, rebuilds the bundle/asset volumes and starts the full stack. Plaintext (pre-age) archives restore the same way without `--identity`, with a warning. You should see the script progress through unpack → Postgres → `pg_restore` → volume rebuild → full stack start and finish without a `die`/`ERROR` line; then sign in to the console (the restored credentials are the ones in the archive) and trigger one manual backup to prove the restored install works end to end.
 
 The manual sequence below is the fallback (for example when only a `pg_dump` and volume archives survived):
 
@@ -186,6 +200,8 @@ The control plane prunes old operational data on a timer. These are the defaults
 | `PLANE_ASSET_RETENTION_DAYS` | 7 | Unreferenced asset manifests and objects |
 | `PLANE_PUBLICATION_KEEP` | 20 | Terminal-acknowledged publications kept per cell |
 | `PLANE_RETENTION_SWEEP_MS` | 3600000 (1 hour) | Sweep interval (first pass runs 30s after boot). `0` disables the sweep |
+
+To confirm a value took effect, check the plane's boot log line (`retention: logs=… ops=… publications=…`): the `docker compose … logs plane` output at startup prints the effective retention numbers.
 
 Retention keeps what you could still need to roll back. A bundle is retained while any retained publication references it, so a cell can always fetch the bundle for a publication it may still be asked to apply. Asset retention is version-safe in the same way.
 

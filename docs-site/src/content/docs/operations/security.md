@@ -9,6 +9,8 @@ This page explains what OpenFlare protects, what it deliberately does not, and w
 
 OpenFlare is a **single trusted owner** platform. It is not a hostile multi-tenant boundary. Run one control plane per trust domain, and keep its management surface on a private network.
 
+Terms used below: a **cell** is a runtime host that runs worker processes and applies the plane's signed **desired state** (the configuration snapshot it keeps serving); a **tenant** is one worker's isolated process on a cell; the **edge** is Traefik, the only component facing the public internet; a **channel** is a cell's private API path to the plane (`/api/internal/clusters/<cellId>/*`).
+
 Within that model the platform enforces these properties:
 
 | Property | How it works |
@@ -88,6 +90,8 @@ Do not commit the env file or the secrets directory anywhere. Do not paste them 
 
 ### Secrets at rest
 
+**Before you rotate anything in this section:** back up the current `PLANE_SECRETS_KEY` (and `PLANE_SIGNING_SECRET`) to your password manager/vault, separately from the database backup — see [Backups](/operations/backups/). With that copy you can always restore the old key; without it, a mistake here is unrecoverable.
+
 Worker secrets, Secrets Store values, Hyperdrive passwords and Postgres tenant tokens are encrypted in the database with AES-256-GCM under `PLANE_SECRETS_KEY`. Consequences:
 
 - The database backup contains ciphertext and is protected by that key. Back the key up separately. See [Backups](/operations/backups/).
@@ -96,7 +100,7 @@ Worker secrets, Secrets Store values, Hyperdrive passwords and Postgres tenant t
 
 ### Cell tokens
 
-Issue or rotate a cell token with the management API (`POST /api/v1/cells/:cellId/token`). A rotation takes effect immediately on the plane. A cell that still holds the old token receives 401 until it is updated. In the Docker stack `cell-init` stores the issued token for the cell in its run volume and only requests a new one when none is usable.
+Issue or rotate a cell token with the management API (`POST /api/v1/cells/:cellId/token`) — you need a management credential (`PLANE_ADMIN_TOKEN`, ≥32 characters) and the cell must already exist (cells are infrastructure; tokens never create one). A rotation takes effect immediately on the plane. A cell that still holds the old token receives 401 until it is updated, so update the cell in the same maintenance step. You should see the cell recover on its next fetch: `cell-controller` logs stop showing 401s. In the Docker stack `cell-init` stores the issued token for the cell in its run volume and only requests a new one when none is usable.
 
 ### Cloudflare tokens
 
@@ -104,7 +108,7 @@ Use the narrowest tokens that work, scoped to the zones you use: together they n
 
 ## Signing key
 
-The Ed25519 key is derived from `PLANE_SIGNING_SECRET` with HKDF. The plane prints the key id and public key at startup. Every cell must trust that public key. In the Docker stack the `cell-init` one-shot container derives the public key from the same secret and renders it into the cell's configuration each time it runs.
+The Ed25519 key is derived from `PLANE_SIGNING_SECRET` with HKDF. The plane prints the key id and public key at startup. Every cell must trust that public key. In the Docker stack the `cell-init` one-shot container derives the public key from the same secret and renders it into the cell's configuration each time it runs. To see your current key, read the plane boot log: `docker compose … logs plane | grep trustedKeys` — the line reads `trustedKeys: keyId=… publicKey=…`, which is the value every cell must have in its trusted set.
 
 Operational rules:
 
@@ -157,7 +161,7 @@ Do not include real tenant data, tokens or signing keys. The target is to acknow
 - [ ] All `*_BIND` values left on loopback unless a TLS terminator is in front
 - [ ] Env file and secrets directory mode 0600, never copied to shared locations
 - [ ] `PLANE_SECRETS_KEY` and `PLANE_SIGNING_SECRET` backed up separately from the database
-- [ ] Updater and git-runner profiles enabled only if you need them
+- [ ] Docker-socket profiles (updater, git-runner, build-runner, container-agent) enabled only if you need them
 - [ ] Cloudflare tokens scoped to one zone
 - [ ] Host firewall allows only 80 and 443 inbound
 

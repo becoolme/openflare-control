@@ -28,7 +28,7 @@ Every service, port, volume and network is described in [Services and ports](/do
 
 ## Deployment modes
 
-There are two base modes, plus two independent optional features.
+There are two base modes, plus independent optional features. A Compose *profile* is the on/off switch for each optional group of services: enable a profile (with `--profile <name>` or `COMPOSE_PROFILES`) and its services start; leave it off and they do not.
 
 ### Mode 1: loopback (development or trusted network)
 
@@ -78,11 +78,11 @@ Adds the `updater` service, which lets the console check for and apply release u
 | Production plus deploy on `git push` | Public TLS | `tls`, `gitdeploy` | One-click install with `--enable-git-deploy` |
 | Production with both | Public TLS | `tls`, `update`, `gitdeploy` | One-click install with both flags |
 
-The installer always activates the `tls` profile. Its two feature flags are documented in [Installer options](/docker/installer-options/).
+The installer always activates the `tls` profile. Its feature flags are documented in [Installer options](/docker/installer-options/).
 
 ## Host requirements
 
-These are the checks the installer's preflight enforces. They are good minimums for a manual install too.
+These are the checks in the installer's *preflight* (the read-only validation phase that runs before it changes anything; it stops with a named error code on the first failing check). They are good minimums for a manual install too.
 
 | Requirement | Detail |
 | --- | --- |
@@ -134,7 +134,7 @@ Answer these in order.
 2. **Is the host a Linux amd64 or arm64 machine with a public IPv4 address, and is your domain's DNS on Cloudflare?** If yes, use the [one-click installer](/docker/one-click-install/).
 3. **Is your DNS elsewhere, or do you need something the installer does not do?** The public TLS edge in this release uses Cloudflare DNS-01, so a Cloudflare-hosted zone is required in every mode the installer supports. You can still assemble the stack by hand, but the Traefik configuration and the Cloudflare tokens must be in place first; read [Manual Compose](/docker/manual-compose/) and [TLS certificates](/docker/tls-certificates/).
 4. **Do you want upgrades from the console?** Add `--enable-updater`.
-5. **Do you want GitHub push deploys?** Add `--enable-git-deploy` and prepare a GitHub App first. See [Git push deploy](/docker/git-push-deploy/).
+5. **Do you want GitHub push deploys?** Add `--enable-git-deploy`. You can prepare a GitHub App yourself, or omit the App inputs and create/connect the App in the console after install. See [Git push deploy](/docker/git-push-deploy/).
 6. **Running on arm64 (Apple Silicon or ARM servers)?** Release images are published for `linux/arm64` as well as `linux/amd64`, and the installer accepts both. Only other architectures are rejected.
 
 ## Related pages

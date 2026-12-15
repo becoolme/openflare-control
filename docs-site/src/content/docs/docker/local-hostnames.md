@@ -18,11 +18,13 @@ This page is for a local or development stack. For a public install, see [DNS an
 
 ## Install the resolver
 
-Start the stack first, then run from the repository root:
+Before this step you need: the all-in-one stack running (see the [Quickstart](/getting-started/quickstart/), steps 1–3), Node.js to run the helper script, and a terminal in the repository root. Then run:
 
 ```bash
 node scripts/all-in-one-local-dns.mjs --domain workers.local --port 15353
 ```
+
+What to expect: on macOS the script prints `installed /etc/resolver/workers.local` and then a `verified: probe-… → 127.0.0.1` line. On Linux it only *prints* the drop-in file content and the restart command — it writes nothing itself, so you still create the file and restart `systemd-resolved` as shown in the table below.
 
 The script reads its defaults from the `WORKERS_DOMAIN` and `WORKERS_DNS_PORT` environment variables, **not** from `.env`, so pass the flags explicitly if you changed them. The domain must contain a dot and match `^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`. The port must be 1 to 65535.
 
@@ -68,7 +70,12 @@ sudo rm /etc/resolver/workers.local
 sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
 ```
 
-On Linux, remove the drop-in and restart systemd-resolved.
+On Linux, remove the drop-in file the script printed for you and restart the resolver:
+
+```bash
+sudo rm /etc/systemd/resolved.conf.d/workers-local.conf
+sudo systemctl restart systemd-resolved
+```
 
 ## Caveats
 
@@ -76,4 +83,4 @@ On Linux, remove the drop-in and restart systemd-resolved.
 - In TLS installs the installer sets `WORKERS_DOMAIN` to your worker base domain, so do not mix this guide with a public install.
 - Use `.test` or `workers.local`-style names that you do not own publicly.
 
-See also [Services and ports](/docker/services-and-ports/) and [Configuration](/docker/configuration/).
+Next: [Services and ports](/docker/services-and-ports/) lists every port in the stack, and [Configuration](/docker/configuration/) lists the variables (such as `WORKERS_DOMAIN`) behind this page.

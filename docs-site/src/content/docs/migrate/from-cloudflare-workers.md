@@ -70,12 +70,14 @@ For each binding, find its row in the [mapping table](#binding-mapping) below. A
 ## 2. Prepare the target
 
 1. Bring up OpenFlare with the [Quickstart](/getting-started/quickstart/) or [Docker deployment](/docker/overview/).
-2. Install the `of` CLI and log in. See the [CLI reference](/reference/cli/#install).
+2. Install the `of` CLI and log in. See the [CLI reference](/reference/cli/#install). The commands below assume two things: you are running them from your worker project's root directory (the directory containing `wrangler.toml` or `wrangler.jsonc`), and `PLANE_ADMIN_TOKEN` is set in your shell environment (for a local install, the value the setup script wrote into `.env`):
 
 ```sh
 printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url http://127.0.0.1:8787 --team acme
 of whoami
 ```
+
+You should see `of whoami` print your profile, cell, and team summary.
 
 (The plane's management API is loopback-only in the all-in-one Docker install — the public edge exposes only `/api/internal/`. Use the loopback URL above, or an SSH-tunneled plane URL if the plane runs elsewhere.)
 
@@ -102,11 +104,11 @@ OpenFlare mints resource ids itself. The `id`, `database_id` or `bucket_name` in
 | Durable Objects | `durable_objects`, `migrations` | Declared by deploy; lifecycle via `of durable-objects` | Partial |
 | Queues | `queues` | `of queues create <name>` | Partial |
 | Workflows | `workflows` | Declarations upserted by deploy; needs the `workflows` cell capability | Partial |
-| Hyperdrive | `hyperdrive` | `of hyperdrive create` (credential-less origin, password on stdin) | Partial |
+| Hyperdrive | `hyperdrive` | `of hyperdrive create <name> --origin <url> --user <user>` (credential-less origin; password read from stdin) | Partial |
 | Service bindings | `services` | Deploy the target worker first | Partial, single-tenant |
 | Analytics Engine | `analytics_engine_datasets` | Declared by deploy | Partial, no hosted SQL API |
 | Static assets | `assets` | Uploaded by deploy | Partial, limits differ |
-| Secrets Store | `secrets_store_secrets` | `of secrets-store put` | Partial, needs `secretsStore` capability |
+| Secrets Store | `secrets_store_secrets` | `of secrets-store put <store-id> <secret-name>` | Partial, needs `secretsStore` capability |
 | Cron Triggers | `triggers.crons` | Declared by deploy | Drop-in |
 | Version metadata | `version_metadata` | None | Drop-in |
 | Vars and secrets | `vars`, secrets | See [step 6](#6-migrate-secrets) | Partial |
@@ -170,7 +172,7 @@ of deploy . --dry-run
 of deploy .
 ```
 
-`of check` needs no connection and is a good CI gate. `--dry-run` validates and prints a summary without sending anything. A real deploy creates an immutable version, activates it and publishes a signed snapshot; confirm with the Deployments tab in the [console](/guides/console/#deployments) that the publication reaches `APPLIED`.
+`of check` needs no connection and is a good CI gate — you should see it report no errors and exit `0` before you deploy. `--dry-run` validates and prints a summary without sending anything. A real deploy creates an immutable version, activates it and publishes a signed snapshot (desired state); confirm with the Deployments tab in the [console](/guides/console/#deployments) that the publication reaches `APPLIED`.
 
 Attach a hostname that carries **no production traffic** (a staging name, or a temporary subdomain) so you can test the worker before cutover. See [Deploy a worker: Domains](/guides/deploy-a-worker/#6-domains), and [DNS with Cloudflare](/docker/dns-cloudflare/) or [Local hostnames](/docker/local-hostnames/) for the Docker setup.
 
@@ -202,6 +204,10 @@ of d1 migrations apply api-db --config wrangler.toml
 
 Deploys never apply migrations; run this explicitly. The CLI reads `migrations_dir` (default `migrations`), orders files by numeric prefix and sends only unapplied ones, so re-running is safe. Limits: 512 migrations per call, 256 KiB per migration.
 
+:::caution
+Before step 3: do not load the data twice into a populated database. Import into a fresh database, or truncate first. There is no import transaction that spans multiple `of d1 query` calls, so a repeated load leaves duplicated rows.
+:::
+
 3. Load the data. `of d1 query` accepts SQL from `--sql`, `--file` or standard input, **up to 100 KiB per call**, so split a large dump into statements batches under that size:
 
 ```sh
@@ -213,10 +219,6 @@ Verify row counts against Cloudflare before cutover:
 ```sh
 of d1 query api-db --sql 'SELECT COUNT(*) AS n FROM users'
 ```
-
-:::caution
-Do not load the data twice into a populated database. Import into a fresh database, or truncate first. There is no import transaction that spans multiple `of d1 query` calls.
-:::
 
 ### R2
 
@@ -267,7 +269,7 @@ Work through this before touching DNS.
 | Runs locally | `of dev .` starts and the worker answers on `http://127.0.0.1:8787`; see [Local development](/guides/local-development/) |
 | Rollout applied | Console Deployments tab shows `APPLIED` |
 | Worker responds | Request the staging hostname; compare status, headers and body to Cloudflare for your key routes |
-| KV | Read a handful of keys through the worker and via `of kv key get` |
+| KV | Read a handful of keys through the worker and via `of kv key get <key> --namespace <name>` (for example, `of kv key get greeting --namespace api-cache`) |
 | D1 | Row counts match; run your most important queries |
 | R2 | List the bucket (`of r2 object list --bucket <name>`) and fetch sample objects |
 | Secrets | `of secret ls --worker <name>` shows every declared name; exercise code paths that use them |

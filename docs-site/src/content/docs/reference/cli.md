@@ -35,7 +35,7 @@ The CLI is Unix-only: credential files must have Unix mode `0600`.
 
 ## Connect to a control plane
 
-Control-plane commands use a **profile**: a saved URL, token, cell and team. You create one with `of login`.
+Control-plane commands use a **profile**: a saved URL, token, cell and team. Here a **cell** is the runtime host your workers run on, and a **team** is the ownership group the worker is deployed under. You create a profile with `of login`, then check it with `of whoami` before deploying.
 
 ### `of login`
 
@@ -62,9 +62,12 @@ What it does:
 4. Picks the cell and team. A single cell or team is chosen automatically. If you pass `--cell`, it must already exist (cells are infrastructure and are never created implicitly). If you pass a `--team` that does not exist, `of login` creates it. If the plane has no teams and you pass none, it creates a team named `local`.
 5. Saves the profile and makes it the current profile. It prints a JSON summary (`profile`, `url`, `cellId`, `teamId`, `createdTeam`, `identity`, `credentialShape`, `config`).
 
+**Before you run it:** you need a plane credential of 32–256 printable ASCII characters with no whitespace (for example the `PLANE_ADMIN_TOKEN` master token); a token file must have mode `0600` (`chmod 600 <file>`); and `--url` must be `https://…` unless it names a loopback host. You should see a JSON summary printed (`profile`, `url`, `cellId`, `teamId`, …) and nothing saved if validation fails.
+
 ```sh
 # the plane admin token (PLANE_ADMIN_TOKEN) is read from stdin
 printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url https://plane.example.com --team acme
+of whoami   # prints your profile with credential.valid: true when the login worked
 ```
 
 ### Browser login
@@ -73,7 +76,7 @@ printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url https://plane.example.com --te
 of login --browser --console-url https://console.example.com --url https://plane.example.com
 ```
 
-`of` starts a one-shot listener on `127.0.0.1`, opens the console's approval page and waits (5 minutes). After you click **Approve**, the browser returns to your terminal and the CLI receives a new API key. The flow uses PKCE: the approval code is single-use, lives two minutes, and is useless without a verifier that never leaves the CLI process.
+`of` starts a one-shot listener on `127.0.0.1`, opens the console's approval page and waits (5 minutes). After you click **Approve**, the browser returns to your terminal and the CLI receives a new API key. You should see the same JSON summary as token login printed in the terminal, with your profile now current. The flow uses PKCE: the approval code is single-use, lives two minutes, and is useless without a verifier that never leaves the CLI process.
 
 The key has full access (`*` scope), expires after 90 days and appears under **API keys** in the console, where you can revoke it. Only an admin signed in to the console can approve. `--url`/`--site` is still the plane API origin when given — but in browser mode it defaults to the console origin when neither `--url` nor `OF_PLANE_URL` is set, since console and plane API usually share one site.
 
@@ -180,6 +183,8 @@ With no `--root` and no `--url`, `of deploy` deploys through the control plane s
 
 `--preview` is accepted by the parser, but a control-plane deploy rejects it (`control-plane deploy does not support --preview yet`).
 
+**Before you deploy:** log in and verify the profile (`of whoami` should report `credential.valid: true`), create every resource your bindings name (KV namespaces, buckets, D1 databases, queues, … — step 2 below fails the deploy if one is missing), and make sure every declared secret already has a value (`--secrets-file` or a prior `of secret put`).
+
 The deploy runs these steps:
 
 1. Reads and normalizes the configuration, then bundles `main` and its import graph into one ES module with the bundled `of-bundler` (rolldown). `cloudflare:*` and `node:*` imports stay external.
@@ -188,7 +193,7 @@ The deploy runs these steps:
 4. Submits the version with `activate: true` and `publish: true` to `POST .../workers/{name}/deploy-source`.
 5. Attaches hostnames declared in config (see [Hostnames](#hostnames)).
 
-It prints a JSON summary:
+It prints a JSON summary (`"activated": true` means the new version is live; `"revision"` is the published revision number):
 
 ```json
 {
@@ -256,7 +261,7 @@ of secret ls   [--profile <name>] --worker <name>             # names only
 
 ```sh
 printf '%s' "$DB_PASSWORD" | of secret put --worker api DB_PASSWORD
-of secret ls --worker api
+of secret ls --worker api   # you should see DB_PASSWORD listed (names only, never values)
 ```
 
 ## Data resources
@@ -389,7 +394,7 @@ Flag details for these families vary; run the command with no arguments to see i
 
 ## Standalone-mode commands
 
-These commands operate on a local runtime directory (`--root <dir>`) rather than a control plane. They are not needed for a Docker-based OpenFlare installation, which uses the control-plane commands above.
+These commands operate on a local runtime directory (`--root <dir>`) rather than a control plane. They are not needed for a Docker-based OpenFlare installation, which uses the control-plane commands above. Prerequisite for every `--root` command: the directory must already be initialized with `of init --root <dir> --cell <id> --tenant <id>` (or created by `of dev`); pointing a command at an uninitialized directory fails immediately.
 
 | Command | Purpose |
 | --- | --- |

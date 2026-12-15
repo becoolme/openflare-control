@@ -5,6 +5,8 @@ description: Which Cloudflare Workers APIs and bindings OpenFlare supports, whic
 
 OpenFlare runs the real `workerd` runtime (a pinned version) behind signed deployments, so standard Workers code largely runs unchanged. Platform features are re-implemented by OpenFlare, and some are partial.
 
+Terms used below: a **cell** is a runtime host that runs worker processes and applies the plane's signed **desired state** (its configuration snapshot); a **tenant** is one worker's isolated process on a cell; the **edge** is the public entry point (Traefik on your host — there is no global Cloudflare-style edge network).
+
 ## Support matrix
 
 | Level | Features |
@@ -14,7 +16,7 @@ OpenFlare runs the real `workerd` runtime (a pinned version) behind signed deplo
 | Experimental | [Containers](/guides/containers/) (digest-pinned images only; the cell must report the `containers` capability — not enabled by default, opt in with the installer's `--enable-containers` / the containers Compose overlay) |
 | Unsupported | AI Search, Pipelines, mTLS certificates, dispatch namespaces, and legacy `wasm_modules`, `text_blobs`, `data_blobs` |
 
-"Partial" means the main use cases work with the documented differences below. Details per binding are in [Bindings](/guides/bindings/).
+"Partial" means the main use cases work with the documented differences below. Details per binding are in [Bindings](/guides/bindings/). If a deploy fails with `409 OF_CELL_CAPABILITY_MISSING`, your target cell does not advertise the capability that feature needs (see [Cell capabilities](#cell-capabilities) below) — that is an install/cell configuration problem, not a code problem.
 
 Secrets Store is **Partial**, not Unsupported: the binding type, plane routes, CLI commands and console management exist, and shared-secret rotation across workers has been verified. It needs a cell that advertises the `secretsStore` capability. See [Bindings](/guides/bindings/#secrets-store).
 
@@ -35,7 +37,12 @@ Some features depend on what the cell advertises. A request for an unadvertised 
 
 ### Pinned runtime
 
-`GET /api/v1/worker-compatibility` returns the pinned `workerd` version, the newest accepted `compatibility_date` (`maxDate`), the maximum number of explicit flags per version (`maxFlags`) and the list of supported flags. A version with an invalid date, too many flags, an unsupported flag or conflicting flags is rejected with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. Query the endpoint on your installation for the current values.
+`GET /api/v1/worker-compatibility` returns the pinned `workerd` version, the newest accepted `compatibility_date` (`maxDate`), the maximum number of explicit flags per version (`maxFlags`) and the list of supported flags. A version with an invalid date, too many flags, an unsupported flag or conflicting flags is rejected with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. Query the endpoint on your installation for the current values:
+
+```bash
+curl -s -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" http://127.0.0.1:8787/api/v1/worker-compatibility
+# you should see a JSON object with the workerd version, maxDate, maxFlags and the supported-flag list
+```
 
 ## Wrangler configuration
 

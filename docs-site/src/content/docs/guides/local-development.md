@@ -3,12 +3,14 @@ title: Local development with of dev
 description: Run a worker on your own machine with one command, like wrangler dev. How of dev works, what backs each binding, flags, .dev.vars, file watching, ports, running several sessions, and troubleshooting.
 ---
 
-`of dev` runs your worker locally in one command. It deploys on start, redeploys when files change, streams worker logs to the terminal and serves the worker on a loopback address. It is the closest equivalent to `wrangler dev`.
+`of dev` runs your worker locally in one command. It deploys on start, redeploys when files change, streams worker logs to the terminal and serves the worker on a loopback address. It is the closest equivalent to `wrangler dev`. Run this from your worker's project directory (the one holding its config file), so `.` means that project:
 
 ```sh
 of dev .
 curl http://127.0.0.1:8787/
 ```
+
+You should see `dev server ready in …` with a `url:` line, then your worker's response (for a `hello`-style worker, its greeting) from the `curl`. Leave `of dev` running in that terminal and use a second terminal for requests; Ctrl+C stops it.
 
 :::note
 `of dev` is the **standalone mode** of the `of` binary. It does not use Docker and does not talk to your OpenFlare control plane. Nothing you do in a dev session touches your installed OpenFlare, and the data is not shared with it.
@@ -93,7 +95,14 @@ The standalone server runs a cron scheduler and a queue dispatcher, so cron trig
 
 ## Variables, secrets and .dev.vars
 
-Put a `.dev.vars` file (dotenv format) in the project directory. On each deploy:
+Put a `.dev.vars` file (dotenv format) in the project directory — for example, for a worker that declares the `API_KEY` secret and reads a plain `GREETING` var:
+
+```dotenv
+API_KEY=sk-your-key-here
+GREETING=hello from dev
+```
+
+On each deploy:
 
 - keys that your config declares as secrets fill those secrets;
 - all other keys are merged into vars.
@@ -106,7 +115,7 @@ If your config declares a secret and `.dev.vars` has no value for it, the worker
 
 ## File watching
 
-`of dev` polls the project directory about every 250 ms and redeploys after changes settle for about 300 ms. A failed redeploy (a syntax error or an invalid config) prints the error and keeps serving the previous version. The loop does not exit.
+`of dev` polls the project directory about every 250 ms and redeploys after changes settle for about 300 ms. A failed redeploy (a syntax error or an invalid config) prints the error and keeps serving the previous version. The loop does not exit — so after saving a good change you should see a fresh `dev server ready`-style redeploy in the same terminal, and the next `curl` returns the new behaviour.
 
 ## Ports and several sessions
 

@@ -5,13 +5,13 @@ description: What OpenFlare is, what it is not, which Cloudflare Workers feature
 
 OpenFlare is a self-hosted platform for running Cloudflare Workers–style applications on infrastructure you control. It runs the unmodified open-source [`workerd`](https://github.com/cloudflare/workerd) runtime (the same runtime Cloudflare open-sources) and adds what `workerd` alone does not provide: a control plane, a web console, signed deployments, and implementations of the platform bindings (KV, R2, D1, Queues, Durable Objects, Workflows, Cron, Hyperdrive, static assets and more).
 
-You install it with Docker Compose on a single host, open the console, create a worker, and get a hostname that serves it.
+You install it with Docker Compose on a single host, open the console, create a worker, and get a hostname that serves it. To run the install yourself you need Docker (Engine v23 or newer and Compose v2.20 or newer) on a Linux `amd64` or `arm64` host; a public install additionally needs root access, a public IPv4 address, and a domain on Cloudflare DNS — see [Host requirements](/docker/overview/#host-requirements).
 
 ## What you get
 
 - **A web console** for creating and deploying workers, managing hostnames, variables and secrets, KV, R2, D1, queues, Durable Objects and workflows, reading logs, and viewing usage. See [The console](/guides/console/).
 - **A management API** (`/api/v1`) that does everything the console does. See [Management API](/guides/management-api/).
-- **A runtime cell** that actually serves your workers: one `workerd` process per tenant, per-tenant isolation, and binding backends (Redis for KV, an S3-compatible object store for R2, SQLite-based storage for D1 and Durable Objects).
+- **A runtime cell** (one runtime instance that serves workers; a *tenant* is one team's set of workers) that actually serves your workers: one `workerd` process per tenant, per-tenant isolation, and binding backends (Redis for KV, an S3-compatible object store for R2, SQLite-based storage for D1 and Durable Objects).
 - **Signed deployments.** The control plane publishes a signed snapshot ("desired state") and cells verify the signature before applying anything. See [Architecture](/getting-started/architecture/).
 - **Optional public TLS edge.** A Traefik edge with automatic wildcard certificates through Cloudflare DNS-01. See [One-click install](/docker/one-click-install/).
 - **Optional git-push deployment** from GitHub, and an optional in-console updater for release upgrades.
@@ -24,7 +24,7 @@ OpenFlare runs the real `workerd`, so JavaScript runtime APIs behave as they do 
 - **Partial**: runs, with documented differences.
 - **Unsupported**: the configuration key is rejected at deploy time with a typed error (`OF_CONFIG_UNSUPPORTED_FIELD`) rather than silently ignored.
 
-You can deploy projects that use wrangler configuration; OpenFlare normalizes it into a deployment manifest. Resource identifiers are minted by the platform: Cloudflare ids you put in a wrangler file (`database_id`, `bucket_name`, and so on) are treated as display names only.
+You can deploy projects that use wrangler configuration; OpenFlare normalizes it into a deployment manifest. Resource identifiers are minted by the platform: Cloudflare ids you put in a wrangler file (`database_id`, `bucket_name`, and so on) are treated as display names only — OpenFlare uses them to look up resources you already created on OpenFlare, and they never match Cloudflare's own ids.
 
 ### Support at a glance
 
@@ -59,7 +59,7 @@ For the complete, authoritative matrix, see [Compatibility](/reference/compatibi
 - **Not a global edge network.** One `of-host` is one ingress. There is no anycast, no edge cache tier and no Smart Placement (`placement` is ignored).
 - **Not a hostile multi-tenant boundary.** The security model is a single trusted owner: run one control plane per trust domain, and keep management endpoints on a private network. Teams and member roles in the console control who can do what inside one installation; they do not make the installation safe to hand to mutually untrusting strangers.
 - **Not a scale-out cluster (yet).** The Docker deployment is one host running one cell. Kubernetes/k3s support is coming soon and is not covered by this documentation.
-- **Not a drop-in for every Cloudflare product.** Anything in the Unsupported row above fails at deploy time. Idle workers are frozen rather than kept warm, so the first request after a long idle period pays a wake-up cost.
+- **Not a drop-in for every Cloudflare product.** Anything marked Unsupported in the table above fails at deploy time. Idle workers are frozen rather than kept warm, so the first request after a long idle period pays a wake-up cost.
 
 ## Who it is for
 
@@ -69,7 +69,7 @@ OpenFlare is for people who want to self-host Workers on a VPS, a homelab or an 
 
 | Train | Version | Notes |
 | --- | --- | --- |
-| Stable | 0.17.0 | Prebuilt release images and the one-command all-in-one stack. Includes the one-click `install.sh` installer, Cloudflare DNS-01 wildcard TLS, git-push deployment, and the in-console updater. |
+| Stable | v0.17.0 | Prebuilt release images and the one-command all-in-one stack. Includes the one-click `install.sh` installer, Cloudflare DNS-01 wildcard TLS, git-push deployment, and the in-console updater. |
 
 :::caution[Release candidate]
 Release candidates, when published, are a separate train. The in-console update check offers only complete stable release trains to a stable install (set `OPENFLARE_UPDATE_CHANNEL=rc` together with an rc install to follow the rc train), so it will not offer a release candidate to a stable install. See [Release images](/reference/release-images/) and [Upgrades](/operations/upgrades/).

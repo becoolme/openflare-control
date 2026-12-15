@@ -10,6 +10,8 @@ You can upgrade in two ways:
 - **In the console**, with the optional updater sidecar (Settings page).
 - **By hand**, with a git checkout, an env pin and `docker compose up -d`.
 
+Terms used below: the **desired** version is the tag pinned in the env file (`OPENFLARE_IMAGE_TAG`); the **observed** version is what the running containers actually carry. A **channel** (also called the deployment's **track**) is `stable` by default, or the opt-in `rc` channel for release candidates — an updater never crosses tracks. A **cell** is a runtime host running workers.
+
 :::caution[Release candidates and the in-panel updater]
 There are two update channels. The default stable channel only offers and installs strict stable tags of the form `vX.Y.Z`. The explicit, operator-chosen rc channel (`OPENFLARE_UPDATE_CHANNEL=rc`, switchable in console Settings with exact confirmation, or via `ofctl upgrade --channel rc`) additionally accepts strict `vX.Y.Z-rc.N` trains — but only rc-to-rc: discovery follows the deployment's own track, and stable and rc trains are never mixed by the in-panel updater. A deployment on an arbitrary prerelease/dev tag outside this vocabulary is not eligible and is upgraded manually (see [Manual upgrade](#manual-upgrade)).
 :::
@@ -17,7 +19,7 @@ There are two update channels. The default stable channel only offers and instal
 ## How the in-panel upgrade works
 
 ```text
-browser -- HTTPS + Basic auth --> console -- internal network + token --> updater --> docker.sock
+browser -- HTTPS + session sign-in --> console -- internal network + token --> updater --> docker.sock
                                   (no docker socket)                     (never published)
 ```
 
@@ -42,7 +44,7 @@ docker compose \
   up -d
 ```
 
-If `COMPOSE_PROFILES` already lists other profiles (for example `tls`), add `update` to the comma-separated list instead of replacing it.
+If `COMPOSE_PROFILES` already lists other profiles (for example `tls`), add `update` to the comma-separated list instead of replacing it (for example `COMPOSE_PROFILES=tls,update`). You should then see an `updater` service in `docker compose … ps` with health `healthy`, and **Settings** in the console shows the updater status instead of “unavailable”.
 
 ### Layout the updater expects
 
@@ -57,10 +59,12 @@ The updater mounts the config root at the same absolute path inside its containe
 
 ### Run an upgrade
 
+**Before you start:** the prerequisites in [Before you start: checklist](#before-you-start-checklist) at the bottom of this page — in particular a recent verified backup (with `PLANE_SECRETS_KEY`/`PLANE_SIGNING_SECRET` stored separately), a clean `/opt/openflare` checkout, and, **for rc upgrades only**, the deployment must be on a strict rc pin with the rc channel selected (`OPENFLARE_UPDATE_CHANNEL=rc` in the env file, or switch it in Settings as described in the caution at the top; on the default stable channel no rc target will ever be offered).
+
 1. Open the console and go to **Settings**.
 2. Choose **Check for updates**. The check queries the GitHub Container Registry anonymously.
 3. Select the target version and type the exact version string to confirm.
-4. Watch the job. The page shows the current step and its service impact, and keeps polling while the console restarts.
+4. Watch the job. The page shows the current step and its service impact, and keeps polling while the console restarts. You should see the job walk the steps (`preflight` → … → `verify`) and end as **SUCCEEDED**; afterwards, Settings shows the new version as current and `docker compose … ps` shows the release services healthy.
 
 The check lists tags of every release image, keeps only tags in the deployment's channel vocabulary (strict `vX.Y.Z`, plus strict `vX.Y.Z-rc.N` in the rc channel) and intersects them across all images. A tag that is missing from any single image (a half-published release) is reported as incomplete and is never installed. Tag intersection alone is not sufficient evidence: before a candidate can be offered, the updater downloads that exact tag's signed `image-digests.txt`, requires it to parse strictly and to cover every image in its twelve-image assurance baseline (candidates are tested newest-first, so a broken newer publish hides nothing older). The target's registry presence and digest evidence are re-verified immediately before the job starts, and again after pulling — post-pull digests must match the release record or the job fails before any container is recreated.
 
@@ -98,7 +102,7 @@ The updater refuses to start an update (and shows the reason in the console) whe
 - The target release manifest is missing or invalid, or an active required env key, file or secret is missing.
 - The checkout has tracked local modifications, is not a git checkout, or the target tag cannot be fetched.
 - Another job is active, or the newest job was interrupted and not yet acknowledged.
-- The running release containers disagree about their version, or carry no stable tag.
+- The running release containers disagree about their version, or carry no readable tag in the active channel.
 - The version you typed does not exactly match the target.
 
 If preflight reports missing required configuration, do not edit files under `/opt/openflare`. Repair the named key or file under `/var/lib/openflare` (or rerun the installer's reconfigure path) and retry. A preflight failure made no changes.
@@ -202,7 +206,9 @@ docker compose --project-directory /opt/openflare \
 
 Use the manual path for prerelease installs, for installs without the updater, and when the updater refuses to run.
 
-1. Take a backup first. See [Backups](/operations/backups/).
+In the commands below, `<target>` is the exact release tag you are moving to — for example `v0.17.0` (or `v0.18.0-rc.1` for an rc train). Run every command from the install checkout (`cd /opt/openflare`) unless a step says otherwise.
+
+1. Take a backup first, and store `PLANE_SECRETS_KEY`/`PLANE_SIGNING_SECRET` separately from it. See [Backups](/operations/backups/).
 2. Fetch tags and read the target release notes (`CHANGELOG.md`) for breaking notes:
 
    ```bash
@@ -240,11 +246,13 @@ Use the manual path for prerelease installs, for installs without the updater, a
      -f /opt/openflare/docker-compose.all-in-one.yml up -d
    ```
 
-6. Verify with `docker compose ps` and the health endpoints in [Health and monitoring](/operations/health-monitoring/).
+6. Verify: `docker compose … ps` should show every release service `healthy` on the new tag, the health endpoints in [Health and monitoring](/operations/health-monitoring/) should answer `{"ok":true}`, and the console's Settings page should report the new version. If any service is `unhealthy` or restarting, read its log (`docker compose … logs <service>`) before exposing traffic again.
 
 The manual sequence is what the updater automates, minus the staged order. If you want the same minimal tenant impact, bring up the plane first (`up -d plane`), then the runtime services, then the console.
 
 ## Manual rollback
+
+**Before you run this:** `<previous-version>` must be the exact tag that was running before the failed upgrade (check the job log or `git -C /opt/openflare describe --tags` history), you need a backup of the current state, and read the caution under [Rollback](#rollback) — if the failed release changed the plane schema non-additively, rolling the binary back alone is not enough and you may need to restore the pre-upgrade dump (below) as well. For example, `<previous-version>` might be `v0.16.0` when `v0.17.0` failed.
 
 ```bash
 cd /opt/openflare
@@ -256,7 +264,7 @@ docker compose --project-directory /opt/openflare \
   up -d
 ```
 
-If the failed release changed the database schema in a non-additive way, restore the Postgres dump into a consistent database of the matching version. The updater's dump is `<job-id>-postgres.sql` in the `updater-state` volume. See [Backups](/operations/backups/).
+You should see every service come back `healthy` on the previous tag (`docker compose … ps`, plus the health endpoints in [Health and monitoring](/operations/health-monitoring/)). If the failed release changed the database schema in a non-additive way, restore the Postgres dump into a consistent database of the matching version first or afterwards: the updater's dump is `<job-id>-postgres.sql` — or `<job-id>-postgres.sql.age` when age recipients are configured, which needs the age identity to decrypt — in the `updater-state` volume. See [Backups](/operations/backups/).
 
 ## Releases, prereleases and pinning
 
@@ -278,7 +286,7 @@ Two behaviors reduce upgrade risk:
 
 ### Hostname migration gate
 
-After an upgrade, hostname writes can fail with `503 OF_HOSTNAME_MIGRATION_REQUIRED`. This means a unique hostname index is missing or the data holds duplicate rows. Run the migration tool in dry-run mode first, then apply:
+After an upgrade, hostname writes can fail with `503 OF_HOSTNAME_MIGRATION_REQUIRED`. This means a unique hostname index is missing or the data holds duplicate rows. Run the migration tool in dry-run mode first (it only reports; it changes nothing), read its report, resolve any duplicates it names, and only then apply. You should see the dry run print the duplicate/invalid rows it found (or a clean bill), and after `--apply` succeed, hostname writes succeed again — retry the write that originally failed to confirm.
 
 ```bash
 docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml \

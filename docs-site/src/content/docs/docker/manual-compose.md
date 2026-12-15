@@ -13,8 +13,8 @@ Without any profile, the stack runs in **loopback mode**: every published port b
 
 ## Prerequisites
 
-- Docker Engine with the Compose plugin, and `git`.
-- Node.js, only to run the helper scripts (`all-in-one-setup.mjs`, `all-in-one-local-dns.mjs`, `hello-all-in-one.mjs`).
+- Docker Engine with the Compose v2.20 or newer plugin, and `git`. (Engine v23 or newer is additionally required if you enable the `tls` profile, for its `create_host_path: false` bind mounts.)
+- Node.js (any currently supported release), only to run the helper scripts (`all-in-one-setup.mjs`, `all-in-one-local-dns.mjs`, `hello-all-in-one.mjs`) and to fetch `workerd` for a source build.
 - A checkout of the control repository at the release you want to run.
 - Release images are published for **linux/amd64 and linux/arm64**, so no emulation or platform pinning is needed on either architecture. Other architectures need [a source build](#building-from-source).
 
@@ -25,6 +25,8 @@ From the checkout:
 ```bash
 node scripts/all-in-one-setup.mjs
 ```
+
+You should see two `wrote … (mode 0600)` lines (for `.env` and the `database_url` secret file), followed by "next:" hints.
 
 This writes `.env` next to the compose file with mode `0600`. It refuses to overwrite an existing `.env` (it exits with an error) unless you pass `--force`.
 
@@ -65,7 +67,7 @@ node scripts/all-in-one-setup.mjs --upgrade-env
 
 ## Step 2: choose the image version
 
-Images are pulled from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at the tag `${OPENFLARE_IMAGE_TAG}`. Pin the tag explicitly in `.env` so that it matches the checkout you are running:
+Images are pulled from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at the tag `${OPENFLARE_IMAGE_TAG}`. Pin the tag explicitly in `.env` so that it matches the checkout you are running. Add this line to `.env` (it is a file entry to edit, not a shell command to run):
 
 ```bash
 OPENFLARE_IMAGE_TAG=v0.17.0
@@ -79,7 +81,7 @@ Third-party images (`postgres:16`, `redis:7-alpine`, `coredns/coredns:1.12.2`, `
 
 ## Step 3: choose profiles
 
-Optional parts of the stack are Compose profiles. Set them in `.env` or on the command line:
+Optional parts of the stack are Compose *profiles* (opt-in groups of services: a profile's services start only when the profile is enabled). Set them in `.env` or on the command line:
 
 | Profile | Adds | Notes |
 | --- | --- | --- |
@@ -99,11 +101,13 @@ The compose file also defines a `failover` profile (a second SQL service used by
 
 ## Step 4: start the stack
 
+Run from the repository root:
+
 ```bash
 docker compose -f docker-compose.all-in-one.yml up -d
 ```
 
-Without `--env-file`, Compose reads `.env` from the compose file's directory. Compose resolves dependencies for you, so the order is:
+You should see containers being created and started (the first run also pulls images, so it can take a few minutes); step 5 below confirms everything is healthy. Without `--env-file`, Compose reads `.env` from the compose file's directory. Compose resolves dependencies for you, so the order is:
 
 1. `postgres`, `redis`, `silo` start and become healthy; `silo-init` creates the bucket and its policy and user, then exits.
 2. `plane` starts once Postgres is healthy.
@@ -126,11 +130,15 @@ Services with health checks should report `healthy`; `cell-init` and `silo-init`
 
 Open the console at `http://127.0.0.1:8788` and sign in on the sign-in form. The user name is `admin`; the password is `CONSOLE_AUTH_PASSWORD` from `.env`.
 
-To check the edge end to end, deploy a worker in the console and request it with a `Host` header:
+To check the edge end to end, deploy a worker in the console and request it with a `Host` header, using that worker's hostname:
 
 ```bash
 curl -H "Host: <worker-hostname>" http://127.0.0.1:8080/
+# concrete example, for a worker named demo with the default domain:
+curl -H "Host: demo.workers.local" http://127.0.0.1:8080/
 ```
+
+You should see your worker's response body (not a 404).
 
 The repository also includes helper scripts. `scripts/all-in-one-local-dns.mjs` prepares local name resolution (see [Local hostnames](/docker/local-hostnames/)) and `scripts/hello-all-in-one.mjs` deploys a sample worker and checks its response. Chrome and Firefox resolve `<name>.localhost` natively.
 
@@ -164,7 +172,7 @@ A second compose file, `docker-compose.all-in-one.dev.yml`, replaces the publish
 | `build-runner` | `openflare-build-runner:local` | the control repository |
 | `git-runner` | `openflare-git-runner:local` | the control repository |
 
-The runtime (Rust) images build from a second repository checked out next to the control repository (override the location with `OPENFLARE_DIR`, default `../openflare`):
+The runtime (Rust) images build from a second repository checked out next to the control repository (override the location with `OPENFLARE_DIR`, default `../openflare`). Run this from the control repository root; `of-fetch-workerd.mjs` downloads the pinned `workerd` binary and prints its path and SHA-256 checksum (the value you export on the next line):
 
 ```bash
 git clone https://github.com/becoolme/openflare.git ../openflare
@@ -179,13 +187,17 @@ docker compose -f docker-compose.all-in-one.yml \
 
 ## Stopping and removing
 
+:::caution
+Read the table below before running anything: the last row, `down -v`, is irreversible — it deletes every named volume (database, bundles, assets, cell state, KV, object storage, certificates). Back up first if the data matters; see [Backups](/operations/backups/).
+:::
+
 | Command | Effect |
 | --- | --- |
 | `docker compose -f docker-compose.all-in-one.yml stop` | Stops containers; keeps containers and all data. |
 | `docker compose -f docker-compose.all-in-one.yml down` | Removes containers and networks; **keeps** the named volumes (database, bundles, assets, cell state, object storage). |
 | `docker compose -f docker-compose.all-in-one.yml down -v` | Also deletes the named volumes. This destroys all data. |
 
-`down -v` is irreversible. Back up first; see [Backups](/operations/backups/). The volumes and what they hold are listed in [Services and ports](/docker/services-and-ports/#named-volumes).
+The volumes and what they hold are listed in [Services and ports](/docker/services-and-ports/#named-volumes).
 
 Files outside Docker (`.env`, the `.aio-config` directory, and for the installer `/var/lib/openflare`) are not touched by `down -v`.
 

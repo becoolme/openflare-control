@@ -3,7 +3,7 @@ title: Console
 description: A tour of the OpenFlare web console, including login, the sidebar, the worker pages (deployments, logs, variables, bindings, files, domains, settings), storage and database browsers, usage, and worker API tokens.
 ---
 
-The console is a web UI served on port 8788 by default (loopback only unless you change `CONSOLE_BIND`). It is a static single-page app (Nuxt) with a small Node proxy that forwards to the plane.
+The console is a web UI served on port 8788 by default (loopback only unless you change `CONSOLE_BIND`). It is a static single-page app (Nuxt) with a small Node proxy that forwards to the **plane** (the control-plane API server). A **cell** is one runtime node the plane manages; most pages act on the cell and team selected in the header.
 
 ## Logging in
 
@@ -11,6 +11,8 @@ The console uses session sign-in on `/sign-in`:
 
 - User: `admin`
 - Password: the value of `CONSOLE_AUTH_PASSWORD` (at least 16 characters), verified by the plane (`POST /api/v1/auth/sign-in`), which issues a session.
+
+You should land on **Workers** (the root path redirects there). If a page sends you back to `/sign-in`, your session has ended — sign in again.
 
 The proxy forwards requests under your session and does not expose the plane's `/api/internal/*` routes. Mutating requests from the browser carry `X-OpenFlare-Console-Request: 1`.
 
@@ -37,7 +39,9 @@ The root path `/` redirects to `/workers`. The `/kit/api` page probes the plane'
 
 ## Workers
 
-The list shows each worker with its status. Create a worker with **Create worker**. The source is a template (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` or `queue`) or a GitHub repository. A template deploy that was interrupted can be resumed.
+Unless noted otherwise, everything on this page acts on the cell and team selected in the header — check those two selectors first if a worker or resource seems to be missing.
+
+The list shows each worker with its status. Note that **Workers** here means Cloudflare-style Workers; the separate **Apps** entry (Compute section) is for standalone containers, not workers. Create a worker with **Create worker**. The source is a template (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` or `queue`) or a GitHub repository. A template deploy that was interrupted can be resumed.
 
 A worker page has these tabs: Overview, Deployments, Logs, Cron, Variables, Bindings, Files, Domains, Analytics and Settings, plus a **Containers** tab when the cell reports `containers` and the active version declares `[[containers]]`. The header shows a status badge (ACTIVE, FAILED or neutral), a **Visit** link, a **Deploy** button and a menu with **Delete worker**. Deleting is immediate and cannot be undone.
 
@@ -45,8 +49,8 @@ A worker page has these tabs: Overview, Deployments, Logs, Cron, Variables, Bind
 
 **Deploy** opens a dialog with a module selector and text editor, a modules manager, version settings (compatibility date and flags, limits, cache) and an asset directory. The **Activate on save** checkbox decides the result:
 
-- Checked: the version is created, activated and published; the button reads **Deploy**.
-- Unchecked: the version is saved as a candidate only; the button reads **Save version**.
+- Checked: the version is created, activated and published; the button reads **Deploy**. You should then see the new version marked ACTIVE in **Deployments**.
+- Unchecked: the version is saved as a candidate only; the button reads **Save version**. Nothing serving changes until you activate it.
 
 Compatibility flags are validated against the pinned runtime before a version is created (see [Compatibility](/reference/compatibility/)).
 
@@ -105,7 +109,7 @@ Only verified and enabled hostnames are routed.
 
 The Overview tab shows traffic and latency series and the worker's dependencies. The Settings tab holds Git deploy, environment (project and staging or production), execution limits, cache purges and **Worker API tokens**.
 
-Tokens use the `ofw_` prefix with scopes `logs:read`, `metrics:read` and `code:deploy`. Each has a label (1 to 80 characters) and a required future expiry, at most 90 days ahead; the secret is shown once. Revoke at any time. A `code:deploy` token can deploy only to its own worker. See [Deploy a worker](/guides/deploy-a-worker/#deploying-with-a-scoped-worker-token).
+Tokens use the `ofw_` prefix with scopes `logs:read`, `metrics:read` and `code:deploy`. To create one, pick a label (1 to 80 characters), the scopes the job needs, and a required future expiry (at most 90 days ahead), then **Create**. Copy the secret immediately — it is shown once and cannot be read back. Revoke at any time from the same list. A `code:deploy` token can deploy only to its own worker. See [Deploy a worker](/guides/deploy-a-worker/#deploying-with-a-scoped-worker-token).
 
 ## Storage and databases
 
@@ -133,3 +137,5 @@ The account Settings page covers team members, GitHub installations and an upgra
 ## Not in the console
 
 Follower restore and some CLI-only resource families are not exposed as online console features; use the [CLI](/reference/cli/). (D1 Time Travel is available from the D1 database page.)
+
+**Next:** [Deploy a worker](/guides/deploy-a-worker/) to ship code from the CLI, [Bindings](/guides/bindings/) for what each binding type does, or [Management API](/guides/management-api/) to script what the console does by hand.

@@ -19,6 +19,12 @@ Usage:
 install.sh --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com [options]
 ```
 
+Concrete example (replace the domain and email with yours):
+
+```sh
+sudo -E bash install.sh --release-tag v0.17.0 --base-domain example.com --acme-email admin@example.com
+```
+
 ## Required inputs
 
 In non-interactive mode all of these must be supplied. In interactive mode, missing values are prompted for. A missing required input in non-interactive mode fails with `E_INPUT_REQUIRED` (exit 66).
@@ -76,6 +82,8 @@ DNS requirements and the meaning of the record checks are in [DNS and Cloudflare
 
 ## Optional features
 
+A Compose *profile* is an opt-in group of services: enabling a profile adds its services to the stack, and leaving it off keeps them out. The flags below switch profiles (and related behaviour) on and off.
+
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--enable-updater` | `OPENFLARE_ENABLE_UPDATER=1` | boolean | `0` | Enables the `update` Compose profile (the in-console updater). Mounts the Docker socket into the updater container. |
@@ -105,8 +113,8 @@ These apply only with `--enable-git-deploy`. The GitHub App setup is described i
 | --- | --- | --- | --- | --- |
 | `--github-webhook-host HOST` | `OPENFLARE_GITHUB_WEBHOOK_HOST` | hostname | `hooks.<base-domain>` | Public hostname that receives GitHub webhooks. |
 | `--github-app-id ID` | `OPENFLARE_GITHUB_APP_ID` | number | none | Numeric GitHub App ID (legacy installer-supplied App). Optional: omit all three App inputs and create/connect the App in the console instead. If any one is supplied, all three are required. |
-| `--github-app-private-key-path PATH` | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | file path | none | Host path to the App's private key PEM (legacy input, see above). Copied into the secrets directory. |
-| `--github-webhook-secret-path PATH` | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | file path | none | Host path to a file holding the webhook secret (legacy input, see above). Copied into the secrets directory. |
+| `--github-app-private-key-path PATH` | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | file path | none | Host path to the App's private key PEM (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
+| `--github-webhook-secret-path PATH` | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | file path | none | Host path to a file holding the webhook secret (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
 | none | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | absolute path | `/var/lib/openflare-gitrunner/workspace` | Host directory for build checkouts. Must be outside `/opt/openflare` and `/var/lib/openflare` and contain no commas. If it already exists it must be owned by root with mode `0700`. Environment only. |
 | `--git-builder-egress MODE` | `OPENFLARE_GIT_BUILDER_EGRESS` | `internal` or `bridge` | `internal` | Network access for build containers. `internal` has no outbound access; `bridge` allows it. |
 | `--git-builder-cpus N` | `OPENFLARE_GIT_BUILDER_CPUS` | positive decimal, at most 16 | `1` | CPU limit for a build container. |
@@ -218,7 +226,7 @@ Errors are printed to standard error as `error[E_CODE]: message`. Informational 
 | `E_BOOL` | A boolean environment variable was not `0` or `1`. |
 | `E_INPUT_REQUIRED` | A required input is missing in non-interactive mode. |
 | `E_HOST_CONFLICT` | Console, API or webhook hostnames collide with each other, with the apex, or sit too deep under the worker base domain. |
-| `E_PREFLIGHT_OS`, `E_PREFLIGHT_ARCH`, `E_PREFLIGHT_ROOT` | Not Linux, not amd64, or not root. |
+| `E_PREFLIGHT_OS`, `E_PREFLIGHT_ARCH`, `E_PREFLIGHT_ROOT` | Not Linux, not amd64 or arm64, or not root. |
 | `E_PREFLIGHT_RESOURCE` | Not enough memory or disk. |
 | `E_PREFLIGHT_NETWORK`, `E_PREFLIGHT_CLOCK`, `E_PREFLIGHT_FIREWALL` | A required HTTPS destination is unreachable, the clock is off by more than 300 seconds, or the firewall blocks ports 80 or 443. |
 | `E_DOCKER`, `E_DOCKER_COMPOSE`, `E_DOCKER_INSTALL` | Docker missing or inaccessible, Compose too old, or automatic Docker installation failed or is unsupported. |
@@ -238,3 +246,8 @@ Errors are printed to standard error as `error[E_CODE]: message`. Informational 
 | `E_EDGE_POST_CHECK` | The public edge check failed. |
 | `E_INTEGRATION_GAP` | The plan cannot be completed as requested, for example a dry-run plan with unimplemented integrations. |
 | `E_RELEASE_UPGRADE_BYPASS` | A rerun targets a different release than the stored one. Installer reruns never upgrade/downgrade; use the updater. |
+
+## Next
+
+- Back to the guided flow: [One-click install](/docker/one-click-install/).
+- The env-file keys these options write are listed in [Configuration](/docker/configuration/).

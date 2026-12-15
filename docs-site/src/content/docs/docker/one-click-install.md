@@ -3,7 +3,7 @@ title: One-click install
 description: Install OpenFlare on a single Linux host with the release install.sh script, from download and checksum to first console login and recovery.
 ---
 
-The one-click installer is a single bash script, `install.sh`, published with every stable release. It checks the host, optionally installs Docker, checks out the exact release, generates secrets, renders the Traefik edge configuration, starts the Compose stack and then tests the public edge end to end.
+The one-click installer is a single bash script, `install.sh`, published with every stable release. It checks the host, optionally installs Docker, checks out the exact release, generates secrets, renders the Traefik edge configuration (the edge is the public entry point that terminates TLS and routes requests to the console and to workers), starts the Compose stack and then tests the public edge end to end.
 
 Read [Docker deployment overview](/docker/overview/) first if you have not chosen a deployment mode. This page covers the public TLS mode; the loopback mode has no installer and is covered in [Manual Compose](/docker/manual-compose/).
 
@@ -11,7 +11,8 @@ Read [Docker deployment overview](/docker/overview/) first if you have not chose
 
 You need:
 
-- A Linux amd64 or arm64 host that meets the [host requirements](/docker/overview/#host-requirements), with root access.
+- A Linux amd64 or arm64 host that meets the [host requirements](/docker/overview/#host-requirements) — including Docker Engine v23 or newer and Compose v2.20 or newer if Docker is already installed — with root access.
+- A terminal (`/dev/tty`) if you run the installer interactively; the non-interactive mode below does not need one.
 - A domain whose DNS zone is active on Cloudflare (full setup). See [DNS and Cloudflare](/docker/dns-cloudflare/) for the records the installer expects and how proxied and DNS-only records behave.
 - The zone's SSL/TLS encryption mode set to **Full (strict)** in the Cloudflare dashboard (SSL/TLS → Overview), for every install, DNS-only or proxied. See [Set Full (strict) up front](/docker/dns-cloudflare/#set-full-strict-up-front).
 - Two Cloudflare API tokens: one with **Zone Read** and one with **DNS Edit**. Both are required, in every mode. Token creation is covered in [DNS and Cloudflare](/docker/dns-cloudflare/).
@@ -26,7 +27,7 @@ The installer asset is attached only to **stable** releases (tags of the form `v
 
 Each stable release carries `install.sh` with `install.sh.sha256` and a Sigstore bundle (`install.sh.sigstore.json`), plus `image-digests.txt` (also Sigstore-signed), the `ofctl` operator CLI (with `.sha256` and `.sigstore.json`), and the small `install` bootstrap (with `.sha256` and `.sigstore.json`). The installer is self-contained and built for exactly that release tag. It will only install the release it was built for. The verified bootstrap path — `curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh` — resolves the release, verifies `ofctl`, installs it to `/usr/local/bin/ofctl`, and runs `ofctl install`; `bash install.sh` (this page) remains the direct path.
 
-Download `install.sh` and `install.sh.sha256` from the GitHub release page of the tag you chose, then verify:
+Download `install.sh` and `install.sh.sha256` from the GitHub release page of the tag you chose into the directory you will run the installer from, then verify (the checksum command expects both files in the current directory):
 
 ```sh
 sha256sum -c install.sh.sha256
@@ -50,6 +51,8 @@ The installer must run as root. When you use `sudo`, add `-E` so that your expor
 
 ```sh
 sudo -E bash install.sh --release-tag vX.Y.Z
+# concrete example, for the v0.17.0 stable release:
+sudo -E bash install.sh --release-tag v0.17.0
 ```
 
 The installer needs a terminal (`/dev/tty`) and asks, in this order, for any value you did not supply:
@@ -68,7 +71,7 @@ The `--release-tag` value must equal the tag the downloaded `install.sh` was bui
 
 ### Non-interactive
 
-Pass everything up front. The Cloudflare tokens can be given only through environment variables, never as flags, so that they do not appear in process listings or shell history.
+Pass everything up front. The Cloudflare tokens can be given only through environment variables, never as flags, so that they do not appear in process listings or shell history. In the exports below, replace each `'...'` with the actual token value from the Cloudflare dashboard (do not paste the dots).
 
 ```sh
 export OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN='...'
@@ -144,7 +147,7 @@ If an existing `.env` is present, it must contain only keys the installer knows 
 
 The installer checks, and fails with a specific error code when a check fails:
 
-- Linux, amd64, root.
+- Linux, amd64 or arm64, root.
 - The required commands and a CA bundle.
 - Memory (at least 1 GiB), disk (at least 10 GiB free), and a warning when running virtualized.
 - HTTPS reachability of GitHub, the GitHub container registry, the Cloudflare API and your ACME CA.
@@ -261,7 +264,7 @@ Optional extra lines may follow:
    sudo grep '^CONSOLE_AUTH_PASSWORD=' /var/lib/openflare/.env
    ```
 
-2. Open the printed `https://` console URL in your browser.
+2. Open the `Console: https://…` URL from the installer's success summary in your browser.
 3. Sign in with user `admin` and that password.
 
 The console sign-in form posts to the plane, which verifies the password and issues a session cookie. Store the password in a password manager, and treat `/var/lib/openflare/.env` as a secret file. Next, read [Console guide](/guides/console/) and [Deploy a worker](/guides/deploy-a-worker/).

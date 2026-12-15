@@ -21,6 +21,8 @@ $DC logs --tail=100 traefik         # edge, TLS, ACME
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
+All commands in this page assume `$DC` is set as above. On a healthy install, `$DC ps` shows every long-running service `running`/`healthy` (one-shot inits `exited (0)`) and the last command prints `{"ok":true}`. Whatever deviates from that is your starting symptom — find it below.
+
 See [Health and monitoring](/operations/health-monitoring/) for what each healthcheck means.
 
 ## Installer errors
@@ -76,7 +78,7 @@ After a failure that happens once the stack is starting, the installer prints th
 | Code | Cause | Fix |
 |---|---|---|
 | `E_CLOUDFLARE_TOKEN` | A token is not active | Create a new token and re-run |
-| `E_CLOUDFLARE_PERMISSION` | The Zone Read token lacks Zone Read, or the DNS token lacks DNS Edit | Fix the token permissions. See [DNS and Cloudflare](/docker/dns-cloudflare/) |
+| `E_CLOUDFLARE_PERMISSION` | A token lacks a required permission: the zone token lacks Zone Read, the DNS token lacks DNS Write/Edit, or neither carries SSL and Certificates Read / Zone Settings Read for the SSL checks | Grant the named permission (tokens together need all four) and re-run. See [DNS and Cloudflare](/docker/dns-cloudflare/) |
 | `E_CLOUDFLARE_ZONE` | The zone is not found, not visible to the token, paused, not active, or not a full setup | Check the zone name, token scope and zone status |
 | `E_CLOUDFLARE_DNS` | A required DNS record is missing or wrong, for example the wildcard A record does not match the public IPv4, there is more than one A record, or a CNAME is shadowing it | Fix the record, or pass `--create-dns` to let the installer create the wildcard A record. It never edits other exact records |
 | `E_DNS_CONFIRMATION` | A DNS change needed confirmation but none was given | Confirm interactively, or pass `--yes` together with `--create-dns` |
@@ -153,7 +155,7 @@ Rendered edge configuration lives in `/var/lib/openflare/config/traefik.yml` and
 | Cell refuses new work with expired snapshots | The plane was down, or renewals stopped, for more than 24 hours | Restore the plane, then publish a new revision |
 | Hostname writes fail with 503 `OF_HOSTNAME_MIGRATION_REQUIRED` | A unique hostname index is missing or the data has duplicates | Run the hostname migration. See [Upgrades](/operations/upgrades/#hostname-migration-gate) |
 | Management API returns 401 or 403 | Wrong or short `PLANE_ADMIN_TOKEN`, or a member credential without the needed role | Check the token. See [Management API](/guides/management-api/) |
-| Console mutations rejected | The `X-OpenFlare-Console-Request: 1` header is missing on a Basic-authenticated request | Add the header to scripted calls |
+| Console mutations rejected (`403`/`OF_…` on a scripted POST) | The `X-OpenFlare-Console-Request: 1` header is missing on a session- (or legacy Basic-) authenticated mutation | Add the header to scripted calls: `-H 'X-OpenFlare-Console-Request: 1'` |
 
 ## Deploys that do not complete
 
@@ -172,14 +174,14 @@ For deployment steps see [Deploy a worker](/guides/deploy-a-worker/).
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The updater says the deployment is not pinned to a stable release | `OPENFLARE_IMAGE_TAG` is a prerelease such as `-rc.N`, `latest` or a dev tag | Upgrade manually. See [Upgrades](/operations/upgrades/#manual-upgrade) |
+| The updater says the deployment is not pinned to a readable release (“not pinned to a stable release” / channel mismatch) | `OPENFLARE_IMAGE_TAG` is outside the active channel's vocabulary — for example a `-rc.N` tag on the stable channel, `latest`, or a dev tag; or the target is on the other track (stable↔rc crossing is refused) | For rc installs, select the rc channel (`OPENFLARE_UPDATE_CHANNEL=rc`) so rc-to-rc upgrades are offered; otherwise upgrade manually. See [Upgrades](/operations/upgrades/#manual-upgrade) |
 | Settings shows no update | No complete release train exists newer than yours in your channel (the tag must exist on all thirteen train images, and its signed `image-digests.txt` evidence must cover the updater's twelve-image baseline — a half-published or unsigned train is invisible, not offered) | Wait for the release to finish publishing. Check [Release images](/reference/release-images/) |
 | Preflight lists missing required keys or files | The target release needs configuration you do not have | Add the named key or file under `/var/lib/openflare`. Do not edit `/opt/openflare`. Nothing was changed |
 | Preflight fails on a dirty checkout | Tracked files changed in `/opt/openflare` | Revert the changes. Keep configuration outside the checkout |
 | `409 INTERRUPTED_JOB_UNRESOLVED` | The updater restarted during a job | Inspect and acknowledge the interruption. See [Upgrades](/operations/upgrades/#interrupted-jobs) |
 | `409 DESIRED_OBSERVED_VERSION_MISMATCH` | The pin is ahead of what runs after an interrupted or failed job | Retry the same pinned target (after acknowledging), or repair manually |
 | `OBSERVED_VERSION_MIXED` | Release containers run different versions | Converge them manually with `up -d`, or restore the previous pin and checkout |
-| `OBSERVED_VERSION_UNREADABLE` | A release container uses a digest pin or an image without a stable tag | Reconcile onto stable tags manually |
+| `OBSERVED_VERSION_UNREADABLE` | A release container uses a digest pin or an image without a readable tag in the active channel (stable tag, or in-channel rc tag) | Reconcile onto readable release tags manually |
 | Job failed and the log says the rollback completed | The new release failed a stage and the previous one was restored | Read the job log, fix the cause (often disk or network), then retry |
 | Log says `ROLLBACK FAILED` | Automatic rollback failed | Follow the manual rollback in [Upgrades](/operations/upgrades/#manual-rollback). The pre-upgrade dump is in `updater-state` |
 | `updaterSelfRefresh` is not `verified` | The updater sidecar did not refresh itself | `$DC up -d updater`. The core platform is unaffected |
@@ -197,3 +199,5 @@ cat /var/lib/openflare/image-digests.txt
 ```
 
 For security issues, do not post logs publicly. Follow [Security](/operations/security/#reporting-vulnerabilities).
+
+Still stuck after this page? The [Production checklist](/operations/production-checklist/) re-verifies the go-live assumptions (DNS, tokens, binds, backups) that most recurring failures trace back to, and [Backups](/operations/backups/) covers restoring a known-good state.

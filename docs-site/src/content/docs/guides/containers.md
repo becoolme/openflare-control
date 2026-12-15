@@ -3,7 +3,7 @@ title: Containers (experimental)
 description: Run a digest-pinned container image behind a Durable Object, what a cell needs before it can run containers, why the feature is off by default, how to check a cell, and what "Cell lacks capabilities containers" means.
 ---
 
-A Container worker pairs a Durable Object class with a container image. The Durable Object starts the container and forwards requests to a port inside it, the same way as Cloudflare Containers (`ctx.container.start()`, `getTcpPort(port).fetch()`).
+A Container worker pairs a Durable Object class (a stateful, addressable actor inside the worker) with a container image. The Durable Object starts the container and forwards requests to a port inside it, the same way as Cloudflare Containers (`ctx.container.start()`, `getTcpPort(port).fetch()`). A **cell** is the runtime node that executes this, and a **tenant** is one worker's isolated slice of it; the container processes below run per-tenant.
 
 :::caution[Experimental and off by default]
 Containers run tenant images on the cell host. A cell runs them only after an operator turns the feature on for that cell. **A default one-click or all-in-one install does not turn it on.** Enable it with the installer flag `--enable-containers` (see [Enable containers on an all-in-one install](#enable-containers-on-an-all-in-one-install)); there is no console setting for it. On cells without it, the console hides the **Container** template (and a worker's **Containers** tab never appears), and the API refuses Container workers.
@@ -44,7 +44,7 @@ Each cell reports its capabilities to the control plane. List them with the [man
 curl -sS -H "$AUTH" $PLANE/api/v1/cells | jq '.data.cells[] | {cellId, capabilities}'
 ```
 
-A cell can run Container workers only if `capabilities.containers` is `true`. A cell that has not reported capabilities yet (`null`) fails closed: every required capability counts as missing until the cell reports it.
+You should see one entry per cell; a cell ready for Container workers shows `"containers": true` in its capabilities. A cell can run Container workers only if `capabilities.containers` is `true`. A cell that has not reported capabilities yet (`null`) fails closed: every required capability counts as missing until the cell reports it.
 
 ## What you see on a cell without containers
 
@@ -102,6 +102,10 @@ sudo runsc install
 sudo systemctl restart docker
 docker info --format '{{json .Runtimes}}'   # must list "runsc"
 ```
+
+:::caution
+Before you continue: enabling containers puts the cell's control ports on host loopback and gives the container agent root-equivalent access to Docker (see [What changes on the host](#what-changes-on-the-host) below). Only do this on a host dedicated to OpenFlare.
+:::
 
 ### 2. Run the installer with `--enable-containers`
 
@@ -168,7 +172,9 @@ docker compose \
   up --build
 ```
 
-- `OF_CONTAINER_INTERCEPTOR_IMAGE` is required and must be digest-pinned.
+You should see the stack come up with the ingress listening on `OF_PORT` (default `8080`) — that is where the example worker below is served.
+
+- `OF_CONTAINER_INTERCEPTOR_IMAGE` is required and must be digest-pinned. Use a real digest from your registry, not the placeholder above.
 - On Linux, set `OF_DOCKER_SOCKET_GID` to the group id of the host's Docker socket. The default (`0`) matches Docker Desktop and OrbStack.
 - Set `OF_CONTAINER_RUNTIME=runsc` only on a host where gVisor is installed.
 - The ingress listens directly on `OF_PORT` (default `8080`) because of-host uses host networking.
@@ -205,3 +211,7 @@ max_instances = 1
 | Compatibility | `compatibility_date` `2026-04-01` or later (or the `containers_pid_namespace` flag). The older host-PID-namespace shape is rejected at deploy. |
 | `max_instances` | Enforced per cell. Extra Durable Object actors are refused before their container reaches Docker. |
 | Capability | The target cell must report `containers`, otherwise the deploy is refused with `OF_CELL_CAPABILITY_MISSING`. |
+
+Deploy it from the directory containing this config with `of deploy .`; on a containers-capable cell you should see the deploy succeed and the worker's **Containers** tab appear in the console. Before that first deploy, [check the cell](#check-whether-a-cell-can-run-containers) — if it lacks `containers`, the deploy is refused (see [What you see on a cell without containers](#what-you-see-on-a-cell-without-containers)).
+
+**Next:** [Deploy a worker](/guides/deploy-a-worker/) for the general deploy flow, and [Bindings](/guides/bindings/#durable-objects) for how the Durable Object class above is declared.

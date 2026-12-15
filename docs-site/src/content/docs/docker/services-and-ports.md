@@ -3,7 +3,7 @@ title: Services and ports
 description: Every service in the OpenFlare all-in-one Docker stack, with its image, purpose, networks, volumes, published ports, health checks and dependencies, plus the network isolation model.
 ---
 
-This page describes every service defined in `docker-compose.all-in-one.yml`. Images come from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at tag `${OPENFLARE_IMAGE_TAG}` unless noted. For the variables mentioned here, see [Configuration](/docker/configuration/).
+This page describes every service defined in `docker-compose.all-in-one.yml`. Read it top-down: published ports first, then the always-on services, then the optional profile-gated ones (a Compose *profile* is an opt-in group of services that starts only when the profile is enabled; the *cell* is the runtime that serves workers). Images come from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at tag `${OPENFLARE_IMAGE_TAG}` unless noted. For the variables mentioned here, see [Configuration](/docker/configuration/).
 
 ## Published ports
 
@@ -22,7 +22,7 @@ Not published: `postgres`, `redis`, `silo`, `cell-controller`, `cell-router`, `o
 
 In public TLS mode, outside traffic reaches the stack only through Traefik on 80 and 443. The installer's firewall check expects those two ports to be open. Keep the plane, console and edge ports on loopback.
 
-## Core services
+## Always-on control-plane services
 
 ### postgres
 
@@ -238,7 +238,7 @@ A second SQL instance used by the project's own failover tests. It is not for se
 
 What this gives you:
 
-- **The database is unreachable from the cell.** Postgres is only on the internal `backend` network, which the edge services do not join.
+- **The database is unreachable from the cell.** Postgres is only on the internal `backend` network, which none of the cell services join.
 - **Traefik has no Docker access.** It reads static files and nothing else.
 - **The Docker socket is mounted in exactly three optional containers**, the updater, the git runner and (under `builds`) the build runner, each on a private network shared with only a small set of control services.
 - **Master secrets are files**, not environment variables, in the containers that use them. See [Secrets as files](/docker/configuration/#secrets-as-files-_file).
@@ -260,8 +260,8 @@ Deleting a volume deletes its data. `docker compose down` keeps them; `down -v` 
 | `plane-container-uploads` | plane | Container image uploads. |
 | `plane-metrics` | plane | SQLite metrics store (derived; excluded from backups). |
 | `plane-logs` | plane | Plane log store. |
-| `cell-run` | cell-init, edge services | Runtime sockets and state under `/run/of`. |
-| `cell-config` | cell-init (writes), edge services (read-only) | Rendered cell configuration and shared secrets under `/etc/of`. |
+| `cell-run` | cell-init, of-host, cell-controller, of-provider, of-sql | Runtime sockets and state under `/run/of`. |
+| `cell-config` | cell-init (writes), of-host/cell-controller/of-provider/of-sql (read-only) | Rendered cell configuration and shared secrets under `/etc/of`. |
 | `cell-data` | of-host, of-provider (read-only) | Edge runtime data and cached assets. |
 | `cell-cc-data` | cell-controller | Cell controller state. |
 | `cell-sql-data` | of-sql | Data of workers' SQL databases. |

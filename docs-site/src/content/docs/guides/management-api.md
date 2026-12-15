@@ -3,7 +3,7 @@ title: Management API
 description: A practical guide to the OpenFlare plane management API, with authentication, conventions, errors, a route reference by area, and worked curl examples.
 ---
 
-The plane exposes a JSON HTTP API under `/api/v1`. The console and the `of` CLI both use it. This guide covers the conventions and the routes you are most likely to script.
+The **plane** (the control-plane API server) exposes a JSON HTTP API under `/api/v1`. The console and the `of` CLI both use it. This guide covers the conventions and the routes you are most likely to script. A **cell** is one runtime node the plane manages, and a **team** owns the workers on it; most routes name both, as in `/cells/{cell}/teams/{team}/…`.
 
 The examples assume:
 
@@ -113,6 +113,8 @@ Some routes need the cell to advertise a capability and otherwise return `409` w
 curl -sS -H "$AUTH" $PLANE/api/v1/cells
 ```
 
+You should see `{"data":{"cells":[…]}}` — pick your cell's `cellId` from this list and use it as `$CELL` below (for example, `default`).
+
 ### 2. Check who you are
 
 ```sh
@@ -175,6 +177,8 @@ Returns `201 {token, record}`. The token value is shown only once. Revoke with `
 
 ### 8. Deploy with a worker token
 
+First read the active version to use as `$ACTIVE` (`GET .../workers/hello/deployment-state` with the token; on a first deploy there is none, so send `"baseVersionId": null` instead):
+
 ```sh
 curl -sS -X POST -H "Authorization: Bearer $OFW_TOKEN" -H 'Content-Type: application/json' \
   $PLANE/api/v1/cells/$CELL/teams/$TEAM/workers/hello/deploy-source \
@@ -203,17 +207,25 @@ The body is `{login, teamId, role}` with `role` of `viewer` or `deployer`. The m
 
 ### 11. Create an R2 bucket backed by S3
 
+The remote bucket `my-aws-bucket` must already exist in your AWS account; replace the `...` credential values with a real access key pair scoped to it before running this:
+
 ```sh
 curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   $PLANE/api/v1/cells/$CELL/r2/buckets \
   -d '{"teamId":"'$TEAM'","bucketName":"uploads","backend":{"type":"s3","bucket":"my-aws-bucket","region":"us-east-1","credentials":{"accessKeyId":"...","secretAccessKey":"..."}}}'
 ```
 
+You should get `201` with the bucket and its `backend_state` (`pending` until the first successful probe — see [R2 storage backends](/guides/r2-storage/)).
+
 ### 12. Follow an asynchronous operation
+
+Long operations (KV/R2 data ops, D1 queries, cache purges) return `202` with an `opId` first; poll that id here:
 
 ```sh
 curl -sS -H "$AUTH" "$PLANE/api/v1/cells/$CELL/ops/$OPID?waitMs=10000"
 ```
+
+`waitMs` holds the request open up to that long. You should see the operation's status move to a completed state with its result in `data`; a failed operation reports its error there instead of looking stuck.
 
 ## Related
 

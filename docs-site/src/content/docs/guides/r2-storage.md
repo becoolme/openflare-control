@@ -3,7 +3,7 @@ title: R2 storage backends
 description: How R2 buckets are stored in OpenFlare, either on the cell's local Silo storage or proxied to Cloudflare R2 or Amazon S3, with configuration, connection tests, credential rotation and detaching.
 ---
 
-An OpenFlare R2 bucket is backed by one of two kinds of storage. You choose when you create the bucket.
+An OpenFlare R2 bucket is backed by one of two kinds of storage. You choose when you create the bucket. (A **cell** is one runtime node; the **plane** is the control-plane API server that records the bucket and tells the cell where its objects live. A proxy backend's **prefix** is the folder-like key prefix inside the remote bucket that this bucket — and only this bucket — owns.)
 
 | Backend | What it is | How you select it |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Proxy backends need a runtime build that includes them. The public release image
 of r2 bucket create my-bucket
 ```
 
-You can also use the console (**Storage & Databases > R2 Object Storage**) or the API:
+You should see the bucket created; it then appears in the console under **Storage & Databases > R2 Object Storage**, ready to bind from a worker. You can also create it in the console or over the API:
 
 ```sh
 curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
@@ -88,12 +88,12 @@ Credentials are validated and stored by the plane. Use a key pair scoped to the 
 
 ## Test the connection before you create
 
-`POST /api/v1/cells/{cell}/r2/backend-tests` checks credentials and reachability without creating a bucket.
+`POST /api/v1/cells/{cell}/r2/backend-tests` checks credentials and reachability without creating a bucket. Use exactly the `backend` object you would send to create the bucket (the [Amazon S3 example above](#amazon-s3) shows one, with real credentials filled in), so the test checks the same target the create will use:
 
 ```sh
 curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   $PLANE/api/v1/cells/$CELL/r2/backend-tests \
-  -d '{"teamId":"'$TEAM'","backend":{...},"writeTest":true}'
+  -d '{"teamId":"'$TEAM'","backend":{"type":"s3","bucket":"my-aws-bucket","region":"us-east-1","credentials":{"accessKeyId":"AKIA...","secretAccessKey":"..."}},"writeTest":true}'
 # 202 {"data":{"opId":"...","prefix":"..."}}
 ```
 
@@ -124,6 +124,8 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 ```
 
 ## Detach or delete
+
+First remove the bucket from every worker that binds it and deploy again — while an active worker version references the bucket, the delete below is refused with `409`.
 
 `DELETE /api/v1/cells/{cell}/r2/buckets/{name}`:
 

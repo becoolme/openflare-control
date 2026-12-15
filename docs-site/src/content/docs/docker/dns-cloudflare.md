@@ -3,7 +3,7 @@ title: DNS and Cloudflare
 description: Which hostnames OpenFlare uses, which DNS records you must create in Cloudflare, DNS-only versus proxied mode, API token scopes, and how to troubleshoot DNS failures.
 ---
 
-This page explains the hostname model of a Docker install with TLS and exactly which DNS records and Cloudflare settings it needs. The installer verifies all of this before it starts the stack. See [One-click install](/docker/one-click-install/) for the install flow and [Installer options](/docker/installer-options/) for the full flag reference.
+This page explains the hostname model of a Docker install with TLS and exactly which DNS records and Cloudflare settings it needs. The installer verifies all of this before it starts the stack. See [One-click install](/docker/one-click-install/) for the install flow and [Installer options](/docker/installer-options/) for the full flag reference. Two terms used throughout: a *zone* is the part of a domain whose DNS records one Cloudflare zone holds (for example, `example.com` as a zone), and the *apex* is that zone's root name itself (`example.com`, with no label in front).
 
 :::note
 The TLS-enabled installer currently supports **Cloudflare DNS only**, and **IPv4 only**. The zone that holds your worker base domain must be a Cloudflare zone with a full (authoritative) setup.
@@ -107,7 +107,7 @@ Each record can be **DNS only** (grey cloud) or **Proxied** (orange cloud). The 
 
 ### Requirements for proxied mode
 
-The installer checks all of these and refuses to continue otherwise. Items 1 and 3 are the same prerequisites as above; setting Full (strict) early means they already hold:
+The installer checks all of these and refuses to continue otherwise. Items 1 (full zone setup) and 3 (Full (strict) mode) repeat the prerequisites from the sections above, so setting Full (strict) early means they already hold:
 
 1. The zone uses a full setup (not a partial or CNAME setup): `E_CLOUDFLARE_ZONE`.
 2. Universal SSL is enabled and has an active certificate pack: `E_CLOUDFLARE_SSL`.
@@ -119,11 +119,14 @@ The installer checks all of these and refuses to continue otherwise. Items 1 and
 The certificate on your origin is issued by Let's Encrypt through DNS-01, so Full (strict) works without a Cloudflare Origin CA certificate. DNS-01 also works while the record is proxied. See [TLS and certificates](/docker/tls-certificates/).
 :::
 
-To check that your origin presents the expected certificate directly, bypassing Cloudflare:
+To check that your origin presents the expected certificate directly, bypassing Cloudflare, replace `<origin-ip>` with your server's public IPv4 address — for example, for a server at `203.0.113.10` serving `console.example.com`:
 
 ```bash
 openssl s_client -connect <origin-ip>:443 -servername console.example.com
+openssl s_client -connect 203.0.113.10:443 -servername console.example.com
 ```
+
+You should see the certificate for `console.example.com` in the output (check the `subjectAltName` line).
 
 ## Cloudflare API tokens
 
@@ -146,6 +149,8 @@ How you provide them:
 export OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN='...'
 export OPENFLARE_CLOUDFLARE_DNS_API_TOKEN='...'
 ```
+
+Replace each `'...'` with the actual token value copied from the Cloudflare dashboard when you created the token.
 
 The installer stores them as `0600` files in `$OPENFLARE_CONFIG_ROOT/secrets/` (`cloudflare_zone_api_token`, `cloudflare_dns_api_token`), mounted into Traefik as `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`.
 
@@ -184,7 +189,12 @@ You can reproduce this yourself:
 dig +short console.example.com
 dig +short anything.example.com
 dig +short @<cloudflare-nameserver> anything.example.com
+# concrete form — substitute one of your zone's Cloudflare nameservers
+# (listed in the Cloudflare dashboard on the zone's Overview page):
+dig +short @ada.ns.cloudflare.com anything.example.com
 ```
+
+In DNS-only mode each answer should be exactly your server's public IPv4; in proxied mode the first two answers should be Cloudflare edge addresses, not your origin IP.
 
 ## Troubleshooting
 
