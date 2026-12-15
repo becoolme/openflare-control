@@ -13991,6 +13991,42 @@
                               "maximum": 100
                             }
                           },
+                          "services": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 63
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "values": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "volumes": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 100
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
                           "domains": {
                             "maxItems": 32,
                             "type": "array",
@@ -14006,6 +14042,11 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 64
+                                },
+                                "service": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 63
                                 }
                               },
                               "required": [

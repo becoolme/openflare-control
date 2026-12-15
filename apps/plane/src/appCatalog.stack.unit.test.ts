@@ -5,8 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   catalogStackOf,
   catalogTemplateById,
+  catalogServiceContainerName,
   createFromCatalogTemplateInput,
+  expandCatalogStack,
   expandCatalogTemplate,
+  isCatalogStack,
+  lockedCatalogKeys,
   listCatalogTemplates,
   resetCatalogCacheForTests,
 } from './appCatalog.js'
@@ -223,5 +227,296 @@ describe('single-service expansion is unchanged', () => {
         templateInput: { autoDomain: false, values: { TIMEZONE: 'Asia/Shanghai' } },
       })
     ).toMatchSnapshot()
+  })
+})
+
+describe('catalog stack expansion', () => {
+  const managedHostnameFor = (
+    containerName: string,
+    portName: string,
+    index: number,
+    total: number
+  ) => `${containerName}-${portName}-${index}-of-${total}.apps.example.test`
+  const expandStack = (raw: Json, mutate?: (bundle: Json) => void) => {
+    load(stackFixture, mutate)
+    return expandCatalogStack(
+      createFromCatalogTemplateInput.parse({
+        name: 'myapp',
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+        ...raw,
+      }),
+      { managedHostnameFor }
+    )
+  }
+  const service = (out: ReturnType<typeof expandCatalogStack>, key: string) =>
+    out.services.find((s) => s.key === key)!.expanded
+  const entry = (list: { name: string; value: string }[] | undefined, name: string) =>
+    list?.find((e) => e.name === name)?.value
+  const status400 = (fn: () => unknown, pattern: RegExp) => {
+    let error: unknown
+    try {
+      fn()
+    } catch (err) {
+      error = err
+    }
+    expect(error).toMatchObject({ status: 400 })
+    expect(String((error as Error).message)).toMatch(pattern)
+  }
+
+  it('reports which templates are stacks', () => {
+    load(stackFixture)
+    expect(isCatalogStack('acme-demo-stack')).toBe(true)
+    expect(isCatalogStack('missing')).toBe(false)
+    load(plainFixture)
+    expect(isCatalogStack('acme-notes')).toBe(false)
+  })
+
+  it('derives service container names', () => {
+    expect(catalogServiceContainerName('myapp', 'web', true)).toBe('myapp')
+    expect(catalogServiceContainerName('myapp', 'db', false)).toBe('myapp-db')
+  })
+
+  it('names services', () => {
+    const out = expandStack({})
+    expect(service(out, 'db').body.name).toBe('myapp-db')
+    expect(service(out, 'web').body.name).toBe('myapp')
+    expect(service(out, 'db').templateId).toBe('catalog:acme-demo-stack:db')
+    expect(service(out, 'web').templateId).toBe('catalog:acme-demo-stack')
+    expect(out.templateId).toBe('catalog:acme-demo-stack')
+    for (const s of out.services) expect(s.expanded.major).toBe(out.major)
+    expect(out.services.map((s) => [s.key, s.primary, s.dependsOn])).toEqual([
+      ['db', false, []],
+      ['web', true, ['db']],
+    ])
+  })
+
+  it('orders services by dependsOn', () => {
+    // Declare web first so the order comes from dependsOn, not bundle order.
+    const out = expandStack({}, (b) => stackOf(b).services.reverse())
+    expect(out.services.map((s) => s.key)).toEqual(['db', 'web'])
+  })
+
+  it('orders independent services stably by key', () => {
+    const out = expandStack({}, (b) => {
+      const db = stackOf(b).services[0]
+      stackOf(b).services.unshift({
+        ...structuredClone(db),
+        key: 'cache',
+        recipe: { ...structuredClone(db.recipe), volumes: [], secrets: [], settings: [] },
+      })
+      stackOf(b).services.reverse()
+      b.templates[0].features.serviceCount = 3
+      b.templates[0].features.activeServiceCount = 3
+    })
+    expect(out.services.map((s) => s.key)).toEqual(['cache', 'db', 'web'])
+  })
+
+  it('shares one generated value across services', () => {
+    const out = expandStack({})
+    const password = entry(service(out, 'db').body.secrets, 'POSTGRES_PASSWORD')!
+    expect(password).toMatch(/^[a-z0-9]{24}$/)
+    expect(entry(service(out, 'web').body.secrets, 'DATABASE_URL')).toBe(
+      `postgres://demo:${password}@myapp-db.internal:5432/demo`
+    )
+  })
+
+  it('scopes service-level tokens to their own service', () => {
+    const out = expandStack({}, (b) => {
+      for (const s of stackOf(b).services) {
+        s.recipe.tokens.push({
+          token: '__OPENFLARE_GENERATED_9__',
+          helper: 'password',
+          length: 20,
+          sensitive: true,
+        })
+        s.recipe.secrets.push({ name: 'OWN_SECRET', value: '__OPENFLARE_GENERATED_9__' })
+      }
+    })
+    const db = entry(service(out, 'db').body.secrets, 'OWN_SECRET')!
+    const web = entry(service(out, 'web').body.secrets, 'OWN_SECRET')!
+    expect(db).toMatch(/^[a-z0-9]{20}$/)
+    expect(web).toMatch(/^[a-z0-9]{20}$/)
+    expect(db).not.toBe(web)
+  })
+
+  it('substitutes serviceHost', () => {
+    const out = expandStack({})
+    expect(entry(service(out, 'web').body.secrets, 'DATABASE_URL')).toContain('myapp-db.internal')
+    expect(JSON.stringify(out)).not.toContain('__OPENFLARE_GENERATED_')
+  })
+
+  it('substitutes a service-level serviceHost token', () => {
+    const out = expandStack({}, (b) => {
+      const web = stackOf(b).services[1].recipe
+      web.tokens.push({
+        token: '__OPENFLARE_GENERATED_8__',
+        helper: 'serviceHost',
+        service: 'db',
+        sensitive: false,
+      })
+      web.env.push({ name: 'DB_HOST', value: '__OPENFLARE_GENERATED_8__' })
+    })
+    expect(entry(service(out, 'web').body.env, 'DB_HOST')).toBe('myapp-db.internal')
+  })
+
+  it('sets project and environment on every body', () => {
+    for (const s of expandStack({}).services) {
+      expect(s.expanded.body.project).toBe('myapp')
+      expect(s.expanded.body.environment).toBe('production')
+    }
+    for (const s of expandStack({ project: 'shop', environment: 'staging' }).services) {
+      expect(s.expanded.body.project).toBe('shop')
+      expect(s.expanded.body.environment).toBe('staging')
+    }
+  })
+
+  it('applies instance only to the primary service', () => {
+    const out = expandStack({ instance: 'standard' })
+    expect(service(out, 'web').body.instance).toBe('standard')
+    expect(service(out, 'db').body.instance).toBe('basic')
+  })
+
+  it('rejects a name that overflows a service container name', () => {
+    // 61 + '-db' = 64 characters, one past the 63-character DNS label limit.
+    status400(() => expandStack({ name: 'a'.repeat(61) }), /db/)
+  })
+
+  it('rejects top-level values for a stack template', () => {
+    status400(() => expandStack({ templateInput: { values: { POSTGRES_USER: 'x' } } }), /services/)
+    status400(() => expandStack({ templateInput: { volumes: { 'db-data': 2 } } }), /services/)
+  })
+
+  it('rejects services for a single-service template', () => {
+    load(plainFixture)
+    status400(
+      () =>
+        expandCatalogTemplate(
+          createFromCatalogTemplateInput.parse({
+            name: 'notes',
+            template: { source: 'catalog', id: 'acme-notes' },
+            templateInput: { services: { web: { values: { TIMEZONE: 'UTC' } } } },
+          }),
+          {}
+        ),
+      /services/
+    )
+  })
+
+  it('rejects an unknown service key in services', () => {
+    status400(
+      () => expandStack({ templateInput: { services: { cache: { values: {} } } } }),
+      /cache/
+    )
+  })
+
+  it('rejects a stack id in expandCatalogTemplate', () => {
+    load(stackFixture)
+    status400(
+      () =>
+        expandCatalogTemplate(
+          createFromCatalogTemplateInput.parse({
+            name: 'myapp',
+            template: { source: 'catalog', id: 'acme-demo-stack' },
+          }),
+          {}
+        ),
+      /stack/
+    )
+  })
+
+  it('applies per-service values and volumes', () => {
+    const out = expandStack({
+      templateInput: {
+        services: {
+          db: { values: { POSTGRES_USER: 'owner' }, volumes: { 'db-data': 5 } },
+        },
+      },
+    })
+    expect(entry(service(out, 'db').body.env, 'POSTGRES_USER')).toBe('owner')
+    expect(service(out, 'db').body.volumes![0]!.sizeGb).toBe(5)
+    status400(
+      () => expandStack({ templateInput: { services: { web: { volumes: { 'db-data': 5 } } } } }),
+      /db-data/
+    )
+  })
+
+  it('refuses to override a shared-token entry', () => {
+    status400(
+      () =>
+        expandStack({
+          templateInput: { services: { web: { values: { DATABASE_URL: 'postgres://x' } } } },
+        }),
+      /DATABASE_URL/
+    )
+    status400(
+      () =>
+        expandStack({
+          templateInput: { services: { db: { values: { POSTGRES_PASSWORD: 'hunter2' } } } },
+        }),
+      /POSTGRES_PASSWORD/
+    )
+  })
+
+  it('reports locked keys from template data alone', () => {
+    load(stackFixture)
+    const stack = catalogStackOf(catalogTemplateById('acme-demo-stack')!)!
+    expect([...lockedCatalogKeys(stack, 'db')]).toEqual(['POSTGRES_PASSWORD'])
+    expect([...lockedCatalogKeys(stack, 'web')]).toEqual(['DATABASE_URL'])
+    expect(() => lockedCatalogKeys(stack, 'nope')).toThrow()
+  })
+
+  it('routes domains to the named service', () => {
+    const out = expandStack({
+      templateInput: { domains: [{ hostname: 'Stats.Example.com', portName: 'http' }] },
+    })
+    expect(service(out, 'web').body.domains).toEqual([
+      { hostname: 'stats.example.com', portName: 'http' },
+    ])
+    expect(entry(service(out, 'web').body.env, 'PUBLIC_URL')).toBe('https://stats.example.com/')
+    expect(service(out, 'db').body.domains).toBeUndefined()
+    expect(service(out, 'web').managedDomains).toEqual([])
+    const explicit = expandStack({
+      templateInput: { domains: [{ hostname: 'stats.example.com', service: 'web' }] },
+    })
+    expect(service(explicit, 'web').body.domains).toEqual([
+      { hostname: 'stats.example.com', portName: 'http' },
+    ])
+    status400(
+      () =>
+        expandStack({
+          templateInput: { domains: [{ hostname: 'db.example.com', service: 'db' }] },
+        }),
+      /domains\[0\]/
+    )
+    status400(
+      () =>
+        expandStack({
+          templateInput: { domains: [{ hostname: 'db.example.com', service: 'cache' }] },
+        }),
+      /cache/
+    )
+  })
+
+  it('names managed hostnames after the service container', () => {
+    const out = expandStack({})
+    expect(service(out, 'web').managedDomains).toEqual([
+      { hostname: 'myapp-http-0-of-1.apps.example.test', portName: 'http' },
+    ])
+    expect(entry(service(out, 'web').body.env, 'PUBLIC_URL')).toBe(
+      'https://myapp-http-0-of-1.apps.example.test/'
+    )
+    expect(service(out, 'db').managedDomains).toEqual([])
+  })
+
+  it('labels generated secrets with their service', () => {
+    const out = expandStack({})
+    expect(out.generatedSecrets.map((s) => [s.service, s.name])).toEqual([
+      ['db', 'POSTGRES_PASSWORD'],
+      ['web', 'DATABASE_URL'],
+    ])
+    for (const s of out.generatedSecrets) expect(s.service).toBeTruthy()
+    expect(service(out, 'db').generatedSecrets).toEqual([
+      { service: 'db', name: 'POSTGRES_PASSWORD', value: out.generatedSecrets[0]!.value },
+    ])
   })
 })
