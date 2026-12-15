@@ -445,6 +445,22 @@ export function packEncrypted({
     let terminating = null
     let removeAbortListener = () => {}
 
+    // Timeout and cancellation errors otherwise say nothing about where the
+    // pipeline stopped; the tails are capped at capture time, so attaching
+    // them costs nothing. A tar tail full of per-file warnings is exactly
+    // what identifies the mount or object the run wedged on.
+    const stderrTails = () => {
+      const parts = []
+      for (const [name, state] of [
+        ['tar', tar],
+        ['age', age],
+      ]) {
+        const tail = state.stderr.trim().slice(0, 250)
+        if (tail) parts.push(`${name}: ${tail}`)
+      }
+      return parts.join('; ')
+    }
+
     const finish = (error) => {
       if (settled) return
       settled = true
@@ -477,7 +493,7 @@ export function packEncrypted({
         finish(
           failure ??
             new ProcessTimeoutError(label, timeout, {
-              stderr: '',
+              stderr: stderrTails(),
               reaped: result.reaped,
             })
         )
@@ -488,7 +504,7 @@ export function packEncrypted({
     if (signal) {
       const onAbort = () => {
         void terminate().then((result) => {
-          finish(cancellationError(label, signal, { reaped: result.reaped }))
+          finish(cancellationError(label, signal, { reaped: result.reaped, stderr: stderrTails() }))
         })
       }
       removeAbortListener = () => signal.removeEventListener('abort', onAbort)
