@@ -239,7 +239,10 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > anything reaches the plane. The console itself reads
 > `CF-Connecting-IP` only when `CONSOLE_TRUST_PROXY` is on **and** the
 > last `X-Forwarded-For` hop falls inside Cloudflare's published IP
-> ranges (`apps/console/server/session.mjs`) - that proves the request
+> ranges (kept fresh by the background sync in
+> `apps/console/server/cloudflareRanges.mjs`, which caches the lists in
+> memory and falls back to a built-in snapshot when fetching fails) -
+> that proves the request
 > really arrived via a Cloudflare edge, which is what makes the header
 > (set by Cloudflare, overwriting any client copy) believable. In every
 > other case the header is ignored and the recorded address is the last

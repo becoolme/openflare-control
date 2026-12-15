@@ -8,6 +8,7 @@
  * session request.
  */
 import { isIP } from 'node:net'
+import { isCloudflareIp } from './cloudflareRanges.mjs'
 import { safeNext } from './safeNext.mjs'
 
 export { safeNext }
@@ -148,78 +149,6 @@ export function clearSessionCookies(mode) {
 }
 
 const unmapped = (ip) => (ip?.startsWith('::ffff:') && isIP(ip.slice(7)) === 4 ? ip.slice(7) : ip)
-
-/** Cloudflare edge ranges (https://www.cloudflare.com/ips/, fetched
- *  2026-12-16; update by re-fetching that page). Used only to decide
- *  whether the hop before us really is a Cloudflare edge - see clientIp. */
-const CF_V4_RANGES = [
-  '103.21.244.0/22',
-  '103.22.200.0/22',
-  '103.31.4.0/22',
-  '104.16.0.0/13',
-  '104.24.0.0/14',
-  '108.162.192.0/18',
-  '131.0.72.0/22',
-  '141.101.64.0/18',
-  '162.158.0.0/15',
-  '172.64.0.0/13',
-  '173.245.48.0/20',
-  '188.114.96.0/20',
-  '190.93.240.0/20',
-  '197.234.240.0/22',
-  '198.41.128.0/17',
-]
-const CF_V6_RANGES = [
-  '2400:cb00::/32',
-  '2606:4700::/32',
-  '2803:f800::/32',
-  '2405:b500::/32',
-  '2405:8100::/32',
-  '2a06:98c0::/29',
-  '2c0f:f248::/32',
-]
-
-function ipv4ToInt(ip) {
-  return ip.split('.').reduce((acc, part) => ((acc << 8) | Number(part)) >>> 0, 0)
-}
-
-function ipv6ToBigInt(ip) {
-  const halves = ip.split('::')
-  let parts
-  if (halves.length === 2) {
-    const left = halves[0] ? halves[0].split(':') : []
-    const right = halves[1] ? halves[1].split(':') : []
-    parts = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
-  } else {
-    parts = ip.split(':')
-  }
-  return parts.reduce((acc, part) => (acc << 16n) | BigInt(parseInt(part || '0', 16)), 0n)
-}
-
-const CF_V4 = CF_V4_RANGES.map((range) => {
-  const [base, bits] = range.split('/')
-  return {
-    base: ipv4ToInt(base),
-    mask: bits === '0' ? 0 : (0xffffffff << (32 - Number(bits))) >>> 0,
-  }
-})
-const CF_V6 = CF_V6_RANGES.map((range) => {
-  const [base, bits] = range.split('/')
-  return { base: ipv6ToBigInt(base), shift: 128n - BigInt(bits) }
-})
-
-/** True when `ip` (already unmapped) sits inside a published Cloudflare range. */
-function isCloudflareIp(ip) {
-  if (isIP(ip) === 4) {
-    const value = ipv4ToInt(ip)
-    return CF_V4.some(({ base, mask }) => (value & mask) === (base & mask))
-  }
-  if (isIP(ip) === 6) {
-    const value = ipv6ToBigInt(ip)
-    return CF_V6.some(({ base, shift }) => value >> shift === base >> shift)
-  }
-  return false
-}
 
 /** The browser's address. Behind a trusted proxy, the last
  *  `X-Forwarded-For` hop is the one that proxy appended itself.
