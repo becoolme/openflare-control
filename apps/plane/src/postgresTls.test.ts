@@ -21,6 +21,11 @@ describe('postgres template TLS certificates', () => {
     )
 
     expect(issued.certificateChainPem.match(/-----BEGIN CERTIFICATE-----/g)).toHaveLength(2)
+    // PostgreSQL refuses a chain whose leaf END line fuses with the CA BEGIN line.
+    expect(issued.certificateChainPem).toContain(
+      '-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----'
+    )
+    expect(issued.certificateChainPem.endsWith('-----END CERTIFICATE-----\n')).toBe(true)
     expect(issued.names).toEqual(['db.internal', '203.0.113.10', '2001:db8::1'])
     const inspected = await inspectPostgresServerCertificate(
       issued.certificateChainPem,

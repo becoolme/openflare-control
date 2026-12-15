@@ -215,7 +215,11 @@ export async function issuePostgresServerCertificate(
     ],
   })
   return {
-    certificateChainPem: certificate.toString('pem') + caCertificate.toString('pem'),
+    // PemConverter output does not end with a newline; concatenating the raw
+    // blocks would fuse the leaf's END line with the CA's BEGIN line, which
+    // PostgreSQL refuses to load ("bad end line").
+    certificateChainPem:
+      [certificate, caCertificate].map((cert) => cert.toString('pem').trimEnd()).join('\n') + '\n',
     privateKeyPem: await exportPrivateKeyPem(keys.privateKey),
     notBefore: certificate.notBefore,
     notAfter: certificate.notAfter,

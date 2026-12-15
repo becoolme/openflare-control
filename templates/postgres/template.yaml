@@ -86,7 +86,7 @@ command:
       cp /run/secrets/OPENFLARE_POSTGRES_SERVER_CERT "$tls_dir/server.crt.new"
       cp /run/secrets/OPENFLARE_POSTGRES_SERVER_KEY "$tls_dir/server.key.new"
       if [ "$(id -u)" = 0 ]; then
-        chown postgres:postgres "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
+        chown postgres:postgres "$tls_dir" "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
       fi
       chmod 700 "$tls_dir"
       chmod 600 "$tls_dir/server.crt.new" "$tls_dir/server.key.new"
