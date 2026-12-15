@@ -176,6 +176,14 @@ export const en = {
   'account.backToSignIn': 'Back to sign in',
   'account.error.passwordShort': 'Use at least {min} characters.',
   'account.error.passwordMismatch': 'The passwords do not match.',
+  'account.error.passwordLong': 'The password is too long.',
+  'account.error.passwordFewCharacters': 'Use more different characters.',
+  'account.error.passwordCommon':
+    'This password is too common or easy to guess. Use a longer phrase of unrelated words, or a password manager.',
+  'account.error.passwordContainsLogin': 'The password must not contain the login.',
+  'account.error.passwordContainsEmail': 'The password must not contain the email address.',
+  'account.passwordHint':
+    'At least {min} characters. Common passwords, keyboard runs and repeated characters are refused.',
   'account.error.passwordWeak': 'Choose a stronger password.',
   'account.error.passwordTooLong': 'Use at most 1024 characters.',
   'account.error.passwordContainsLogin': 'The password must not contain the login.',

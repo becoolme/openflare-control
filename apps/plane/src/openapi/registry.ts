@@ -3322,7 +3322,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/users': {
     summary: 'Create a console user',
     description:
-      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters and not contain the login (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
+      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters, not a common or predictable password (keyboard runs, repeats, common words with digits added), and not contain the login or the mailbox of the email (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
     body: createUserInput,
     status: 201,
     response: User,
