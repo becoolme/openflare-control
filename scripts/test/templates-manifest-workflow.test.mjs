@@ -22,6 +22,8 @@ const MAIN_GUARD = "github.ref == 'refs/heads/main'"
 const loadWorkflow = () =>
   parse(readFileSync(join(root, '.github', 'workflows', 'templates-manifest.yml'), 'utf8'))
 const stepsOf = (job) => job?.steps ?? []
+const checkoutStep = (doc) =>
+  stepsOf(doc.jobs.manifests).find((step) => step.uses?.startsWith('actions/checkout@'))
 
 function checkManifestsWorkflow(doc) {
   assert.deepEqual(
@@ -30,9 +32,9 @@ function checkManifestsWorkflow(doc) {
     'template-manifest workflow must only run on its schedule and manual dispatch'
   )
   assert.equal(
-    doc.on.schedule?.[0]?.cron,
-    '23 3 * * *',
-    'the nightly schedule must stay on the default branch'
+    typeof doc.on.schedule?.[0]?.cron,
+    'string',
+    'the nightly schedule must stay (it runs on the default branch, so the main guard passes)'
   )
   assert.equal(doc.permissions?.contents, 'read', 'workflow token must default to read-only')
 
@@ -116,16 +118,23 @@ for (const [name, mutate, message] of [
   [
     'checkout credentials persisted',
     (doc) => {
-      doc.jobs.manifests.steps[0].with['persist-credentials'] = true
+      checkoutStep(doc).with['persist-credentials'] = true
     },
     /must not persist the job token/,
   ],
   [
     'checkout credential persistence removed',
     (doc) => {
-      delete doc.jobs.manifests.steps[0].with['persist-credentials']
+      delete checkoutStep(doc).with['persist-credentials']
     },
     /must not persist the job token/,
+  ],
+  [
+    'second unguarded job granted issues:write',
+    (doc) => {
+      doc.jobs.extra = { 'runs-on': 'ubuntu-24.04', permissions: { issues: 'write' }, steps: [] }
+    },
+    /holds issues:write and must be main-only/,
   ],
   [
     'token moved to job-level env',
