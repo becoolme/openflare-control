@@ -142,6 +142,21 @@ describe('account link helpers', () => {
 })
 
 describe('setup page', () => {
+  it('shows a visible checking state while the setup check runs', async () => {
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    const wrapper = mount((await import('~/pages/setup.vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="setup-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="setup-checking"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('says setup is done when the plane has closed it', async () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
     const wrapper = await mountPage(import('~/pages/setup.vue'))
@@ -311,6 +326,21 @@ describe('invite page', () => {
     existingUser: false,
   }
 
+  it('shows a visible checking state while the invite loads', async () => {
+    replies['POST /api/v1/invites/inspect'] = { status: 200, body: { data: info } }
+    const wrapper = mount((await import('~/pages/invite/[token].vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="invite-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="invite-checking"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="invite-summary"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('creates the account and signs the new member in', async () => {
     replies['POST /api/v1/invites/inspect'] = { status: 200, body: { data: info } }
     replies['POST /api/v1/invites/accept'] = { status: 201, body: { data: { user: {} } } }
@@ -463,6 +493,22 @@ describe('sign-in page', () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
     await mountPage(import('~/pages/sign-in.vue'))
     expect(replace).toHaveBeenCalledWith('/setup')
+  })
+
+  it('shows a visible checking state while the session check runs', async () => {
+    replies['GET /console-auth/state'] = { status: 200, body: { data: { legacyBasicAuth: false } } }
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
+    replies['GET /api/v1/auth/session'] = { status: 401, body: {} }
+    const wrapper = mount((await import('~/pages/sign-in.vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="signin-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="signin-checking"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('links to the forgotten-password page', async () => {

@@ -184,6 +184,11 @@ async function acceptAsUser() {
         signInFailed ? t('account.goToSignIn') : t('invite.open')
       }}</a>
     </template>
+    <template v-else-if="state === 'checking'">
+      <p class="muted account-hint" role="status" data-test="invite-checking">
+        {{ t('common.checking') }}
+      </p>
+    </template>
     <template v-else-if="invite">
       <p class="muted account-hint" data-test="invite-summary">
         {{ t('invite.summary', { inviter: invite.invitedBy, email: invite.email }) }}

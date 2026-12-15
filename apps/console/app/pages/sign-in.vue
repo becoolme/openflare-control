@@ -273,6 +273,9 @@ async function signOutAndReset(): Promise<boolean> {
           step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>
       </div>
+      <p v-if="checking" class="muted signin-hint" role="status" data-test="signin-checking">
+        {{ t('common.checking') }}
+      </p>
       <form
         v-if="step === 'second'"
         class="signin-form"

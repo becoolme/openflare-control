@@ -468,12 +468,18 @@ const proofLabel: Record<ProofMethod, string> = {
               >
             </div>
             <div v-if="renaming !== pk.id && !busyForm" class="pnl-acts"
-              ><UiButton size="sm" :disabled="busy" @click="openRename(pk)">Rename</UiButton
+              ><UiButton
+                size="sm"
+                :disabled="busy"
+                :aria-label="`Rename passkey ${pk.nickname}`"
+                @click="openRename(pk)"
+                >Rename</UiButton
               ><UiButton
                 size="sm"
                 class="danger"
                 data-test="passkey-remove"
                 :disabled="busy"
+                :aria-label="`Remove passkey ${pk.nickname}`"
                 @click="openGated({ kind: 'remove-passkey', passkey: pk })"
                 >Remove</UiButton
               ></div
@@ -494,6 +500,7 @@ const proofLabel: Record<ProofMethod, string> = {
               class="danger"
               data-test="mfa-remove"
               :disabled="busy"
+              aria-label="Remove authenticator app"
               @click="openGated({ kind: 'remove-totp' })"
               >Remove</UiButton
             ><UiButton

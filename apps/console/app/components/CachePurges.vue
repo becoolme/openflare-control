@@ -95,7 +95,7 @@ onMounted(refresh)
       <template v-if="!worker">
         <label class="control-field"
           >Team {{ team }}
-          <UiSelect v-model="mode" :disabled="confirming"
+          <UiSelect v-model="mode" aria-label="Purge mode" :disabled="confirming"
             ><option value="tags">Tags</option><option value="pathPrefix">Path prefix</option
             ><option value="all">All entries</option></UiSelect
           ></label
@@ -104,7 +104,7 @@ onMounted(refresh)
           v-if="mode !== 'all'"
           v-model="input"
           :disabled="confirming"
-          :aria-label="mode"
+          :aria-label="mode === 'tags' ? 'Cache tags to purge' : 'Path prefix to purge'"
           :placeholder="mode === 'tags' ? 'static, images' : '/assets/'"
         />
       </template>

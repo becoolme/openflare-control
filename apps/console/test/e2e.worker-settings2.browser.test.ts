@@ -568,12 +568,14 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       // path prefix: Cancel first, then Confirm
       await mode.selectOption('pathPrefix')
       await expect.poll(() => cache.getByRole('textbox', { name: 'tags' }).count()).toBe(0)
-      await cache.getByRole('textbox', { name: 'pathPrefix' }).fill('/assets/')
+      await cache.getByRole('textbox', { name: 'Path prefix to purge' }).fill('/assets/')
       const beforeCancel = seen()
       await purgeButton.click()
       await cache.getByRole('button', { name: 'Cancel' }).click()
       await purgeButton.waitFor()
-      expect(await cache.getByRole('textbox', { name: 'pathPrefix' }).inputValue()).toBe('/assets/')
+      expect(await cache.getByRole('textbox', { name: 'Path prefix to purge' }).inputValue()).toBe(
+        '/assets/'
+      )
       expect(
         Number(
           (
