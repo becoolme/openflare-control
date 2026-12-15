@@ -563,15 +563,17 @@ maybe('authorization negative matrix e2e', () => {
     }
     let streamId = ''
     let priorCapabilities: unknown
+    let capabilitiesCaptured = false
 
     beforeAll(async () => {
-      const created = await ok('POST', base, { teamId: 'authz-b', name: names.main })
-      streamId = created.data.stream.stream_id
       const { rows: cellRows } = await pool.query(
         'select capabilities from plane_cells where cluster_id=$1',
         [CELL]
       )
       priorCapabilities = cellRows[0]?.capabilities ?? null
+      capabilitiesCaptured = true
+      const created = await ok('POST', base, { teamId: 'authz-b', name: names.main })
+      streamId = created.data.stream.stream_id
     })
 
     afterAll(async () => {
@@ -586,7 +588,10 @@ maybe('authorization negative matrix e2e', () => {
         'delete from plane_k2_streams where cluster_id=$1 and name = any($2::text[])',
         [CELL, Object.values(names)]
       )
-      if (priorCapabilities == null) {
+      if (!capabilitiesCaptured) {
+        // The capture failed before any test in this block ran, so this
+        // block never changed the row; leave other describes' state alone.
+      } else if (priorCapabilities == null) {
         await pool.query('update plane_cells set capabilities=null where cluster_id=$1', [CELL])
       } else {
         await pool.query('update plane_cells set capabilities=$2::jsonb where cluster_id=$1', [

@@ -356,8 +356,8 @@ edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
-`r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
-`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
+`r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
+`domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
 `containers`, `browser-run`, `notifications` and `observability`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
