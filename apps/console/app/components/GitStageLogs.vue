@@ -66,17 +66,31 @@ function stopPolling() {
     pollTimer = null
   }
 }
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function refreshPolling() {
+  return load('', true)
+    .then(() => (selected.value ? load(selected.value, true) : undefined))
+    .catch(() => undefined)
+}
 function schedulePolling() {
   stopPolling()
-  if (disposed || !props.poll || !opened.value) return
+  if (disposed || !props.poll || !opened.value || isHidden()) return
   pollTimer = setTimeout(() => {
     pollTimer = null
-    void load('', true)
-      .then(() => (selected.value ? load(selected.value, true) : Promise.resolve()))
-      .catch(() => undefined)
-      .then(() => schedulePolling())
+    void refreshPolling().then(() => schedulePolling())
   }, 3000)
 }
+// Pause polling while the tab is hidden; on becoming visible again refresh
+// once immediately when the panel is open instead of waiting 3s.
+function onVisibilityChange() {
+  if (isHidden()) {
+    stopPolling()
+    return
+  }
+  if (!disposed && props.poll && opened.value) void refreshPolling().then(() => schedulePolling())
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onVisibilityChange)
 function toggle(event: Event) {
   opened.value = (event.target as HTMLDetailsElement).open
   if (!opened.value) {
@@ -101,6 +115,8 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 <template>

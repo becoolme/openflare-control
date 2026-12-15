@@ -3,21 +3,28 @@ import type { MetricAlert } from '../composables/useConsoleApi'
 import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
 
 /**
- * Firing metric alerts, polled every 60s. Any error (a 403 for a non-admin
- * API key included) leaves the banner hidden: it is advisory, never a blocker.
+ * Firing metric alerts, polled every 60s. The banner is advisory, never a
+ * blocker: a failed poll with no last-known alerts (a 403 for a non-admin
+ * API key included) leaves it hidden, but a failed poll after alerts were
+ * showing keeps those alerts and flags the list as stale instead of making
+ * it look as if the alerts had resolved.
  */
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
+const updatesUnavailable = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 let stopped = false
 
 async function poll() {
   try {
     const res = await metricAlerts('firing')
-    if (!stopped) alerts.value = res.alerts.filter((a) => a.state === 'firing')
+    if (!stopped) {
+      alerts.value = res.alerts.filter((a) => a.state === 'firing')
+      updatesUnavailable.value = false
+    }
   } catch {
-    if (!stopped) alerts.value = []
+    if (!stopped && alerts.value.length) updatesUnavailable.value = true
   }
 }
 onMounted(() => {
@@ -51,6 +58,9 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
+      <span v-if="updatesUnavailable" class="mab-stale" data-alert-stale
+        >updates unavailable — showing last known alerts</span
+      >
       <NuxtLink v-if="!onAlertsPage" to="/alerts" class="mab-link">View alerts</NuxtLink>
     </div>
     <ul v-if="open" class="mab-list" data-alert-list>
@@ -115,6 +125,12 @@ const summary = (a: MetricAlert) => `${alertRuleLabel(a)} · ${a.subject}`
 }
 .mab-chev.up {
   transform: rotate(180deg);
+}
+.mab-stale {
+  flex: none;
+  color: var(--t3);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .mab-link {
   flex: none;
