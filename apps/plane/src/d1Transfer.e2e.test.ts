@@ -650,7 +650,32 @@ maybe('d1 transfer management+internal API', () => {
 
   it('bounds export artifact ingest by the same per-team aggregate quota', async () => {
     await setCaps({ d1: true, d1CellOps: true, d1Transfer: true })
-    const quotaStore = new MemoryD1TransferArtifactStore()
+    let entered!: () => void
+    let release!: () => void
+    const firstUploadEntered = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const firstUploadGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let uploadWrites = 0
+    class PausingStore extends MemoryD1TransferArtifactStore {
+      override async putStream(
+        cellId: string,
+        artifactId: string,
+        source: Readable,
+        maxBytes: number
+      ): Promise<{ sha256: string; bytes: number }> {
+        const stored = await super.putStream(cellId, artifactId, source, maxBytes)
+        uploadWrites += 1
+        if (uploadWrites === 1) {
+          entered()
+          await firstUploadGate
+        }
+        return stored
+      }
+    }
+    const quotaStore = new PausingStore()
     const small = createApp({
       metrics: testMetricsStore(),
       store,
@@ -672,21 +697,6 @@ maybe('d1 transfer management+internal API', () => {
       [xdb, xteam, cell, 'xferdbx']
     )
 
-    // Use 96 of the 128 quota bytes through the ordinary import path. Export
-    // ingest must account for those existing bytes even though it enters
-    // through the internal cell router rather than the management router.
-    const importBytes = new Uint8Array(96).fill(1)
-    const imported = await small.request(`${base}/d1/databases/${xdb}/import-assets`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${TOKEN}`,
-        'content-type': 'application/octet-stream',
-        'content-length': String(importBytes.byteLength),
-      },
-      body: importBytes.slice().buffer as ArrayBuffer,
-    })
-    expect(imported.status).toBe(201)
-
     const queued = await small.request(`${base}/d1/databases/${xdb}/export`, {
       method: 'POST',
       headers: json,
@@ -694,31 +704,59 @@ maybe('d1 transfer management+internal API', () => {
     })
     expect(queued.status).toBe(202)
     const opId = ((await queued.json()) as { data: { opId: string } }).data.opId
-    const exportBytes = new Uint8Array(96).fill(2)
-    const objectsBefore = (await quotaStore.list()).filter((o) => o.cellId === cell).length
-    const upload = await small.request(
-      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
-      {
-        method: 'PUT',
+
+    // Hold a 96-byte import after its bytes are stored but before its metadata
+    // row commits. Export ingest enters through the internal cell router, but
+    // it must still see the management router's in-flight reservation: at this
+    // instant there is no durable import row for a rows-only check to count.
+    const importBytes = new Uint8Array(96).fill(1)
+    const imported = Promise.resolve(
+      small.request(`${base}/d1/databases/${xdb}/import-assets`, {
+        method: 'POST',
         headers: {
-          ...cellAuth,
+          authorization: `Bearer ${TOKEN}`,
           'content-type': 'application/octet-stream',
-          [D1_TRANSFER_SHA256_HEADER]: sha256(exportBytes),
-          [D1_TRANSFER_BYTES_HEADER]: String(exportBytes.byteLength),
+          'content-length': String(importBytes.byteLength),
         },
-        body: exportBytes.slice().buffer as ArrayBuffer,
-      }
+        body: importBytes.slice().buffer as ArrayBuffer,
+      })
     )
-    expect(upload.status).toBe(429)
-    expect(((await upload.json()) as { error: { code: string } }).error.code).toBe(
-      'OF_D1_TRANSFER_QUOTA'
-    )
-    const { rows: artifactRows } = await pool.query(
-      'select artifact_id from plane_d1_transfer_artifacts where op_id=$1',
-      [opId]
-    )
-    expect(artifactRows.length).toBe(0)
-    expect((await quotaStore.list()).filter((o) => o.cellId === cell).length).toBe(objectsBefore)
+    try {
+      const enteredOrFailed = await Promise.race([
+        firstUploadEntered.then(() => 'entered' as const),
+        imported.then((response) => `import finished:${response.status}`),
+      ])
+      expect(enteredOrFailed).toBe('entered')
+
+      const exportBytes = new Uint8Array(96).fill(2)
+      const objectsBefore = (await quotaStore.list()).filter((o) => o.cellId === cell).length
+      const upload = await small.request(
+        `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...cellAuth,
+            'content-type': 'application/octet-stream',
+            [D1_TRANSFER_SHA256_HEADER]: sha256(exportBytes),
+            [D1_TRANSFER_BYTES_HEADER]: String(exportBytes.byteLength),
+          },
+          body: exportBytes.slice().buffer as ArrayBuffer,
+        }
+      )
+      expect(upload.status).toBe(429)
+      expect(((await upload.json()) as { error: { code: string } }).error.code).toBe(
+        'OF_D1_TRANSFER_QUOTA'
+      )
+      const { rows: artifactRows } = await pool.query(
+        'select artifact_id from plane_d1_transfer_artifacts where op_id=$1',
+        [opId]
+      )
+      expect(artifactRows.length).toBe(0)
+      expect((await quotaStore.list()).filter((o) => o.cellId === cell).length).toBe(objectsBefore)
+    } finally {
+      release()
+    }
+    expect((await imported).status).toBe(201)
   })
 
   it('unauthenticated surfaces stay closed', async () => {

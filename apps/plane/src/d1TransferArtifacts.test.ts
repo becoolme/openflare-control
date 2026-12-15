@@ -8,8 +8,8 @@ const runnerFor = (usage: Usage) => ({
 })
 
 describe('D1TransferQuota', () => {
-  it('counts durable rows, in-flight bytes and artifact slots, then releases them', async () => {
-    const quota = new D1TransferQuota(128, 2)
+  it('counts in-flight bytes and releases them', async () => {
+    const quota = new D1TransferQuota(128, 8)
     const empty = runnerFor({ bytes: '0', n: 0 })
 
     const first = await quota.reserve(empty, 'team', 96)
@@ -18,14 +18,29 @@ describe('D1TransferQuota', () => {
 
     const second = await quota.reserve(empty, 'team', 32)
     expect(second).toBeTypeOf('function')
-    // Both artifact slots are now reserved, independently of the byte total.
-    expect(await quota.reserve(empty, 'team', 1)).toBeNull()
 
     first!()
     second!()
     const afterRelease = await quota.reserve(empty, 'team', 128)
     expect(afterRelease).toBeTypeOf('function')
     afterRelease!()
+  })
+
+  it('counts in-flight artifact slots independently of the byte ceiling', async () => {
+    const quota = new D1TransferQuota(1024, 2)
+    const empty = runnerFor({ bytes: '0', n: 0 })
+
+    const first = await quota.reserve(empty, 'team', 1)
+    const second = await quota.reserve(empty, 'team', 1)
+    expect(first).toBeTypeOf('function')
+    expect(second).toBeTypeOf('function')
+    expect(await quota.reserve(empty, 'team', 1)).toBeNull()
+
+    first!()
+    const afterOneRelease = await quota.reserve(empty, 'team', 1)
+    expect(afterOneRelease).toBeTypeOf('function')
+    second!()
+    afterOneRelease!()
   })
 
   it('makes the concurrent check-and-reserve step atomic inside one plane process', async () => {
@@ -53,12 +68,15 @@ describe('D1TransferQuota', () => {
   })
 
   it('includes durable artifact rows in both ceilings', async () => {
-    const quota = new D1TransferQuota(128, 2)
-    const durable = runnerFor({ bytes: '96', n: 1 })
-    expect(await quota.reserve(durable, 'team', 33)).toBeNull()
-    const fits = await quota.reserve(durable, 'team', 32)
+    const byteQuota = new D1TransferQuota(128, 8)
+    const durableBytes = runnerFor({ bytes: '96', n: 1 })
+    expect(await byteQuota.reserve(durableBytes, 'team', 33)).toBeNull()
+    const fits = await byteQuota.reserve(durableBytes, 'team', 32)
     expect(fits).toBeTypeOf('function')
-    expect(await quota.reserve(durable, 'team', 1)).toBeNull()
     fits!()
+
+    const countQuota = new D1TransferQuota(1024, 2)
+    const durableCount = runnerFor({ bytes: '0', n: 2 })
+    expect(await countQuota.reserve(durableCount, 'team', 1)).toBeNull()
   })
 })
