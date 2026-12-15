@@ -557,6 +557,91 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   }, 20_000)
 
+  it('/apps/new keeps build, project and template fetch failures retryable', async () => {
+    const projectName = `proj-${suffix}`
+    await ok('POST', `/api/v1/teams/${team}/projects`, { name: projectName })
+    let failBuilds = true
+    let failProjects = true
+    let failTemplates = true
+    const json = (data: unknown, status = 200) => ({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(status < 300 ? { data } : data),
+    })
+    const failure = (message: string) => json({ error: { message } }, 500)
+    const page = await openPage('/apps/new', cellId, async (newPage) => {
+      await newPage.route('**/api/v1/image-builds/settings', (route) => {
+        if (failBuilds) return route.fulfill(failure('builds temporarily unavailable'))
+        return route.fulfill(
+          json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 })
+        )
+      })
+      await newPage.route(`**/api/v1/teams/${team}/projects`, (route) => {
+        if (failProjects) return route.fulfill(failure('projects temporarily unavailable'))
+        return route.continue()
+      })
+      await newPage.route(
+        `**/api/v1/cells/${cellId}/teams/${team}/container-templates`,
+        (route) => {
+          if (failTemplates) return route.fulfill(failure('templates temporarily unavailable'))
+          return route.fulfill(
+            json({
+              publicTcp: true,
+              templates: [
+                {
+                  id: 'postgres',
+                  name: 'PostgreSQL',
+                  description: 'Relational database',
+                  license: 'PostgreSQL',
+                  versions: [{ major: '18', image: 'postgres:18', default: true }],
+                  defaults: { volumeGb: 10, instance: 'standard-1', database: 'app' },
+                  port: { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+                  available: true,
+                },
+              ],
+            })
+          )
+        }
+      )
+    })
+
+    const upload = page.locator('[data-upload-card]')
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('error')
+    expect(await upload.innerText()).toContain('builds temporarily unavailable')
+    expect(await upload.innerText()).not.toContain('Image builds are disabled')
+    failBuilds = false
+    await upload.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
+
+    await page.locator('[data-source="image"]').click()
+    await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
+    const projectsError = page.locator('[data-projects-error]')
+    const templatesError = page.locator('[data-templates-error]')
+    await expect
+      .poll(() => projectsError.innerText(), T)
+      .toContain('projects temporarily unavailable')
+    await expect
+      .poll(() => templatesError.innerText(), T)
+      .toContain('templates temporarily unavailable')
+    expect(await page.locator('[data-template="postgres"]').count()).toBe(0)
+
+    failProjects = false
+    await projectsError.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => projectsError.count(), T).toBe(0)
+    await expect
+      .poll(
+        () => page.locator('select[aria-label="Project mode"] option[value="existing"]').count(),
+        T
+      )
+      .toBe(1)
+
+    failTemplates = false
+    await templatesError.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => templatesError.count(), T).toBe(0)
+    await expect.poll(() => page.locator('[data-template="postgres"]').count(), T).toBe(1)
+    await page.context().close()
+  }, 30_000)
+
   it('API never leaks the registry credential ref', async () => {
     const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)
     expect(r.status).toBe(200)

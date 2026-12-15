@@ -182,7 +182,8 @@ export function mapSession(row: Record<string, unknown>, currentHash?: string) {
  * the step-up policy requires it to enroll: enrolling needs a console
  * session, and Basic would skip the enrollment gate that sessions get.
  * Members are checked in `authorizeMember`; the admin's Basic login is
- * checked on requests the console marks with {@link LEGACY_BASIC_HEADER}.
+ * checked on requests the console marks with {@link LEGACY_BASIC_HEADER} or,
+ * for consoles predating that marker, on console-marked mutations.
  */
 export async function legacyBasicPermitted(
   deps: AdminDeps,

@@ -216,6 +216,21 @@ describe('ux feedback: pages', () => {
     expect(s).toContain(':disabled="action.pending.value || !activeCell || !team"')
   })
 
+  it('keeps create-app dependency fetch failures retryable', () => {
+    const s = src('app/pages/apps/new.vue')
+    expect(s).toContain('data-build-settings-error')
+    expect(s).toContain('data-projects-error')
+    expect(s).toContain('data-templates-error')
+    expect(s).toContain('refreshBuildSettings')
+    expect(s).toContain('refreshProjects')
+    expect(s).toContain('refreshTemplates')
+    // A failed official-template probe must not be read as an empty template
+    // list that silently switches the wizard to catalog/custom mode.
+    expect(s).toContain(
+      "if (officialPending || officialError || catalogPending || mode.value !== 'template') return"
+    )
+  })
+
   it('shows backup columns as Unavailable until backups actually loaded', () => {
     const s = src('app/pages/apps/[name]/volumes.vue')
     expect(s).toContain('backupsLoaded')
@@ -269,6 +284,19 @@ describe('ux feedback: pages', () => {
     expect(src('app/locales/en.ts')).toContain('Database could not be loaded')
     expect(s).toContain('schemaError')
     expect(s).toContain('schemaError.value = opFailure(op)')
+  })
+
+  it('marks failed D1 stats unavailable, partial and retryable', () => {
+    const list = src('app/pages/d1/index.vue')
+    expect(list).toContain('failedStats')
+    expect(list).toContain('data-d1-stats-error')
+    expect(list).toContain("t('common.unavailable')")
+    expect(list).toContain("t('d1.foot.partialStats'")
+    expect(list).toContain("t('d1.statsTruncated'")
+    const detail = src('app/pages/d1/[db].vue')
+    expect(detail).toContain('statsError')
+    expect(detail).toContain('data-d1-stats-error')
+    expect(detail).toContain('d1db.statsUnavailable')
   })
 
   it('marks failed per-class stats as unavailable instead of waiting forever', () => {
