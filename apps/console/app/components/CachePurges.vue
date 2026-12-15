@@ -6,6 +6,7 @@ const mode = ref<'tags' | 'pathPrefix' | 'all'>('tags')
 const input = ref('')
 const confirming = ref(false)
 const busy = ref(false)
+const loaded = ref(false)
 const history = ref<
   (OpInfo & { target: { workerId?: string; tags?: string[]; pathPrefix?: string } })[]
 >([])
@@ -31,6 +32,7 @@ async function refresh() {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
+    loaded.value = true
   }
 }
 async function purge() {
@@ -135,7 +137,10 @@ onMounted(refresh)
         ></tbody
       >
     </table>
-    <p v-else class="pnl-empty">No purges yet.</p>
+    <p v-else-if="busy && !history.length" role="status" class="pnl-empty">
+      Loading purge history…
+    </p>
+    <p v-else-if="loaded && !error" class="pnl-empty">No purges yet.</p>
   </section>
 </template>
 <style scoped>

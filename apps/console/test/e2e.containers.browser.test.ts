@@ -384,6 +384,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'Variables',
       'Domains',
       'Volumes',
+      'Migration',
       'Settings',
     ])
       expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)

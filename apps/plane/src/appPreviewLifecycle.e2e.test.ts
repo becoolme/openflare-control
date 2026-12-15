@@ -167,6 +167,7 @@ maybe('standalone app pull request preview lifecycle', () => {
         {
           pool,
           signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+          secrets: CIPHER,
         },
         result.previewWakeIds
       )
@@ -984,6 +985,7 @@ maybe('standalone app pull request preview lifecycle', () => {
     const opened = await openPreview(prNumber, COMMIT_1)
     const previewId = opened.previewId
     const previewContainerId = String(opened.row.preview_container_id)
+    const credentialRef = 'rc_' + randomBytes(12).toString('hex')
     try {
       const { buildId } = await runCheckout(previewName, opened.result.deploymentId!, COMMIT_1)
       const job = await claimBuild(buildId)
@@ -1003,6 +1005,67 @@ maybe('standalone app pull request preview lifecycle', () => {
         signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
       })
       expect((await previewRow(previewId)).status).toBe('IDLE_STOPPED')
+
+      // Name a team credential scoped outside the retained deployment's
+      // image: resuming re-runs that deployment, so it must be refused
+      // while the credential does not cover the image.
+      const activeSpec = (
+        await pool.query(
+          `select d.spec from plane_container_deployments d
+             join plane_containers c on c.active_deployment_id=d.deployment_id
+            where c.container_id=$1`,
+          [previewContainerId]
+        )
+      ).rows[0].spec as { image: string }
+      const imageRepository = String(activeSpec.image).split('@')[0]!.split('/').slice(1).join('/')
+      await pool.query(
+        `insert into plane_registry_credentials
+           (credential_ref, team_id, name, registry, username, password, repository_prefix)
+         values ($1,$2,'preview-scope',$3,'bot',$4,'zzz-narrowed/')`,
+        [credentialRef, team, REGISTRY, CIPHER.encrypt('pat-preview')]
+      )
+      await pool.query(
+        `update plane_container_deployments
+            set spec = spec || jsonb_build_object('imageCredentialRef', $2::text)
+          where deployment_id =
+            (select active_deployment_id from plane_containers where container_id=$1)`,
+        [previewContainerId, credentialRef]
+      )
+      const blocked = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
+      expect(blocked.status).toBe(422)
+      expect(blocked.body.error?.code ?? blocked.body.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+      expect((await previewRow(previewId)).status).toBe('IDLE_STOPPED')
+      const stoppedContainer = (
+        await pool.query('select status from plane_containers where container_id=$1', [
+          previewContainerId,
+        ])
+      ).rows[0]
+      expect(stoppedContainer.status).toBe('STOPPED')
+
+      // A deleted credential refuses the resume the same way.
+      await pool.query('delete from plane_registry_credentials where credential_ref=$1', [
+        credentialRef,
+      ])
+      const deletedBlocked = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
+      expect(deletedBlocked.status).toBe(422)
+      expect(deletedBlocked.body.error?.code ?? deletedBlocked.body.code).toBe(
+        'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
+      )
+      expect((await previewRow(previewId)).status).toBe('IDLE_STOPPED')
+
+      // Restoring a credential that covers the image lets the resume through.
+      await pool.query(
+        `insert into plane_registry_credentials
+           (credential_ref, team_id, name, registry, username, password, repository_prefix)
+         values ($1,$2,'preview-scope',$3,'bot',$4,$5)`,
+        [
+          credentialRef,
+          team,
+          REGISTRY,
+          CIPHER.encrypt('pat-preview'),
+          `${imageRepository.split('/')[0]}/`,
+        ]
+      )
 
       const resumed = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
       expect(resumed.status).toBe(200)
@@ -1032,6 +1095,9 @@ maybe('standalone app pull request preview lifecycle', () => {
       expect(alreadyRunning.body.data.resumed).toBe(false)
     } finally {
       await deleteLivePreviews()
+      await pool.query('delete from plane_registry_credentials where credential_ref=$1', [
+        credentialRef,
+      ])
       await pool.query(
         `update plane_git_preview_settings set idle_stop_after_seconds=86400 where binding_id=$1`,
         [bindingId]

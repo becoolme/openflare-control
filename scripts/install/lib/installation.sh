@@ -266,9 +266,17 @@ installation_require_alignment_or_die() {
 # instead of guessing whether the containers are safe to adopt.
 installation_foreign_stack_guard_or_die() {
   command_exists docker || return 0
-  local containers
+  local containers rc=0
   containers=$(installer_controlled_docker ps -aq \
-    --filter label=com.docker.compose.project=openflare-all-in-one 2>/dev/null) || return 0
+    --filter label=com.docker.compose.project=openflare-all-in-one 2>/dev/null) || rc=$?
+  if ((rc != 0)); then
+    # A failed enumeration (daemon restarting, permission error) is not an
+    # empty project: guessing "no foreign stack" here is what lets a later
+    # compose run recreate a foreign project against its existing volumes.
+    # Only a successful empty response proves there is nothing to refuse.
+    die_unavailable 'E_DOCKER' \
+      'unable to enumerate containers for compose project openflare-all-in-one; refusing to guess whether a foreign stack exists — check that the Docker daemon is running and accessible, then rerun'
+  fi
   [[ -n $containers ]] || return 0
   if [[ -f $OPENFLARE_ENV_FILE ]]; then
     return 0

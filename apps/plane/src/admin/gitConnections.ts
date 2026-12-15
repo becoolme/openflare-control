@@ -186,17 +186,23 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
     if (body.tokenUsername !== undefined) set('token_username', body.tokenUsername)
     const rotated = body.rotateWebhookSecret ? newWebhookSecret() : undefined
     if (rotated !== undefined) set('webhook_secret', deps.secrets.encrypt(rotated))
+    // Return the full mapped row (as create does) so a transient follow-up
+    // read cannot lose a one-time rotated secret after the commit. The binding
+    // count rides a subquery instead of a second query for the same reason.
     const result = await deps.pool.query(
       `update plane_git_connections set ${sets.join(', ')}, updated_at=now()
         where connection_id=$1
-        returning connection_id`,
+        returning connection_id, provider, display_name, base_url, token_username,
+                  status, created_at, updated_at,
+                  (select count(*)::int from plane_git_repositories b
+                    where b.connection_id=plane_git_connections.connection_id) as bindings`,
       values
     )
-    if (!result.rows.length) notFound()
-    const [row] = await rows(deps, `${selectWithBindings} where gc.connection_id=$1`, [id])
+    const row = result.rows[0] as SqlRow | undefined
+    if (!row) notFound()
     return c.json({
       data: {
-        connection: mapGitConnection(row as SqlRow),
+        connection: mapGitConnection(row),
         ...(rotated === undefined ? {} : { webhookSecret: rotated }),
       },
     })
