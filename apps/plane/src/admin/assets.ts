@@ -32,7 +32,7 @@ const htmlHandling = z.enum([
   'none',
 ])
 const notFoundHandling = z.enum(['none', '404-page', 'single-page-application'])
-const manifest = z
+export const assetManifestDocument = z
   .object({
     schemaVersion: z.literal(1),
     htmlHandling: htmlHandling.optional(),
@@ -52,7 +52,7 @@ const manifest = z
   })
   .strict()
 
-export type PlaneAssetManifest = z.output<typeof manifest>
+export type PlaneAssetManifest = z.output<typeof assetManifestDocument>
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
@@ -64,7 +64,7 @@ export function parsePlaneAssetManifest(bytes: Uint8Array): PlaneAssetManifest {
   } catch {
     throw new OfControlError(400, 'Invalid asset manifest JSON')
   }
-  const body = manifest.safeParse(parsed)
+  const body = assetManifestDocument.safeParse(parsed)
   if (!body.success) {
     throw new OfControlError(
       400,
