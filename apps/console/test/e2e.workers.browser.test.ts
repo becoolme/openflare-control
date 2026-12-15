@@ -594,7 +594,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'More', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Delete worker' }).click()
-    const confirm = page.getByRole('alertdialog', { name: 'Delete worker' })
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${name}?` })
     await confirm.getByText(`Delete ${name}?`).waitFor()
     // cancel first: nothing happens
     await confirm.getByRole('button', { name: 'Cancel' }).click()

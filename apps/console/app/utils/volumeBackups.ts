@@ -158,35 +158,59 @@ export function policyFormFrom(volumes: BackupableVolume[]): PolicyForm {
 
 const int = (n: unknown) => typeof n === 'number' && Number.isInteger(n)
 
+export type PolicyFieldErrorKey =
+  'intervalHours' | 'dailyAtUtc' | 'retentionCount' | 'retentionDays' | 'beforeDeployMode'
+export type SettingsFieldErrorKey = 'scheduleHours' | 'retentionCount' | 'retentionDays'
+type FieldErrors<K extends string> = Partial<Record<K, string>>
+type ValidationResult<Body, K extends string> =
+  | { body: Body; errors: []; fieldErrors: FieldErrors<K> }
+  | { body: null; errors: string[]; fieldErrors: FieldErrors<K> }
+
+function fieldError<K extends string>(
+  fieldErrors: FieldErrors<K>,
+  errors: string[],
+  field: K,
+  message: string
+) {
+  fieldErrors[field] = message
+  errors.push(message)
+}
+
 /** Validate the dialog and build the PUT body, or return the errors. */
 export function policyPayload(
   form: PolicyForm,
   volumeIds: string[]
-): { body: Record<string, unknown>; errors: [] } | { body: null; errors: string[] } {
+): ValidationResult<Record<string, unknown>, PolicyFieldErrorKey> {
   const errors: string[] = []
+  const fieldErrors: FieldErrors<PolicyFieldErrorKey> = {}
   if (volumeIds.length === 0) errors.push('Select at least one volume.')
   if (
     form.cadence === 'interval' &&
     !(int(form.intervalHours) && form.intervalHours >= 1 && form.intervalHours <= 720)
   ) {
-    errors.push('Interval must be 1–720 hours.')
+    fieldError(fieldErrors, errors, 'intervalHours', 'Interval must be 1–720 hours.')
   }
   if (
     form.cadence === 'daily' &&
     !(int(form.dailyAtUtc) && form.dailyAtUtc >= 0 && form.dailyAtUtc <= 23)
   ) {
-    errors.push('Daily hour must be 0–23 (UTC).')
+    fieldError(fieldErrors, errors, 'dailyAtUtc', 'Daily hour must be 0–23 (UTC).')
   }
   if (!(int(form.retentionCount) && form.retentionCount >= 1 && form.retentionCount <= 1000)) {
-    errors.push('Keep count must be 1–1000.')
+    fieldError(fieldErrors, errors, 'retentionCount', 'Keep count must be 1–1000.')
   }
   if (!(int(form.retentionDays) && form.retentionDays >= 0 && form.retentionDays <= 3650)) {
-    errors.push('Keep days must be 0–3650 (0 = no age limit).')
+    fieldError(fieldErrors, errors, 'retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
   }
   if (form.beforeDeployMode !== 'always' && form.beforeDeployMode !== 'image-major') {
-    errors.push('Choose when a backup runs before a deploy.')
+    fieldError(
+      fieldErrors,
+      errors,
+      'beforeDeployMode',
+      'Choose when a backup runs before a deploy.'
+    )
   }
-  if (errors.length) return { body: null, errors }
+  if (errors.length) return { body: null, errors, fieldErrors }
   return {
     body: {
       volumeIds,
@@ -202,6 +226,7 @@ export function policyPayload(
       destinationId: form.destinationId || null,
     },
     errors: [],
+    fieldErrors: {},
   }
 }
 
@@ -270,28 +295,43 @@ export function settingsPayload(form: {
   scheduleHours: Blankable
   retentionCount: Blankable
   retentionDays: Blankable
-}): { body: Record<string, number | null>; errors: [] } | { body: null; errors: string[] } {
+}): ValidationResult<Record<string, number | null>, SettingsFieldErrorKey> {
   const errors: string[] = []
-  const check = (v: Blankable, min: number, max: number, msg: string) => {
+  const fieldErrors: FieldErrors<SettingsFieldErrorKey> = {}
+  const check = (
+    field: SettingsFieldErrorKey,
+    v: Blankable,
+    min: number,
+    max: number,
+    msg: string
+  ) => {
     if (blank(v)) return null
     const n = Number(v)
-    if (!(Number.isInteger(n) && n >= min && n <= max)) errors.push(msg)
+    if (!(Number.isInteger(n) && n >= min && n <= max)) fieldError(fieldErrors, errors, field, msg)
     return n
   }
   const body = {
     scheduleHours: check(
+      'scheduleHours',
       form.scheduleHours,
       0,
       720,
       'Interval must be 0–720 hours (0 turns scheduled backups off).'
     ),
-    retentionCount: check(form.retentionCount, 1, 1000, 'Keep count must be 1–1000.'),
+    retentionCount: check(
+      'retentionCount',
+      form.retentionCount,
+      1,
+      1000,
+      'Keep count must be 1–1000.'
+    ),
     retentionDays: check(
+      'retentionDays',
       form.retentionDays,
       0,
       3650,
       'Keep days must be 0–3650 (0 = no age limit).'
     ),
   }
-  return errors.length ? { body: null, errors } : { body, errors: [] }
+  return errors.length ? { body: null, errors, fieldErrors } : { body, errors: [], fieldErrors: {} }
 }
