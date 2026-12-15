@@ -391,7 +391,8 @@ maybe('cli browser login e2e', () => {
     await pool.query(`
       create trigger plane_cli_auth_test_fail_key_insert
       before insert on plane_api_keys
-      for each row execute function plane_cli_auth_test_fail_key_insert()`)
+      for each row when (new.label = '${label}')
+      execute function plane_cli_auth_test_fail_key_insert()`)
     try {
       const failed = await call(
         'POST',

@@ -426,8 +426,9 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       )
     }
     if (assetRows && deps.assetStore) {
-      // Best-effort, but never silent: with the row gone retention cannot see
-      // a leaked file either, so a failed delete is the only trace left.
+      // Best-effort, but never silent: the orphan sweep can reclaim a leaked
+      // file after its grace window, but until then a failed delete leaves it
+      // unreachable on disk.
       for (const row of assetRows.manifests) {
         try {
           await deps.assetStore.deleteManifest(id, row.digest)

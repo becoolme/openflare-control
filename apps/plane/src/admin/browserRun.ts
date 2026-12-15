@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
+import { buildRuntimeBundle, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
@@ -9,6 +9,7 @@ import {
   BROWSER_RUN_TOKEN_VAR,
   browserRunRunnerSource,
 } from './browserRunner.js'
+import { uploadPlaneBundle } from './bundles.js'
 import { requireApiKeyOp } from './apiKeys.js'
 import {
   browserRunArtifactRef,
@@ -334,12 +335,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     const host = runnerHost(id)
     const bundle = RUNNER_BUNDLE
     const bytes = new Uint8Array(bundle.bytes)
-    await deps.store.registerBundleObject({
-      digest: bundle.digest,
-      bytes: bytes.byteLength,
-      createdById: 'plane-api',
-    })
-    await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
+    await uploadPlaneBundle(deps, bundle.digest, bytes, { requireRuntimeBundle: true })
 
     const versionInput: VersionBody = {
       versionId: `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,

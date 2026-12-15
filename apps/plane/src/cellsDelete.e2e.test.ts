@@ -229,7 +229,9 @@ maybe('cell delete cleanup e2e', () => {
       create or replace function plane_cell_delete_test_batch_limit()
       returns trigger language plpgsql as $$
       begin
-        if (select count(*) from old_rows) > ${RETENTION_DELETE_BATCH_SIZE} then
+        if (select count(*) from old_rows where cell_id = '${batchCell}')
+          > ${RETENTION_DELETE_BATCH_SIZE}
+        then
           raise exception 'unbounded cell delete batch';
         end if;
         return null;

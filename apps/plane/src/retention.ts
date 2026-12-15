@@ -231,6 +231,10 @@ export interface RetentionReport {
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
+  /** Store bytes with no asset metadata row, including upload-crash orphans
+   * and stale temporary write files. */
+  orphanedAssetManifestFilesDeleted: number
+  orphanedAssetObjectFilesDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
   containerUploadsDeleted: number
@@ -283,6 +287,8 @@ export function emptyRetentionReport(): RetentionReport {
     metricsDeleted: 0,
     assetManifestsDeleted: 0,
     assetObjectsDeleted: 0,
+    orphanedAssetManifestFilesDeleted: 0,
+    orphanedAssetObjectFilesDeleted: 0,
     browserArtifactsDeleted: 0,
     d1TransferArtifactsDeleted: 0,
     containerUploadsDeleted: 0,
@@ -794,6 +800,8 @@ async function pruneRetentionPass(
     resourceHistoryDeleted: 0,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
+    orphanedAssetManifestFilesDeleted: assetsResult.orphanedManifestFilesDeleted,
+    orphanedAssetObjectFilesDeleted: assetsResult.orphanedObjectFilesDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
     containerUploadsDeleted: containerUploadsResult.expiredUploads,
