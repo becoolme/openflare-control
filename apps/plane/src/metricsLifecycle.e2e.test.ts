@@ -18,6 +18,8 @@ import { createApp } from './routes.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { testMetricsStore } from './metrics/testing.js'
 import type { BucketName } from './metrics/types.js'
+import { teardownPreview } from './gitPreviews.js'
+import { randomBytes } from 'node:crypto'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -212,6 +214,45 @@ maybe('metrics lifecycle purge e2e', () => {
     }
     expect(error).toHaveBeenCalled()
     error.mockRestore()
+  })
+
+  it('preview teardown drops the preview worker series with the worker', async () => {
+    const team = `pv-${suffix}`
+    await createTeam(team)
+    const workerName = 'pr-1--api'
+    const workerId = `${team}:${workerName}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, workerName]
+    )
+    writeSeries(team, workerName, Date.now() - 2 * MIN)
+    expect(has('worker', 'requests', { cell, worker_id: workerId })).toBe(true)
+    const previewId = randomBytes(13).toString('hex')
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, team_id, cell_id, provider, pr_number, is_fork, head_sha,
+          base_worker_id, worker_id, worker_name, target_type, hostname, access_mode,
+          access_token_sha256, status, worker_created, expires_at)
+       values ($1,$2,$3,'github',1,false,$4,$7,$5,$6,'worker','pr-1--api.preview.example.com',
+               'TOKEN',$8,'TEARDOWN_PENDING',true,now()+interval '1 day')`,
+      [previewId, team, cell, 'a'.repeat(40), workerId, workerName, `${team}:api`, 'b'.repeat(64)]
+    )
+
+    const outcome = await teardownPreview(
+      {
+        pool,
+        signing: resolvePlaneSigningKey('metrics-lifecycle-signing-0123456789'),
+        metrics,
+      },
+      previewId
+    )
+
+    expect(outcome).toBe('TORN_DOWN')
+    expect(has('worker', 'requests', { cell, worker_id: workerId })).toBe(false)
+    const [worker] = (
+      await pool.query('select 1 as one from plane_workers where id=$1', [workerId])
+    ).rows
+    expect(worker).toBeUndefined()
   })
 
   it('clamps the latency series and worker metrics aggregate to the team creation time', async () => {

@@ -19,6 +19,7 @@ function purgeEach(store: MetricsStore, purges: Array<() => void>): void {
     try {
       purge()
     } catch (error) {
+      // ignore: the first failure is rethrown after every purge below has been attempted
       failure ??= error
     }
   }
