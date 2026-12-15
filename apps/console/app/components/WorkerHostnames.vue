@@ -24,6 +24,8 @@ const props = defineProps<{
   domainConnect?: Record<string, DomainConnectState>
   /** Inline mutation/validation error — conflicts must not hide in a toast. */
   error: string | null
+  /** Per-hostname action errors, keyed by hostname — rendered in that hostname's row. */
+  errors?: Record<string, string | null>
   pending: boolean
 }>()
 const { t } = useI18n()
@@ -175,6 +177,18 @@ function domainConnectProvider(h: WorkerHostname) {
               @click="emit('remove', h.hostname)"
               >{{ t('worker.hostnames.remove') }}</UiButton
             >
+          </td>
+        </tr>
+        <tr v-if="errors?.[h.hostname]" class="tbl-sub">
+          <td colspan="4">
+            <p
+              role="alert"
+              class="host-error"
+              :data-host-error="h.hostname"
+              style="margin: 0; color: var(--err); font-size: 12.5px"
+            >
+              {{ errors?.[h.hostname] }}
+            </p>
           </td>
         </tr>
         <tr v-if="h.kind === 'CUSTOM' && h.verificationToken" class="tbl-sub">
@@ -341,6 +355,25 @@ function domainConnectProvider(h: WorkerHostname) {
               >{{ t('common.enable') }}</UiButton
             ></td
           >
+        </tr>
+        <tr
+          v-if="
+            defaultHostname &&
+            !hostnames.some((h) => h.hostname === defaultHostname) &&
+            errors?.[defaultHostname]
+          "
+          class="tbl-sub"
+        >
+          <td colspan="4">
+            <p
+              role="alert"
+              class="host-error"
+              :data-host-error="defaultHostname"
+              style="margin: 0; color: var(--err); font-size: 12.5px"
+            >
+              {{ errors?.[defaultHostname] }}
+            </p>
+          </td>
         </tr>
         <tr>
           <td colspan="3">

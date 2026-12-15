@@ -5,6 +5,7 @@
  *  recovery codes, needs a current second-factor proof (a passkey, an
  *  authenticator code or a recovery code). Recovery codes are shown once,
  *  right after they are issued; the plane keeps only their hashes. */
+import { nextTick } from 'vue'
 import { startRegistration } from '@simplewebauthn/browser'
 import { renderSVG } from 'uqr'
 import { downloadText } from '~/utils/d1'
@@ -53,6 +54,7 @@ const nickname = ref('')
 const renaming = ref<string | null>(null)
 const newName = ref('')
 const gated = ref<Gated | null>(null)
+const gatedForm = ref<HTMLFormElement | null>(null)
 const method = ref<ProofMethod>('totp')
 const code = ref('')
 const busy = ref(false)
@@ -223,10 +225,22 @@ function renamePasskey() {
   })
 }
 
-function openGated(action: Gated) {
+async function openGated(action: Gated) {
   closeForms()
   gated.value = action
   method.value = proofMethods.value[0] ?? 'recovery'
+  /* The form renders at the bottom of the panel, far from the buttons that
+   * open it: bring it into view and move focus to its first field (the code
+   * input, or the method select for a passkey proof) so the click visibly
+   * did something. */
+  await nextTick()
+  const form = gatedForm.value
+  if (!form) return
+  form.scrollIntoView?.({ block: 'nearest' })
+  const field =
+    form.querySelector<HTMLInputElement>('input[name="mfa-gated-code"]') ??
+    form.querySelector<HTMLSelectElement>('select')
+  field?.focus()
 }
 const gatedLabel = computed(() => {
   const g = gated.value
@@ -545,6 +559,7 @@ const proofLabel: Record<ProofMethod, string> = {
 
     <form
       v-if="gated && anyFactor"
+      ref="gatedForm"
       class="pnl-form control-row"
       data-test="mfa-gated"
       @submit.prevent="submitGated"

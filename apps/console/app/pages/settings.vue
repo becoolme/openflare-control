@@ -46,6 +46,7 @@ const pollError = ref<string | null>(null)
 const confirmOpen = ref(false)
 const successOpen = ref(false)
 const confirmText = ref('')
+const upgradeError = ref<string | null>(null)
 const toasts = useToasts()
 const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
 
@@ -296,9 +297,11 @@ const updateChannelTarget = computed<'stable' | 'rc'>(() =>
 const channelSwitchOpen = ref(false)
 const channelSwitchText = ref('')
 const channelSwitching = ref(false)
+const channelSwitchError = ref<string | null>(null)
 
 function openChannelSwitch() {
   channelSwitchText.value = ''
+  channelSwitchError.value = null
   channelSwitchOpen.value = true
 }
 
@@ -306,6 +309,7 @@ async function submitChannelSwitch() {
   const target = updateChannelTarget.value
   if (channelSwitchText.value !== target || channelSwitching.value) return
   channelSwitching.value = true
+  channelSwitchError.value = null
   try {
     await apiSwitchUpdateChannel(target)
     channelSwitchOpen.value = false
@@ -313,7 +317,8 @@ async function submitChannelSwitch() {
     await refreshStatus()
     await checkUpdates(true)
   } catch (error) {
-    toasts.err(error instanceof Error ? error.message : String(error))
+    channelSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(channelSwitchError.value)
   } finally {
     channelSwitching.value = false
   }
@@ -331,6 +336,7 @@ const platformJob = computed(() =>
 const edgeSwitchOpen = ref(false)
 const edgeSwitchText = ref('')
 const edgeSwitching = ref(false)
+const edgeSwitchError = ref<string | null>(null)
 const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
   edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
 )
@@ -349,6 +355,7 @@ const scaleZeroJob = computed(() => (job.value?.kind === 'scale-zero' ? job.valu
 const scaleSwitchOpen = ref(false)
 const scaleSwitchText = ref('')
 const scaleSwitching = ref(false)
+const scaleSwitchError = ref<string | null>(null)
 const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
 const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
 const scaleZeroLabel = computed(() => {
@@ -359,6 +366,7 @@ const scaleZeroLabel = computed(() => {
 
 function openScaleSwitch() {
   scaleSwitchText.value = ''
+  scaleSwitchError.value = null
   scaleSwitchOpen.value = true
 }
 
@@ -367,6 +375,7 @@ async function submitScaleSwitch() {
   const expected = scaleZeroTargetLabel.value
   if (scaleSwitchText.value !== expected || scaleSwitching.value) return
   scaleSwitching.value = true
+  scaleSwitchError.value = null
   try {
     const started = await apiSwitchScaleZero(target)
     job.value = started.job
@@ -374,7 +383,8 @@ async function submitScaleSwitch() {
     toasts.ok(target ? t('settings.scaleEnableStarted') : t('settings.scaleDisableStarted'))
     void pollJob(started.job.id)
   } catch (error) {
-    toasts.err(error instanceof Error ? error.message : String(error))
+    scaleSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(scaleSwitchError.value)
   } finally {
     scaleSwitching.value = false
   }
@@ -382,6 +392,7 @@ async function submitScaleSwitch() {
 
 function openEdgeSwitch() {
   edgeSwitchText.value = ''
+  edgeSwitchError.value = null
   edgeSwitchOpen.value = true
 }
 
@@ -389,6 +400,7 @@ async function submitEdgeSwitch() {
   const target = edgeTargetMode.value
   if (edgeSwitchText.value !== target || edgeSwitching.value) return
   edgeSwitching.value = true
+  edgeSwitchError.value = null
   try {
     const started = await apiSwitchEdgeMode(target)
     job.value = started.job
@@ -396,7 +408,8 @@ async function submitEdgeSwitch() {
     toasts.ok(t('settings.edgeSwitchStarted', { target }))
     void pollJob(started.job.id)
   } catch (error) {
-    toasts.err(error instanceof Error ? error.message : String(error))
+    edgeSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(edgeSwitchError.value)
   } finally {
     edgeSwitching.value = false
   }
@@ -468,6 +481,7 @@ async function checkUpdates(silent = false) {
 
 function openConfirm() {
   confirmText.value = ''
+  upgradeError.value = null
   confirmOpen.value = true
 }
 
@@ -475,6 +489,7 @@ async function submitUpdate() {
   const target = latestVersion.value
   if (!target || confirmText.value !== target || starting.value) return
   starting.value = true
+  upgradeError.value = null
   try {
     const started = await apiStartUpdate(target)
     job.value = started.job
@@ -482,7 +497,8 @@ async function submitUpdate() {
     toasts.ok(t('settings.updateStarted', { version: target }))
     void pollJob(started.job.id)
   } catch (error) {
-    toasts.err(error instanceof Error ? error.message : String(error))
+    upgradeError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(upgradeError.value)
   } finally {
     starting.value = false
   }
@@ -951,6 +967,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
+            <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
@@ -981,6 +998,7 @@ onBeforeUnmount(() => {
             autofocus
           />
         </label>
+        <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
@@ -1012,6 +1030,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
+            <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
@@ -1049,6 +1068,7 @@ onBeforeUnmount(() => {
                 autofocus
               />
             </label>
+            <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
@@ -1062,6 +1082,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
+.settings-switch-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
 .pg-settings .job-spin {
   color: var(--t3);
   flex: 0 0 auto;

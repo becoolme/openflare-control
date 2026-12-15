@@ -27,6 +27,7 @@ interface WfRow {
 }
 const wf = ref<WfRow | null>(null)
 const notFound = ref(false)
+const loadError = ref<string | null>(null)
 const workerRef = computed(() => {
   if (!wf.value) return null
   const [teamId, ...parts] = wf.value.workerId.split(':')
@@ -36,14 +37,26 @@ let lookup = 0
 async function resolveWf() {
   const request = ++lookup
   wf.value = null
-  if (!activeCell.value) return
-  const data = await consoleApi<{ workflows: WfRow[] }>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/services`
-  )
-  if (request !== lookup) return
-  const matches = data.workflows.filter((w) => w.name === wfName.value && (!route.query.workerId || w.workerId === route.query.workerId))
-  wf.value = matches.length === 1 ? matches[0]! : null
-  notFound.value = !wf.value
+  notFound.value = false
+  loadError.value = null
+  if (!activeCell.value) {
+    loadError.value = t('workflowDetail.noCell')
+    return
+  }
+  try {
+    const data = await consoleApi<{ workflows: WfRow[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/services`
+    )
+    if (request !== lookup) return
+    const matches = data.workflows.filter((w) => w.name === wfName.value && (!route.query.workerId || w.workerId === route.query.workerId))
+    wf.value = matches.length === 1 ? matches[0]! : null
+    notFound.value = !wf.value
+  } catch (e) {
+    if (request !== lookup) return
+    wf.value = null
+    notFound.value = false
+    loadError.value = e instanceof Error ? e.message : String(e)
+  }
 }
 watch(activeCell, () => { void resolveWf() }, { immediate: true })
 
@@ -166,6 +179,12 @@ async function sendAction(verb: string) {
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('workflowDetail.notFoundBodyBefore') }} <span class="mono">{{ wfName }}</span> {{ t('workflowDetail.notFoundBodyAfter') }}</p>
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px">{{ t('workflowDetail.back') }}</NuxtLink>
+    </div>
+    <div v-else-if="loadError" style="padding: 30px 0">
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.loadFailed') }}</h1>
+      <p role="alert" class="muted" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
+      <UiButton variant="secondary" size="sm" @click="resolveWf()">{{ t('common.retry') }}</UiButton>
+      <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">← Back to workflows</NuxtLink>
     </div>
     <template v-else-if="wf">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">

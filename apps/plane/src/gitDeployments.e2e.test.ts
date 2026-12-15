@@ -88,6 +88,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      githubAppId: '123456',
       gitBinding: githubBinding.deps,
     }
     app = createApp({
@@ -133,6 +134,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
     await pool.query('delete from plane_github_installations')
+    await pool.query(`delete from plane_github_apps where app_id='777777'`)
   })
 
   async function api(
@@ -268,6 +270,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       event?: string
       secret?: string
       target?: ReturnType<typeof createApp>
+      targetAppId?: string
       signatureHeader?: string
     } = {}
   ): Promise<{ status: number; body: any }> {
@@ -281,6 +284,9 @@ maybe('GitHub git-deploy plane foundation', () => {
         'content-type': 'application/json',
         'x-github-delivery': options.delivery ?? `delivery-${randomUUID()}`,
         'x-github-event': options.event ?? 'push',
+        ...(options.targetAppId
+          ? { 'x-github-hook-installation-target-id': options.targetAppId }
+          : {}),
         'x-hub-signature-256': signature,
       },
       body: raw,
@@ -1342,6 +1348,38 @@ maybe('GitHub git-deploy plane foundation', () => {
     const disabled = await webhook(payload, { target: noWebhookSecretApp })
     expect(disabled.status).toBe(503)
     expect(disabled.body.error.code).toBe('OF_GITHUB_WEBHOOK_NOT_CONFIGURED')
+  })
+
+  it('rejects a push signed by one App when the payload installation belongs to another', async () => {
+    const fixture = await createFixture()
+    const attackerAppId = '777777'
+    const attackerSecret = 'attacker-app-webhook-secret'
+    await pool.query(
+      `insert into plane_github_apps
+         (app_id, slug, credential_source, status, private_key_enc, webhook_secret_enc)
+       values ($1,$2,'CONNECTED','ACTIVE',$3,$4)`,
+      [
+        attackerAppId,
+        'attacker-app',
+        TEST_SECRETS_CIPHER.encrypt('attacker-private-key'),
+        TEST_SECRETS_CIPHER.encrypt(attackerSecret),
+      ]
+    )
+
+    const sha = commitSha()
+    const delivery = `delivery-${randomUUID()}`
+    const forged = await webhook(payloadFor(fixture, sha), {
+      delivery,
+      secret: attackerSecret,
+      targetAppId: attackerAppId,
+    })
+    expect(forged.status).toBe(401)
+    expect(forged.body.error.code).toBe('OF_GITHUB_SIGNATURE_INVALID')
+    expect(await jobsFor(fixture.workerId)).toHaveLength(0)
+    expect(
+      (await pool.query('select count(*)::int as n from plane_git_webhook_deliveries')).rows[0]?.n
+    ).toBe(0)
+    await pool.query('delete from plane_github_apps where app_id=$1', [attackerAppId])
   })
 
   it('enqueues a bound push and returns replayed delivery ids idempotently', async () => {

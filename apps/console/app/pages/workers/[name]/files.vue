@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { paramText } from '~/utils/routeParam'
+import { useI18n } from '~/composables/useI18n'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
   effectiveWorkerConfigText,
 } from '~/utils/workerConfigFile'
-import { useI18n } from '~/composables/useI18n'
 
 /** Files tab: source files of the active version, editable in place.
  * Saving redeploys the full module set as a new activated version. */
@@ -70,12 +70,12 @@ function base64ByteLength(data: string): number {
   return Math.max(0, Math.floor((data.length * 3) / 4) - padding)
 }
 
-async function loadBundle() {
+async function loadBundle(force = false) {
   const v = activeVersion.value
   const w = worker.value
   const generation = ++sourceGeneration
   if (!v?.versionId || !w || !activeCell.value) return
-  if (loadedVersionId.value === v.versionId) return
+  if (!force && loadedVersionId.value === v.versionId) return
   bundleLoading.value = true
   bundleError.value = null
   sourceConfig.value = null
@@ -259,7 +259,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
   <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">{{ t('worker.files.noDeployedVersion') }}</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
-    <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
+    <div v-if="bundleError" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('worker.filesLoadFailed') }} {{ bundleError }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="bundleLoading" @click="loadBundle(true)">{{ t('common.retry') }}</UiButton></div>
     <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
       <section class="card wf-list">
         <button

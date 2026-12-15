@@ -37,20 +37,29 @@ function logsLink(expression?: string) {
 }
 
 const nextRun = ref<Record<string, string | null>>({})
+/* Per-expression preview failures, kept apart from a genuine "no upcoming
+ * run" (null) so a failed lookup reads as unknown, not as no schedule. */
+const nextRunError = ref<Record<string, string>>({})
 const lastRun = ref<Record<string, LastRun>>({})
 const loadError = ref('')
 
+let nextRunSeq = 0
 async function loadNext(list: Trigger[]) {
+  const seq = ++nextRunSeq
   const out: Record<string, string | null> = {}
+  const errors: Record<string, string> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
     try {
       const { times } = await consoleApi<{ times: string[] }>('/api/v1/cron/preview?expression=' + encodeURIComponent(expression))
       out[expression] = times[0] ?? null
-    } catch {
+    } catch (e) {
       out[expression] = null
+      errors[expression] = e instanceof Error ? e.message : String(e)
     }
   }))
+  if (seq !== nextRunSeq) return
   nextRun.value = out
+  nextRunError.value = errors
 }
 
 async function loadLast() {
@@ -102,10 +111,17 @@ function setRun(target: string, state: RunState) {
   runs.value = { ...runs.value, [target]: state }
 }
 
+/* A target whose manual run is queued/pending must not enqueue a second
+ * one: the button disables and runNow refuses to re-enter. */
+const runBusy = (target: string) => {
+  const phase = runs.value[target]?.phase
+  return phase === 'queued' || phase === 'pending'
+}
+
 async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
-  if (!w || !cell) return
+  if (!w || !cell || runBusy(target)) return
   setRun(target, { phase: 'queued', tone: 'info', message: t('worker.cron.run.queued') })
   try {
     const { opId } = await consoleApi<{ opId: string }>(
@@ -159,7 +175,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
 
 async function runAdhoc() {
   const expression = adhocExpression.value.trim()
-  if (!expression || adhocBusy.value) return
+  if (!expression || adhocBusy.value || runBusy('adhoc')) return
   adhocBusy.value = true
   try {
     await runNow('adhoc', { expression })
@@ -194,7 +210,10 @@ async function runAdhoc() {
           <tr>
             <td class="mono sm">{{ trig.scheduleId }}</td>
             <td class="mono sm">{{ trig.expression }}</td>
-            <td class="mono sm">{{ fmt(nextRun[trig.expression]) }}</td>
+            <td class="mono sm">
+              <template v-if="nextRunError[trig.expression]"><span :title="nextRunError[trig.expression]">{{ t('worker.cron.nextRunUnknown') }}</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">{{ t('common.retry') }}</UiButton></template>
+              <template v-else>{{ fmt(nextRun[trig.expression]) }}</template>
+            </td>
             <td class="sm">
               <span v-if="lastRun[trig.expression]" class="inline-row">
                 <UiBadge :tone="lastRun[trig.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[trig.expression]!.outcome }}</UiBadge>
@@ -206,6 +225,8 @@ async function runAdhoc() {
               <UiButton
                 variant="secondary"
                 size="sm"
+                :disabled="runBusy(trig.scheduleId)"
+                :loading="runs[trig.scheduleId]?.phase === 'queued'"
                 :aria-label="t('worker.cron.runNowAria', { id: trig.scheduleId })"
                 @click="runNow(trig.scheduleId, { scheduleId: trig.scheduleId })"
               >{{ t('worker.cron.runNow') }}</UiButton>
@@ -235,7 +256,7 @@ async function runAdhoc() {
           class="mono"
           style="flex: 0 1 320px"
         />
-        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
+        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>

@@ -38,7 +38,7 @@ const containerClassNames = computed(() => {
 
 /* resourceId → detail-link resolution. KV/R2/SERVICE key directly; D1 and
  * queue bindings carry generated ids, resolved through the resource lists. */
-const { data: d1List } = useLazyAsyncData(
+const { data: d1List, pending: d1Pending, error: d1Error, refresh: refreshD1List } = useLazyAsyncData(
   () => `d1-for-bindings:${activeCell.value}`,
   () =>
     activeCell.value
@@ -48,7 +48,7 @@ const { data: d1List } = useLazyAsyncData(
       : Promise.resolve({ databases: [] }),
   { watch: [activeCell] }
 )
-const { data: queueList } = useLazyAsyncData(
+const { data: queueList, pending: queuePending, error: queueError, refresh: refreshQueueList } = useLazyAsyncData(
   () => `queues-for-bindings:${activeCell.value}`,
   () =>
     activeCell.value
@@ -61,7 +61,7 @@ const { data: queueList } = useLazyAsyncData(
 
 /* Size observations are dynamic and live on a companion endpoint, so other
  * Worker tabs and this table's version-resource lookups stay independent. */
-const { data: bindingSizeData } = useLazyAsyncData(
+const { data: bindingSizeData, pending: sizesPending, error: sizesError, refresh: refreshSizes } = useLazyAsyncData(
   () =>
     `binding-sizes:${activeCell.value}:${name.value}:${bindingVersion.value?.versionId ?? ''}`,
   () =>
@@ -78,6 +78,22 @@ const sizes = computed<Record<string, BindingSizeInfo>>(() => {
   return data.sizes
 })
 const sizeFor = (b: BindingInfo): BindingSizeInfo | null => sizes.value[b.name] ?? null
+
+/* Loading and failed list lookups must not look like "not found": D1/queue
+ * links fall back to plain text, so name the distinguishing state. */
+const lookupsFailed = computed(() => Boolean(d1Error.value || queueError.value || sizesError.value))
+function listStateFor(b: BindingInfo): 'loading' | 'unavailable' | null {
+  if (b.type === 'D1') return d1Pending.value ? 'loading' : d1Error.value ? 'unavailable' : null
+  if (b.type === 'QUEUE') return queuePending.value ? 'loading' : queueError.value ? 'unavailable' : null
+  return null
+}
+const listErrorMessageFor = (b: BindingInfo) =>
+  b.type === 'D1' ? d1Error.value?.message : b.type === 'QUEUE' ? queueError.value?.message : undefined
+function retryLookups() {
+  void refreshD1List()
+  void refreshQueueList()
+  void refreshSizes()
+}
 
 function linkFor(b: BindingInfo): string | null {
   switch (b.type) {
@@ -138,6 +154,7 @@ const permissions = (b: BindingInfo) =>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">{{ t('worker.tab.bindings') }}</span><span class="muted" style="font-size: 12.5px">{{ t('worker.bindings.onActiveVersion', { count: bindings.length }) }}</span></div>
+      <div v-if="lookupsFailed && bindings.length" role="alert" style="color: var(--err); font-size: 12.5px; margin-bottom: 8px">{{ t('worker.bindings.lookupsFailed') }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryLookups">{{ t('common.retry') }}</UiButton></div>
       <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.empty') }}</div>
       <table v-else class="tbl" style="margin-top: 8px">
         <thead><tr><th>{{ t('common.name') }}</th><th>{{ t('worker.bindings.type') }}</th><th>{{ t('worker.bindings.resource') }}</th><th>{{ t('worker.bindings.size') }}</th><th>{{ t('worker.bindings.perms') }}</th></tr></thead>
@@ -147,10 +164,14 @@ const permissions = (b: BindingInfo) =>
             <td><span class="muted" style="font-size: 12.5px">{{ b.type }}</span></td>
             <td>
               <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
+              <span v-else-if="listStateFor(b) === 'loading'" class="muted" style="font-size: 12.5px">{{ resourceLabel(b) }} (loading)</span>
+              <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — unavailable</span>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td>
               <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b), t)">{{ bindingSizeLabel(sizeFor(b)) }}</span>
+              <span v-else-if="sizesPending" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.sizeLoading') }}</span>
+              <span v-else-if="sizesError" class="muted" style="font-size: 12.5px" :title="sizesError.message">{{ t('common.unavailable') }}</span>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
             <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>

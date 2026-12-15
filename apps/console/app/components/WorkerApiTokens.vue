@@ -49,7 +49,8 @@ async function run(fn: () => Promise<void>) {
 async function toggle(event: Event) {
   if ((event.target as HTMLDetailsElement).open) await run(load)
   else {
-    secret.value = ''
+    /* Keep a newly issued token until Done is clicked: collapsing the panel
+     * must not destroy the only copy. The revoke confirmation resets. */
     confirm.value = ''
   }
 }
