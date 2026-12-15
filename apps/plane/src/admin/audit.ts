@@ -303,6 +303,14 @@ export function registerAudit(app: Hono, deps: AdminDeps): void {
   // failures, in-panel upgrade triggers). Restricted to `console.*` and
   // `update.*` so this cannot be used to forge plane-side history.
   app.post('/api/v1/audit-events', async (c) => {
+    // Re-checked here as well as in the middleware above, so the handler
+    // stays bearer-only even if the middleware registration changes.
+    requireBearerMasterToken(
+      c,
+      deps,
+      'OF_AUDIT_MASTER_ONLY',
+      'The audit log requires the master admin token'
+    )
     const body = parse(reportAuditEventInput, await readJson(c))
     await recordAudit(c, {
       action: body.action,

@@ -320,6 +320,27 @@ describe('pinned S3 transport', () => {
     )
   })
 
+  it('fails the request instead of crashing when the resolver throws synchronously', async () => {
+    await withCountingServer(
+      async (dest, hits) => {
+        const error = await deleteObject(dest, 'k', {
+          dnsLookup: (() => {
+            throw new Error('resolver boom')
+          }) as S3TransportOptions['dnsLookup'],
+        }).then(
+          () => {
+            throw new Error('expected a rejection')
+          },
+          (caught: unknown) => caught
+        )
+        expect(error).toBeInstanceOf(S3RequestError)
+        expect((error as Error).message).toMatch(/resolver boom/)
+        expect(hits).toEqual([])
+      },
+      (port) => `s3.example.test:${port}`
+    )
+  })
+
   it('refuses a localhost hostname by name', async () => {
     await expect(
       deleteObject(destFor('http://localhost:9000'), 'k', { dnsLookup: loopbackDns })
