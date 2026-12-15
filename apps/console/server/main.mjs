@@ -38,6 +38,7 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   ROTATING_PATHS,
+  SECRET_ACCOUNT_ROUTES,
   VERIFY_PATH,
   accountLinkBearerPath,
   canonicalPath,
@@ -45,7 +46,7 @@ import {
   clientIp,
   cookieMode,
   memberPage,
-  publicAccountApi,
+  publicAccountRoute,
   publicStatic,
   readSessionToken,
   readSmallBody,
@@ -185,13 +186,6 @@ const proxy = createProxy({
   trustProxy,
 })
 const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true, trustProxy })
-// The public account-link routes are public either way, so the console's
-// admin token authorizes nothing extra there. The plane only trusts a
-// relayed client address when that token accompanies it; sending both keeps
-// redemption rate limits and audit rows per browser client instead of
-// collapsing them all onto the console's own address. This instance is used
-// for exactly those routes, never for the authenticated management API.
-const accountLinkProxy = createProxy({ planeUrl, adminToken, trustProxy, vouchClientIp: true })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged
@@ -205,6 +199,8 @@ const sendCsrfRequired = (res) => {
     })
   )
 }
+// A password or one-time token must not cross a network in cleartext: the
+// same floor as the session cookie (cookieMode null).
 const sendInsecureOrigin = (res, action) =>
   sendJson(res, 400, {
     data: null,
@@ -371,10 +367,10 @@ async function serveUpdate(req, res, update, sessionToken) {
 }
 
 function serveSpa(req, res, url) {
-  // Account-link URLs are bearer secrets. The page must never pass them on
-  // as a Referer — neither to the plane nor to any third-party asset.
-  const pathname = new URL(url, 'http://console.local').pathname
-  if (accountLinkBearerPath(pathname)) res.setHeader('referrer-policy', 'no-referrer')
+  // Account-link URLs carry a one-time token: the page must never pass it on
+  // as a Referer, to the plane or to any other origin.
+  if (accountLinkBearerPath(new URL(url, 'http://console.local').pathname))
+    res.setHeader('referrer-policy', 'no-referrer')
   const file = safePath(url)
   if (file && sendFile(req, res, file)) return
   // SPA fallback (Nuxt generate emits 200.html for client routes).
@@ -498,6 +494,64 @@ async function signIn(req, res) {
         ...(mode === 'secure' ? clearSessionCookies('local') : []),
       ],
     }
+  )
+}
+
+/** First-run setup, invitations and password reset links (see
+ *  PUBLIC_ACCOUNT_ROUTES): the plane serves them without a session. Relayed
+ *  like sign-in, with the admin token, which the plane ignores on these routes
+ *  except to trust the relayed browser address for its per-address limits.
+ *  The browser's cookie and credentials are not forwarded; the answer passes
+ *  through with its status and Retry-After. Routes whose body carries a
+ *  password or a one-time token (SECRET_ACCOUNT_ROUTES) get sign-in's
+ *  cleartext floor. */
+async function relayAccountRoute(req, res, path) {
+  const method = (req.method ?? 'GET').toUpperCase()
+  let body
+  if (method !== 'GET') {
+    if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+    if (SECRET_ACCOUNT_ROUTES.has(`${method} ${path}`) && !cookieMode(req, trustProxy))
+      return sendInsecureOrigin(res, 'Console account links')
+    body = await readSmallBody(req, 16 * 1024)
+    if (!body) {
+      return sendJson(res, 413, {
+        data: null,
+        error: { code: 'OF_REQUEST_TOO_LARGE', message: 'request is too large' },
+      })
+    }
+  }
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        [CLIENT_IP_HEADER]: clientIp(req, trustProxy),
+        'user-agent': String(req.headers['user-agent'] ?? '').slice(0, 256),
+      },
+      body,
+      redirect: 'manual',
+    })
+  } catch {
+    return sendJson(res, 502, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'account response').catch(
+    // ignore: an unreadable answer is reported as an unavailable plane below
+    () => null
+  )
+  const retryAfter = upstream.headers.get('retry-after')
+  return sendJson(
+    res,
+    result ? upstream.status : 502,
+    result ?? {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane did not answer' },
+    },
+    { 'cache-control': 'no-store', ...(retryAfter ? { 'retry-after': retryAfter } : {}) }
   )
 }
 
@@ -684,20 +738,6 @@ async function handleSessionRequest(req, res, url) {
   const update = updateTarget(url, method)
   const target = update ? null : proxyTarget(url)
   if (update || target) {
-    // The account-link redemption routes are public on the plane. Pass only
-    // those exact routes through without a session. Caller-supplied cookies
-    // and credentials never cross the hop; the dedicated proxy replaces the
-    // authorization with the console identity solely so the plane can trust
-    // the relayed client address for its redemption rate limits and audit.
-    if (target && publicAccountApi(req.method ?? 'GET', path)) {
-      if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
-      // These calls choose or reset passwords. Give them the same transport
-      // floor as sign-in instead of accepting credentials over cleartext HTTP.
-      if (!mode) return sendInsecureOrigin(res, 'Console account links')
-      delete req.headers.authorization
-      delete req.headers.cookie
-      return accountLinkProxy(req, res, target)
-    }
     if (!token) return sessionRequired(res)
     if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
     if (update) {
@@ -743,9 +783,8 @@ async function handleSessionRequest(req, res, url) {
       .writeHead(302, {
         location,
         'cache-control': 'no-store',
-        // A malformed account-link path is not the public route, but it can
-        // still embed the bearer token. Do not let the redirect hand it to
-        // the sign-in navigation as a Referer.
+        // A malformed account-link path is not a public page but can still
+        // embed the token: the sign-in navigation must not get it as a Referer.
         ...(accountLinkBearerPath(path) ? { 'referrer-policy': 'no-referrer' } : {}),
         ...(cookies ? { 'set-cookie': cookies } : {}),
       })
@@ -792,18 +831,19 @@ const server = createServer(async (req, res) => {
       await scopedProxy(req, res, path0)
       return
     }
+    const accountRoute = publicAccountRoute(req.method, path0)
+    if (accountRoute) {
+      await relayAccountRoute(req, res, accountRoute)
+      return
+    }
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const pathname = new URL(url, 'http://console.local').pathname
-    const canonical = canonicalPath(pathname)
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(canonical)
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
+      canonicalPath(new URL(url, 'http://console.local').pathname)
+    )
     const bearerTarget =
       !authRoute &&
-      // Public redemption endpoints are unauthenticated even when the caller
-      // volunteers a scoped bearer credential; the session-mode branch below
-      // is the one that strips it before proxying.
-      !publicAccountApi(req.method ?? 'GET', pathname) &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)

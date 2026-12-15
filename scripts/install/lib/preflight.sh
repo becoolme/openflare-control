@@ -219,10 +219,25 @@ install_docker_debian_like() {
   fi
 
   local downloaded_key="$INSTALLER_TMPDIR/docker-repository.asc"
+  local key_download="$downloaded_key.download"
+  local key_err="$INSTALLER_TMPDIR/docker-repository-key.curl.err"
+  local key_rc=0
   installer_prepare_tls_ca_bundle_or_die
-  if ! curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 "${INSTALLER_CURL_CA_ARGS[@]}" -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
+  installer_curl_download_capped "https://download.docker.com/linux/$distro/gpg" \
+    "$key_download" 65536 "$key_err" curl \
+    -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
+    "${INSTALLER_CURL_CA_ARGS[@]}" || key_rc=$?
+  if ((key_rc == 63)); then
+    rm -f -- "$key_download"
+    die_unavailable 'E_DOCKER_INSTALL' 'Docker APT repository key exceeded the 64 KiB installer bound'
+  fi
+  if ((key_rc != 0)); then
+    rm -f -- "$key_download"
+    print_file_tail_sanitized "$key_err" 20 >&2
     die_unavailable 'E_DOCKER_INSTALL' 'unable to download Docker APT repository key'
   fi
+  mv -f -- "$key_download" "$downloaded_key" 2>/dev/null || \
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to stage Docker APT repository key in the installer workspace'
   if [[ -e $keyring ]] && ! cmp -s "$downloaded_key" "$keyring"; then
     die_unavailable 'E_DOCKER_INSTALL' "$keyring already exists with different contents; configure Docker manually"
   fi

@@ -7,8 +7,9 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 
 ```text
 browser ──▶ console:8788
-              ├─ /sign-in, /invite/*,           sign-in/account-link pages and
-              │  /reset-password/*, /_nuxt/*    static bundle (public)
+              ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /setup, /forgot-password,      account pages (public)
+              │  /invite/*, /reset-password/*
               ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
               ├─ /console-auth/state            which sign-in mode is active
@@ -23,12 +24,9 @@ browser ──▶ console:8788
 - `CONSOLE_AUTH_PASSWORD` (at least 16 characters) is the administrator's
   sign-in password. The **plane** verifies it, so both the plane and the
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
-  Every page except `/console-healthz`, `/console-auth/state`, the sign-in and
-  account-link pages and the static bundle needs a session. The only
-  unauthenticated account operations the console proxies are exactly
-  `POST /api/v1/invites/inspect`, `POST /api/v1/invites/accept`,
-  `POST /api/v1/auth/password-reset` and
-  `POST /api/v1/auth/password-reset/complete`.
+  Every request except `/console-healthz`, `/console-auth/state`, the sign-in
+  and account pages, the account routes below and the static bundle needs a
+  session.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -61,13 +59,11 @@ There is no generated operation client: the Console server proxies calls and
 
 Browsers sign in on `/sign-in`:
 
-- **Console user:** the user's login and password. Owner and admin sessions
-  have the corresponding installation permissions; a member session has
-  exactly that member's team roles and only loads `/workspace`.
-- **Legacy credentials:** while the `admin` owner has no password yet, login
-  `admin` and `CONSOLE_AUTH_PASSWORD` still work. While a member has no
-  password yet, the member login and legacy `ofm_` credential still work.
-  Setting a password retires the legacy credential for that user.
+- **Administrator:** login `admin` and `CONSOLE_AUTH_PASSWORD`. The session
+  has the installation administrator's permissions.
+- **Team member:** the member login and the `ofm_` credential issued in
+  Settings → Team members. The session has exactly that member's team roles;
+  member sessions only load `/workspace`.
 
 The console posts the credentials to the plane (`POST /api/v1/auth/sign-in`),
 which returns a one-time `ofs_` session token and stores only its SHA-256. The
@@ -124,35 +120,45 @@ those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
 edge.
 
-### Invitations and password resets
+### Setup, invitations and password resets
 
-Settings → **Users** lists console users and pending invitations. An owner can
-invite administrators; an owner or admin can invite members, optionally with a
-team grant. The console shows a new invitation link once so the operator can
-copy or send it, and can revoke invitations that are still pending. Invite
-links work once and expire after seven days.
+Settings → **Users** lists console users and pending invitations. Owners
+and admins create and revoke invitations (optionally with a team grant for a
+member) and issue an
+administrator password-reset link for a user. A new link is shown once, in a
+dialog that keeps it only in the page's memory; it is not listed again.
 
-The public `/invite/<token>` page checks the link before offering a form. A
-new user chooses a login, display name and password and is signed in after
-accepting. When the invited email already belongs to a member, the link can
-instead add its team grant after that member signs in. Invalid, used, revoked
-and expired links all fail closed without saying which one they were.
+The signed-out pages are `/setup` (first-run owner setup), `/forgot-password`,
+`/invite/<token>` and `/reset-password/<token>`. Any single-segment token
+renders its page, so a malformed or truncated link shows the page's own
+invalid-link message instead of a sign-in redirect. Their API calls are
+relayed to the plane without a session, only for exactly these routes (on
+the path the plane routes): `GET /api/v1/setup`, `POST /api/v1/setup/verify`,
+`POST /api/v1/setup/complete`, `POST /api/v1/invites/inspect`,
+`POST /api/v1/invites/accept`, `POST /api/v1/auth/password-reset` and
+`POST /api/v1/auth/password-reset/complete`. The console builds fresh headers
+for the relay (the admin token, so the plane trusts the relayed browser
+address for its per-address limits); the browser's cookie and credentials are
+never forwarded. POSTs need the console request header.
 
-**Forgot password?** on `/sign-in` always returns the same accepted response,
-whether or not the address belongs to a user. When SMTP and
-`CONSOLE_PUBLIC_ORIGIN` are configured, the plane emails a one-hour reset
-link; otherwise the page tells the user to ask an administrator. Settings →
-**Users** can issue an administrator reset link, valid for 24 hours and shown
-once. The public `/reset-password/<token>` page checks the link, sets the new
-password and returns the user to sign-in. Completing a reset ends the user's
-sessions, rotates a member's legacy credential and revokes API keys that would
-otherwise outlive it; configured second factors remain active.
+Account-link tokens are bearer secrets:
 
-The token pages do not require a session and are served with
-`Referrer-Policy: no-referrer`. Their tokens travel only in the page URL and
-the JSON body of the exact redemption request; the console does not write
-them to browser storage, toasts or logs. Like sign-in, redemption posts are
-refused on plain-HTTP non-loopback origins.
+- Pages under `/invite…` and `/reset-password…` (matched after
+  percent-decoding and slash collapsing) are served with
+  `Referrer-Policy: no-referrer`, as is the sign-in redirect for a malformed
+  path in that namespace.
+- Such a path is never copied into a sign-in `next` target, by the server's
+  redirect or the page's own sign-in links, including spellings that only
+  reach the namespace after dot-segment normalization. An existing user who
+  must sign in before accepting an invitation does so in a new tab on plain
+  `/sign-in`; the invitation tab checks the session again when it regains
+  focus. Tokens are never written to browser storage.
+- The routes whose body carries a password or a one-time token
+  (`setup/verify`, `setup/complete`, `invites/inspect`, `invites/accept`,
+  `auth/password-reset/complete`) are refused on plain HTTP to a non-loopback
+  host with the same 400 `OF_CONSOLE_INSECURE_ORIGIN` as sign-in.
+- Password-policy refusals (`OF_PASSWORD_WEAK`) are shown as localized
+  messages; plane wording is never echoed.
 
 ### Two-factor authentication
 
@@ -433,6 +439,8 @@ In **Settings → GitHub App**, create an App through GitHub's manifest flow or 
 The installer-provided App credentials remain a one-time import fallback. Existing deployments keep working after upgrade without manual steps.
 
 In **Settings → GitHub installations**, **Find installations** lists the stored App's installations as a recovery path, and **Add installation** remains available for legacy installer-managed credentials. Existing teams using the same App share its configured key references.
+
+In **Settings → GitLab/Gitea connections**, add or edit a self-hosted forge connection. The base URL is immutable after creation; moving a token to another host requires a new connection. Access tokens are write-only, and the plane-generated webhook secret is shown once after creation or rotation so it can be copied into the forge. Suspension pauses claiming its deployment jobs without deleting the stored credential metadata.
 
 In **Workers → Create worker**, set **Source** to **GitHub repository**. Choose the installation, repository and branch. Set the root directory and any install or build commands, then select **Create and queue build**. Worker Settings shows the first build and later pushes. To connect an existing Worker, open **Settings → GitHub deployments → Browse repositories**. Manual repository and branch fields remain available for installations with an older runner.
 

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 /** Console sign-in. The console server forwards the credentials to the plane
  *  and keeps the returned session token in an HttpOnly cookie; this page never
- *  sees the token. Users normally sign in with the password they chose; until
- *  a user has one, the legacy admin console password or member credential still
- *  works. A login with a second
+ *  sees the token. The admin signs in as `admin` with the console password;
+ *  team members use their login and member credential. A login with a second
  *  factor then proves it: a passkey first when it has one and this browser can
  *  use it, otherwise (or on request) an authenticator or recovery code; the
  *  console swaps the password-only session for the verified one. */
@@ -13,6 +12,7 @@ import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import ShellLogo from '~/components/shell/Logo.vue'
 import { useI18n } from '~/composables/useI18n'
 import { safeNext, type ConsolePrincipal } from '~/composables/useConsoleAuth'
+import { setupRequired } from '~/utils/accountLinks'
 import {
   PasskeyRequestError,
   orderedMethods,
@@ -23,7 +23,6 @@ import {
   type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
-import { AccountLinkError, postConsoleJson } from '~/utils/accountLinks'
 
 definePageMeta({ layout: false })
 
@@ -47,12 +46,6 @@ const passkeyBlockedText = computed(() =>
   passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
 )
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
-const passwordResetNotice = computed(() => route.query.passwordReset === '1')
-const resetOpen = ref(false)
-const resetEmail = ref('')
-const resetPending = ref(false)
-const resetDone = ref<'email' | 'manual' | null>(null)
-const resetError = ref<string | null>(null)
 
 interface SignInData {
   principal?: ConsolePrincipal
@@ -74,7 +67,9 @@ function enterSecondStep(data: SignInData | undefined) {
 const nextPath = () => (typeof route.query.next === 'string' ? safeNext(route.query.next) : '/')
 const landing = (principal: ConsolePrincipal | null | undefined) => {
   const next = nextPath()
-  if (principal?.kind === 'member') return next.startsWith('/workspace') ? next : '/workspace'
+  // Members reach the workspace and invitation links (accepting as themselves).
+  if (principal?.kind === 'member')
+    return next.startsWith('/workspace') || next.startsWith('/invite/') ? next : '/workspace'
   return next
 }
 
@@ -85,6 +80,8 @@ onMounted(async () => {
       data?: { legacyBasicAuth?: boolean }
     } | null
     if (stateBody?.data?.legacyBasicAuth) return window.location.replace('/')
+    // A fresh installation has no password to sign in with yet.
+    if (await setupRequired()) return window.location.replace('/setup')
     const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as { data?: SignInData } | null
@@ -96,45 +93,6 @@ onMounted(async () => {
   }
   checking.value = false
 })
-
-function toggleReset() {
-  resetOpen.value = !resetOpen.value
-  resetError.value = null
-  if (!resetOpen.value) return
-  resetDone.value = null
-}
-
-function resetFailure(error: unknown) {
-  if (error instanceof AccountLinkError && error.status === 429) {
-    return error.retryAfter
-      ? t('signIn.error.tooManySeconds', { seconds: error.retryAfter })
-      : t('signIn.error.tooMany')
-  }
-  if (error instanceof AccountLinkError && error.code === 'OF_CONSOLE_INSECURE_ORIGIN')
-    return t('accountLinks.error.insecureOrigin')
-  if (error instanceof AccountLinkError && error.status === 0)
-    return t('signIn.error.consoleUnreachable')
-  return t('signIn.reset.error')
-}
-
-async function requestReset() {
-  if (resetPending.value) return
-  resetPending.value = true
-  resetError.value = null
-  resetDone.value = null
-  try {
-    const result = await postConsoleJson<{ accepted?: boolean; emailDelivery?: boolean }>(
-      '/api/v1/auth/password-reset',
-      { email: resetEmail.value.trim() }
-    )
-    if (result.accepted) resetDone.value = result.emailDelivery ? 'email' : 'manual'
-    else resetError.value = t('signIn.reset.error')
-  } catch (error) {
-    resetError.value = resetFailure(error)
-  } finally {
-    resetPending.value = false
-  }
-}
 
 function describe(status: number, code: string | undefined, retryAfter: string | null) {
   if (status === 429) {
@@ -291,7 +249,10 @@ async function startOver(): Promise<boolean> {
 <template>
   <main class="signin-page">
     <div class="signin-card card" :aria-busy="checking">
-      <div class="signin-head" style="display: flex; justify-content: space-between; align-items: center">
+      <div
+        class="signin-head"
+        style="display: flex; justify-content: space-between; align-items: center"
+      >
         <ShellLogo />
         <LanguageSwitcher />
       </div>
@@ -301,9 +262,6 @@ async function startOver(): Promise<boolean> {
           step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>
       </div>
-      <p v-if="passwordResetNotice" class="signin-reset-note" role="status">
-        {{ t('signIn.reset.completed') }}
-      </p>
       <form
         v-if="step === 'second'"
         class="signin-form"
@@ -370,7 +328,8 @@ async function startOver(): Promise<boolean> {
       </form>
       <form v-else class="signin-form" @submit.prevent="submit">
         <label class="control-field"
-          >{{ t('signIn.login') }}<input
+          >{{ t('signIn.login')
+          }}<input
             v-model="login"
             name="login"
             class="inp"
@@ -381,7 +340,8 @@ async function startOver(): Promise<boolean> {
             maxlength="128"
         /></label>
         <label class="control-field"
-          >{{ t('signIn.password') }}<input
+          >{{ t('signIn.password')
+          }}<input
             v-model="password"
             name="password"
             type="password"
@@ -395,33 +355,12 @@ async function startOver(): Promise<boolean> {
           pending ? t('signIn.signingIn') : t('signIn.signIn')
         }}</UiButton>
       </form>
-      <div v-if="step === 'password'" class="signin-reset">
-        <button type="button" class="signin-link" data-test="forgot-password" @click="toggleReset">
-          {{ t('signIn.reset.forgot') }}
-        </button>
-        <form v-if="resetOpen" class="signin-reset-form" @submit.prevent="requestReset">
-          <label class="control-field"
-            >{{ t('signIn.reset.email') }}<input
-              v-model.trim="resetEmail"
-              name="reset-email"
-              type="email"
-              class="inp"
-              autocomplete="email"
-              required
-              maxlength="254"
-          /></label>
-          <p v-if="resetDone" class="signin-reset-note" role="status">
-            {{ resetDone === 'email' ? t('signIn.reset.doneEmail') : t('signIn.reset.doneManual') }}
-          </p>
-          <p v-if="resetError" role="alert" class="signin-error">{{ resetError }}</p>
-          <UiButton variant="primary" type="submit" :disabled="resetPending">{{
-            resetPending ? t('signIn.reset.sending') : t('signIn.reset.send')
-          }}</UiButton>
-        </form>
-      </div>
       <p v-if="step === 'password'" class="muted signin-hint">
         {{ t('signIn.adminHint') }}
       </p>
+      <a v-if="step === 'password'" class="signin-link" href="/forgot-password">{{
+        t('signIn.forgotPassword')
+      }}</a>
     </div>
   </main>
 </template>
@@ -476,25 +415,6 @@ async function startOver(): Promise<boolean> {
 }
 .signin-hint {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-.signin-reset {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-.signin-reset-form {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 2px;
-}
-.signin-reset-note {
-  margin: 0;
-  color: var(--ok);
   font-size: 12.5px;
   line-height: 1.5;
 }

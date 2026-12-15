@@ -299,25 +299,24 @@ compose_fetch_release_image_digests_or_die() {
   # bytes and then exits, SIGPIPEing curl mid-transfer — the download can
   # never fill the tempdir before sigstore verification runs. Exactly 65537
   # bytes on disk means the cap was hit, which is a hard refusal either way
-  # (the legitimate asset is a few KiB); any other pipeline failure is the
+  # (the legitimate asset is a few KiB); any other curl or sink failure is the
   # honest download error. --max-filesize stays as cheap early evidence for
   # endpoints honest enough to declare a length.
   # The download lands in a scratch file and moves into place only once it
   # is complete and inside the bound: a failed or oversized transfer must
   # never destroy evidence a previous verified fetch left behind.
   local download_file="$INSTALLER_TMPDIR/release-image-digests.download"
-  local pipe_rc=0 size=0
-  curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 65537 >"$download_file" || pipe_rc=$?
-  [[ -f $download_file ]] && \
-    size=$(stat -c %s "$download_file" 2>/dev/null || stat -f %z "$download_file" 2>/dev/null || echo 0)
-  if (( size > 65536 )); then
+  local download_rc=0
+  installer_curl_download_capped "$url" "$download_file" 65536 "$err" curl \
+    -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
+    "${INSTALLER_CURL_CA_ARGS[@]}" || download_rc=$?
+  if (( download_rc == 63 )); then
     # The capped scratch file is left in place on purpose: it is at most
     # 65537 bytes of forensic evidence about a hostile or broken endpoint,
     # and the installer tmpdir is reaped either way.
     die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence for $OPENFLARE_VERSION exceeded the 64 KiB installer bound; refusing to pull unverifiable release images"
   fi
-  if (( pipe_rc != 0 )); then
+  if (( download_rc != 0 )); then
     rm -f -- "$download_file"
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' "unable to download the release image digest evidence for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
@@ -1038,7 +1037,7 @@ edge_https_request() {
   local err_file=$5
   local -a args=(
     -sS --connect-timeout 5 --max-time 20 --max-filesize 1048576
-    -o "$body_file" -w '%{http_code}'
+    -w '%{http_code}'
   )
   local status rc
 
@@ -1052,7 +1051,8 @@ edge_https_request() {
   fi
   : >"$body_file"
   : >"$err_file"
-  if status=$(edge_curl "${args[@]}" "https://$host$path" 2>"$err_file"); then
+  if status=$(installer_curl_download_capped "https://$host$path" "$body_file" 1048576 "$err_file" \
+    edge_curl "${args[@]}"); then
     rc=0
   else
     rc=$?
@@ -1060,10 +1060,10 @@ edge_https_request() {
   EDGE_HTTPS_STATUS=${status:-000}
   EDGE_HTTPS_RC=$rc
   EDGE_HTTPS_ERROR=$(cat "$err_file" 2>/dev/null || true)
-  # curl's --max-filesize is not enforced for chunked responses, so the
-  # downloaded file is the authoritative bound before it is grepped or
-  # read further — same contract as the plane probe path below.
-  if [[ $EDGE_HTTPS_RC == 0 && -f $body_file ]]; then
+  # The byte-capped sink already enforced the bound during the transfer;
+  # keep the file-size check as defense in depth before the body is grepped
+  # or read further — same contract as the plane probe path below.
+  if [[ -f $body_file ]]; then
     local body_size
     body_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
     if (( body_size > 1048576 )); then
@@ -1290,7 +1290,7 @@ edge_plane_api_request() {
   local err_file="$INSTALLER_TMPDIR/plane-api.err"
   local -a args=(
     -sS --connect-timeout 3 --max-time 15 --max-filesize 1048576
-    -o "$body_file" -w '%{http_code}' -X "$method"
+    -w '%{http_code}' -X "$method"
     --config "$config"
   )
   local status rc
@@ -1320,7 +1320,8 @@ edge_plane_api_request() {
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-binary "$body")
   fi
-  if status=$(edge_curl "${args[@]}" "$base$path" 2>"$err_file"); then
+  if status=$(installer_curl_download_capped "$base$path" "$body_file" 1048576 "$err_file" \
+    edge_curl "${args[@]}"); then
     rc=0
   else
     rc=$?
@@ -1329,8 +1330,8 @@ edge_plane_api_request() {
   EDGE_PLANE_STATUS=${status:-000}
   EDGE_PLANE_RC=$rc
   EDGE_PLANE_ERROR=$(cat "$err_file" 2>/dev/null || true)
-  # curl's --max-filesize is not enforced for chunked responses, so the
-  # downloaded file is the authoritative bound before it enters memory.
+  # The byte-capped sink already enforced the bound during the transfer;
+  # keep the file-size check as defense in depth before the body enters memory.
   local body_size=0
   if [[ -f $body_file ]]; then
     body_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)

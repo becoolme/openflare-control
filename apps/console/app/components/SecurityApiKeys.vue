@@ -148,7 +148,9 @@ function createKey() {
     await reload()
   })
 }
+const confirmRevoke = ref('')
 function revokeKey(key: MemberApiKey) {
+  confirmRevoke.value = ''
   return run(async () => {
     await consoleApi(`/api/v1/auth/member-api-keys/${encodeURIComponent(key.id)}`, {
       method: 'DELETE',
@@ -311,16 +313,29 @@ const teamText = (key: MemberApiKey) =>
               <td>{{ scopeText(key) }}</td>
               <td>{{ when(key.expiresAt) }}</td>
               <td>{{ when(key.lastUsedAt) }}</td>
-              <td style="text-align: right"
-                ><UiButton
-                  v-if="!key.revokedAt"
+              <td style="text-align: right; white-space: nowrap">
+                <template v-if="!key.revokedAt && confirmRevoke === key.id">
+                  <UiButton
+                    size="sm"
+                    class="danger"
+                    data-test="confirm-revoke-member-api-key"
+                    :disabled="busy"
+                    :aria-label="`Confirm revoke ${key.label}`"
+                    :title="`Revoke ${key.label} (${key.prefix})? Automation using it will break.`"
+                    @click="revokeKey(key)"
+                    >Confirm revoke</UiButton
+                  >
+                  <UiButton size="sm" :disabled="busy" @click="confirmRevoke = ''">Cancel</UiButton>
+                </template>
+                <UiButton
+                  v-else-if="!key.revokedAt"
                   size="sm"
                   data-test="revoke-member-api-key"
                   :disabled="busy"
-                  @click="revokeKey(key)"
+                  @click="confirmRevoke = key.id"
                   >Revoke</UiButton
-                ></td
-              >
+                >
+              </td>
             </tr>
           </tbody>
         </table>

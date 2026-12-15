@@ -50,6 +50,8 @@ const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
 const saved = ref(false)
+const tornDownCount = ref(0)
+const confirmSave = ref(false)
 const { copy } = useCopy()
 
 const visible = computed(() =>
@@ -58,6 +60,16 @@ const visible = computed(() =>
 const liveSlots = computed(
   () => previews.value.filter((p) => LIVE.includes(p.status) && p.previewContainerId != null).length
 )
+const liveCount = computed(() => previews.value.filter((p) => LIVE.includes(p.status)).length)
+/** Saving while turning previews off, or shortening the lifetime below the
+ *  saved one, tears existing previews down on the server. */
+const saveRisk = computed(() => {
+  if (!settings.value?.enabled || originalTtlSeconds.value === null) return ''
+  if (!form.enabled) return 'turns previews off'
+  const next = ttlSecondsFromForm()
+  if (next !== null && next < originalTtlSeconds.value) return 'shortens the preview lifetime'
+  return ''
+})
 const ttlMax = computed(() => (form.ttlUnit === 'days' ? 90 : 2160))
 const ttlUnitSeconds = computed(() => (form.ttlUnit === 'days' ? DAY : HOUR))
 
@@ -161,11 +173,27 @@ async function toggle(event: Event) {
   if ((event.target as HTMLDetailsElement).open) await run(load)
   else {
     confirm.value = ''
+    confirmSave.value = false
     saved.value = false
+    tornDownCount.value = 0
   }
 }
 
+function invalidateSave() {
+  confirmSave.value = false
+  saved.value = false
+  tornDownCount.value = 0
+}
+async function reloadPreviews() {
+  invalidateSave()
+  await run(load)
+}
+function onTtlInput() {
+  ttlTouched.value = true
+  invalidateSave()
+}
 function setTtlUnit(value: unknown) {
+  invalidateSave()
   const next = value === 'hours' ? 'hours' : 'days'
   const previous = form.ttlUnit
   if (next === previous) return
@@ -198,6 +226,11 @@ async function save() {
     error.value = `Lifetime must be between 1 hour and 90 days`
     return
   }
+  if (saveRisk.value && !confirmSave.value) {
+    confirmSave.value = true
+    return
+  }
+  confirmSave.value = false
   await run(async () => {
     const result = await consoleApi<{ settings: AppPreviewSettingsInfo; tornDown: number }>(
       base.value + '/preview-settings',
@@ -212,6 +245,7 @@ async function save() {
     )
     fill(result.settings)
     saved.value = true
+    tornDownCount.value = result.tornDown
     if (result.tornDown) await load()
   })
 }
@@ -275,7 +309,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
       <form class="pnl-form" @submit.prevent="save">
         <fieldset :disabled="pending || !settings" class="pv-fields">
           <label class="pv-check">
-            <input v-model="form.enabled" type="checkbox" name="enabled" />
+            <input v-model="form.enabled" type="checkbox" name="enabled" @change="invalidateSave" />
             Build previews for pull requests to the production branch
           </label>
           <div class="control-row">
@@ -290,7 +324,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
                   :step="form.ttlUnit === 'days' ? 0.1 : 1"
                   name="ttl"
                   aria-label="Preview lifetime"
-                  @input="ttlTouched = true"
+                  @input="onTtlInput"
                 />
                 <UiSelect
                   :model-value="form.ttlUnit"
@@ -307,13 +341,16 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               TTL {{ ttlLabel(settings.ttlSeconds) }} · allowed 1 hour to 90 days
             </span>
           </div>
+          <p v-if="saveRisk" class="pnl-note" role="alert">
+            Warning: saving {{ saveRisk }}. Existing previews may be torn down.
+          </p>
           <div>
             <div class="sec-t pv-vars-title">Preview variables</div>
             <p class="pnl-note">
               Previews never receive production variables, secrets or build secrets. Only these
               preview-specific variables are injected.
             </p>
-            <GitBuildVariables v-model="environment" @update:model-value="saved = false" />
+            <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
           </div>
         </fieldset>
         <div class="pv-foot">
@@ -327,13 +364,35 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
             Quota: {{ liveSlots }} live in this app · limits {{ quota?.appPreviewsMax ?? '—' }} app
             / {{ quota?.previewsMax ?? '—' }} total per team
           </span>
-          <span v-if="saved" class="pnl-note" role="status">Saved</span>
+          <span v-if="saved" class="pnl-note" role="status"
+            >Saved<template v-if="tornDownCount">
+              — {{ tornDownCount }} preview{{ tornDownCount === 1 ? '' : 's' }} torn down</template
+            ></span
+          >
           <div class="pnl-acts">
-            <UiButton size="sm" :disabled="pending" @click="run(load)">Reload</UiButton>
+            <UiButton size="sm" :disabled="pending" @click="reloadPreviews">Reload</UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending || !settings">
               Save preview settings
             </UiButton>
           </div>
+        </div>
+        <div
+          v-if="confirmSave && saveRisk"
+          class="pv-confirm"
+          role="alertdialog"
+          aria-label="Confirm preview settings save"
+        >
+          <span>
+            Save anyway? This {{ saveRisk }} and tears down existing previews{{
+              liveCount ? ` (${liveCount} live)` : ''
+            }}.
+          </span>
+          <UiButton size="sm" class="danger" type="submit" :disabled="pending"
+            >Confirm save</UiButton
+          >
+          <UiButton size="sm" type="button" :disabled="pending" @click="confirmSave = false"
+            >Cancel</UiButton
+          >
         </div>
       </form>
 
@@ -451,6 +510,14 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
 }
 .pv-foot .pnl-acts {
   margin-left: auto;
+}
+.pv-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 10px;
+  font-size: 13px;
 }
 .pv-right {
   text-align: right;

@@ -444,12 +444,14 @@ maybe('assets', () => {
       ).status
     ).toBe(201)
     await pool.query(
-      `update plane_asset_manifests set created_at=now() - interval '30 days'
+      `update plane_asset_manifests set created_at=now() - interval '30 days',
+          last_referenced_at=now() - interval '30 days'
         where team_id=$1 and digest=$2`,
       [raceTeam, manifestDigest]
     )
     await pool.query(
-      `update plane_asset_objects set created_at=now() - interval '30 days'
+      `update plane_asset_objects set created_at=now() - interval '30 days',
+          last_referenced_at=now() - interval '30 days'
         where team_id=$1 and digest=$2`,
       [raceTeam, objectDigest]
     )
@@ -475,11 +477,14 @@ maybe('assets', () => {
         bindings: [{ type: 'ASSETS', name: 'ASSETS', resourceId: manifestDigest }],
       }
     )
-    const [created, pruned] = await Promise.all([deploy, pruneAssets(pool, assets, 7)])
-    const deployWon = created.status === 201 && pruned.manifestsDeleted === 0
-    const pruneWon = created.status === 400 && pruned.manifestsDeleted === 1
+    const [created] = await Promise.all([deploy, pruneAssets(pool, assets, 7)])
+    const manifestKept = await assets.hasManifest(raceTeam, manifestDigest)
+    const deployWon = created.status === 201 && manifestKept
+    const pruneWon =
+      created.status === 400 &&
+      !manifestKept &&
+      JSON.stringify(created.body).includes('Asset manifest is not uploaded')
     expect(deployWon || pruneWon).toBe(true)
-    expect(await assets.hasManifest(raceTeam, manifestDigest)).toBe(deployWon)
   })
 
   it('serializes team deletion with asset uploads and removes the collected bytes', async () => {

@@ -425,6 +425,40 @@ describe('Backups → Apps', () => {
     expect(w.find('[data-policy-form]').exists()).toBe(false)
   })
 
+  it('removes a policy only after confirming the volume count', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) =>
+      opts?.method === 'DELETE' ? {} : listing([volume({ policy })])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Remove policy')!
+      .trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+      )
+    ).toBe(false)
+    expect(w.text()).toContain('Remove the backup policy from 1 volume?')
+    expect(w.text()).toContain('existing backups are kept')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Confirm remove policy')!
+      .trigger('click')
+    await flushPromises()
+    const del = api.mock.calls.find(
+      ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+    )!
+    expect(JSON.parse(del[1].body)).toEqual({ volumeIds: ['vol_pg'] })
+  })
+
   it('surfaces a refused run with its error', async () => {
     api.mockImplementation(async (path: string, opts?: { method?: string }) => {
       if (opts?.method === 'POST')

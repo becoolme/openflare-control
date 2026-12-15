@@ -231,6 +231,10 @@ export interface RetentionReport {
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
+  /** Store bytes with no asset metadata row, including upload-crash orphans
+   * and stale temporary write files. */
+  orphanedAssetManifestFilesDeleted: number
+  orphanedAssetObjectFilesDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
   containerUploadsDeleted: number
@@ -283,6 +287,8 @@ export function emptyRetentionReport(): RetentionReport {
     metricsDeleted: 0,
     assetManifestsDeleted: 0,
     assetObjectsDeleted: 0,
+    orphanedAssetManifestFilesDeleted: 0,
+    orphanedAssetObjectFilesDeleted: 0,
     browserArtifactsDeleted: 0,
     d1TransferArtifactsDeleted: 0,
     containerUploadsDeleted: 0,
@@ -732,7 +738,12 @@ async function pruneRetentionPass(
   if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
-    : { manifestsDeleted: 0, objectsDeleted: 0 }
+    : {
+        manifestsDeleted: 0,
+        objectsDeleted: 0,
+        orphanedManifestFilesDeleted: 0,
+        orphanedObjectFilesDeleted: 0,
+      }
   const browserArtifactsDeleted = browserArtifacts
     ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
     : 0
@@ -789,6 +800,8 @@ async function pruneRetentionPass(
     resourceHistoryDeleted: 0,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
+    orphanedAssetManifestFilesDeleted: assetsResult.orphanedManifestFilesDeleted,
+    orphanedAssetObjectFilesDeleted: assetsResult.orphanedObjectFilesDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
     containerUploadsDeleted: containerUploadsResult.expiredUploads,

@@ -14,6 +14,7 @@ import {
   rows,
 } from './context.js'
 import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from './apiKeys.js'
+import { assertNoPendingD1Work, withD1OpTransaction } from './services/d1Ops.js'
 
 const expires = opExpiresAt
 
@@ -111,29 +112,37 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/d1-ops', async (c) => {
     const cell = c.req.param('cellId')
     const body = parse(d1OpsInput, await readJson(c))
-    const [db] = await rows(
-      deps,
-      'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
-      [body.databaseId, cell]
-    )
-    if (!db) throw new OfControlError(404, 'D1 database not found')
     const id = randomUUID()
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-       values ($1,$2,$3,$4,$5,coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),$7,$8,$9,$10)`,
-      [
-        id,
+    // Same serialization as the dedicated per-resource endpoints: the row
+    // lock plus the pending-work assertion run in one transaction, so an
+    // op minted here cannot race structural work (or, for EXECUTE, run
+    // against a database whose restore/promote/import is still pending).
+    // EXECUTE exempts sibling EXECUTE ops, matching the query endpoint.
+    const seq = await withD1OpTransaction(deps, cell, body.databaseId, async (client, db) => {
+      await assertNoPendingD1Work(
+        client,
         cell,
         body.databaseId,
-        body.kind,
-        body.payload,
-        body.expiresAt ?? null,
-        db.team_id,
-        ...opSubmitterValues(opSubmitter(c)),
-      ]
-    )
-    const [op] = await rows(deps, 'select seq from plane_d1_ops where id=$1', [id])
-    return c.json({ data: { id, seq: Number(op!.seq), channel: 'd1' } }, 201)
+        body.kind === 'EXECUTE' ? { exceptKinds: ['EXECUTE'] } : {}
+      )
+      const inserted = await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,$3,$4,$5,coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),$7,$8,$9,$10)
+         returning seq`,
+        [
+          id,
+          cell,
+          body.databaseId,
+          body.kind,
+          body.payload,
+          body.expiresAt ?? null,
+          db.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
+      )
+      return Number(inserted.rows[0]!.seq)
+    })
+    return c.json({ data: { id, seq, channel: 'd1' } }, 201)
   })
 
   app.get('/api/v1/cells/:cellId/d1-ops', async (c) => {

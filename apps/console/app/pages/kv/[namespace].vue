@@ -440,9 +440,23 @@ const bulkMode = ref<'write' | 'delete' | null>(null)
 const bulkText = ref('')
 const bulkError = ref('')
 const bulkFile = ref<HTMLInputElement | null>(null)
+const confirmBulkDelete = ref(false)
+const bulkDeleteCount = ref(0)
+/** The exact distinct keys previewed at arm time; the confirmed submit
+ *  executes this snapshot, never a re-parse of possibly-changed text. */
+const bulkDeleteKeys = ref<string[]>([])
+function closeBulk() {
+  if (bulkAction.pending.value) return
+  bulkMode.value = null
+  confirmBulkDelete.value = false
+  bulkDeleteKeys.value = []
+}
 function openBulk(mode: 'write' | 'delete') {
   bulkText.value = ''
   bulkError.value = ''
+  confirmBulkDelete.value = false
+  bulkDeleteCount.value = 0
+  bulkDeleteKeys.value = []
   bulkMode.value = mode
 }
 async function chooseBulkFile(event: Event) {
@@ -450,6 +464,9 @@ async function chooseBulkFile(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  // Disarm before the async read so Confirm cannot fire on the old text.
+  confirmBulkDelete.value = false
+  bulkDeleteKeys.value = []
   bulkText.value = await file.text()
   bulkError.value = ''
 }
@@ -475,16 +492,48 @@ async function submitBulk() {
     bulkError.value = 'Base64-encoded entries are not supported here; use UTF-8 text values.'
     return
   }
-  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: items }, { inlineErrors: true })
+  // Mirror the plane's KV key rules so the preview never promises deletions
+  // the server would reject wholesale: non-empty strings, not "." or "..",
+  // at most 512 UTF-8 bytes.
+  const encoder = new TextEncoder()
+  if (
+    !write &&
+    items.some(
+      (item) =>
+        typeof item !== 'string' ||
+        item === '' ||
+        item === '.' ||
+        item === '..' ||
+        encoder.encode(item).byteLength > 512
+    )
+  ) {
+    bulkError.value =
+      'Keys to delete must be valid KV key names: non-empty strings up to 512 bytes, not "." or "..".'
+    return
+  }
+  if (!write && !confirmBulkDelete.value) {
+    bulkDeleteKeys.value = [...new Set(items as string[])]
+    bulkDeleteCount.value = bulkDeleteKeys.value.length
+    confirmBulkDelete.value = true
+    return
+  }
+  const deleteKeys = write ? null : [...bulkDeleteKeys.value]
+  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: deleteKeys }, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }
     toasts.ok(write ? keyCount(result.stored ?? items.length, 'written') : keyCount(result.deleted ?? 0, 'deleted'))
     bulkMode.value = null
     bulkText.value = ''
+    confirmBulkDelete.value = false
+    bulkDeleteKeys.value = []
     if (write) await loadKeys()
-    else removeLocally(items.filter((k): k is string => typeof k === 'string'))
-  } else if (op.status === 'PENDING') bulkMode.value = null
+    else removeLocally(deleteKeys ?? [])
+  } else if (op.status === 'PENDING') {
+    bulkMode.value = null
+    confirmBulkDelete.value = false
+    bulkDeleteKeys.value = []
+  }
   else bulkError.value = op.error ?? `Batch ${op.status.toLowerCase()}`
 }
 
@@ -559,6 +608,8 @@ watch([activeCell, nsId], () => {
   closeViewer()
   editorOpen.value = false
   bulkMode.value = null
+  confirmBulkDelete.value = false
+  bulkDeleteKeys.value = []
   confirmKey.value = null
   confirmSelected.value = false
   confirmNsDelete.value = false
@@ -703,11 +754,11 @@ watch([activeCell, nsId], () => {
       </div>
     </UiDialog>
 
-    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" @close="bulkMode = null">
+    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" @close="closeBulk">
       <template #title>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
         <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
-          <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
+          <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" @input="confirmBulkDelete = false" />
         </label>
         <div style="display: flex; gap: 8px; align-items: center">
           <input ref="bulkFile" type="file" accept=".json,application/json" hidden @change="chooseBulkFile" />
@@ -715,9 +766,24 @@ watch([activeCell, nsId], () => {
           <span class="dlg-hint">Up to {{ BULK_LIMIT }} entries.</span>
         </div>
         <p v-if="bulkError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ bulkError }}</p>
+        <div
+          v-if="confirmBulkDelete && bulkMode === 'delete'"
+          role="alertdialog"
+          aria-label="Confirm bulk delete"
+          style="font-size: 12.5px"
+        >
+          Delete {{ bulkDeleteCount }} {{ bulkDeleteCount === 1 ? 'key' : 'keys' }}? This cannot
+          be undone.
+        </div>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="bulkMode = null">Cancel</UiButton>
-          <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
+          <template v-if="confirmBulkDelete && bulkMode === 'delete'">
+            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">Back</UiButton>
+            <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">Confirm delete</UiButton>
+          </template>
+          <template v-else>
+            <UiButton variant="secondary" type="button" @click="closeBulk">Cancel</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
+          </template>
         </div>
       </form>
     </UiDialog>

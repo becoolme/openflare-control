@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  accountLinkBearerPath,
   accountLinkPage,
   canonicalPath,
   clearSessionCookies,
@@ -9,7 +10,6 @@ import {
   isLoopbackHost,
   memberPage,
   parseCookies,
-  publicAccountApi,
   publicStatic,
   readSessionToken,
   safeNext,
@@ -203,7 +203,7 @@ describe('redirect targets', () => {
     expect(publicStatic('/api/v1/cells')).toBe(false)
   })
 
-  it('recognizes account-link pages and public API routes', () => {
+  it('recognizes account-link pages and the account-link namespace', () => {
     const invite = 'ofi_' + 'c'.repeat(64)
     const reset = 'ofr_' + 'd'.repeat(64)
     expect(accountLinkPage(`/invite/${invite}`)).toBe(true)
@@ -218,21 +218,17 @@ describe('redirect targets', () => {
     expect(publicStatic(`/invite/${invite}`)).toBe(true)
     expect(publicStatic(`/reset-password/${reset}`)).toBe(true)
 
-    expect(publicAccountApi('POST', '/api/v1/invites/inspect')).toBe(true)
-    expect(publicAccountApi('POST', '/api/v1/invites/accept')).toBe(true)
-    expect(publicAccountApi('POST', '/api/v1/auth/password-reset')).toBe(true)
-    expect(publicAccountApi('POST', '/api/v1/auth/password-reset/complete')).toBe(true)
-    expect(publicAccountApi('GET', '/api/v1/invites/inspect')).toBe(false)
-    expect(publicAccountApi('post', '/api/v1/invites/inspect')).toBe(false)
-    expect(publicAccountApi('POST', '/api/v1/auth/sign-in')).toBe(false)
-    expect(publicAccountApi('POST', '/api/v1/invites/accept/extra')).toBe(false)
-    // Only the literal route receives the console's redemption proxy. Other
-    // spellings may decode to the same plane route, but they must never have
-    // the admin bearer attached by a classification the plane did not make.
-    expect(publicAccountApi('POST', '/api/v1/invites/inspect/')).toBe(false)
-    expect(publicAccountApi('POST', '/api/v1/invites//inspect')).toBe(false)
-    expect(publicAccountApi('POST', '/api/v1/%69nvites/inspect')).toBe(false)
-    expect(publicAccountApi('POST', '/api/v1/INVITES/inspect')).toBe(false)
+    // Setup and asking for a reset link stay public; other paths do not.
+    expect(publicStatic('/setup')).toBe(true)
+    expect(publicStatic('/forgot-password')).toBe(true)
+    expect(publicStatic('/setup/x')).toBe(false)
+    expect(publicStatic(`/invite/${invite}/extra`)).toBe(false)
+
+    expect(accountLinkBearerPath(`/invite/${invite}/extra`)).toBe(true)
+    expect(accountLinkBearerPath(`/%69nvite/${invite}`)).toBe(true)
+    expect(accountLinkBearerPath(`//reset-password/${reset}`)).toBe(true)
+    expect(accountLinkBearerPath('/invites')).toBe(false)
+    expect(accountLinkBearerPath('/settings')).toBe(false)
   })
 
   it('never copies an account-link path into a sign-in next target', () => {

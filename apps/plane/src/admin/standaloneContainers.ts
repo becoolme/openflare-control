@@ -72,7 +72,7 @@ import {
   hasPostgresTlsSecretFiles,
   postgresCommandUsesTlsSecretFiles,
 } from '../postgresTls.js'
-import { ensurePostgresTlsCa } from '../postgresTlsStore.js'
+import { ensurePostgresTlsCa, storePostgresServerCertificate } from '../postgresTlsStore.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import { pruneDeploymentHistory } from '../containerDeploymentHistory.js'
 import {
@@ -141,6 +141,7 @@ import {
   containerTemplate,
   createFromTemplateInput,
   expandTemplate,
+  migrateTemplateSpec,
   mysqlFamilyCredentialMigration,
   templateCatalogEntry,
   templateConnection,
@@ -1881,6 +1882,55 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     return run()
   }
 
+  /**
+   * A template spec migration that moves a container onto the platform-CA
+   * command must also issue the server certificate files that command reads:
+   * containers created before the platform CA never had them, and the
+   * command refuses to start without them. Runs before the deployment row
+   * so its frozen env snapshot carries the new files.
+   */
+  async function provisionMigratedPostgresTls(
+    client: PoolClient,
+    row: Row,
+    before: ContainerSpec,
+    after: ContainerSpec
+  ): Promise<boolean> {
+    if (
+      postgresCommandUsesTlsSecretFiles(before.command) ||
+      !postgresCommandUsesTlsSecretFiles(after.command)
+    )
+      return false
+    await storePostgresServerCertificate(client, deps.secrets, {
+      containerId: s(row.container_id),
+      name: s(row.name),
+      capabilities: await cellCapabilities(client, s(row.cluster_id)),
+    })
+    return true
+  }
+
+  /** Validate a spec that is about to become a deployment of `row`. */
+  async function assertDeployableSpec(
+    client: PoolClient,
+    row: Row,
+    spec: ContainerSpec,
+    team: string
+  ): Promise<void> {
+    const id = s(row.container_id)
+    // Rollback and retained-image patches re-sign a spec without passing
+    // the admission-time resolveImage path — re-prove the credential
+    // scope against the current credential, which may have narrowed or
+    // been deleted since the spec was first admitted (#915).
+    await assertSpecCredentialScope(deps, client, team, spec)
+    const secrets = await secretKeys(client, id)
+    assertContainerSpec(
+      spec,
+      secrets.map((x) => s(x.key))
+    )
+    await assertTcpPortsSupported(client, s(row.cluster_id), spec)
+    await assertRoutedPortsKept(client, id, spec)
+    await assertPublicPortsKept(client, id, spec)
+  }
+
   /** New deployment from a spec transform; validates against current secrets. */
   async function redeploy(
     c: Context,
@@ -1906,20 +1956,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           'Container is stopped; start it before restarting',
           'OF_CONTAINER_STOPPED'
         )
-      const spec = await next(row.spec as ContainerSpec, client, row)
-      // Rollback and retained-image patches re-sign a spec without passing
-      // the admission-time resolveImage path — re-prove the credential
-      // scope against the current credential, which may have narrowed or
-      // been deleted since the spec was first admitted (#915).
-      await assertSpecCredentialScope(deps, client, team, spec)
-      const secrets = await secretKeys(client, id)
-      assertContainerSpec(
-        spec,
-        secrets.map((x) => s(x.key))
+      const transformed = await next(row.spec as ContainerSpec, client, row)
+      // Every redeploy (patch, restart, rollback, vars, secrets) also
+      // carries a legacy PostgreSQL template spec forward to the current
+      // template command, so its next start migrates the data volume
+      // instead of keeping the pre-hardening setup.
+      const migration = migrateTemplateSpec(
+        row.template_id == null ? null : s(row.template_id),
+        transformed
       )
-      await assertTcpPortsSupported(client, s(row.cluster_id), spec)
-      await assertRoutedPortsKept(client, id, spec)
-      await assertPublicPortsKept(client, id, spec)
+      const spec = migration.spec
+      if (migration.migrated) await provisionMigratedPostgresTls(client, row, transformed, spec)
+      await assertDeployableSpec(client, row, spec, team)
       const dep = await insertContainerDeployment(
         client,
         deps.secrets,
@@ -1942,6 +1990,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                 preDeployDurationMs: opts.preDeploy.durationMs,
               }
             : {}),
+          ...(migration.migrated ? { templateSpecMigrated: 'postgres-application-role' } : {}),
           ...(audit.detail?.(spec) ?? {}),
         },
       })
@@ -3502,6 +3551,27 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // re-prove its credential scope against the live credential before
       // the container flips back to ACTIVE (#915).
       await assertSpecCredentialScope(deps, client, team, row.spec as ContainerSpec | null)
+      // Starting is a deployment boundary too: carry a legacy PostgreSQL
+      // template spec to the current template command in the same
+      // transaction, so the start that follows migrates its data volume.
+      const currentSpec = row.spec as ContainerSpec | null
+      const migration = currentSpec
+        ? migrateTemplateSpec(row.template_id == null ? null : s(row.template_id), currentSpec)
+        : null
+      let deploymentId = row.active_deployment_id == null ? null : s(row.active_deployment_id)
+      if (currentSpec && migration?.migrated) {
+        await provisionMigratedPostgresTls(client, row, currentSpec, migration.spec)
+        await assertDeployableSpec(client, row, migration.spec, team)
+        const dep = await insertContainerDeployment(
+          client,
+          deps.secrets,
+          id,
+          migration.spec,
+          'START',
+          actorOf(c)
+        )
+        deploymentId = s(dep.deployment_id)
+      }
       await client.query(
         `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
         [id]
@@ -3512,7 +3582,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         targetKind: 'container',
         targetId: id,
         detail: {
-          deploymentId: row.active_deployment_id == null ? null : s(row.active_deployment_id),
+          deploymentId,
+          ...(migration?.migrated ? { templateSpecMigrated: 'postgres-application-role' } : {}),
         },
       })
       return id

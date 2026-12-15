@@ -161,7 +161,10 @@ async function createInvite() {
 
 async function revokeInvite(invite: InviteInfo) {
   const result = await revokeAction.run(
-    () => consoleApi<{ invite: InviteInfo }>(`/api/v1/invites/${encodeURIComponent(invite.id)}`, { method: 'DELETE' }),
+    () =>
+      consoleApi<{ invite: InviteInfo }>(`/api/v1/invites/${encodeURIComponent(invite.id)}`, {
+        method: 'DELETE',
+      }),
     { success: () => t('users.invites.revoked') }
   )
   if (!result) return
@@ -171,9 +174,12 @@ async function revokeInvite(invite: InviteInfo) {
 async function issueResetLink(user: ConsoleUser) {
   const result = await resetAction.run(
     () =>
-      consoleApi<ResetLinkResult>(`/api/v1/users/${encodeURIComponent(user.login)}/password-reset-link`, {
-        method: 'POST',
-      }),
+      consoleApi<ResetLinkResult>(
+        `/api/v1/users/${encodeURIComponent(user.login)}/password-reset-link`,
+        {
+          method: 'POST',
+        }
+      ),
     { silent: true }
   )
   if (!result) return
@@ -329,7 +335,8 @@ function inviteRoleLabel(invite: InviteInfo) {
     >
       <form class="dlg-body" @submit.prevent="createInvite">
         <label
-          >{{ t('users.invites.email') }}<input
+          >{{ t('users.invites.email')
+          }}<input
             v-model.trim="inviteForm.email"
             type="email"
             class="inp"
@@ -338,14 +345,16 @@ function inviteRoleLabel(invite: InviteInfo) {
             maxlength="254"
         /></label>
         <label
-          >{{ t('users.invites.platformRole') }}<UiSelect v-model="inviteForm.platformRole">
+          >{{ t('users.invites.platformRole')
+          }}<UiSelect v-model="inviteForm.platformRole">
             <option value="member">{{ t('users.roles.member') }}</option>
             <option value="admin">{{ t('users.roles.admin') }}</option>
           </UiSelect></label
         >
         <template v-if="inviteForm.platformRole === 'member'">
           <label
-            >{{ t('users.invites.team') }}<UiSelect v-model="inviteForm.teamId">
+            >{{ t('users.invites.team')
+            }}<UiSelect v-model="inviteForm.teamId">
               <option value="">{{ t('users.invites.noTeam') }}</option>
               <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{
                 team.name
@@ -353,7 +362,8 @@ function inviteRoleLabel(invite: InviteInfo) {
             </UiSelect></label
           >
           <label v-if="inviteForm.teamId"
-            >{{ t('users.invites.teamRole') }}<UiSelect v-model="inviteForm.teamRole">
+            >{{ t('users.invites.teamRole')
+            }}<UiSelect v-model="inviteForm.teamRole">
               <option value="viewer">{{ t('users.teamRoles.viewer') }}</option>
               <option value="deployer">{{ t('users.teamRoles.deployer') }}</option>
             </UiSelect></label
@@ -364,7 +374,9 @@ function inviteRoleLabel(invite: InviteInfo) {
           {{ createAction.error.value }}
         </p>
         <div class="dlg-acts">
-          <UiButton type="button" @click="inviteDialogOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton type="button" @click="inviteDialogOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="createAction.pending.value">{{
             createAction.pending.value ? t('users.invites.creating') : t('users.invites.create')
           }}</UiButton>
@@ -374,7 +386,9 @@ function inviteRoleLabel(invite: InviteInfo) {
 
     <UiDialog
       :open="shownLink"
-      :title="shownLink?.kind === 'invite' ? t('users.link.inviteTitle') : t('users.link.resetTitle')"
+      :title="
+        shownLink?.kind === 'invite' ? t('users.link.inviteTitle') : t('users.link.resetTitle')
+      "
       width="520px"
       static
       @close="closeShownLink"
@@ -398,7 +412,9 @@ function inviteRoleLabel(invite: InviteInfo) {
         />
         <p class="muted">{{ t('users.link.expires', { at: fmtDate(shownLink.expiresAt) }) }}</p>
         <p v-if="shownLink.emailed" class="muted">{{ t('users.link.emailed') }}</p>
-        <p v-else-if="shownLink.kind === 'invite'" class="muted">{{ t('users.link.notEmailed') }}</p>
+        <p v-else-if="shownLink.kind === 'invite'" class="muted">{{
+          t('users.link.notEmailed')
+        }}</p>
         <div class="dlg-acts">
           <UiButton type="button" variant="primary" @click="copy(shownLink.link)">{{
             t('users.link.copy')

@@ -47,6 +47,8 @@ const consoleOnlyTypes = {
     'GitProviderId',
     'GitTargetType',
     'GitTargetInfo',
+    'GitConnectionCreateInput',
+    'GitConnectionPatchInput',
     'GitRepositoryBindingInfo',
     'GitDeploymentBuildLogTail',
     'GitDeploymentJobMetadata',

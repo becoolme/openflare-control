@@ -91,14 +91,14 @@ function assertSecurityHeaders(response: Response) {
   return response.text()
 }
 
-function postInspectWithHost(host: string) {
+function requestWithHost(method: string, path: string, host: string) {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = httpRequest(
       {
         host: '127.0.0.1',
         port: consolePort,
-        path: '/api/v1/invites/inspect',
-        method: 'POST',
+        path,
+        method,
         headers: {
           host,
           'content-type': 'application/json',
@@ -112,7 +112,7 @@ function postInspectWithHost(host: string) {
       }
     )
     req.on('error', reject)
-    req.end(JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }))
+    req.end(method === 'GET' ? undefined : JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }))
   })
 }
 
@@ -127,7 +127,13 @@ describe('console browser security headers', () => {
   it('uses no-referrer on account-link pages', async () => {
     const invite = 'ofi_' + 'a'.repeat(64)
     const reset = 'ofr_' + 'b'.repeat(64)
-    for (const path of [`/invite/${invite}`, `/reset-password/${reset}`, `/%69nvite/${invite}`]) {
+    for (const path of [
+      `/invite/${invite}`,
+      `/reset-password/${reset}`,
+      `/%69nvite/${invite}`,
+      // A malformed token renders the page's invalid-link state, not a redirect.
+      '/invite/not-a-token',
+    ]) {
       const response = await fetch(`http://127.0.0.1:${consolePort}${path}`)
       expect(response.status).toBe(200)
       expect(response.headers.get('referrer-policy')).toBe('no-referrer')
@@ -149,69 +155,36 @@ describe('console browser security headers', () => {
     await response.text()
   })
 
-  it('proxies exact public account-link routes without a session or caller credentials', async () => {
-    planeRequests.length = 0
-    const response = await fetch(`http://127.0.0.1:${consolePort}/api/v1/invites/inspect`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-openflare-console-request': '1',
-        authorization: 'Bearer ofp_' + 'e'.repeat(48),
-        cookie: 'of_session=ofs_' + 'a'.repeat(64),
-      },
-      body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
-    })
-    expect(response.status).toBe(200)
-    await response.text()
-    expect(planeRequests).toHaveLength(1)
-    expect(planeRequests[0]?.url).toBe('/api/v1/invites/inspect')
-    // The caller's bearer is gone; the console's admin identity vouches for
-    // the browser address so redemption rate limits stay per client.
-    expect(planeRequests[0]?.authorization).toBe('Bearer console-headers-token')
-    expect(planeRequests[0]?.cookie).toBeUndefined()
-    expect(planeRequests[0]?.clientIp).toBe('127.0.0.1')
-  })
-
-  it('does not proxy public account-link mutations without the console request header', async () => {
-    planeRequests.length = 0
-    const response = await fetch(`http://127.0.0.1:${consolePort}/api/v1/invites/inspect`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
-    })
-    expect(response.status).toBe(403)
-    await response.text()
-    expect(planeRequests).toHaveLength(0)
-  })
-
-  it('does not treat non-literal spellings as public redemption routes', async () => {
+  it('refuses account-link calls carrying a password or token over cleartext non-loopback HTTP', async () => {
     for (const path of [
-      '/api/v1/invites/inspect/',
-      '/api/v1/invites//inspect',
-      '/api/v1/%69nvites/inspect',
-      '/api/v1/INVITES/inspect',
+      '/api/v1/setup/verify',
+      '/api/v1/setup/complete',
+      '/api/v1/invites/inspect',
+      '/api/v1/invites/accept',
+      '/api/v1/auth/password-reset/complete',
+      '/api/v1/auth/password-reset//complete',
     ]) {
       planeRequests.length = 0
-      const response = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-openflare-console-request': '1',
-        },
-        body: JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }),
-      })
-      expect(response.status, path).toBe(401)
-      await response.text()
+      const response = await requestWithHost('POST', path, 'console.example.net')
+      expect(response.status, path).toBe(400)
+      expect(JSON.parse(response.body).error.code, path).toBe('OF_CONSOLE_INSECURE_ORIGIN')
       expect(planeRequests, path).toHaveLength(0)
     }
-  })
-
-  it('refuses public account-link mutations over cleartext non-loopback HTTP', async () => {
+    // Neither the setup status nor asking for a reset link carries a secret.
+    for (const [method, path] of [
+      ['GET', '/api/v1/setup'],
+      ['POST', '/api/v1/auth/password-reset'],
+    ] as const) {
+      planeRequests.length = 0
+      const response = await requestWithHost(method, path, 'console.example.net')
+      expect(response.status, path).toBe(200)
+      expect(planeRequests, path).toHaveLength(1)
+    }
+    // Loopback over plain HTTP is still allowed, as for sign-in.
     planeRequests.length = 0
-    const response = await postInspectWithHost('console.example.net')
-    expect(response.status).toBe(400)
-    expect(JSON.parse(response.body).error.code).toBe('OF_CONSOLE_INSECURE_ORIGIN')
-    expect(planeRequests).toHaveLength(0)
+    const local = await requestWithHost('POST', '/api/v1/invites/inspect', 'localhost')
+    expect(local.status).toBe(200)
+    expect(planeRequests).toHaveLength(1)
   })
 
   it('sets them on static assets', async () => {

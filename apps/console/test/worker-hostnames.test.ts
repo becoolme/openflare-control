@@ -129,10 +129,17 @@ describe('WorkerHostnames', () => {
     expect(w.emitted('copy')).toEqual([['demo.example.com']])
   })
 
-  it('emits remove with the hostname', async () => {
+  it('emits remove with the hostname only after confirmation', async () => {
     const w = setup()
     const remove = w.findAll('button').find((b) => b.text() === 'Remove')!
     await remove.trigger('click')
+    expect(w.emitted('remove')).toBeUndefined()
+    expect(w.text()).toContain('Remove api.example.com?')
+    expect(w.text().replace(/\s+/g, ' ')).toContain(
+      'DNS verification must be repeated to re-add it'
+    )
+    const confirm = w.findAll('button').find((b) => b.text() === 'Confirm remove')!
+    await confirm.trigger('click')
     expect(w.emitted('remove')).toEqual([['api.example.com']])
   })
 

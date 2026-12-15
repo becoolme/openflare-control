@@ -512,6 +512,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         FEATURES: { levels: [1, true] },
       })
       await panel.getByRole('button', { name: 'Remove FEATURES' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove FEATURES' }).click()
       const publish = post()
       await panel.getByRole('button', { name: 'Deploy changes' }).click()
       const receipt = await publish
@@ -1226,9 +1227,11 @@ maybe('console browser e2e (real chromium clicks)', () => {
         .fill('export default {fetch(){ return new Response("team") }}')
       expect((await api(harness.consolePort, 'PUT', grant, { role: 'viewer' })).status).toBe(200)
       await page.getByRole('button', { name: 'Publish source' }).click()
+      await page.getByRole('button', { name: 'Confirm publish' }).click()
       await page.getByText('Membership does not grant this operation').waitFor()
       expect((await api(harness.consolePort, 'PUT', grant, { role: 'deployer' })).status).toBe(200)
       await page.getByRole('button', { name: 'Publish source' }).click()
+      await page.getByRole('button', { name: 'Confirm publish' }).click()
       const status = await page.getByText(/Published revision/).textContent()
       const rev = Number(status?.match(/\d+/)?.[0])
       const state = await (await call(base(team) + '/deployment-state?revision=' + rev)).json()
@@ -2443,6 +2446,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .first()
       .getByRole('button', { name: /remove/i })
       .click()
+    await page.getByRole('button', { name: `Confirm remove ${freeHost}` }).click()
     const deadline = Date.now() + 10_000
     let gone = false
     while (Date.now() < deadline) {

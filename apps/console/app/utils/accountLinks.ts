@@ -1,22 +1,156 @@
-/** Client helpers for the single-use invitation and password-reset links.
- *  The token itself is only ever sent in the JSON body of the redemption
- *  request that needs it; helpers neither log nor store it. */
+/**
+ * Calls behind the signed-out account pages: first-run setup, invitations
+ * and password resets. The console server relays these routes to the plane
+ * without a session (server/session.mjs PUBLIC_ACCOUNT_ROUTES); the one-time
+ * token travels in the request body, never in a query string.
+ */
 
-export const INVITE_TOKEN = /^ofi_[0-9a-f]{64}$/
-export const RESET_TOKEN = /^ofr_[0-9a-f]{64}$/
-export const USERNAME_PATTERN = /^[a-z][a-z0-9_-]{0,62}$/
+export const PASSWORD_MIN_LENGTH = 12
 
-export interface InviteInspection {
-  email: string
-  platformRole: 'admin' | 'member'
-  teamId: string | null
-  teamName: string | null
-  teamRole: 'deployer' | 'viewer' | null
-  invitedBy: string
-  expiresAt: string | null
-  existingUser: boolean
+export interface AccountResult<T> {
+  ok: boolean
+  status: number
+  data?: T
+  code?: string
+  message?: string
+  retryAfter?: string | null
 }
 
+type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/** One relayed account call. Network failures come back as status 0. */
+export async function accountCall<T>(
+  path: string,
+  body?: unknown,
+  fetcher: typeof fetch = fetch
+): Promise<AccountResult<T>> {
+  try {
+    const res = await fetcher(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin',
+      headers:
+        body === undefined
+          ? { accept: 'application/json' }
+          : { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const parsed = (await res.json().catch(() => null)) as {
+      data?: T
+      error?: { code?: string; message?: string }
+    } | null
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: parsed?.data ?? undefined,
+      code: parsed?.error?.code,
+      message: parsed?.error?.message,
+      retryAfter: res.headers.get('retry-after'),
+    }
+  } catch {
+    return { ok: false, status: 0 }
+  }
+}
+
+/** Whether this installation still waits for its first-run setup. */
+export async function setupRequired(fetcher: typeof fetch = fetch): Promise<boolean> {
+  const result = await accountCall<{ required?: boolean }>('/api/v1/setup', undefined, fetcher)
+  return result.ok && result.data?.required === true
+}
+
+/** A password the plane would refuse for its length, before asking it. The
+ *  plane's own checks (the login inside the password, …) still apply. */
+export function passwordIssue(password: string, confirm: string, t: Translate): string | null {
+  if (password.length < PASSWORD_MIN_LENGTH)
+    return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (password !== confirm) return t('account.error.passwordMismatch')
+  return null
+}
+
+/** Localize the plane's small, stable set of password-policy rejections
+ *  (apps/plane/src/auth/password.ts passwordProblem). The API only has the
+ *  shared OF_PASSWORD_WEAK code, so an unfamiliar detail falls back to one
+ *  generic localized message instead of echoing plane copy into the page. */
+export function passwordProblemText(message: string, t: Translate): string {
+  // Case-insensitive, so a capitalization-only upstream edit keeps the
+  // specific reason; any real wording change falls back to the generic one.
+  const detail = message.trim().toLowerCase()
+  if (detail === `use at least ${PASSWORD_MIN_LENGTH} characters`)
+    return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
+  if (detail === 'password is too long') return t('account.error.passwordTooLong')
+  if (detail === 'the password must not contain the login')
+    return t('account.error.passwordContainsLogin')
+  if (detail === 'choose a password, not a member credential')
+    return t('account.error.passwordMemberCredential')
+  return t('account.error.passwordWeak')
+}
+
+/** The message for a failed account call. */
+export function accountError(result: AccountResult<unknown>, t: Translate): string {
+  if (result.status === 0) return t('signIn.error.consoleUnreachable')
+  if (result.status === 429) {
+    const seconds = Number(result.retryAfter)
+    return Number.isFinite(seconds) && seconds > 0
+      ? t('signIn.error.tooManySeconds', { seconds })
+      : t('signIn.error.tooMany')
+  }
+  switch (result.code) {
+    case 'OF_SETUP_TOKEN_INVALID':
+      return t('account.error.setupTokenInvalid')
+    case 'OF_SETUP_CLOSED':
+      return t('account.error.setupClosed')
+    case 'OF_INVITE_INVALID':
+      return t('account.error.inviteInvalid')
+    case 'OF_INVITE_EMAIL_MISMATCH':
+      return t('account.error.inviteEmailMismatch')
+    case 'OF_INVITE_NOTHING_TO_ADD':
+      return t('account.error.inviteNothingToAdd')
+    case 'OF_PASSWORD_RESET_INVALID':
+      return t('account.error.resetInvalid')
+    case 'OF_USER_EXISTS':
+      return t('account.error.loginTaken')
+    case 'OF_USER_EMAIL_TAKEN':
+      return t('account.error.emailTaken')
+    case 'OF_TEAM_EXISTS':
+      return t('account.error.teamTaken')
+    case 'OF_PASSWORD_WEAK':
+      return passwordProblemText(result.message ?? '', t)
+    case 'OF_CONSOLE_INSECURE_ORIGIN':
+      return t('account.error.insecureOrigin')
+  }
+  if (result.status === 400) return t('account.error.invalid')
+  if (result.status === 502 || result.status === 503) return t('signIn.error.unreachablePlane')
+  return t('account.error.generic')
+}
+
+/** Sign in after an account was created, so the page can go straight in.
+ *  Returns false when it did not work; the page then links to sign-in. */
+export async function signInAfter(
+  login: string,
+  password: string,
+  fetcher: typeof fetch = fetch
+): Promise<{ ok: boolean; secondFactorRequired?: boolean; kind?: string }> {
+  try {
+    const res = await fetcher('/api/v1/auth/sign-in', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+      body: JSON.stringify({ login, password }),
+    })
+    if (res.status !== 201) return { ok: false }
+    const body = (await res.json().catch(() => null)) as {
+      data?: { secondFactorRequired?: boolean; principal?: { kind?: string } }
+    } | null
+    return {
+      ok: true,
+      secondFactorRequired: body?.data?.secondFactorRequired === true,
+      kind: body?.data?.principal?.kind,
+    }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** A console user as `GET /api/v1/users` lists it (apps/plane/src/admin/users.ts mapUser). */
 export interface ConsoleUser {
   login: string
   email: string | null
@@ -32,6 +166,7 @@ export interface ConsoleUser {
   passwordUpdatedAt: string | null
 }
 
+/** An invitation as `GET /api/v1/invites` lists it (apps/plane/src/admin/invites.ts mapInvite). */
 export interface InviteInfo {
   id: string
   email: string
@@ -47,6 +182,8 @@ export interface InviteInfo {
   revokedAt: string | null
 }
 
+/** A freshly minted invitation or admin reset link. `url` is null when the
+ *  plane has no public console origin configured; `path` is always set. */
 export interface IssuedAccountLink {
   token?: string
   url: string | null
@@ -55,107 +192,13 @@ export interface IssuedAccountLink {
   emailSent?: boolean
 }
 
-/** Error envelope for the public account endpoints. `message` is plane copy
- *  and is only shown for cases the pages explicitly classify. */
-export class AccountLinkError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly code?: string,
-    readonly retryAfter?: number
-  ) {
-    super(message)
-  }
-}
-
-function retrySeconds(header: string | null): number | undefined {
-  const value = Number(header)
-  return Number.isFinite(value) && value > 0 ? Math.ceil(value) : undefined
-}
-
-/** POST one JSON body through the console server and unwrap `{data}`.
- *  Unlike consoleApi this never redirects the browser: the account-link
- *  pages are public and own every error state themselves. */
-export async function postConsoleJson<T>(path: string, body: unknown): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      // Belt and braces: the page response already sets no-referrer, but a
-      // bearer token must never depend on a future caller using this helper
-      // from a page with the console's ordinary referrer policy.
-      referrerPolicy: 'no-referrer',
-      headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
-      body: JSON.stringify(body),
-    })
-  } catch {
-    throw new AccountLinkError(0, 'console unreachable')
-  }
-  const envelope = (await response.json().catch(() => null)) as {
-    data?: T
-    error?: { message?: string; code?: string }
-  } | null
-  if (!response.ok) {
-    throw new AccountLinkError(
-      response.status,
-      envelope?.error?.message ?? `request failed: HTTP ${response.status}`,
-      envelope?.error?.code,
-      retrySeconds(response.headers.get('retry-after'))
-    )
-  }
-  return (envelope?.data ?? ({} as T)) as T
-}
-
-/** Fetch the session state without treating a 401 as a failure: an invite
- *  link can be opened either signed out or as the existing user it belongs to. */
-export async function currentConsoleSession(): Promise<{
-  principal?: { kind: 'admin' | 'member'; login: string }
-  secondFactorRequired?: boolean
-} | null> {
-  try {
-    const response = await fetch('/api/v1/auth/session', {
-      credentials: 'same-origin',
-      referrerPolicy: 'no-referrer',
-    })
-    if (!response.ok) return null
-    const envelope = (await response.json().catch(() => null)) as {
-      data?: {
-        principal?: { kind: 'admin' | 'member'; login: string }
-        secondFactorRequired?: boolean
-      }
-    } | null
-    return envelope?.data ?? null
-  } catch {
-    return null
-  }
-}
-
 /** The link handed to an operator. Prefer the plane's configured public URL;
- *  when the installation has none, the console origin the admin is using is
- *  the useful hand-over form of the relative path. The value is returned for
- *  one-time display only and is not persisted. */
+ *  without one, the console origin the admin is using turns the relative
+ *  path into something that can be handed over. For one-time display only:
+ *  never persisted. */
 export function presentAccountLink(link: IssuedAccountLink, origin?: string): string {
   if (link.url) return link.url
   if (!link.path.startsWith('/')) return link.path
   const base = origin ?? (typeof window !== 'undefined' ? window.location.origin : '')
   return base ? new URL(link.path, base).toString() : link.path
-}
-
-/** Localize the plane's small, stable set of password-policy rejections.
- *  The API has only the shared OF_PASSWORD_WEAK code, so an unfamiliar detail
- *  falls back to one generic localized policy error rather than being echoed
- *  into the page. */
-export function passwordProblemText(message: string, t: (key: string) => string): string {
-  // The detail is API data rather than page copy. Compare case-insensitively
-  // so a capitalization-only upstream copy edit does not lose the specific
-  // reason; any real wording change falls back to the generic localized one.
-  const detail = message.trim().toLowerCase()
-  if (detail === 'use at least 12 characters') return t('accountLinks.error.passwordLength')
-  if (detail === 'password is too long') return t('accountLinks.error.passwordTooLong')
-  if (detail === 'the password must not contain the login')
-    return t('accountLinks.error.passwordContainsLogin')
-  if (detail === 'choose a password, not a member credential')
-    return t('accountLinks.error.passwordMemberCredential')
-  return t('accountLinks.error.passwordWeak')
 }

@@ -2815,7 +2815,7 @@
       "patch": {
         "operationId": "patch_auth_profile",
         "summary": "Change your own email or display name",
-        "description": "Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN).",
+        "description": "Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN). Changing `email` (setting, replacing or clearing it) needs `currentPassword`: the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member). While the user has no password, a second-factor confirmation within the step-up policy's grace minutes also suffices. Without either, 403 OF_REAUTH_REQUIRED; a wrong `currentPassword` is 401 OF_REAUTH_FAILED and counts against the same buckets as `POST /api/v1/auth/password` (429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After; failures audited as `auth.reauth.failed`). Changing only `displayName`, or sending the current email again, needs no proof and ignores `currentPassword`. An email change spends the user's open self-service password reset links (links an owner or admin generated stay) and, with SMTP and CONSOLE_PUBLIC_ORIGIN configured, emails a notice to the old address. Audited as `user.profile.update`.",
         "tags": [
           "management"
         ],
@@ -2850,6 +2850,11 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "currentPassword": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
                   }
                 },
                 "additionalProperties": false
