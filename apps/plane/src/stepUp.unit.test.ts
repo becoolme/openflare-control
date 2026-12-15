@@ -110,6 +110,7 @@ const RECOMMENDED_GRACE = [
   'd1.database.export',
   'd1.database.export.download',
   'audit.read',
+  'containers.git.preview.link',
 ]
 
 describe('step-up action catalog', () => {
@@ -156,6 +157,18 @@ describe('step-up action catalog', () => {
       mutation: false,
       recommended: 'grace',
     })
+    expect(
+      stepUpActionForRoute(
+        'POST',
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link'
+      )
+    ).toMatchObject({
+      id: 'containers.git.preview.link',
+      category: 'sensitive_reads',
+      risk: 'high',
+      mutation: false,
+      recommended: 'grace',
+    })
     for (const [method, route, id] of [
       ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/export', 'd1.database.export'],
       [
@@ -170,6 +183,16 @@ describe('step-up action catalog', () => {
         mutation: false,
         recommended: 'grace',
       })
+  })
+
+  it('requires Recommended grace before decrypting a standalone app preview token', () => {
+    const id = 'containers.git.preview.link'
+    expect(requiredStepUp(id, recommendedPolicy())).toEqual({
+      action: id,
+      mode: 'grace',
+      graceMinutes: 5,
+    })
+    expect(effectivePolicy({ actions: {} }).actions[id]).toBe('grace')
   })
 
   it('binds only registered routes, each to exactly one action', () => {

@@ -526,10 +526,13 @@ hostnames and automatic app domains.
 `accessMode: TOKEN` remains the default and uses the same edge token flow:
 `POST …/previews/{id}/link` mints the share URL, the query token is exchanged
 for an `HttpOnly; Secure; SameSite=Lax` cookie and stripped, and only the token
-SHA-256 is published in the route index. The route-index lookup is generalized
-so container-owned preview routes carry the same access object as
-Worker-owned preview routes. `accessMode: PUBLIC` disables the gate. Tokens are
-erased when the preview becomes terminal.
+SHA-256 is published in the route index. Because that response carries the
+decrypted bearer token, the standalone-app link route is the
+`containers.git.preview.link` sensitive-read step-up action (Recommended
+`grace`). The route-index lookup is generalized so container-owned preview
+routes carry the same access object as Worker-owned preview routes.
+`accessMode: PUBLIC` disables the gate. Tokens are erased when the preview
+becomes terminal.
 
 ### 5. Teardown
 

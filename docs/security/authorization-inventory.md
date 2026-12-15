@@ -261,13 +261,15 @@ action; with no row stored the policy is `recommended`, which protects CLI
 login approval (`cli_auth.approve`), API key creation (`api_keys.create`) and
 MCP consent (`mcp.consent.approve`) among others.
 
-Sensitive reads include export surfaces expressed as POST because they start
-or mint an artifact rather than use GET. For an interactive console session,
-creating a D1 export and minting its download URL are the
+Sensitive reads include export or secret-bearing surfaces expressed as POST
+because they start or mint an artifact rather than use GET. For an interactive
+console session, creating a D1 export and minting its download URL are the
 `d1.database.export` and `d1.database.export.download` step-up actions
 (sensitive reads, Recommended `grace`). The signed artifact download URL
 itself stays a short-lived bearer capability outside `/api/v1`; the step-up
-control is on minting it.
+control is on minting it. Minting a protected standalone-app preview link is
+the `containers.git.preview.link` sensitive-read action (Recommended `grace`)
+because its response decrypts the preview access token.
 
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
@@ -489,6 +491,11 @@ the sealed preview-only variable set; secret entries are reduced to
 write-only build-environment draft so an omitted secret value keeps the stored
 one. Production container variables and secrets are never read or copied, and
 `allowResourceBindings` is rejected as an unknown key on this target.
+
+The link route is the deliberate exception because its share URL carries the
+preview access token. It is the `containers.git.preview.link` step-up action
+(sensitive reads, Recommended `grace`), so a stale interactive console session
+cannot decrypt that bearer token without a fresh second-factor proof.
 
 Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
 keys and a `containers:read` key on `PUT` get 403; a read key reaches the

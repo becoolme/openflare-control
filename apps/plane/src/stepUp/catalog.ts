@@ -579,6 +579,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a template database password',
       [`POST ${CONTAINER}/secrets/:key/reveal`],
     ],
+    [
+      'containers.git.preview.link',
+      'high',
+      'Create a standalone app preview link',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -830,12 +836,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Approve a standalone app preview',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/approve`],
-    ],
-    [
-      'containers.git.preview.link',
-      'low',
-      'Create a standalone app preview link',
-      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
     [
       'containers.git.preview.resume',

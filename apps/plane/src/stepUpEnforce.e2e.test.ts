@@ -543,6 +543,29 @@ maybe('step-up enforcement e2e', () => {
     }
   })
 
+  it('stale console sessions cannot decrypt standalone app preview access tokens', async () => {
+    const { secret } = await adminWithTotp()
+    const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    await expireGrace(token)
+
+    const path =
+      `/api/v1/cells/su-missing/teams/${team}/containers/missing-app` +
+      '/git-deploy/previews/pv000000000000000000000000/link'
+    const refused = await call('POST', path, session(token), {})
+    expect(refused.status, refused.text).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.git.preview.link',
+      mode: 'grace',
+      resource: path,
+    })
+
+    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+    const reached = await call('POST', path, session(token), {})
+    expect(reached.status, reached.text).toBe(404)
+    expect(reached.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+  })
+
   it('enrolling a factor does not open or extend the grace window', async () => {
     const since = await dbNow()
     const { login, credential } = await newDeployer('enroll-grace')
