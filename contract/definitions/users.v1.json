@@ -53,7 +53,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "evidence": ["apps/plane/src/users.e2e.test.ts", "apps/plane/src/profileEmail.e2e.test.ts"],
       "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
     },
     {
@@ -271,12 +271,12 @@
       "method": "PATCH",
       "path": "/api/v1/auth/profile",
       "io": "body",
-      "fields": ["displayName", "email"],
+      "fields": ["currentPassword", "displayName", "email"],
       "owner": "users",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules; src/profileEmail.e2e.test.ts covers the email change proof (current password, legacy credential, fresh step-up), its rate limit, spent reset links and the notice to the old address."
     },
     {
       "operation": "users.update",

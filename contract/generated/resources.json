@@ -8482,6 +8482,13 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.above-max-length",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.below-min-length",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.max-length",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.min-length",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.null",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.omit",
+        "derived.operation.PATCH_api_v1_auth_profile.body.currentPassword.wrong-type",
         "derived.operation.PATCH_api_v1_auth_profile.body.displayName.above-max-length",
         "derived.operation.PATCH_api_v1_auth_profile.body.displayName.below-min-length",
         "derived.operation.PATCH_api_v1_auth_profile.body.displayName.max-length",

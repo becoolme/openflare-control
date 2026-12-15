@@ -254,7 +254,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['invites.revoke', 'medium', 'Revoke an invitation', ['DELETE /api/v1/invites/:id']],
     [
       'auth.profile.update',
-      'medium',
+      'high',
       'Change your own email or display name',
       ['PATCH /api/v1/auth/profile'],
     ],

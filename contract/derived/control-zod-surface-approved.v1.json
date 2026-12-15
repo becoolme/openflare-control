@@ -19049,6 +19049,17 @@
       "typed": true,
       "bodyFields": [
         {
+          "path": "currentPassword",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        {
           "path": "displayName",
           "type": "string",
           "optional": true,
