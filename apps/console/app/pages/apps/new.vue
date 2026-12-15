@@ -539,7 +539,7 @@ const activeErrors = computed(() =>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
         <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
-        <template v-else-if="source === 'github'">Import a repository, review the build detection and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source === 'github'">Import a repository, preview detection when available, and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
