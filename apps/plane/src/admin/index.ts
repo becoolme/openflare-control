@@ -9,6 +9,7 @@ import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import {
+  CONSOLE_REQUEST_HEADER,
   LEGACY_BASIC_HEADER,
   authorizeSession,
   legacyBasicPermitted,
@@ -173,9 +174,16 @@ export function createAdminApp(deps: AdminDeps): Hono {
       c.set('masterPrincipal', true)
       c.set('auditActor', { kind: 'admin', id: 'master' })
       // The console relays a legacy Basic browser login with the admin
-      // token; that login cannot carry a second factor.
+      // token; that login cannot carry a second factor. Consoles predating
+      // the marker still send the console-request header on mutations, so
+      // treat that shape as the same legacy relay: otherwise a plane-first
+      // upgrade would keep password-only Basic alive until the console
+      // catches up.
+      const legacyBasicRelay =
+        c.req.header(LEGACY_BASIC_HEADER) === 'admin' ||
+        c.req.header(CONSOLE_REQUEST_HEADER) === '1'
       if (
-        c.req.header(LEGACY_BASIC_HEADER) === 'admin' &&
+        legacyBasicRelay &&
         !(await legacyBasicPermitted(normalizedDeps, { kind: 'admin', login: 'admin' }))
       )
         throw new OfControlError(

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, reactive, ref, useId } from 'vue'
 import type {
   GitBuildVariable,
   GitPreviewInfo,
@@ -35,6 +36,9 @@ const showClosed = ref(false)
 const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
+const ttlError = ref('')
+const ttlInputId = `worker-preview-ttl-${useId()}`
+const ttlErrorId = `${ttlInputId}-error`
 const saved = ref(false)
 const tornDownCount = ref(0)
 const confirmSave = ref(false)
@@ -50,8 +54,9 @@ const liveCount = computed(() => previews.value.filter((p) => LIVE.includes(p.st
 const saveRisk = computed(() => {
   if (!settings.value?.enabled) return ''
   if (!form.enabled) return t('gitPreviews.risk.turnsOff')
-  const nextSeconds = Math.min(90, Math.max(1, Math.round(form.ttlDays))) * 86400
-  if (nextSeconds < settings.value.ttlSeconds) return t('gitPreviews.risk.shortensLifetime')
+  const nextSeconds = ttlSecondsFromForm()
+  if (nextSeconds !== null && nextSeconds < settings.value.ttlSeconds)
+    return t('gitPreviews.risk.shortensLifetime')
   return ''
 })
 
@@ -76,14 +81,30 @@ async function load() {
   previews.value = list.previews
 }
 
-async function run(fn: () => Promise<void>) {
+async function focusTtl() {
+  await nextTick()
+  document.getElementById(ttlInputId)?.focus()
+}
+
+function ttlSecondsFromForm(): number | null {
+  const days = Number(form.ttlDays)
+  if (!Number.isInteger(days) || days < 1 || days > 90) return null
+  return days * 86400
+}
+
+async function run(fn: () => Promise<void>, ttlValidation = false) {
   if (pending.value) return
   error.value = ''
+  ttlError.value = ''
   pending.value = true
   try {
     await fn()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    const message = e instanceof Error ? e.message : String(e)
+    if (ttlValidation && /ttl|lifetime/i.test(message)) {
+      ttlError.value = message
+      await focusTtl()
+    } else error.value = message
   } finally {
     pending.value = false
   }
@@ -108,7 +129,19 @@ async function reloadPreviews() {
   invalidateSave()
   await run(load)
 }
+function onTtlInput() {
+  ttlError.value = ''
+  invalidateSave()
+}
+
 async function save() {
+  const ttlSeconds = ttlSecondsFromForm()
+  if (ttlSeconds === null) {
+    ttlError.value = t('gitPreviews.lifetimeInvalid')
+    error.value = ''
+    await focusTtl()
+    return
+  }
   if (saveRisk.value && !confirmSave.value) {
     confirmSave.value = true
     return
@@ -121,7 +154,7 @@ async function save() {
         method: 'PUT',
         body: {
           enabled: form.enabled,
-          ttlSeconds: Math.min(90, Math.max(1, Math.round(form.ttlDays))) * 86400,
+          ttlSeconds,
           approvalLabel: form.approvalLabel.trim() || null,
           accessMode: form.accessMode,
           allowResourceBindings: form.allowResourceBindings,
@@ -133,7 +166,7 @@ async function save() {
     saved.value = true
     tornDownCount.value = result.tornDown
     if (result.tornDown) await load()
-  })
+  }, true)
 }
 
 function replace(next: GitPreviewInfo) {
@@ -205,13 +238,19 @@ const label = (status: string) => {
           <label class="control-field"
             >{{ t('gitPreviews.lifetimeDays') }}
             <input
+              :id="ttlInputId"
               v-model.number="form.ttlDays"
               type="number"
               min="1"
               max="90"
               name="ttl"
-              @input="invalidateSave"
+              :aria-invalid="ttlError ? 'true' : undefined"
+              :aria-describedby="ttlError ? ttlErrorId : undefined"
+              @input="onTtlInput"
           /></label>
+          <p v-if="ttlError" :id="ttlErrorId" role="alert" class="pv-field-error">
+            {{ ttlError }}
+          </p>
           <label class="control-field"
             >{{ t('gitPreviews.forkApprovalLabel') }}
             <input

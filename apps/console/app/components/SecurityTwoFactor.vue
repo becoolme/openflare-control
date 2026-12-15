@@ -106,9 +106,21 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await reload()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (!legacyBasicAuth.value) await run(reload)
+  if (!legacyBasicAuth.value) await loadInitial()
 })
 
 function closeForms() {
@@ -335,7 +347,17 @@ const proofLabel: Record<ProofMethod, string> = {
       >Set up a passkey or an authenticator app to continue. The security policy requires a second
       factor for this account; the rest of the console is unavailable until one is on.</UiBanner
     >
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error" role="alert"
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
+    >
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!status && !error" :lines="2" />
 

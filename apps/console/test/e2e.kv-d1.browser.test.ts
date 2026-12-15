@@ -315,12 +315,13 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     return (res.body.data as unknown as { namespaces: { title: string }[] }).namespaces
   }
 
-  async function openPage(path: string): Promise<Page> {
+  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort)
     contexts.push(ctx)
     const origin = `http://127.0.0.1:${h.consolePort}`
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const page = await ctx.newPage()
+    if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -741,6 +742,75 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(rowOf(`alpha-db-${suffix}`))
     expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
   }, 60_000)
+
+  it('D1 list and detail mark failed stats unavailable and retry them', async () => {
+    for (let i = 0; i < 101; i++) {
+      await createD1(`part-${suffix}-${String(i).padStart(3, '0')}`)
+    }
+    const listResponse = await api(h.consolePort, 'GET', `${base}/d1/databases`)
+    const databases = (listResponse.body.data as { databases: Record<string, string>[] }).databases
+    const failed = databases[0]!
+    const failedName = failed.name!
+    const databaseCount = databases.length
+    let failStats = true
+    const statsPath = `${base}/d1/databases/${failed.database_id}/stats`
+    const page = await openPage('/d1', async (newPage) => {
+      await newPage.route(
+        (url) => url.pathname === statsPath,
+        (route) => {
+          if (!failStats) return route.continue()
+          return route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'stats temporarily unavailable' } }),
+          })
+        }
+      )
+    })
+    const rowOf = (name: string) =>
+      page.locator('tbody tr').filter({ has: page.getByRole('link', { name, exact: true }) })
+
+    await shown(rowOf(failedName))
+    await expect
+      .poll(() => rowOf(failedName).innerText(), { timeout: 15_000 })
+      .toContain('unavailable')
+    expect(await rowOf(failedName).innerText()).not.toContain('0 pending')
+    await expect
+      .poll(() => page.locator('.card.met', { hasText: 'Storage' }).innerText())
+      .toContain(`partial — stats reported for 99 of ${databaseCount} databases`)
+    await shown(page.locator('[data-d1-stats-error]'))
+    expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
+      '1 database excluded from totals'
+    )
+    await shown(page.getByText('Stats shown for the first 100 databases.'))
+
+    failStats = false
+    await page.locator('[data-d1-stats-error]').getByRole('button', { name: 'Retry' }).click()
+    await expect
+      .poll(() => rowOf(failedName).innerText(), { timeout: 15_000 })
+      .toContain('0 pending')
+    expect(await rowOf(failedName).innerText()).not.toContain('unavailable')
+    await expect
+      .poll(() => page.locator('.card.met', { hasText: 'Storage' }).innerText())
+      .toContain(`partial — stats reported for 100 of ${databaseCount} databases`)
+
+    failStats = true
+    await rowOf(failedName).getByRole('link', { name: failedName, exact: true }).click()
+    await page.waitForURL(`**/d1/${failedName}?id=${failed.database_id}`)
+    await shown(page.locator('[data-d1-stats-error]'))
+    expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
+      'stats temporarily unavailable'
+    )
+    const sizeMetric = page.locator('.card.met', { hasText: 'Database size' })
+    expect(await sizeMetric.innerText()).toContain('stats unavailable')
+    expect(await sizeMetric.innerText()).not.toContain('not reported yet')
+    const operationsMetric = page.locator('.card.met', { hasText: 'Operations' })
+    expect(await operationsMetric.innerText()).toContain('stats unavailable')
+    expect(await operationsMetric.innerText()).not.toContain('last never')
+    failStats = false
+    await page.locator('[data-d1-stats-error]').getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => page.locator('[data-d1-stats-error]').count()).toBe(0)
+  }, 90_000)
 
   it('D1 detail: tabs, console (button + ⌘/Ctrl+Enter, multi-statement, history, export), raw json, create table, table explorer, cell viewer, Copy ID', async () => {
     const db = await createD1(`main-db-${suffix}`)

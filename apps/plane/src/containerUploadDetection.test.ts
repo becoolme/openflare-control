@@ -1,7 +1,11 @@
 import { gzipSync } from 'node:zlib'
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { ContainerUploadArchiveError, detectUploadedAppBuild } from './containerUploadDetection.js'
+import {
+  ContainerUploadArchiveError,
+  ContainerUploadDetectionAbortedError,
+  detectUploadedAppBuild,
+} from './containerUploadDetection.js'
 
 interface TarFile {
   name: string
@@ -381,5 +385,74 @@ describe('tar parser edge cases', () => {
       },
     })
     await expect(detectUploadedAppBuild(source)).rejects.toThrow('upload stream failed')
+  })
+
+  it('cancels promptly when the caller signal aborts mid-stream', async () => {
+    // A source that never emits: without the abort wiring the pending read
+    // would wait forever (and a real highly-compressible upload would keep
+    // inflating to the decompressed cap instead).
+    const source = new Readable({
+      read() {
+        // Intentionally stall: the abort must destroy the stream.
+      },
+    })
+    const controller = new AbortController()
+    const started = Date.now()
+    const detection = detectUploadedAppBuild(source, { signal: controller.signal })
+    const rejection = expect(detection).rejects.toBeInstanceOf(ContainerUploadDetectionAbortedError)
+    setTimeout(() => controller.abort(), 20)
+    await rejection
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(source.destroyed).toBe(true)
+  })
+
+  it('cancels when the signal aborts after the first bytes of a compressible archive', async () => {
+    // One real entry whose entry data expands far beyond its compressed
+    // size, delivered slowly: aborting must win over finishing the entry.
+    let releaseSecondRead: (() => void) | undefined
+    const secondRead = new Promise<void>((resolve) => {
+      releaseSecondRead = resolve
+    })
+    const body = gzip([{ name: 'zeros.bin', content: Buffer.alloc(1024 * 1024) }])
+    const source = Readable.from(
+      (async function* () {
+        yield body.subarray(0, 64)
+        await secondRead
+        yield body.subarray(64)
+      })()
+    )
+    const controller = new AbortController()
+    const detection = detectUploadedAppBuild(source, { signal: controller.signal })
+    const rejection = expect(detection).rejects.toBeInstanceOf(ContainerUploadDetectionAbortedError)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    controller.abort()
+    await rejection
+    expect(source.destroyed).toBe(true)
+    releaseSecondRead?.()
+  })
+
+  it('rejects before reading when the signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const source = stream(gzip([{ name: 'package.json', content: '{}' }]))
+    await expect(
+      detectUploadedAppBuild(source, { signal: controller.signal })
+    ).rejects.toBeInstanceOf(ContainerUploadDetectionAbortedError)
+    expect(source.destroyed).toBe(true)
+  })
+
+  it('returns the identical result when the signal never aborts', async () => {
+    const body = gzip([
+      {
+        name: 'package.json',
+        content: JSON.stringify({ dependencies: { vite: '^6.0.0' } }),
+      },
+      { name: 'index.html', content: '<div id="app"></div>\n' },
+    ])
+    const controller = new AbortController()
+    const withSignal = await detectUploadedAppBuild(stream(body), { signal: controller.signal })
+    const withoutSignal = await detectUploadedAppBuild(stream(body))
+    expect(withSignal).toEqual(withoutSignal)
+    expect(withSignal.plan.ok).toBe(true)
   })
 })

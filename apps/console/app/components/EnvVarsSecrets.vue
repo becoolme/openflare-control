@@ -1,6 +1,13 @@
 <script setup lang="ts">
+import { reactive, ref, useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { formatEnvFile, parseEnvFile, type EnvFileError } from '~/utils/envFile'
+import {
+  focusControlById,
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
 /**
  * Vars + secrets editor shared by Workers and standalone containers. Both
  * expose `PUT/DELETE <path>/vars/:key` and `<path>/secrets/:key` with a
@@ -31,6 +38,46 @@ const keyRe = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 function validKey(key: string) {
   return keyRe.test(key)
 }
+const idPrefix = `env-${useId()}`
+const fieldErrors = reactive({
+  newVarKey: '',
+  newVarValue: '',
+  newSecretKey: '',
+  newSecretValue: '',
+  editVarValue: '',
+  editSecretValue: '',
+})
+const varAddForm = ref<HTMLFormElement | null>(null)
+const secretAddForm = ref<HTMLFormElement | null>(null)
+
+function clearFieldError(field: keyof typeof fieldErrors) {
+  fieldErrors[field] = ''
+}
+
+async function keyServerError(kind: 'var' | 'secret', phase: 'add' | 'edit') {
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['value', ['value']],
+    ['key', ['key', 'already used']],
+  ] as const)
+  if (!field || !isFieldValidationStatus(detail?.status)) return
+  if (phase === 'edit') {
+    fieldErrors[kind === 'var' ? 'editVarValue' : 'editSecretValue'] = message
+    await focusControlById(`${idPrefix}-edit-${kind}-value`)
+    return
+  }
+  if (field === 'key') {
+    fieldErrors[kind === 'var' ? 'newVarKey' : 'newSecretKey'] = message
+    await focusFirstInvalidControl(kind === 'var' ? varAddForm.value : secretAddForm.value)
+  } else if (kind === 'secret') {
+    fieldErrors.newSecretValue = message
+    await focusFirstInvalidControl(secretAddForm.value)
+  } else {
+    fieldErrors.newVarValue = message
+    await focusFirstInvalidControl(varAddForm.value)
+  }
+}
 
 // The write endpoints already publish the config and return its revision.
 const publication = ref<{ cell: string; revision: number | null } | null>(null)
@@ -54,8 +101,10 @@ const newVarKey = ref('')
 const newVarValue = ref('')
 async function addVar() {
   const key = newVarKey.value.trim()
+  fieldErrors.newVarKey = ''
   if (!validKey(key)) {
-    toasts.err(t('envVars.error.varKey'))
+    fieldErrors.newVarKey = t('envVars.error.varKey')
+    await focusFirstInvalidControl(varAddForm.value)
     return
   }
   const done = await action.run(
@@ -69,7 +118,7 @@ async function addVar() {
     newVarKey.value = ''
     newVarValue.value = ''
     emit('changed')
-  }
+  } else await keyServerError('var', 'add')
 }
 const confirmVarRemove = ref<string | null>(null)
 const confirmSecretRemove = ref<string | null>(null)
@@ -91,8 +140,10 @@ function startEditVar(v: { key: string; value: string }) {
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
+  fieldErrors.editVarValue = ''
 }
 async function saveVar(key: string) {
+  fieldErrors.editVarValue = ''
   const done = await action.run(
     () =>
       writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
@@ -103,7 +154,7 @@ async function saveVar(key: string) {
   if (done !== undefined) {
     editingVar.value = null
     emit('changed')
-  }
+  } else await keyServerError('var', 'edit')
 }
 
 /* ---------- secrets ---------- */
@@ -112,12 +163,12 @@ const newSecretValue = ref('')
 const newSecretAsFile = ref(false)
 async function addSecret() {
   const key = newSecretKey.value.trim()
-  if (!validKey(key)) {
-    toasts.err(t('envVars.error.secretKey'))
-    return
-  }
-  if (!newSecretValue.value) {
-    toasts.err(t('envVars.error.secretEmpty'))
+  fieldErrors.newSecretKey = ''
+  fieldErrors.newSecretValue = ''
+  if (!validKey(key)) fieldErrors.newSecretKey = t('envVars.error.secretKey')
+  if (!newSecretValue.value) fieldErrors.newSecretValue = t('envVars.error.secretEmpty')
+  if (fieldErrors.newSecretKey || fieldErrors.newSecretValue) {
+    await focusFirstInvalidControl(secretAddForm.value)
     return
   }
   const body =
@@ -133,7 +184,7 @@ async function addSecret() {
     newSecretValue.value = ''
     newSecretAsFile.value = false
     emit('changed')
-  }
+  } else await keyServerError('secret', 'add')
 }
 async function removeSecret(key: string) {
   confirmSecretRemove.value = null
@@ -154,10 +205,13 @@ function startEditSecret(key: string) {
   editingVar.value = null
   editingSecret.value = key
   editSecretValue.value = ''
+  fieldErrors.editSecretValue = ''
 }
 async function saveSecret(key: string) {
+  fieldErrors.editSecretValue = ''
   if (!editSecretValue.value) {
-    toasts.err(t('envVars.error.secretEmpty'))
+    fieldErrors.editSecretValue = t('envVars.error.secretEmpty')
+    await focusControlById(`${idPrefix}-edit-secret-value`)
     return
   }
   const body =
@@ -172,7 +226,7 @@ async function saveSecret(key: string) {
     editingSecret.value = null
     editSecretValue.value = ''
     emit('changed')
-  }
+  } else await keyServerError('secret', 'edit')
 }
 
 /* ---------- .env bulk paste ---------- */
@@ -278,13 +332,26 @@ async function copyEnv() {
           <td class="mono" style="width: 220px">{{ v.key }}</td>
           <td v-if="editingVar === v.key" class="mono sm">
             <input
+              :id="`${idPrefix}-edit-var-value`"
               v-model="editVarValue"
               class="mono kv-edit"
               :aria-label="t('envVars.newValueFor', { key: v.key })"
+              :aria-invalid="fieldErrors.editVarValue ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.editVarValue ? `${idPrefix}-edit-var-value-error` : undefined
+              "
               autofocus
+              @input="clearFieldError('editVarValue')"
               @keydown.enter.prevent="saveVar(v.key)"
               @keydown.esc.prevent="editingVar = null"
             />
+            <span
+              v-if="fieldErrors.editVarValue"
+              :id="`${idPrefix}-edit-var-value-error`"
+              role="alert"
+              class="kv-error"
+              >{{ fieldErrors.editVarValue }}</span
+            >
           </td>
           <td v-else class="mono sm" style="word-break: break-all">{{ v.value }}</td>
           <td class="kv-acts">
@@ -340,19 +407,47 @@ async function copyEnv() {
       </tbody>
     </table>
     <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noVars') }}</p>
-    <form class="kv-add" @submit.prevent="addVar">
-      <input
-        v-model="newVarKey"
-        class="mono"
-        placeholder="KEY"
-        :aria-label="t('envVars.variableName')"
-      />
-      <input
-        v-model="newVarValue"
-        class="mono"
-        :placeholder="t('envVars.valuePlaceholder')"
-        :aria-label="t('envVars.variableValue')"
-      />
+    <form ref="varAddForm" class="kv-add" @submit.prevent="addVar">
+      <span class="kv-control">
+        <input
+          :id="`${idPrefix}-new-var-key`"
+          v-model="newVarKey"
+          class="mono"
+          placeholder="KEY"
+          :aria-label="t('envVars.variableName')"
+          :aria-invalid="fieldErrors.newVarKey ? 'true' : undefined"
+          :aria-describedby="fieldErrors.newVarKey ? `${idPrefix}-new-var-key-error` : undefined"
+          @input="clearFieldError('newVarKey')"
+        />
+        <span
+          v-if="fieldErrors.newVarKey"
+          :id="`${idPrefix}-new-var-key-error`"
+          role="alert"
+          class="kv-error"
+          >{{ fieldErrors.newVarKey }}</span
+        >
+      </span>
+      <span class="kv-control">
+        <input
+          :id="`${idPrefix}-new-var-value`"
+          v-model="newVarValue"
+          class="mono"
+          :placeholder="t('envVars.valuePlaceholder')"
+          :aria-label="t('envVars.variableValue')"
+          :aria-invalid="fieldErrors.newVarValue ? 'true' : undefined"
+          :aria-describedby="
+            fieldErrors.newVarValue ? `${idPrefix}-new-var-value-error` : undefined
+          "
+          @input="clearFieldError('newVarValue')"
+        />
+        <span
+          v-if="fieldErrors.newVarValue"
+          :id="`${idPrefix}-new-var-value-error`"
+          role="alert"
+          class="kv-error"
+          >{{ fieldErrors.newVarValue }}</span
+        >
+      </span>
       <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addVar') }}</UiButton
       >
@@ -376,16 +471,29 @@ async function copyEnv() {
           <td class="mono" style="width: 220px">{{ k }}</td>
           <td v-if="editingSecret === k" class="mono sm">
             <input
+              :id="`${idPrefix}-edit-secret-value`"
               v-model="editSecretValue"
               type="password"
               class="mono kv-edit"
               :placeholder="t('envVars.newSecretValue')"
               :aria-label="t('envVars.newValueForSecret', { key: k })"
               autocomplete="new-password"
+              :aria-invalid="fieldErrors.editSecretValue ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.editSecretValue ? `${idPrefix}-edit-secret-value-error` : undefined
+              "
               autofocus
+              @input="clearFieldError('editSecretValue')"
               @keydown.enter.prevent="saveSecret(k)"
               @keydown.esc.prevent="editingSecret = null"
             />
+            <span
+              v-if="fieldErrors.editSecretValue"
+              :id="`${idPrefix}-edit-secret-value-error`"
+              role="alert"
+              class="kv-error"
+              >{{ fieldErrors.editSecretValue }}</span
+            >
           </td>
           <td v-else class="mono sm dim"
             >••••••••<span
@@ -448,21 +556,51 @@ async function copyEnv() {
       </tbody>
     </table>
     <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noSecrets') }}</p>
-    <form class="kv-add" @submit.prevent="addSecret">
-      <input
-        v-model="newSecretKey"
-        class="mono"
-        placeholder="KEY"
-        :aria-label="t('envVars.secretName')"
-      />
-      <input
-        v-model="newSecretValue"
-        type="password"
-        class="mono"
-        :placeholder="t('envVars.secretValuePlaceholder')"
-        :aria-label="t('envVars.secretValue')"
-        autocomplete="new-password"
-      />
+    <form ref="secretAddForm" class="kv-add" @submit.prevent="addSecret">
+      <span class="kv-control">
+        <input
+          :id="`${idPrefix}-new-secret-key`"
+          v-model="newSecretKey"
+          class="mono"
+          placeholder="KEY"
+          :aria-label="t('envVars.secretName')"
+          :aria-invalid="fieldErrors.newSecretKey ? 'true' : undefined"
+          :aria-describedby="
+            fieldErrors.newSecretKey ? `${idPrefix}-new-secret-key-error` : undefined
+          "
+          @input="clearFieldError('newSecretKey')"
+        />
+        <span
+          v-if="fieldErrors.newSecretKey"
+          :id="`${idPrefix}-new-secret-key-error`"
+          role="alert"
+          class="kv-error"
+          >{{ fieldErrors.newSecretKey }}</span
+        >
+      </span>
+      <span class="kv-control">
+        <input
+          :id="`${idPrefix}-new-secret-value`"
+          v-model="newSecretValue"
+          type="password"
+          class="mono"
+          :placeholder="t('envVars.secretValuePlaceholder')"
+          :aria-label="t('envVars.secretValue')"
+          autocomplete="new-password"
+          :aria-invalid="fieldErrors.newSecretValue ? 'true' : undefined"
+          :aria-describedby="
+            fieldErrors.newSecretValue ? `${idPrefix}-new-secret-value-error` : undefined
+          "
+          @input="clearFieldError('newSecretValue')"
+        />
+        <span
+          v-if="fieldErrors.newSecretValue"
+          :id="`${idPrefix}-new-secret-value-error`"
+          role="alert"
+          class="kv-error"
+          >{{ fieldErrors.newSecretValue }}</span
+        >
+      </span>
       <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addSecret') }}</UiButton
       >
@@ -546,6 +684,16 @@ async function copyEnv() {
 }
 .kv-edit {
   width: 100%;
+}
+.kv-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.kv-error {
+  color: var(--err);
+  font-size: 12px;
 }
 .kv-file {
   grid-column: 2 / -1;

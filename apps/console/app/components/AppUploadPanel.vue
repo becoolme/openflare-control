@@ -43,6 +43,7 @@ import {
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
 import { formatBytes } from '~/utils/format'
+import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 
 const props = withDefaults(
   defineProps<{
@@ -232,6 +233,7 @@ onMounted(() => {
 /* ---------- create form ---------- */
 const draftName = ref('')
 const port = ref(8080)
+const fieldErrors = reactive({ name: '', port: '' })
 
 const detectedPort = computed(() => plan.value?.port ?? plan.value?.detection?.port ?? null)
 
@@ -251,21 +253,29 @@ watch(
 )
 
 function onPortInput() {
+  fieldErrors.port = ''
   portEdited.value = true
   if (plan.value?.strategy !== 'generated') return
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535) return
   overrides.value = { ...overrides.value, port: port.value }
 }
 
-function formError(): string | null {
-  if (props.mode !== 'create') return null
+function validateCreateFields(): boolean {
+  fieldErrors.name = ''
+  fieldErrors.port = ''
+  if (props.mode !== 'create') return true
   const name = draftName.value.trim()
   if (!DNS_LABEL.test(name))
-    return 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-  if (isReservedAppName(name)) return `"${name}" is reserved by the console; pick another name.`
+    fieldErrors.name = 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+  else if (isReservedAppName(name))
+    fieldErrors.name = `"${name}" is reserved by the console; pick another name.`
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535)
-    return 'Container port must be between 1 and 65535.'
-  return null
+    fieldErrors.port = 'Container port must be between 1 and 65535.'
+  return !fieldErrors.name && !fieldErrors.port
+}
+
+async function focusInvalidCreateField() {
+  await focusControlById(fieldErrors.name ? 'app-upload-name' : 'app-upload-port')
 }
 
 /* ---------- upload and build ---------- */
@@ -440,9 +450,9 @@ async function submit() {
       'Build detection is still running; wait for the result before uploading.'
     return
   }
-  const invalid = formError()
-  if (invalid) {
-    submitError.value = invalid
+  if (!validateCreateFields()) {
+    submitError.value = null
+    await focusInvalidCreateField()
     return
   }
   const name = props.mode === 'create' ? draftName.value.trim() : (props.appName ?? '')
@@ -504,7 +514,24 @@ async function submit() {
     schedulePoll()
   } catch (error) {
     uploadProgress.value = null
-    submitError.value = uploadErrorMessage(error)
+    const message = uploadErrorMessage(error)
+    const status = (error as { status?: number } | null | undefined)?.status
+    const code = (error as { code?: string } | null | undefined)?.code
+    const field = serverErrorField(message, [
+      ['port', ['containerport', 'container port', 'ports.0']],
+      ['name', ['reserved', 'dns label', 'name', 'already exists', 'worker named']],
+    ] as const)
+    const lowerMessage = message.toLowerCase()
+    const serverField = lowerMessage.includes('configured default domain')
+      ? null
+      : code === 'OF_CONTAINER_EXISTS' || lowerMessage.includes('non-reserved name')
+        ? 'name'
+        : field
+    if (props.mode === 'create' && serverField && isFieldValidationStatus(status)) {
+      fieldErrors[serverField] = message
+      submitError.value = null
+      await focusInvalidCreateField()
+    } else submitError.value = message
   } finally {
     submitting.value = false
   }
@@ -609,20 +636,28 @@ const secretLabel = computed(
         <label class="csf-f">
           <span class="csf-l">Name</span>
           <input
+            id="app-upload-name"
             v-model="draftName"
             class="inp mono"
             placeholder="api"
             aria-label="App name"
             spellcheck="false"
             data-upload-name
+            :aria-invalid="fieldErrors.name ? 'true' : undefined"
+            :aria-describedby="fieldErrors.name ? 'app-upload-name-error' : undefined"
+            @input="fieldErrors.name = ''"
           />
-          <span class="csf-hint"
+          <span v-if="fieldErrors.name" id="app-upload-name-error" class="csf-error" role="alert">{{
+            fieldErrors.name
+          }}</span>
+          <span v-else class="csf-hint"
             >Lowercase DNS label; also the app's hostname inside its environment.</span
           >
         </label>
         <label class="csf-f" style="max-width: 160px">
           <span class="csf-l">Container port</span>
           <input
+            id="app-upload-port"
             v-model.number="port"
             class="inp mono"
             type="number"
@@ -630,9 +665,14 @@ const secretLabel = computed(
             max="65535"
             aria-label="Container port"
             data-upload-port
+            :aria-invalid="fieldErrors.port ? 'true' : undefined"
+            :aria-describedby="fieldErrors.port ? 'app-upload-port-error' : undefined"
             @input="onPortInput"
           />
-          <span class="csf-hint">Served over HTTP on the first port.</span>
+          <span v-if="fieldErrors.port" id="app-upload-port-error" class="csf-error" role="alert">{{
+            fieldErrors.port
+          }}</span>
+          <span v-else class="csf-hint">Served over HTTP on the first port.</span>
         </label>
       </div>
       <p v-else class="csf-hint">

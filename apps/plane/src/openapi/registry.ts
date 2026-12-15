@@ -4737,7 +4737,10 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the ' +
       'Dockerfile from the context root. No archive is extracted to disk, and no build job runs. ' +
-      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.',
+      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`. ' +
+      'Previews are bounded process-wide and per principal and team: excess concurrent previews answer ' +
+      '`429 OF_BUILD_CONTEXT_DETECTION_BUSY`, a preview that exceeds the plane deadline answers ' +
+      '`504 OF_BUILD_CONTEXT_TIMEOUT`, and disconnecting the client cancels the inspection.',
     response: ContainerUploadDetectionPreview,
   },
   // ----------------------------------------------------------- containers

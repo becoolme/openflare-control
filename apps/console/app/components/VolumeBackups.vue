@@ -261,7 +261,17 @@ async function toggleProtected(b: VolumeBackup) {
       <tbody>
         <UiSkeletonRows v-if="pending && !data" :cols="11" />
         <tr v-else-if="error">
-          <td colspan="12" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+          <td colspan="12" style="padding: 18px; color: var(--err)"
+            ><span role="alert">{{ error.message }}</span
+            ><UiButton
+              variant="secondary"
+              size="sm"
+              style="margin-left: 10px"
+              :disabled="pending"
+              @click="refresh()"
+              >Retry</UiButton
+            ></td
+          >
         </tr>
         <tr v-else-if="volumes.length === 0">
           <td colspan="12" class="muted" style="padding: 18px">

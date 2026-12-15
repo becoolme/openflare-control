@@ -2,6 +2,7 @@
 import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { workerPath } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
@@ -10,7 +11,7 @@ definePageMeta({
 
 const { t } = useI18n()
 const overlays = useOverlays(['create', 'confirmDelete'] as const)
-const { activeCell, cells } = useCellSelection()
+const { activeCell, cells, pending: cellsPending } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 /** Placement lifecycle hint for the create dialog: the plane is the
  *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
@@ -33,7 +34,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const workers = computed(() => data.value?.workers ?? [])
 
-const { data: metrics, error: metricsError } = useLazyAsyncData(
+const { data: metrics, error: metricsError, refresh: refreshMetrics } = useLazyAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -52,6 +53,9 @@ const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
+async function refreshWorkersPage() {
+  await Promise.all([refresh(), refreshMetrics()])
+}
 const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
 
 /* ---------- real search / status filter / sort / pagination ---------- */
@@ -200,15 +204,13 @@ const templates = computed(() =>
     }))
 )
 
-/** Capabilities the active cell lacks for a template. A cell that has not
- * reported capabilities yet is not gated, the same as the plane. */
+/** Capabilities the active cell lacks for a template. Unreported capabilities
+ * fail closed like the plane; only the cells request still loading is exempt. */
 const cellCapabilities = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
 )
 function templateMissing(t: WorkerTemplate): string[] {
-  const caps = cellCapabilities.value
-  if (!caps) return []
-  return (t.requires ?? []).filter((k) => caps[k] !== true)
+  return missingTemplateCapabilities(t.requires, cellCapabilities.value, !cellsPending.value)
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
   const missing = templateMissing(template)
@@ -479,7 +481,10 @@ onMounted(() => {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('workers.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workers.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+      <div style="display: flex; gap: 8px">
+        <UiButton variant="secondary" :disabled="pending" @click="refreshWorkersPage"><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton>
+        <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+      </div>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
@@ -515,7 +520,7 @@ onMounted(() => {
         <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.status') }}</th><th>{{ t('workers.table.deployment') }}</th><th>{{ t('workers.table.bindings') }}</th><th>{{ t('workers.table.requests') }}</th><th>{{ t('workers.table.errors') }}</th><th>{{ t('workers.table.p99') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('workers.loading')" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refreshWorkersPage">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="pageRows.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected') }) : t('workers.emptyFilter') }}</td></tr>
           <UiLinkRow
             v-for="w in pageRows"

@@ -339,7 +339,7 @@ onBeforeUnmount(() => {
   </section>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="loading" @click="load()">Retry</UiButton></p>
     <table class="tbl">
       <thead><tr><th>Deployment</th><th>Status</th><th>Source</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
       <tbody>

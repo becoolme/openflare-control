@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '~/pages/settings.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import { useAction } from '~/composables/useAction'
-import type { GitConnectionInfo } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type GitConnectionInfo } from '~/composables/useConsoleApi'
 
 const mocks = vi.hoisted(() => ({
   status: vi.fn(),
@@ -92,8 +92,9 @@ function status() {
   }
 }
 
-function mountPage() {
+function mountPage(attach = false) {
   return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {
         GitConnections,
@@ -180,6 +181,62 @@ describe('settings git connection management', () => {
       accessToken: 'abcdefghijklmnopqrstuvwxyz',
     })
     expect(section.get('[data-test="git-connection-webhook-secret"]').text()).toBe('created-secret')
+  })
+
+  it('marks invalid create fields, associates the messages and focuses the first one', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    const page = mountPage(true)
+    await flushPromises()
+
+    const section = page.get('section.git-connections')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Add connection')!
+      .trigger('click')
+    await section.get('form').trigger('submit')
+    await flushPromises()
+
+    const displayName = section.get('#git-connection-display-name')
+    expect(displayName.attributes('aria-invalid')).toBe('true')
+    expect(displayName.attributes('aria-describedby')).toBe('git-connection-display-name-error')
+    expect(section.get('#git-connection-display-name-error').text()).toBe('Invalid display name.')
+    expect(section.get('#git-connection-base-url-error').text()).toBe('Invalid base URL.')
+    expect(section.get('#git-connection-access-token-error').text()).toBe('Invalid access token.')
+    expect(mocks.createGitConnection).not.toHaveBeenCalled()
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    page.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('puts a server validation failure on the named connection field', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    mocks.createGitConnection.mockRejectedValue(
+      new ConsoleApiError('Invalid request: baseUrl', 400)
+    )
+    const page = mountPage(true)
+    await flushPromises()
+
+    const section = page.get('section.git-connections')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Add connection')!
+      .trigger('click')
+    await section.get('#git-connection-display-name').setValue('Corp GitLab')
+    await section.get('#git-connection-base-url').setValue('https://gitlab.example.test')
+    await section.get('#git-connection-access-token').setValue('abcdefghijklmnopqrstuvwxyz')
+    await section.get('form').trigger('submit')
+    await flushPromises()
+
+    const baseUrl = section.get('#git-connection-base-url')
+    expect(baseUrl.attributes('aria-invalid')).toBe('true')
+    expect(baseUrl.attributes('aria-describedby')).toBe('git-connection-base-url-error')
+    expect(section.get('#git-connection-base-url-error').text()).toBe('Invalid request: baseUrl')
+    expect(section.findAll('form [role="alert"]')).toHaveLength(1)
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    page.unmount()
+    document.body.innerHTML = ''
   })
 
   it('re-reads the item before editing and patches the edit draft', async () => {

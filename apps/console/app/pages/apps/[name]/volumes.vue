@@ -12,22 +12,27 @@ const { apiPath } = useStandaloneContainer(name)
 const volumes = ref<StandaloneVolume[]>([])
 const loaded = ref(false)
 const loadError = ref<string | null>(null)
-watch(
-  apiPath,
-  async (path) => {
-    if (!path) return
-    loadError.value = null
-    try {
-      const res = await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)
-      if (path === apiPath.value) volumes.value = res.volumes ?? []
-    } catch (e) {
-      if (path === apiPath.value) loadError.value = e instanceof Error ? e.message : String(e)
-    } finally {
+const loadedPath = ref('')
+async function load() {
+  const path = apiPath.value
+  if (!path) return
+  // A different app must not keep showing the previous app's volumes.
+  if (path !== loadedPath.value) volumes.value = []
+  loaded.value = false
+  loadError.value = null
+  try {
+    const res = await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)
+    if (path === apiPath.value) volumes.value = res.volumes ?? []
+  } catch (e) {
+    if (path === apiPath.value) loadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (path === apiPath.value) {
       loaded.value = true
+      loadedPath.value = path
     }
-  },
-  { immediate: true }
-)
+  }
+}
+watch(apiPath, () => void load(), { immediate: true })
 // Backup policy and last backup per volume (Backups → Apps). Best-effort:
 // an API key without backups:read just hides the columns' data.
 const backups = ref<Map<string, BackupableVolume>>(new Map())
@@ -59,11 +64,12 @@ const fmtBytes = (n: number | null | undefined) => (n == null ? '—' : n < 1024
 <template>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Volumes</span><span class="muted" style="font-size: 12px; margin-left: 8px">kept when the app is deleted unless you purge them</span><NuxtLink to="/backups?tab=apps" class="sm" style="float: right" data-backups-link>Manage backups →</NuxtLink></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="!loaded" @click="load()">Retry</UiButton></p>
     <table class="tbl">
       <thead><tr><th>Name</th><th>Mount path</th><th>Size</th><th>Used</th><th>Mode</th><th>Backup policy</th><th>Last backup</th></tr></thead>
       <tbody>
-        <tr v-if="loaded && !volumes.length && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px">No volumes. Volumes are declared when the app is created.</td></tr>
+        <tr v-if="!loaded && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px"><UiSkeleton :lines="1" label="Loading volumes…" /></td></tr>
+        <tr v-else-if="loaded && !volumes.length && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px">No volumes. Volumes are declared when the app is created.</td></tr>
         <tr v-for="v in volumes" :key="v.volumeId ?? v.name" :data-volume="v.name">
           <td class="mono">{{ v.name }}</td>
           <td class="mono">{{ v.mountPath }}</td>

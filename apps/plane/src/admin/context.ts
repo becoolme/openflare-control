@@ -124,6 +124,21 @@ export interface AdminDeps {
     /** Deadline for one build-context read from the upload store (default 2
      * minutes); a stalled store is aborted instead of hanging the fetch. */
     contextFetchTimeoutMs?: number
+    /** Process-wide bound on concurrent detection previews (default 4);
+     * excess previews are refused with 429 instead of inflating in parallel. */
+    detectionPreviewMaxConcurrent?: number
+    /** Concurrent detection previews per authenticated principal (default 2). */
+    detectionPreviewMaxPerPrincipal?: number
+    /** Concurrent detection previews per team (default 2). */
+    detectionPreviewMaxPerTeam?: number
+    /** Deadline for one detection preview in milliseconds (default 30
+     * seconds); a preview that overruns it — or whose client disconnects —
+     * is cancelled instead of inflating to the decompressed cap. */
+    detectionPreviewTimeoutMs?: number
+    /** Shared detection-preview limiter. Absent: one limiter is built per
+     * route registration from the caps above, which is process-wide for the
+     * single plane app. */
+    detectionPreviewLimiter?: import('../containerUploadDetectionLimiter.js').ContainerUploadDetectionLimiter
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('../buildLimits.js').BuildLimits
     /** First-party build registry settings. Present: the plane mints the
