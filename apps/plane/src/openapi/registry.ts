@@ -959,6 +959,15 @@ export const ContainerSecretReveal = named(
     'This response carries secret material and is never cached.'
 )
 
+export const ContainerPostgresTlsCa = named(
+  'ContainerPostgresTlsCa',
+  z.looseObject({
+    fileName: z.string().describe('Suggested PEM file name.'),
+    pem: z.string().describe('PEM-encoded platform PostgreSQL CA certificate.'),
+  }),
+  'Downloadable CA bundle for verified public PostgreSQL template connections.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -3431,6 +3440,12 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ container: Container }),
   },
 
+  [`GET ${C}/:name/postgres-tls-ca`]: {
+    summary: 'Download the PostgreSQL template CA bundle',
+    description:
+      'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
+    response: ContainerPostgresTlsCa,
+  },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',
     description:

@@ -41,8 +41,11 @@ test('loads and orders the five migrated templates', () => {
     byId(templates, 'postgres').versions.map((version) => version.major),
     ['18', '19']
   )
-  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
-  assert.match(postgresPublicUrl, /[?&]sslmode=require(?:&|$)/)
+  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.public
+  assert.match(postgresPublicUrl, /[?&]sslmode=verify-full(?:&|$)/)
+  assert.match(postgresPublicUrl, /[?&]sslrootcert=openflare-postgres-ca\.pem(?:&|$)/)
+  const postgresLegacyUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
+  assert.match(postgresLegacyUrl, /[?&]sslmode=require(?:&|$)/)
   assert.doesNotMatch(postgresPublicUrl, /sslmode=(disable|allow|prefer)(?:&|$)/)
 })
 
@@ -173,8 +176,18 @@ test('requires a non-downgrading sslmode in public PostgreSQL connection forms',
 test('requires server TLS when a PostgreSQL template offers a public form', () => {
   const postgres = byId(loadTemplates(), 'postgres')
   assert.match(postgres.command.persistent.join(' '), /-c ssl=on/)
-  assert.match(postgres.command.persistent.join(' '), /openssl req -x509/)
-  assert.match(postgres.command.persistent.join(' '), /chmod 600 "\$tls_dir\/server\.key"/)
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /cp \/run\/secrets\/OPENFLARE_POSTGRES_SERVER_CERT "\$tls_dir\/server\.crt\.new"/
+  )
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /cp \/run\/secrets\/OPENFLARE_POSTGRES_SERVER_KEY "\$tls_dir\/server\.key\.new"/
+  )
+  assert.match(
+    postgres.command.persistent.join(' '),
+    /chmod 600 "\$tls_dir\/server\.crt\.new" "\$tls_dir\/server\.key\.new"/
+  )
   const cases = [
     [
       'a start command without ssl',

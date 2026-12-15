@@ -5055,3 +5055,16 @@ create table if not exists plane_runtime_settings (
   revision integer not null check (revision > 0),
   payload text not null
 );
+
+-- Singleton platform CA for verified public PostgreSQL template endpoints.
+-- private_key is encrypted with the plane secrets cipher; certificate_pem is
+-- public and is served as the downloadable client CA bundle.
+create table if not exists plane_postgres_tls_ca (
+  id text primary key,
+  certificate_pem text not null,
+  private_key text not null,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);

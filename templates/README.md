@@ -29,27 +29,32 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
-- PostgreSQL and MySQL use `unverifiedPublic` for both URL and CLI.
-  By default an active public port still returns `public: null` and the internal CLI.
-  Select **Show public URL and command** when exposing or editing a port
+- PostgreSQL has both `public` and legacy `unverifiedPublic` forms. New
+  PostgreSQL containers carry a platform-CA server certificate and key as
+  per-instance secret files (`OPENFLARE_POSTGRES_SERVER_CERT` and
+  `OPENFLARE_POSTGRES_SERVER_KEY` under `/run/secrets`). Their public URL uses
+  `sslmode=verify-full` and names `openflare-postgres-ca.pem` as the
+  `sslrootcert`; the console downloads that CA under the same file name. The
+  start command copies the pair into ephemeral `/tmp` (never into the
+  persistent data volume), makes it readable by PostgreSQL, enables `ssl`, and
+  serves the certificate chain. The control plane rotates the leaf before
+  expiry and when the cell public TCP address changes, as an ordinary audited
+  deployment. PostgreSQL containers created before the platform CA keep their
+  self-signed certificate; they can still use the explicit
+  `showUnverifiedConnection` opt-in, whose URL carries `sslmode=require` so
+  clients cannot silently fall back to plaintext. That mode encrypts traffic
+  but does not verify the server's identity. Containers created before the
+  template enabled TLS show no public form. Validation rejects a PostgreSQL
+  template whose public forms require TLS but whose start command lacks
+  `-c ssl=on`.
+- MySQL uses `unverifiedPublic` for both URL and CLI. By default an active
+  public port still returns `public: null` and the internal CLI. Select **Show
+  public URL and command** when exposing or editing a port
   (`showUnverifiedConnection` on POST/PATCH). This setting does not open
   ports, provision certificates or authenticate the server's TLS identity.
-  PostgreSQL public URLs must carry `sslmode=require` or stronger, so clients
-  cannot silently fall back to plaintext; the public CLI must use that URL or
-  carry the same explicit guarantee. The PostgreSQL template therefore starts
-  the server with TLS on: the first start generates a self-signed certificate
-  on the data volume (`/var/lib/postgresql/openflare-tls`, key mode 0600,
-  owned by `postgres`) and later starts reuse it. Validation rejects a
-  PostgreSQL template whose public forms require TLS but whose start command
-  lacks `-c ssl=on`. The connection is encrypted, but the server's identity
-  is not verified: `require` accepts any certificate, so an active
-  man-in-the-middle is not detected. `verify-full` against a platform CA is a
-  separate follow-up. Containers created before the template enabled TLS show
-  no public form until redeployed from the current template. MySQL traffic
-  may be unencrypted. MySQL prompts for the
-  password. Redis, MongoDB and MariaDB define no public
-  form at all, so they always report `public: null`; templates with an
-  ordinary `public` output are unaffected.
+  MySQL traffic may be unencrypted. MySQL prompts for the password. Redis,
+  MongoDB and MariaDB define no public form at all, so they always report
+  `public: null`; templates with an ordinary `public` output are unaffected.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.
