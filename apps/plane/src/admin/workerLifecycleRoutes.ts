@@ -49,6 +49,7 @@ import {
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import { workerVersionWire } from './workerVersionIdentifiers.js'
 import { hostnamePreemptionChallenges } from '../hostnames.js'
 
 export const createWorkerInput = z
@@ -372,7 +373,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     return c.json({
       data: {
         worker: mapWorker(worker),
-        versions,
+        versions: versions.map((version) => workerVersionWire(version, activeVersionId)),
         vars,
         activeCompatibility: activeVersion
           ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }

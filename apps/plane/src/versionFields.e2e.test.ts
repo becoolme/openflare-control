@@ -209,6 +209,7 @@ maybe('version-scoped fields', () => {
       bundleBytes: bundle.byteLength,
     })
     expect(tailVersion.status).toBe(201)
+    expect(tailVersion.body.data.version.rowId).toBe(tailVersion.body.data.version.id)
     expect(
       (
         await call(
@@ -836,6 +837,8 @@ maybe('version-scoped fields', () => {
     })
     expect(deploy.status).toBe(201)
     const initial = deploy.body.data.version
+    expect(initial.rowId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(initial.id).toBe(initial.rowId)
     expect((await call('PUT', path + '/vars/COLOR', { value: 'blue' })).status).toBe(200)
     expect((await call('PUT', path + '/secrets/TOKEN', { value: 'secret-value' })).status).toBe(200)
     const change = (jsonVars: unknown, activate = true, baseVersionId = initial.versionId) =>
@@ -846,7 +849,7 @@ maybe('version-scoped fields', () => {
       OFF: false,
       EMPTY: null,
     }
-    const staged = await change(vars, false)
+    const staged = await change(vars, false, initial.rowId)
     expect(staged.status, JSON.stringify(staged.body)).toBe(201)
     const candidate = staged.body.data.versionId
     expect(staged.body.data.revision).toBeNull()
@@ -879,6 +882,19 @@ maybe('version-scoped fields', () => {
     const now = await detail()
     expect(now.worker.activeVersionId).toBe(candidate)
     expect(now.jsonVars).toEqual(vars)
+    const activeRows = now.versions.filter((v: any) => v.isActive === true)
+    expect(activeRows.map((v: any) => v.versionId)).toEqual([candidate])
+    expect(now.versions.find((v: any) => v.versionId === initial.versionId)).toMatchObject({
+      rowId: initial.rowId,
+      isActive: false,
+      status: 'SUPERSEDED',
+    })
+    const listed = (await call('GET', path + '/versions')).body.data.versions
+    expect(listed.filter((v: any) => v.isActive === true).map((v: any) => v.versionId)).toEqual([
+      candidate,
+    ])
+    const candidateRowId = now.versions.find((v: any) => v.versionId === candidate)?.rowId
+    expect(candidateRowId).toMatch(/^[0-9a-f-]{36}$/)
     expect(now.vars).toEqual([{ key: 'COLOR', value: 'blue' }])
     expect(now.secretKeys).toEqual(['TOKEN'])
     expect(now.versions.find((v: any) => v.versionId === candidate)).toMatchObject({
@@ -906,8 +922,23 @@ maybe('version-scoped fields', () => {
     const remove = await change({}, true, candidate)
     expect(remove.status).toBe(201)
     expect((await detail()).jsonVars).toBeNull()
-    expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(200)
+    const rollback = await call('POST', path + '/versions/' + candidateRowId + '/activate', {})
+    expect(rollback.status).toBe(200)
+    expect(rollback.body.data.versionId).toBe(candidate)
     expect((await detail()).jsonVars).toEqual(vars)
+    const missing = await call('POST', path + '/versions/' + randomUUID() + '/activate', {})
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.message).toContain('versionId')
+    expect(missing.body.error.message).toContain('rowId')
+    const missingBase = await change({}, true, randomUUID())
+    expect(missingBase.status).toBe(404)
+    expect(missingBase.body.error.message).toContain('versionId')
+    expect(missingBase.body.error.message).toContain('rowId')
+    const stale = await change({}, true, initial.rowId)
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.message).toContain('baseVersionId')
+    expect(stale.body.error.message).toContain('versionId')
+    expect(stale.body.error.message).toContain('rowId')
   })
   it('refuses typed variables the runtime JSON parser cannot read at every intake path', async () => {
     const target = 'jsonlim-' + suffix

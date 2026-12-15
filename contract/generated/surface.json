@@ -21123,7 +21123,21 @@
           "defaulted": false
         },
         {
+          "path": "versions[].isActive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "versions[].mainModule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].rowId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -24344,7 +24358,21 @@
           "defaulted": false
         },
         {
+          "path": "versions[].isActive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "versions[].mainModule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].rowId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -53374,6 +53402,13 @@
           "defaulted": false
         },
         {
+          "path": "version.rowId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "version.status",
           "type": "enum",
           "optional": false,
@@ -54301,6 +54336,13 @@
         },
         {
           "path": "version.mainModule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.rowId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -58003,6 +58045,13 @@
         },
         {
           "path": "version.mainModule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.rowId",
           "type": "string",
           "optional": false,
           "nullable": false,

@@ -164,7 +164,7 @@ maybe('deploy-source endpoint', () => {
     const edit = {
       modules: opened.body.data.modules,
       mainModule: opened.body.data.mainModule,
-      baseVersionId: id,
+      baseVersionId: original.body.data.version.rowId,
       activate: false,
       publish: false,
       tag: 'review',
@@ -185,7 +185,11 @@ maybe('deploy-source endpoint', () => {
     expect(
       (await call('POST', path + `/versions/${draft.body.data.version.versionId}/activate`)).status
     ).toBe(200)
-    expect((await call('POST', path + '/deploy-source', edit)).status).toBe(409)
+    const stale = await call('POST', path + '/deploy-source', edit)
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.message).toContain('baseVersionId')
+    expect(stale.body.error.message).toContain('versionId')
+    expect(stale.body.error.message).toContain('rowId')
   })
 
   it('rejects empty module arrays and empty source text', async () => {

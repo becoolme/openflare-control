@@ -33,6 +33,11 @@ export async function planeCellActivateVersion(
       'OF_ACTIVATION_ROW_COUNT_INVALID'
     )
   }
+  await client.query(
+    `update plane_versions set status='SUPERSEDED'
+      where worker_id=$1 and version_id<>$2 and status='ACTIVE'`,
+    [workerId, versionId]
+  )
   const version = await client.query(
     `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
     [workerId, versionId]

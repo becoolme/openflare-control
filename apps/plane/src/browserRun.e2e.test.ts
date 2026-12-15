@@ -144,6 +144,7 @@ maybe('browser-run management API', () => {
     expect(attached.body.data.activated).toBe(true)
     expect(typeof attached.body.data.revision).toBe('number')
     expect(attached.body.data.version.versionId).not.toBe(originalVersion)
+    expect(attached.body.data.version.rowId).toBe(attached.body.data.version.id)
     expect(attached.body.data.version.varValues).toMatchObject({ KEEP_ME: 'yes' })
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)

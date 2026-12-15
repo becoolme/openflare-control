@@ -15638,6 +15638,34 @@
           "basis": {
             "kind": "status-quo"
           },
+          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive.",
+          "fields": [
+            "versions[].isActive",
+            "versions[].rowId"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/workers.ts annotates every version row through workerVersionWire; apps/plane/src/versionFields.e2e.test.ts asserts exactly one listed row is active and rowId matches the legacy id alias.",
+          "fields": [
+            "versions[].isActive",
+            "versions[].rowId"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
           "evidence": "Production response mapping in apps/plane/src/admin/apiTokens.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "tokens[].createdAt",
@@ -22277,7 +22305,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings.",
+          "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings and asserts the version rowId/id alias.",
           "fields": [
             "activated",
             "browserBinding.name",
@@ -22295,6 +22323,7 @@
             "version.createdAt",
             "version.id",
             "version.mainModule",
+            "version.rowId",
             "version.status",
             "version.statusReason",
             "version.versionId",
@@ -22304,6 +22333,32 @@
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
           "owner": "browser",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping workerVersionWire in apps/plane/src/admin/workers.ts emits rowId with the legacy id alias; apps/plane/src/versionFields.e2e.test.ts asserts the deploy response carries matching values.",
+          "fields": [
+            "version.rowId"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping workerVersionWire in apps/plane/src/admin/workers.ts emits rowId with the legacy id alias; apps/plane/src/versionFields.e2e.test.ts asserts uploaded/deployed versions expose matching values.",
+          "fields": [
+            "version.rowId"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions"
         },
         {
           "basis": {

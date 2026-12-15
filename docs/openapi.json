@@ -27559,6 +27559,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name",
         "summary": "Get a worker with its versions and configuration",
+        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.",
         "tags": [
           "cells",
           "teams",
@@ -27607,7 +27608,7 @@
                         "versions": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/WorkerVersion"
+                            "$ref": "#/components/schemas/WorkerVersionState"
                           }
                         },
                         "vars": {
@@ -30064,7 +30065,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
         "summary": "Deploy raw module sources",
-        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.",
         "tags": [
           "cells",
           "teams",
@@ -36162,6 +36163,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
         "summary": "List worker versions",
+        "description": "Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.",
         "tags": [
           "cells",
           "teams",
@@ -36207,7 +36209,7 @@
                         "versions": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/WorkerVersion"
+                            "$ref": "#/components/schemas/WorkerVersionState"
                           }
                         }
                       },
@@ -36915,6 +36917,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_activate",
         "summary": "Activate (roll back to) an existing version",
+        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.",
         "tags": [
           "cells",
           "teams",
@@ -63205,6 +63208,9 @@
           "id": {
             "type": "string"
           },
+          "rowId": {
+            "type": "string"
+          },
           "workerId": {
             "type": "string"
           },
@@ -63257,6 +63263,7 @@
         },
         "required": [
           "id",
+          "rowId",
           "workerId",
           "versionId",
           "bundleSha256",
@@ -63270,6 +63277,86 @@
           "bindings"
         ],
         "description": "An immutable Worker version. Additional configuration fields are returned verbatim."
+      },
+      "WorkerVersionState": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rowId": {
+            "type": "string"
+          },
+          "workerId": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "bundleSha256": {
+            "type": "string"
+          },
+          "bundleBytes": {
+            "type": "number"
+          },
+          "mainModule": {
+            "type": "string"
+          },
+          "compatibilityDate": {
+            "type": "string"
+          },
+          "compatibilityFlags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "UPLOADED",
+              "ACTIVE",
+              "SUPERSEDED",
+              "FAILED"
+            ]
+          },
+          "statusReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "rowId",
+          "workerId",
+          "versionId",
+          "bundleSha256",
+          "bundleBytes",
+          "mainModule",
+          "compatibilityDate",
+          "compatibilityFlags",
+          "status",
+          "statusReason",
+          "createdAt",
+          "bindings",
+          "isActive"
+        ],
+        "description": "A Worker version as returned by worker detail and version-list reads, including the serving-state marker."
       },
       "Workflow": {
         "type": "object",

@@ -54,6 +54,12 @@ import {
   type VersionBody,
 } from './workerVersionSchemas.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import {
+  BASE_VERSION_IDENTIFIER_EXPECTATION,
+  resolveVersionByIdentifier,
+  versionNotFoundError,
+  workerVersionWire,
+} from './workerVersionIdentifiers.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
@@ -171,13 +177,20 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
-    const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
-      id,
-      cell,
-    ])
+    const [worker] = await rows(
+      deps,
+      'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
+      [id, cell]
+    )
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
-    const versions = await deps.store.listVersions(id, { limit: 100 })
-    return c.json({ data: { versions } })
+    const activeVersionId = (worker.active_version_id as string | null) ?? null
+    const versions = await deps.store.listVersions(id, {
+      limit: 100,
+      alwaysIncludeVersionId: activeVersionId,
+    })
+    return c.json({
+      data: { versions: versions.map((version) => workerVersionWire(version, activeVersionId)) },
+    })
   })
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
@@ -191,7 +204,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new OfControlError(404, 'Worker not found')
     const body = parse(versionBody, await readJson(c))
     const { version, created } = await createVersion(deps, id, body)
-    return c.json({ data: { version, created } }, created ? 201 : 200)
+    return c.json({ data: { version: workerVersionWire(version), created } }, created ? 201 : 200)
   })
 
   // JSON bindings belong to a version. Copy its immutable configuration and
@@ -212,14 +225,19 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     const [base] = await rows(
       deps,
-      `select w.active_version_id,v.row from plane_workers w left join plane_versions v
-       on v.worker_id=w.id and v.version_id=w.active_version_id where w.cluster_id=$1 and w.id=$2`,
+      'select active_version_id from plane_workers where cluster_id=$1 and id=$2',
       [cell, id]
     )
     if (!base) throw new OfControlError(404, 'Worker not found')
-    if (base.active_version_id !== request.baseVersionId || !base.row)
-      throw new OfControlError(409, 'Active version changed. Reload JSON variables.')
-    const version = base.row as Record<string, unknown>
+    const baseVersion = await resolveVersionByIdentifier(deps, id, request.baseVersionId)
+    if (!baseVersion) throw versionNotFoundError()
+    if (base.active_version_id !== baseVersion.versionId) {
+      throw new OfControlError(
+        409,
+        `Active version changed. Reload JSON variables. ${BASE_VERSION_IDENTIFIER_EXPECTATION}.`
+      )
+    }
+    const version = baseVersion as unknown as Record<string, unknown>
     const inherited = Object.fromEntries(
       configFields.filter((k) => version[k] != null).map((k) => [k, version[k]])
     )
@@ -255,8 +273,12 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           'select active_version_id,status from plane_workers where id=$1 and cluster_id=$2 for update',
           [id, cell]
         )
-        if (current.rows[0]?.active_version_id !== request.baseVersionId)
-          throw new OfControlError(409, 'Active version changed. Reload JSON variables.')
+        if (current.rows[0]?.active_version_id !== baseVersion.versionId) {
+          throw new OfControlError(
+            409,
+            `Active version changed. Reload JSON variables. ${BASE_VERSION_IDENTIFIER_EXPECTATION}.`
+          )
+        }
         if (request.activate && current.rows[0].status !== 'ACTIVE')
           throw new OfControlError(409, 'Worker must be active to publish JSON variables')
         const text = await client.query(
@@ -274,7 +296,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           `select 1 from plane_versions a join plane_versions b on b.worker_id=a.worker_id
         where a.worker_id=$1 and a.version_id=$2 and b.version_id=$3 and
         (a.kv_binding_routes<>b.kv_binding_routes or a.r2_binding_routes<>b.r2_binding_routes)`,
-          [id, request.baseVersionId, result.version.versionId]
+          [id, baseVersion.versionId, result.version.versionId]
         )
         if (routes.rowCount)
           throw new OfControlError(
@@ -343,7 +365,13 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       }
     )
     return c.json(
-      { data: { ...mutation.result, revision: mutation.revision } },
+      {
+        data: {
+          ...mutation.result,
+          version: workerVersionWire(mutation.result.version),
+          revision: mutation.revision,
+        },
+      },
       mutation.result.created ? 201 : 200
     )
   })
@@ -360,10 +388,12 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         [id, cell]
       )
       if (!worker) throw new OfControlError(404, 'Worker not found')
-      const version = await deps.store.getVersionByVersionId(id, versionId)
-      if (!version) throw new OfControlError(404, 'Version not found')
+      const version = await resolveVersionByIdentifier(deps, id, versionId)
+      if (!version) throw versionNotFoundError()
       const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
-      return c.json({ data: { workerId: id, versionId, activated: true, revision } })
+      return c.json({
+        data: { workerId: id, versionId: version.versionId, activated: true, revision },
+      })
     }
   )
 
@@ -448,7 +478,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       }
     }
     const { baseVersionId, jsonVars: jsonPatch, ...request } = raw
-    const baseId = baseVersionId === undefined ? undefined : parse(baseVersionSchema, baseVersionId)
+    let baseId = baseVersionId === undefined ? undefined : parse(baseVersionSchema, baseVersionId)
     const clientSentVars = Object.hasOwn(request, 'vars')
     if (jsonPatch !== undefined && (baseId === undefined || clientSentVars)) {
       throw new OfControlError(
@@ -459,13 +489,10 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const defaults: Record<string, unknown> = {}
     let jsonVars: Record<string, unknown> = {}
     if (baseId) {
-      const [base] = await rows(
-        deps,
-        'select row from plane_versions where worker_id=$1 and version_id=$2',
-        [id, baseId]
-      )
-      if (!base) throw new OfControlError(409, 'Base version no longer exists')
-      const previous = base.row as Record<string, unknown>
+      const baseVersion = await resolveVersionByIdentifier(deps, id, baseId)
+      if (!baseVersion) throw versionNotFoundError()
+      baseId = baseVersion.versionId
+      const previous = baseVersion as unknown as Record<string, unknown>
       for (const field of configFields)
         if (previous[field] != null) defaults[field] = previous[field]
       defaults.mainModule = previous.mainModule
@@ -572,7 +599,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           if (!current.rowCount || current.rows[0].active_version_id !== baseId) {
             throw new OfControlError(
               409,
-              'Active version changed. Reopen the editor to load the current version.'
+              `Active version changed. Reopen the editor to load the current version. ${BASE_VERSION_IDENTIFIER_EXPECTATION}.`
             )
           }
         }
@@ -642,6 +669,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       {
         data: {
           ...mutation.result,
+          version: workerVersionWire(mutation.result.version),
           ...(actor ? { version: { versionId: mutation.result.version.versionId } } : {}),
           revision: mutation.revision,
           bundleDigest: bundle.digest,

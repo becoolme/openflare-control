@@ -721,9 +721,16 @@ export const Worker = named(
 export const WorkerVersion = named(
   'WorkerVersion',
   z.looseObject({
-    id: z.string(),
+    id: z.string().describe('Legacy alias of `rowId`, kept for compatibility.'),
+    rowId: z
+      .string()
+      .describe(
+        'Immutable UUID row identifier of the version, distinct from the user-visible `versionId`.'
+      ),
     workerId: z.string(),
-    versionId: z.string(),
+    versionId: z
+      .string()
+      .describe('User-visible immutable version identifier, usually generated as v-<hex>.'),
     bundleSha256: z.string(),
     bundleBytes: z.number(),
     mainModule: z.string(),
@@ -735,6 +742,14 @@ export const WorkerVersion = named(
     bindings: z.array(z.looseObject({})),
   }),
   'An immutable Worker version. Additional configuration fields are returned verbatim.'
+)
+
+export const WorkerVersionState = named(
+  'WorkerVersionState',
+  WorkerVersion.extend({
+    isActive: z.boolean().describe('True only on the version currently selected by the worker.'),
+  }),
+  'A Worker version as returned by worker detail and version-list reads, including the serving-state marker.'
 )
 
 export const KvNamespace = named(
@@ -2924,9 +2939,11 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
+    description:
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.',
     response: z.looseObject({
       worker: Worker,
-      versions: z.array(WorkerVersion),
+      versions: z.array(WorkerVersionState),
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
       secretKeys: z.array(z.string()),
       defaultHostname: z.string().nullable(),
@@ -3005,7 +3022,9 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
-    response: z.looseObject({ versions: z.array(WorkerVersion) }),
+    description:
+      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` for the currently selected version.',
+    response: z.looseObject({ versions: z.array(WorkerVersionState) }),
   },
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
@@ -3032,7 +3051,7 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
       'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
-      'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
+      'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
       '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
@@ -3107,6 +3126,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
+    description:
+      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.',
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),

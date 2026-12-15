@@ -590,6 +590,8 @@ create table if not exists plane_versions (
 );
 create index if not exists plane_versions_worker_created
   on plane_versions (worker_id, created_at desc, version_id desc);
+create index if not exists plane_versions_worker_rowid
+  on plane_versions (worker_id, (row->>'id'));
 create index if not exists plane_versions_bundle_sha
   on plane_versions (bundle_sha256);
 
@@ -5295,3 +5297,10 @@ create table if not exists plane_postgres_tls_ca (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+update plane_versions v
+set status='SUPERSEDED'
+from plane_workers w
+where v.worker_id=w.id
+  and v.status='ACTIVE'
+  and w.active_version_id is distinct from v.version_id;

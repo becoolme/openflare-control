@@ -2344,6 +2344,7 @@ export type WorkerGitDeployment = {
 
 export type WorkerVersion = {
   id: string
+  rowId: string
   workerId: string
   versionId: string
   bundleSha256: string
@@ -2355,6 +2356,23 @@ export type WorkerVersion = {
   statusReason: string | null
   createdAt: string
   bindings: Array<Record<string, unknown>>
+}
+
+export type WorkerVersionState = {
+  id: string
+  rowId: string
+  workerId: string
+  versionId: string
+  bundleSha256: string
+  bundleBytes: number
+  mainModule: string
+  compatibilityDate: string
+  compatibilityFlags: Array<string>
+  status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
+  statusReason: string | null
+  createdAt: string
+  bindings: Array<Record<string, unknown>>
+  isActive: boolean
 }
 
 export type Workflow = {
