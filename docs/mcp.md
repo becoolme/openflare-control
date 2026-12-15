@@ -175,8 +175,9 @@ The response is `201` with `client_id` `mcp_client_…`, no `client_secret`
 `scope: "mcp"`. A loopback `http` redirect URI is allowed; every other redirect
 URI must be `https`. Nothing listens on `127.0.0.1:39123` and nothing needs to:
 the redirect is only where the browser, or step 4, delivers the authorization
-code. Dynamic registration has no delete endpoint, so the client row stays as
-audit evidence.
+code. A browser will show a connection error after the redirect; the code is in
+the address bar. Dynamic registration has no delete endpoint, so the client row
+stays as audit evidence.
 
 ### 4. Approve the client (consent)
 
@@ -235,7 +236,12 @@ walkthrough.
 
 ```sh
 export CODE=$(printf '%s' "$LOCATION" | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
+```
 
+If you approved in the browser, set `CODE` to the `code` value from the address
+bar instead. Then exchange it:
+
+```sh
 export TOKEN_RESPONSE=$(curl -sS -X POST "$PLANE/oauth/token" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode grant_type=authorization_code \
