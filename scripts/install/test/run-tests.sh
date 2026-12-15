@@ -3273,6 +3273,7 @@ write_test_ca_pem() {
 test_acme_ca_pem_copy_pipeline() {
   test_begin 'custom ACME CA PEMs are pinned in staging, copied atomically, and rendered as container paths'
   set_valid_inputs
+  use_isolated_install_paths acme-ca-copy
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem_one="$TEST_TMP/operator-pebble-ca.pem"
