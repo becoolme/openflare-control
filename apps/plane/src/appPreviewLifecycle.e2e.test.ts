@@ -1042,10 +1042,29 @@ maybe('standalone app pull request preview lifecycle', () => {
       ).rows[0]
       expect(stoppedContainer.status).toBe('STOPPED')
 
-      // Widening the credential to cover the image lets the resume through.
+      // A deleted credential refuses the resume the same way.
+      await pool.query('delete from plane_registry_credentials where credential_ref=$1', [
+        credentialRef,
+      ])
+      const deletedBlocked = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
+      expect(deletedBlocked.status).toBe(422)
+      expect(deletedBlocked.body.error?.code ?? deletedBlocked.body.code).toBe(
+        'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
+      )
+      expect((await previewRow(previewId)).status).toBe('IDLE_STOPPED')
+
+      // Restoring a credential that covers the image lets the resume through.
       await pool.query(
-        'update plane_registry_credentials set repository_prefix=$2 where credential_ref=$1',
-        [credentialRef, `${imageRepository.split('/')[0]}/`]
+        `insert into plane_registry_credentials
+           (credential_ref, team_id, name, registry, username, password, repository_prefix)
+         values ($1,$2,'preview-scope',$3,'bot',$4,$5)`,
+        [
+          credentialRef,
+          team,
+          REGISTRY,
+          CIPHER.encrypt('pat-preview'),
+          `${imageRepository.split('/')[0]}/`,
+        ]
       )
 
       const resumed = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
