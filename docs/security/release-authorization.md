@@ -138,7 +138,11 @@ reintroduced. The npm publisher reference must remain a full commit SHA.
 - Manual dispatch only. The dispatcher references the publish workflow
   at the full commit SHA recorded in `.github/workflows/release-npm.yml`,
   so a later default-branch change cannot silently replace the gate and
-  publish jobs that future dispatches execute.
+  publish jobs that future dispatches execute. The publisher's
+  same-repository reusable calls use `./...`, which GitHub resolves from
+  the caller workflow's commit, so the nested security gate and release
+  matrix definitions stay inside the pinned revision instead of following
+  later default-branch edits.
 - Both the security gate job and the publish job in that copy carry the
   `github.ref == 'refs/heads/main'` guard. A dispatch from another ref
   is refused there before checkout, and the publish job additionally

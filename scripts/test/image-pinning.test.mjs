@@ -343,6 +343,12 @@ test('every shipped Dockerfile uses the digest-pinned syntax frontend', () => {
 
 test('release builds force the digest-pinned syntax frontend', () => {
   const workflow = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  const workflowSyntaxAssignments = workflow.match(/BUILDKIT_SYNTAX\s*=/g) ?? []
+  assert.equal(
+    workflowSyntaxAssignments.length,
+    1,
+    'control-plane release image builds must not carry a second BUILDKIT_SYNTAX override'
+  )
   const workflowSyntaxArgs = [...workflow.matchAll(/--build-arg "BUILDKIT_SYNTAX=([^"\n]+)"/g)].map(
     (match) => match[1]
   )
