@@ -7,7 +7,7 @@ const read = (file: string) => readFileSync(join(pages, file), 'utf8')
 
 const cases = [
   { file: 'd1/index.vue', empty: 'databases.length === 0', colspan: 8 },
-  { file: 'hyperdrive/index.vue', empty: 'items.length === 0', colspan: 6 },
+  { file: 'hyperdrive/index.vue', empty: 'items.length === 0', colspan: 8 },
   { file: 'queues/index.vue', empty: 'items.length === 0', colspan: 4 },
   { file: 'r2/index.vue', empty: 'items.length === 0', colspan: 4 },
   { file: 'workflows/index.vue', empty: 'workflows.length === 0', colspan: 9 },
@@ -29,7 +29,7 @@ describe('filtered resource-list empty states', () => {
 
   it('keeps create guidance out of filtered hyperdrive, queue and bucket results', () => {
     for (const [file, copy] of [
-      ['hyperdrive/index.vue', 'No hyperdrive configs — create one above.'],
+      ['hyperdrive/index.vue', "t('hyperdrive.empty')"],
       ['queues/index.vue', "t('queues.empty')"],
       ['r2/index.vue', "t('r2.empty')"],
     ] as const) {
