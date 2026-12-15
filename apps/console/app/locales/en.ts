@@ -401,6 +401,8 @@ export const en = {
   'workers.metric.cpuWakes': 'CPU / wakes',
   'workers.hint.24h': '24h',
   'workers.foot.source': 'from the {source} source',
+  'workers.foot.asOf': 'as of {time}',
+  'workers.foot.asOfEvery': 'as of {time} · every {interval}',
   'workers.foot.errors': '{count} errors',
   'workers.foot.wallTime': 'worker wall time',
   'workers.foot.launches': '{launches} launches · {wakes} wakes',

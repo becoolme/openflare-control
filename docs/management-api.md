@@ -916,6 +916,8 @@ A pending custom claim is not proof of ownership. When another Worker or standal
 
 Standalone container custom domains are budgeted: a container may hold at most 32 and a team at most 256 across its containers, enforced against the stored hostname rows on every create path and on the incremental bind route (`409 OF_CUSTOM_DOMAIN_LIMIT` past either cap; re-claiming a hostname the container already owns allocates nothing and stays allowed). The bind route is also rate-limited per team (20 attempts per minute, then `429 OF_CUSTOM_DOMAIN_RATE_LIMITED` with `Retry-After`). Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
 
+**A create with an HTTP port but no hostname is flagged.** A standalone container create that declares an `http` port but ends up with no hostname — no `autoDomain`, no `domains`, or a template that assigns none — succeeds with an ACTIVE deployment that no route reaches; the container is reachable only from its environment network. The create response (image, template, upload and GitHub sources alike) then carries `warnings: [{code: "container_no_hostname", message: "..."}]`, and a stack template create repeats the warning on each affected service. The warning is advisory: it never blocks or changes the create, and a container without an HTTP port is not warned about because it is internal by design. To fix an affected container without deleting it, attach a custom domain with `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains`; the platform-managed hostname is create-time only, so that path requires recreating the container with `autoDomain: true`.
+
 **Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints; a string value submitted here is rejected with a message naming the text-variable endpoint (`PUT .../vars/{key}`). The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
 **Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
@@ -1220,6 +1222,18 @@ sample is, and until the first sample arrives those fields are `null` with a
 `note` explaining the state while the ledger-derived counts are already real.
 All endpoints are read-only and never mutate state.
 
+Sampling freshness uses one vocabulary on the metrics, usage-series and
+queue-stats payloads: `sampledAt` is when the newest contributing sample was
+taken, `sampleIntervalMs` is the source's observed cadence (the newest cell
+report's own window for runtime sources; the per-minute bucket interval for
+the metered traffic series), and `nextExpectedSampleAt` is
+`sampledAt + sampleIntervalMs`. A `null` interval or due time means the
+cadence is not yet observed (for example a first report), never a fabricated
+default. The two measurement systems behind worker traffic — the meter
+pipeline (`source: "meter"`) and runtime cell reports (`source: "runtime"`)
+— therefore state their own freshness, so a runtime zero read shortly after
+traffic can be told apart from a report that has not landed yet.
+
 | Endpoint                                                                          | Response highlights                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/cells/{cell}/d1/databases/{id}/stats`                                | op ledger counts (`ops`/`pendingOps`/`failedOps`/`pendingMigrations`, `lastOpAt`) plus runtime `sizeBytes`, `pageCount`/`pageSize`, `tableCount`/`tables`, `indexCount`, `userVersion`                                             |
@@ -1305,6 +1319,13 @@ Structured filters use repeated or comma-separated `where` values in the form
 parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
+
+Internal runtime poll rows (the platform's own wait-until and Durable Object
+usage probes) are stored under the distinct kind `internal` and excluded by
+default from the log listings, invocation summaries, log stats and the live
+tail. Ask for `kind=internal` to list only those rows, or pass
+`includeInternal=true` to include them mixed with application rows; the same
+parameters select the same views on the tail (`kind`, `includeInternal`).
 
 `invocations` and `logs/stats` aggregate matching rows, so they default to
 the last 24 hours when `since` is absent and reject windows older or wider

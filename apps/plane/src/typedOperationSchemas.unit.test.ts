@@ -211,6 +211,16 @@ describe('numeric query conversion for typed read operations', () => {
     expect(logQuery.parse(numericLogQuery({})).limit).toBe(100)
   })
 
+  it('parses the includeInternal flag strictly', () => {
+    expect(logQuery.parse(numericLogQuery({ includeInternal: 'true' })).includeInternal).toBe(true)
+    expect(logQuery.parse(numericLogQuery({ includeInternal: '1' })).includeInternal).toBe(true)
+    expect(logQuery.parse(numericLogQuery({ includeInternal: 'false' })).includeInternal).toBe(
+      false
+    )
+    expect(logQuery.parse(numericLogQuery({})).includeInternal).toBeUndefined()
+    expect(logQuery.safeParse(numericLogQuery({ includeInternal: 'yes' })).success).toBe(false)
+  })
+
   it('rejects non-numeric strings and NaN instead of coercing them silently', () => {
     expect(logQuery.safeParse(numericLogQuery({ limit: 'abc' })).success).toBe(false)
     expect(logQuery.safeParse(numericLogQuery({ since: 'soon' })).success).toBe(false)

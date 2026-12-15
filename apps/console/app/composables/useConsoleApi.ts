@@ -458,6 +458,9 @@ export interface MetricsInfo {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: 'runtime' | 'logs'
   note: string
   workers: WorkerMetricsInfo[]
@@ -508,6 +511,8 @@ export interface QueueStatsInfo {
   deadLetterDepth: number | null
   delivered: number | null
   sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   note: string
 }
 

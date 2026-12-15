@@ -11857,6 +11857,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -12170,6 +12177,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": false,
@@ -12195,6 +12209,20 @@
           "type": "number",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sampledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -13096,6 +13124,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": true,
@@ -13154,6 +13189,13 @@
         {
           "path": "sampledAt",
           "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
           "optional": true,
           "nullable": true,
           "defaulted": false
@@ -18558,6 +18600,13 @@
             "maxLength": 48,
             "check:custom": true
           }
+        },
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "kind",
@@ -24021,6 +24070,13 @@
           "defaulted": false
         },
         {
+          "path": "nextExpectedSampleAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "note",
           "type": "string",
           "optional": false,
@@ -24046,6 +24102,20 @@
           "type": "number",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sampledAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sampleIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -24220,6 +24290,27 @@
                 "defaulted": false
               },
               {
+                "path": "sampledAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "sampleIntervalMs",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "nextExpectedSampleAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
                 "path": "points[].startMs",
                 "type": "number",
                 "optional": false,
@@ -24282,6 +24373,27 @@
                 "type": "string",
                 "optional": false,
                 "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "sampledAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "sampleIntervalMs",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "nextExpectedSampleAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
                 "defaulted": false
               }
             ]
@@ -27473,6 +27585,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -27700,6 +27819,13 @@
           }
         },
         {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "kind",
           "type": "string",
           "optional": true,
@@ -27907,6 +28033,13 @@
             "minLength": 1,
             "maxLength": 128
           }
+        },
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "interval",
@@ -28453,6 +28586,24 @@
       "typed": true,
       "bodyFields": [],
       "queryFields": [
+        {
+          "path": "includeInternal",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
         {
           "path": "level",
           "type": "string",
@@ -45412,6 +45563,34 @@
         },
         {
           "path": "services[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].warnings[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].warnings[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "warnings[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "warnings[].message",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -66601,6 +66780,7 @@
       "workers"
     ],
     "GET /api/v1/cells/{cellId}/queues/{queueId}/stats": [
+      "<spread:sampleFreshness(Number.isFinite(sampledMs) ? sampledMs : null, sampleIntervalMs)>",
       "backlog",
       "backlogBytes",
       "consumerWorkers",
@@ -66615,7 +66795,6 @@
       "producerWorkers",
       "producers",
       "queueId",
-      "sampledAt",
       "visible"
     ],
     "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats": [
@@ -66640,6 +66819,7 @@
       "series"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": [
+      "<spread:sampleFreshness(newestBucketMs, METER_BUCKET_INTERVAL_MS)>",
       "points",
       "source",
       "stepMs",

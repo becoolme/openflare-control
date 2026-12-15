@@ -106,6 +106,7 @@ import {
   assertCustomDomainCapacity,
   containerImageRef,
   createContainerInput,
+  createWarnings,
   domainEntry,
   envName,
   envValue,
@@ -2880,6 +2881,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       container,
       deployment: mapDeployment(mutation.result, container.activeDeploymentId),
       revision: mutation.revision,
+      warnings: createWarnings(spec, container.hostnames.length),
       // Shown once: container secrets are write-only afterwards.
       ...(template
         ? {
@@ -3039,6 +3041,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         expiresAt: iso(outcome.upload.expires_at),
       },
       revision: null,
+      warnings: createWarnings(spec, container.hostnames.length),
     }
   }
 
@@ -3287,6 +3290,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       binding: mapGitRepositoryBinding(binding!),
       job: job ? mapGitDeployment(job) : null,
       revision: null,
+      warnings: createWarnings(spec, container.hostnames.length),
     }
   }
 
@@ -3350,6 +3354,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       container: created[index]!.result.container,
       deployment: created[index]!.result.deployment,
       revision: created[index]!.result.revision,
+      warnings: created[index]!.result.warnings,
     }))
     const primary = created[stack.services.findIndex((service) => service.primary)]!
     return { ...primary.result, generatedSecrets: stack.generatedSecrets, services }

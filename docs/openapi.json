@@ -12555,6 +12555,20 @@
             }
           },
           {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -12608,7 +12622,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_metrics",
         "summary": "Read aggregated request metrics of a cell",
-        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId` and `windowMs` narrow the read.",
+        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId` and `windowMs` narrow the read. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
         "tags": [
           "cells"
         ],
@@ -14544,7 +14558,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_queues_by_queueId_stats",
         "summary": "Read statistics of one queue",
-        "description": "Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker lists from ACTIVE version bindings. With `history` the response is the resource history series.",
+        "description": "Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker lists from ACTIVE version bindings. With `history` the response is the resource history series. Gauges ride the periodic cell report: `sampledAt` is the snapshot time, `sampleIntervalMs` the observed report cadence, and `nextExpectedSampleAt` when the next snapshot is due.",
         "tags": [
           "cells",
           "queues"
@@ -14742,6 +14756,18 @@
                           ]
                         },
                         "sampledAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sampleIntervalMs": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "nextExpectedSampleAt": {
                           "type": [
                             "string",
                             "null"
@@ -19323,6 +19349,12 @@
                             }
                           ]
                         },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainerWarning"
+                          }
+                        },
                         "generatedSecrets": {
                           "type": "array",
                           "items": {
@@ -19360,13 +19392,20 @@
                               },
                               "deployment": {
                                 "$ref": "#/components/schemas/ContainerDeployment"
+                              },
+                              "warnings": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/ContainerWarning"
+                                }
                               }
                             },
                             "required": [
                               "key",
                               "name",
                               "container",
-                              "deployment"
+                              "deployment",
+                              "warnings"
                             ]
                           }
                         },
@@ -19403,7 +19442,8 @@
                       "required": [
                         "container",
                         "deployment",
-                        "revision"
+                        "revision",
+                        "warnings"
                       ]
                     }
                   },
@@ -23689,6 +23729,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            }
+          },
+          {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
             }
           },
           {
@@ -36062,7 +36116,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_usage_series",
         "summary": "Read the metered usage time series of a Worker",
-        "description": "Per-minute meter rollups folded into window steps. With `metric=latency` the response is the request-latency series instead of the traffic counters.",
+        "description": "Per-minute meter rollups folded into window steps. With `metric=latency` the response is the request-latency series instead of the traffic counters. Both shapes carry sampling freshness: `sampledAt` is when the newest contributing sample was taken (the newest per-minute meter bucket for traffic, the newest runtime report for latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is when the next sample is due; `null` means not yet observed.",
         "tags": [
           "cells",
           "teams",
@@ -36137,6 +36191,24 @@
                             "source": {
                               "type": "string"
                             },
+                            "sampledAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "sampleIntervalMs": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "nextExpectedSampleAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "points": {
                               "type": "array",
                               "items": {
@@ -36182,6 +36254,9 @@
                             "windowMs",
                             "stepMs",
                             "source",
+                            "sampledAt",
+                            "sampleIntervalMs",
+                            "nextExpectedSampleAt",
                             "points"
                           ]
                         },
@@ -36197,6 +36272,24 @@
                             "source": {
                               "type": "string"
                             },
+                            "sampledAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "sampleIntervalMs": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "nextExpectedSampleAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "points": {
                               "type": "array",
                               "items": {
@@ -36209,6 +36302,9 @@
                             "windowMs",
                             "stepMs",
                             "source",
+                            "sampledAt",
+                            "sampleIntervalMs",
+                            "nextExpectedSampleAt",
                             "points"
                           ]
                         }
@@ -45249,6 +45345,20 @@
             }
           },
           {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -45615,6 +45725,20 @@
             }
           },
           {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -45878,6 +46002,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            }
+          },
+          {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
             }
           },
           {
@@ -46558,6 +46696,30 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
             }
           },
           {
@@ -58537,6 +58699,22 @@
         ],
         "description": "Build detection for an uploaded gzip tar context. The plan is advisory; build-time detection is authoritative."
       },
+      "ContainerWarning": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "description": "Advisory note on a create response; it never blocks or changes the create. `container_no_hostname` means the container declares an http port but claimed no hostname, so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`."
+      },
       "D1Database": {
         "type": "object",
         "properties": {
@@ -60019,6 +60197,24 @@
               "null"
             ]
           },
+          "sampledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sampleIntervalMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "nextExpectedSampleAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "type": "string"
           },
@@ -60107,6 +60303,9 @@
           "durationCount",
           "durationSumSeconds",
           "lastEventAt",
+          "sampledAt",
+          "sampleIntervalMs",
+          "nextExpectedSampleAt",
           "source",
           "note",
           "workers"

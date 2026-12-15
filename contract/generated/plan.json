@@ -3809,7 +3809,11 @@
             "services[].deployment.tlsAudit.status",
             "services[].deployment.tlsAudit.version",
             "services[].key",
-            "services[].name"
+            "services[].name",
+            "services[].warnings[].code",
+            "services[].warnings[].message",
+            "warnings[].code",
+            "warnings[].message"
           ],
           "owner": "containers",
           "basis": {
@@ -7600,6 +7604,7 @@
           "fields": [
             "afterId",
             "before",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -7959,6 +7964,7 @@
           "fields": [
             "afterId",
             "before",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -9259,10 +9265,13 @@
             "latency.p99",
             "launches.failed",
             "launches.ready",
+            "nextExpectedSampleAt",
             "note",
             "requestBytes",
             "requests",
             "responseBytes",
+            "sampleIntervalMs",
+            "sampledAt",
             "serverErrors",
             "source",
             "windowMs",
@@ -9463,6 +9472,7 @@
             "delivered",
             "deliveryDelaySeconds",
             "inFlight",
+            "nextExpectedSampleAt",
             "note",
             "oldestMessageAgeMs",
             "producerWorkers[].bindings[]",
@@ -9471,6 +9481,7 @@
             "producerWorkers[].workerId",
             "producers",
             "queueId",
+            "sampleIntervalMs",
             "sampledAt",
             "stepMs",
             "visible",
@@ -9943,10 +9954,13 @@
             "latency.p99",
             "launches.failed",
             "launches.ready",
+            "nextExpectedSampleAt",
             "note",
             "requestBytes",
             "requests",
             "responseBytes",
+            "sampleIntervalMs",
+            "sampledAt",
             "serverErrors",
             "source",
             "windowMs",
@@ -12137,6 +12151,7 @@
             "before",
             "clientIp",
             "country",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -12168,6 +12183,7 @@
             "before",
             "clientIp",
             "country",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -12216,6 +12232,7 @@
             "before",
             "clientIp",
             "country",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -12261,6 +12278,8 @@
           "method": "GET",
           "path": "/api/v1/observability/tail",
           "fields": [
+            "includeInternal",
+            "kind",
             "level",
             "q",
             "status",
@@ -57903,6 +57922,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -57951,6 +57971,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -57999,6 +58020,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58045,6 +58067,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58090,6 +58113,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58139,6 +58163,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58188,6 +58213,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58236,6 +58262,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58282,6 +58309,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58328,6 +58356,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58341,6 +58370,138 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_logs.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_logs.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_logs.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -58377,6 +58538,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58426,6 +58588,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58475,6 +58638,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58523,6 +58687,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58571,6 +58736,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58617,6 +58783,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58663,6 +58830,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58712,6 +58880,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58761,6 +58930,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58810,6 +58980,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58858,6 +59029,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58906,6 +59078,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58952,6 +59125,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -58998,6 +59172,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59048,6 +59223,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59095,6 +59271,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59143,6 +59320,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59192,6 +59370,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59241,6 +59420,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59290,6 +59470,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59338,6 +59519,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59386,6 +59568,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59432,6 +59615,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59478,6 +59662,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59526,6 +59711,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59574,6 +59760,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59621,6 +59808,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59666,6 +59854,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59711,6 +59900,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59762,6 +59952,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59813,6 +60004,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59863,6 +60055,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59911,6 +60104,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -59959,6 +60153,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60010,6 +60205,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60061,6 +60257,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60111,6 +60308,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60159,6 +60357,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60207,6 +60406,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60256,6 +60456,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60305,6 +60506,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60354,6 +60556,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60402,6 +60605,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60450,6 +60654,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60496,6 +60701,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -60542,6 +60748,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65563,6 +65770,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65611,6 +65819,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65659,6 +65868,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65705,6 +65915,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65750,6 +65961,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65799,6 +66011,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65848,6 +66061,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65896,6 +66110,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65942,6 +66157,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -65988,6 +66204,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66001,6 +66218,138 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -66037,6 +66386,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66086,6 +66436,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66135,6 +66486,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66183,6 +66535,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66231,6 +66584,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66277,6 +66631,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66323,6 +66678,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66372,6 +66728,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66421,6 +66778,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66470,6 +66828,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66518,6 +66877,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66566,6 +66926,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66612,6 +66973,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66658,6 +67020,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66708,6 +67071,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66755,6 +67119,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66803,6 +67168,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66852,6 +67218,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66901,6 +67268,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66950,6 +67318,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -66998,6 +67367,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67046,6 +67416,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67092,6 +67463,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67138,6 +67510,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67186,6 +67559,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67234,6 +67608,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67281,6 +67656,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67326,6 +67702,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67371,6 +67748,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67422,6 +67800,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67473,6 +67852,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67523,6 +67903,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67571,6 +67952,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67619,6 +68001,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67670,6 +68053,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67721,6 +68105,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67771,6 +68156,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67819,6 +68205,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67867,6 +68254,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67916,6 +68304,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -67965,6 +68354,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -68014,6 +68404,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -68062,6 +68453,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -68110,6 +68502,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -68156,6 +68549,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -68202,6 +68596,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77475,6 +77870,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77529,6 +77925,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77583,6 +77980,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77636,6 +78034,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77689,6 +78088,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77740,6 +78140,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77791,6 +78192,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77845,6 +78247,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77899,6 +78302,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77953,6 +78357,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78006,6 +78411,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78059,6 +78465,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78110,6 +78517,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78161,6 +78569,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78215,6 +78624,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78269,6 +78679,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78323,6 +78734,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78376,6 +78788,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78429,6 +78842,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78480,6 +78894,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78531,6 +78946,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78585,6 +79001,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78639,6 +79056,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78693,6 +79111,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78746,6 +79165,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78799,6 +79219,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78850,6 +79271,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78901,6 +79323,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -78955,6 +79378,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79009,6 +79433,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79063,6 +79488,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79116,6 +79542,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79169,6 +79596,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79220,6 +79648,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79271,6 +79700,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79285,6 +79715,153 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -79325,6 +79902,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79379,6 +79957,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79433,6 +80012,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79486,6 +80066,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79539,6 +80120,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79590,6 +80172,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79641,6 +80224,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79695,6 +80279,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79749,6 +80334,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79803,6 +80389,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79856,6 +80443,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79909,6 +80497,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -79960,6 +80549,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80011,6 +80601,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80071,6 +80662,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80131,6 +80723,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80191,6 +80784,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80250,6 +80844,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80309,6 +80904,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80366,6 +80962,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80424,6 +81021,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80477,6 +81075,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80530,6 +81129,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80582,6 +81182,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80632,6 +81233,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80682,6 +81284,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80735,6 +81338,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80785,6 +81389,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80835,6 +81440,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80889,6 +81495,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80943,6 +81550,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -80997,6 +81605,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81050,6 +81659,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81103,6 +81713,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81154,6 +81765,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81205,6 +81817,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81259,6 +81872,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81313,6 +81927,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81367,6 +81982,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81420,6 +82036,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81473,6 +82090,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81524,6 +82142,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81575,6 +82194,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81628,6 +82248,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81678,6 +82299,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81728,6 +82350,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81782,6 +82405,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81836,6 +82460,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81890,6 +82515,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81943,6 +82569,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -81996,6 +82623,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -82047,6 +82675,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -82098,6 +82727,7 @@
         "clientIp": "valid",
         "country": "valid",
         "cursor": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -82152,6 +82782,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82207,6 +82838,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82262,6 +82894,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82316,6 +82949,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82370,6 +83004,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82422,6 +83057,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82474,6 +83110,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82529,6 +83166,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82584,6 +83222,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82639,6 +83278,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82693,6 +83333,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82747,6 +83388,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82799,6 +83441,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82851,6 +83494,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82906,6 +83550,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -82961,6 +83606,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83016,6 +83662,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83070,6 +83717,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83124,6 +83772,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83176,6 +83825,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83228,6 +83878,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83283,6 +83934,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83338,6 +83990,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83393,6 +84046,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83447,6 +84101,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83501,6 +84156,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83553,6 +84209,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83605,6 +84262,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83661,6 +84319,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83717,6 +84376,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83773,6 +84433,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83828,6 +84489,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83883,6 +84545,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83936,6 +84599,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -83990,6 +84654,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84005,6 +84670,156 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -84051,6 +84866,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84112,6 +84928,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84173,6 +84990,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84233,6 +85051,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84293,6 +85112,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84351,6 +85171,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84410,6 +85231,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84465,6 +85287,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84520,6 +85343,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84575,6 +85399,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84629,6 +85454,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84683,6 +85509,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84735,6 +85562,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84787,6 +85615,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84842,6 +85671,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84897,6 +85727,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -84952,6 +85783,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85006,6 +85838,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85060,6 +85893,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85112,6 +85946,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85164,6 +85999,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85225,6 +86061,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85286,6 +86123,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85347,6 +86185,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85407,6 +86246,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85467,6 +86307,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85525,6 +86366,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85584,6 +86426,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85638,6 +86481,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85692,6 +86536,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85745,6 +86590,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85796,6 +86642,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85847,6 +86694,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85901,6 +86749,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -85952,6 +86801,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86003,6 +86853,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86058,6 +86909,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86113,6 +86965,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86168,6 +87021,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86222,6 +87076,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86276,6 +87131,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86328,6 +87184,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86380,6 +87237,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86435,6 +87293,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86490,6 +87349,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86545,6 +87405,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86599,6 +87460,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86653,6 +87515,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86705,6 +87568,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86757,6 +87621,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86811,6 +87676,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86862,6 +87728,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86913,6 +87780,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -86968,6 +87836,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87023,6 +87892,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87078,6 +87948,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87132,6 +88003,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87186,6 +88058,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87238,6 +88111,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87290,6 +88164,7 @@
         "clientIp": "valid",
         "country": "valid",
         "groupBy": "valid",
+        "includeInternal": "true",
         "interval": 1000,
         "kind": "valid",
         "level": "valid",
@@ -87344,6 +88219,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87397,6 +88273,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87450,6 +88327,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87502,6 +88380,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87554,6 +88433,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87604,6 +88484,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87654,6 +88535,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87707,6 +88589,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87760,6 +88643,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87813,6 +88697,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87865,6 +88750,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87917,6 +88803,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -87967,6 +88854,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88017,6 +88905,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88070,6 +88959,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88123,6 +89013,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88176,6 +89067,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88228,6 +89120,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88280,6 +89173,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88330,6 +89224,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88380,6 +89275,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88433,6 +89329,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88486,6 +89383,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88539,6 +89437,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88591,6 +89490,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88643,6 +89543,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88693,6 +89594,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88743,6 +89645,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88757,6 +89660,150 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -88796,6 +89843,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88849,6 +89897,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88902,6 +89951,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -88954,6 +90004,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89006,6 +90057,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89056,6 +90108,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89106,6 +90159,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89159,6 +90213,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89212,6 +90267,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89265,6 +90321,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89317,6 +90374,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89369,6 +90427,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89419,6 +90478,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89469,6 +90529,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89528,6 +90589,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89587,6 +90649,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89646,6 +90709,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89704,6 +90768,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89762,6 +90827,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89818,6 +90884,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89875,6 +90942,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89927,6 +90995,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -89979,6 +91048,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90030,6 +91100,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90079,6 +91150,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90128,6 +91200,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90180,6 +91253,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90229,6 +91303,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90278,6 +91353,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90331,6 +91407,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90384,6 +91461,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90437,6 +91515,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90489,6 +91568,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90541,6 +91621,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90591,6 +91672,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90641,6 +91723,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90694,6 +91777,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90747,6 +91831,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90800,6 +91885,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90852,6 +91938,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90904,6 +91991,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -90954,6 +92042,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91004,6 +92093,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91056,6 +92146,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91105,6 +92196,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91154,6 +92246,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91207,6 +92300,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91260,6 +92354,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91313,6 +92408,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91365,6 +92461,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91417,6 +92514,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91467,6 +92565,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -91517,6 +92616,7 @@
         "before": "valid",
         "clientIp": "valid",
         "country": "valid",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -93665,6 +94765,430 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_tail.query.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/tail",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "q": "valid",
+        "status": "200"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_observability_tail.query.level.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -93685,6 +95209,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93728,6 +95254,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93771,6 +95299,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93813,6 +95343,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93855,6 +95387,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93895,6 +95429,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93935,6 +95471,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -93977,6 +95515,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94019,6 +95559,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94060,6 +95602,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94099,6 +95643,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94138,6 +95684,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94181,6 +95729,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94221,6 +95771,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94261,6 +95813,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"
@@ -94304,6 +95858,8 @@
         }
       },
       "base": {
+        "includeInternal": "true",
+        "kind": "valid",
         "level": "valid",
         "q": "valid",
         "status": "200"

@@ -1,3 +1,4 @@
+import { latestReportIntervalMs, sampleFreshness } from './metrics/freshness.js'
 import type { MetricsStore } from './metrics/store.js'
 import type { Series } from './metrics/types.js'
 
@@ -81,5 +82,27 @@ export function workerLatencySeries(
       largestBoundMs: count && bound !== undefined ? bound * 1000 : null,
     })
   }
-  return { source: 'runtime' as const, windowMs, stepMs, sinceMs, untilMs, points }
+  const sampledAtMs = points.reduce<number | null>(
+    (latest, p) =>
+      p.sampledAtMs !== null && (latest === null || p.sampledAtMs > latest)
+        ? p.sampledAtMs
+        : latest,
+    null
+  )
+  return {
+    source: 'runtime' as const,
+    windowMs,
+    stepMs,
+    sinceMs,
+    untilMs,
+    // Same freshness vocabulary as the metrics aggregate: the newest report
+    // that contributed a point, its observed cadence, and the due time.
+    ...sampleFreshness(
+      sampledAtMs,
+      sampledAtMs !== null
+        ? latestReportIntervalMs(store, cell, fromMs, untilMs + 1, sampledAtMs)
+        : null
+    ),
+    points,
+  }
 }
