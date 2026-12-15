@@ -27,7 +27,7 @@ const { activeCell } = useCellSelection()
 const { has } = useCellCapabilities()
 const available = computed(() => has('standaloneContainers'))
 
-const { data, pending, error } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `apps:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return { apps: [] as StandaloneContainerRow[], supported: true }
@@ -141,7 +141,7 @@ const splitImage = splitContainerImage
           <thead><tr><th>Name</th><th>Source</th><th>Image</th><th>Status</th><th>Domains</th><th>Updated</th></tr></thead>
           <tbody>
             <UiSkeletonRows v-if="pending && !data" :cols="6" label="Loading apps…" />
-            <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+            <tr v-else-if="error"><td colspan="6" role="alert" style="padding: 18px; color: var(--err)">{{ error.message }} <UiButton size="sm" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr>
             <tr v-for="c in filtered" :key="`${c.teamId}:${c.name}`" :data-app="c.name" :data-standalone="c.name">
               <td>
                 <NuxtLink class="nm" :to="standalonePath(c)">{{ c.name }}</NuxtLink>

@@ -75,6 +75,32 @@ let gatePoll: ReturnType<typeof setTimeout> | null = null
 // settings.vue/deployments.vue poll guards so no timer is ever armed again
 // once the scope is gone.
 let gatePollDisposed = false
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function scheduleGatePoll(delay: number) {
+  if (gatePoll) {
+    clearTimeout(gatePoll)
+    gatePoll = null
+  }
+  if (gatePollDisposed || !gated.value || isHidden()) return
+  gatePoll = setTimeout(() => {
+    gatePoll = null
+    void loadOps().finally(() => scheduleGatePoll(2_500))
+  }, delay)
+}
+// Pause the gate poll while the tab is hidden; on becoming visible again
+// refresh once immediately if an op is still pending instead of waiting.
+function onGateVisibilityChange() {
+  if (isHidden()) {
+    if (gatePoll) {
+      clearTimeout(gatePoll)
+      gatePoll = null
+    }
+    return
+  }
+  if (!gatePollDisposed && gated.value) void loadOps().finally(() => scheduleGatePoll(2_500))
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onGateVisibilityChange)
 watch(
   gated,
   (isGated) => {
@@ -82,24 +108,16 @@ watch(
       clearTimeout(gatePoll)
       gatePoll = null
     }
-    if (isGated) {
-      const tick = () => {
-        if (gatePollDisposed) return
-        gatePoll = setTimeout(() => {
-          void loadOps().finally(tick)
-        }, 2_500)
-      }
-      // first refresh comes quickly — the common case is a sub-second query op
-      gatePoll = setTimeout(() => {
-        void loadOps().finally(tick)
-      }, 800)
-    }
+    // first refresh comes quickly — the common case is a sub-second query op
+    if (isGated) scheduleGatePoll(800)
   },
   { immediate: true }
 )
 onScopeDispose(() => {
   gatePollDisposed = true
   if (gatePoll) clearTimeout(gatePoll)
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onGateVisibilityChange)
 })
 
 interface HistoryRow {

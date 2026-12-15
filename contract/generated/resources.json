@@ -1403,38 +1403,38 @@
           "fields": [
             {
               "path": "instances",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "instances[]",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-observation",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].labels",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-observation",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].metric",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].points[].t",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             },
             {
               "path": "series[].points[].v",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.container.real-cgroup-sample"
             }
           ],
           "scenarios": [
@@ -8838,8 +8838,8 @@
             },
             {
               "path": "points[].subrequests",
-              "status": "legacy-gap",
-              "coveredBy": null
+              "status": "covered-real",
+              "coveredBy": "metrics.binding.subrequest-accounting"
             },
             {
               "path": "source",

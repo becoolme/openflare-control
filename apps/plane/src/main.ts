@@ -59,7 +59,11 @@ import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import { observeR2StatsOnce } from './r2Observation.js'
-import { jobRunPoints, startTableGrowthSampler } from './metrics/growth.js'
+import {
+  jobRunPoints,
+  MIN_TABLE_GROWTH_INTERVAL_MS,
+  startTableGrowthSampler,
+} from './metrics/growth.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -893,6 +897,11 @@ const hostSampler =
 // relation bytes are exact. A bounded table allowlist keeps label cardinality
 // tied to this code rather than to the catalog.
 const tableGrowthMs = intEnv('PLANE_TABLE_GROWTH_MS', 300_000, 0, 86_400_000)
+if (tableGrowthMs > 0 && tableGrowthMs < MIN_TABLE_GROWTH_INTERVAL_MS) {
+  throw new Error(
+    `PLANE_TABLE_GROWTH_MS must be 0 (disabled) or at least ${MIN_TABLE_GROWTH_INTERVAL_MS}`
+  )
+}
 const tableGrowthSampler =
   tableGrowthMs > 0
     ? startTableGrowthSampler(pool, metrics, {
@@ -1019,7 +1028,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing })
+        const report = await sweepPreviews({ pool, signing, metrics })
         if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {
