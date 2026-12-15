@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { DNS_LABEL, projectsApiPath, type ProjectInfo } from '~/utils/standaloneContainers'
 /** Projects group a team's Workers and standalone containers into
  *  environments; each environment is its own private network. */
@@ -21,17 +22,23 @@ const projectPath = (p: ProjectInfo) => `/projects/${encodeURIComponent(p.name)}
 const createOpen = ref(false)
 const createName = ref('')
 const createError = ref<string | null>(null)
+const createFieldError = ref('')
 async function submitCreate() {
   createError.value = null
+  createFieldError.value = ''
   const name = createName.value.trim()
   if (!DNS_LABEL.test(name)) {
-    createError.value = 'Lowercase letters, digits and hyphens (a DNS label).'
+    createFieldError.value = 'Lowercase letters, digits and hyphens (a DNS label).'
+    await focusControlById('project-create-name')
     return
   }
   const team = activeTeam.value
   const done = await action.run(() => consoleApi(projectsApiPath(team), { method: 'POST', body: { name } }), { success: `project ${name} created` })
   if (done === undefined) {
-    createError.value = action.error.value
+    if (isFieldValidationStatus(action.errorDetail.value?.status)) {
+      createFieldError.value = action.error.value ?? ''
+      await focusControlById('project-create-name')
+    } else createError.value = action.error.value
     return
   }
   createOpen.value = false
@@ -48,7 +55,7 @@ async function submitCreate() {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Projects</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Group Workers and containers into environments. Members of one environment share a private network.</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true; createError = null"><UiIcon name="plus" :size="13" />New project</UiButton>
+      <UiButton variant="primary" @click="createOpen = true; createError = null; createFieldError = ''"><UiIcon name="plus" :size="13" />New project</UiButton>
     </div>
 
     <section class="card" style="padding: 0">
@@ -70,9 +77,10 @@ async function submitCreate() {
     <UiDialog :open="createOpen" label="New project" width="420px" @close="createOpen = false">
       <template #title>New project</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-        <label class="dlg-field">Name<input v-model="createName" class="inp mono" placeholder="my-app" aria-label="Project name" autofocus /></label>
+        <label class="dlg-field">Name<input id="project-create-name" v-model="createName" class="inp mono" placeholder="my-app" aria-label="Project name" :aria-invalid="createFieldError ? 'true' : undefined" :aria-describedby="createFieldError ? 'project-create-name-error' : undefined" autofocus @input="createFieldError = ''" /></label>
         <p class="dlg-hint">A <span class="mono">production</span> environment is created with it.</p>
-        <p v-if="createError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+        <p v-if="createFieldError" id="project-create-name-error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createFieldError }}</p>
+        <p v-else-if="createError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>

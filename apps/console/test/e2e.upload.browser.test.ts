@@ -199,6 +199,20 @@ describe.skipIf(!run)('console browser e2e: drop-to-deploy', () => {
           )
           .toBe('dockerfile')
 
+        // Invalid input stays in the browser: the control is marked, the
+        // message is linked to it, and focus moves there before any upload.
+        await page.locator('[data-upload-submit]').click()
+        await page.waitForFunction(() => document.activeElement?.id === 'app-upload-name')
+        const invalidName = page.locator('#app-upload-name')
+        expect(await invalidName.getAttribute('aria-invalid')).toBe('true')
+        expect(await invalidName.getAttribute('aria-describedby')).toBe('app-upload-name-error')
+        await expect
+          .poll(() => page.locator('#app-upload-name-error').innerText(), T)
+          .toContain('lowercase DNS label')
+        expect(
+          await page.evaluate(() => Boolean(document.querySelector('[data-upload-progress]')))
+        ).toBe(false)
+
         await submit(page, name)
         await expectEnqueued(cell, team, name)
         await page.context().close()

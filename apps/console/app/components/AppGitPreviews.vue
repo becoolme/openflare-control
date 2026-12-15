@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, useId } from 'vue'
 import {
   ConsoleApiError,
   consoleApi,
@@ -49,6 +49,9 @@ const showClosed = ref(false)
 const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
+const ttlError = ref('')
+const ttlInputId = `app-preview-ttl-${useId()}`
+const ttlErrorId = `${ttlInputId}-error`
 const saved = ref(false)
 const tornDownCount = ref(0)
 const confirmSave = ref(false)
@@ -156,14 +159,24 @@ async function load() {
   }
 }
 
-async function run(fn: () => Promise<void>) {
+async function focusTtl() {
+  await nextTick()
+  document.getElementById(ttlInputId)?.focus()
+}
+
+async function run(fn: () => Promise<void>, ttlValidation = false) {
   if (pending.value) return
   error.value = ''
+  ttlError.value = ''
   pending.value = true
   try {
     await fn()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    const message = e instanceof Error ? e.message : String(e)
+    if (ttlValidation && /ttl|lifetime/i.test(message)) {
+      ttlError.value = message
+      await focusTtl()
+    } else error.value = message
   } finally {
     pending.value = false
   }
@@ -190,6 +203,7 @@ async function reloadPreviews() {
 }
 function onTtlInput() {
   ttlTouched.value = true
+  ttlError.value = ''
   invalidateSave()
 }
 function setTtlUnit(value: unknown) {
@@ -223,7 +237,9 @@ function ttlSecondsFromForm(): number | null {
 async function save() {
   const ttlSeconds = ttlSecondsFromForm()
   if (ttlSeconds === null || ttlSeconds < HOUR || ttlSeconds > MAX_TTL_SECONDS) {
-    error.value = `Lifetime must be between 1 hour and 90 days`
+    ttlError.value = `Lifetime must be between 1 hour and 90 days`
+    error.value = ''
+    await focusTtl()
     return
   }
   if (saveRisk.value && !confirmSave.value) {
@@ -247,7 +263,7 @@ async function save() {
     saved.value = true
     tornDownCount.value = result.tornDown
     if (result.tornDown) await load()
-  })
+  }, true)
 }
 
 function replace(next: GitPreviewInfo) {
@@ -317,6 +333,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               <span class="muted">Lifetime</span>
               <span class="ttl-input">
                 <input
+                  :id="ttlInputId"
                   v-model.number="form.ttlValue"
                   type="number"
                   min="1"
@@ -324,6 +341,8 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
                   :step="form.ttlUnit === 'days' ? 0.1 : 1"
                   name="ttl"
                   aria-label="Preview lifetime"
+                  :aria-invalid="ttlError ? 'true' : undefined"
+                  :aria-describedby="ttlError ? ttlErrorId : undefined"
                   @input="onTtlInput"
                 />
                 <UiSelect
@@ -341,6 +360,9 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
               TTL {{ ttlLabel(settings.ttlSeconds) }} · allowed 1 hour to 90 days
             </span>
           </div>
+          <p v-if="ttlError" :id="ttlErrorId" role="alert" class="pv-field-error">
+            {{ ttlError }}
+          </p>
           <p v-if="saveRisk" class="pnl-note" role="alert">
             Warning: saving {{ saveRisk }}. Existing previews may be torn down.
           </p>

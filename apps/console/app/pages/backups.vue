@@ -2,6 +2,11 @@
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
 definePageMeta({
   nav: 'Backups',
   crumbs: () => [{ label: 'backups' }],
@@ -93,6 +98,16 @@ const destForm = reactive({
   prefix: 'openflare-backups',
 })
 const destError = ref<string | null>(null)
+const destFieldErrors = reactive({
+  endpoint: '',
+  name: '',
+  bucket: '',
+  accessKey: '',
+  secretKey: '',
+  region: '',
+  prefix: '',
+})
+const destFormEl = ref<HTMLFormElement | null>(null)
 const showDestForm = ref(false)
 const editingDest = ref<Destination | null>(null)
 
@@ -106,10 +121,16 @@ const emptyDestForm = () => ({
   prefix: 'openflare-backups',
 })
 
+function clearDestFieldErrors() {
+  for (const field of Object.keys(destFieldErrors) as (keyof typeof destFieldErrors)[])
+    destFieldErrors[field] = ''
+}
+
 function openAddDestination() {
   editingDest.value = null
   Object.assign(destForm, emptyDestForm())
   destError.value = null
+  clearDestFieldErrors()
   showDestForm.value = true
 }
 
@@ -128,6 +149,7 @@ function openEditDestination(dest: Destination) {
     prefix: dest.prefix,
   })
   destError.value = null
+  clearDestFieldErrors()
   showDestForm.value = true
 }
 
@@ -137,8 +159,71 @@ function closeDestForm() {
   destForm.secretKey = ''
 }
 
+function validateDestForm(): boolean {
+  clearDestFieldErrors()
+  const editing = editingDest.value
+  const endpointUnchanged = editing !== null && destForm.endpoint === editing.endpoint
+  if (endpointUnchanged) {
+    // Masked legacy userinfo is display-only; submitDestForm omits the
+    // unchanged endpoint rather than sending the mask back.
+  } else if (!destForm.endpoint.trim()) destFieldErrors.endpoint = 'Endpoint is required.'
+  else if (destForm.endpoint.trim().length > 300)
+    destFieldErrors.endpoint = 'Endpoint must be at most 300 characters.'
+  else {
+    try {
+      const url = new URL(destForm.endpoint.trim())
+      if (url.protocol !== 'https:' && url.protocol !== 'http:')
+        destFieldErrors.endpoint = 'Endpoint must be an http or https URL.'
+      else if (url.username || url.password)
+        destFieldErrors.endpoint =
+          'Endpoint must not embed credentials — put them in accessKey/secretKey.'
+      else if (url.search || url.hash)
+        destFieldErrors.endpoint = 'Endpoint must not carry a query string or fragment.'
+    } catch {
+      destFieldErrors.endpoint = 'Endpoint must be a valid URL.'
+    }
+  }
+  if (!destForm.name.trim()) destFieldErrors.name = 'Name is required.'
+  else if (destForm.name.trim().length > 80) destFieldErrors.name = 'Name must be at most 80 characters.'
+  if (!destForm.bucket.trim()) destFieldErrors.bucket = 'Bucket is required.'
+  else if (destForm.bucket.trim().length > 120)
+    destFieldErrors.bucket = 'Bucket must be at most 120 characters.'
+  if (!destForm.accessKey.trim()) destFieldErrors.accessKey = 'Access key is required.'
+  else if (destForm.accessKey.trim().length > 200)
+    destFieldErrors.accessKey = 'Access key must be at most 200 characters.'
+  if (!editing && !destForm.secretKey) destFieldErrors.secretKey = 'Secret key is required.'
+  else if (destForm.secretKey.length > 200)
+    destFieldErrors.secretKey = 'Secret key must be at most 200 characters.'
+  if (!destForm.region.trim()) destFieldErrors.region = 'Region is required.'
+  else if (destForm.region.trim().length > 60)
+    destFieldErrors.region = 'Region must be at most 60 characters.'
+  if (destForm.prefix.length > 200) destFieldErrors.prefix = 'Key prefix must be at most 200 characters.'
+  return Object.values(destFieldErrors).every((message) => !message)
+}
+
+async function destinationServerError() {
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['endpoint', ['endpoint']],
+    ['accessKey', ['accesskey', 'access key']],
+    ['secretKey', ['secretkey', 'secret key']],
+    ['bucket', ['bucket']],
+    ['region', ['region']],
+    ['prefix', ['prefix']],
+    ['name', ['name']],
+  ] as const)
+  if (field && isFieldValidationStatus(detail?.status)) destFieldErrors[field] = message
+  else destError.value = message
+  await focusFirstInvalidControl(destFormEl.value)
+}
+
 async function submitDestForm() {
   destError.value = null
+  if (!validateDestForm()) {
+    await focusFirstInvalidControl(destFormEl.value)
+    return
+  }
   const editing = editingDest.value
   if (!editing) {
     const done = await action.run(
@@ -153,7 +238,7 @@ async function submitDestForm() {
       Object.assign(destForm, emptyDestForm())
       closeDestForm()
       await refreshDests()
-    } else destError.value = action.error.value
+    } else await destinationServerError()
     return
   }
   // Send only the fields that changed. In particular an unchanged endpoint is
@@ -183,7 +268,7 @@ async function submitDestForm() {
     Object.assign(destForm, emptyDestForm())
     closeDestForm()
     await refreshDests()
-  } else destError.value = action.error.value
+  } else await destinationServerError()
 }
 
 async function toggleDestination(dest: Destination) {
@@ -330,47 +415,164 @@ async function download(job: BackupJob) {
           </div>
         </header>
 
-        <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="submitDestForm">
+        <form
+          v-if="showDestForm"
+          ref="destFormEl"
+          class="pnl-form pnl-grid"
+          novalidate
+          @submit.prevent="submitDestForm"
+        >
           <label class="control-field span-all"
             >{{ t('backups.endpoint') }}
             <input
+              id="backup-dest-endpoint"
               v-model="destForm.endpoint"
               class="inp mono"
               required
               placeholder="https://<account>.r2.cloudflarestorage.com"
+              :aria-invalid="destFieldErrors.endpoint ? 'true' : undefined"
+              :aria-describedby="
+                destFieldErrors.endpoint ? 'backup-dest-endpoint-error' : undefined
+              "
+              @input="destFieldErrors.endpoint = ''"
             />
+            <span
+              v-if="destFieldErrors.endpoint"
+              id="backup-dest-endpoint-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.endpoint }}</span
+            >
           </label>
           <label class="control-field"
             >{{ t('workerContainerClass.name') }}
-            <input v-model="destForm.name" class="inp" required placeholder="offsite-r2" />
+            <input
+              id="backup-dest-name"
+              v-model="destForm.name"
+              class="inp"
+              required
+              maxlength="80"
+              placeholder="offsite-r2"
+              :aria-invalid="destFieldErrors.name ? 'true' : undefined"
+              :aria-describedby="destFieldErrors.name ? 'backup-dest-name-error' : undefined"
+              @input="destFieldErrors.name = ''"
+            />
+            <span
+              v-if="destFieldErrors.name"
+              id="backup-dest-name-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.name }}</span
+            >
           </label>
           <label class="control-field"
             >{{ t('backups.bucket') }}
-            <input v-model="destForm.bucket" class="inp mono" required />
+            <input
+              id="backup-dest-bucket"
+              v-model="destForm.bucket"
+              class="inp mono"
+              required
+              maxlength="120"
+              :aria-invalid="destFieldErrors.bucket ? 'true' : undefined"
+              :aria-describedby="destFieldErrors.bucket ? 'backup-dest-bucket-error' : undefined"
+              @input="destFieldErrors.bucket = ''"
+            />
+            <span
+              v-if="destFieldErrors.bucket"
+              id="backup-dest-bucket-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.bucket }}</span
+            >
           </label>
           <label class="control-field"
             >{{ t('backups.accessKey') }}
-            <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off" />
+            <input
+              id="backup-dest-access-key"
+              v-model="destForm.accessKey"
+              class="inp mono"
+              required
+              maxlength="200"
+              autocomplete="off"
+              :aria-invalid="destFieldErrors.accessKey ? 'true' : undefined"
+              :aria-describedby="
+                destFieldErrors.accessKey ? 'backup-dest-access-key-error' : undefined
+              "
+              @input="destFieldErrors.accessKey = ''"
+            />
+            <span
+              v-if="destFieldErrors.accessKey"
+              id="backup-dest-access-key-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.accessKey }}</span
+            >
           </label>
           <label class="control-field"
             >{{ t('backups.secretKey') }}
             <input
+              id="backup-dest-secret-key"
               v-model="destForm.secretKey"
               class="inp"
               :required="editingDest === null"
               type="password"
+              maxlength="200"
               autocomplete="new-password"
               :aria-label="t('backups.secretKey')"
+              :aria-invalid="destFieldErrors.secretKey ? 'true' : undefined"
+              :aria-describedby="
+                destFieldErrors.secretKey ? 'backup-dest-secret-key-error' : undefined
+              "
+              @input="destFieldErrors.secretKey = ''"
             />
+            <span
+              v-if="destFieldErrors.secretKey"
+              id="backup-dest-secret-key-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.secretKey }}</span
+            >
             <span v-if="editingDest" class="csf-hint">{{ t('backups.keepSecretKeyHint') }}</span>
           </label>
           <label class="control-field"
             >{{ t('backups.region') }}
-            <input v-model="destForm.region" class="inp mono" placeholder="auto" />
+            <input
+              id="backup-dest-region"
+              v-model="destForm.region"
+              class="inp mono"
+              maxlength="60"
+              placeholder="auto"
+              :aria-invalid="destFieldErrors.region ? 'true' : undefined"
+              :aria-describedby="destFieldErrors.region ? 'backup-dest-region-error' : undefined"
+              @input="destFieldErrors.region = ''"
+            />
+            <span
+              v-if="destFieldErrors.region"
+              id="backup-dest-region-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.region }}</span
+            >
           </label>
           <label class="control-field"
             >{{ t('backups.keyPrefix') }}
-            <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups" />
+            <input
+              id="backup-dest-prefix"
+              v-model="destForm.prefix"
+              class="inp mono"
+              maxlength="200"
+              placeholder="openflare-backups"
+              :aria-invalid="destFieldErrors.prefix ? 'true' : undefined"
+              :aria-describedby="destFieldErrors.prefix ? 'backup-dest-prefix-error' : undefined"
+              @input="destFieldErrors.prefix = ''"
+            />
+            <span
+              v-if="destFieldErrors.prefix"
+              id="backup-dest-prefix-error"
+              role="alert"
+              class="csf-error"
+              >{{ destFieldErrors.prefix }}</span
+            >
           </label>
           <div class="pnl-form-acts span-all">
             <span v-if="destError" role="alert">{{ destError }}</span>

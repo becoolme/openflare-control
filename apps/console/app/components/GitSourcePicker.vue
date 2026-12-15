@@ -10,6 +10,9 @@ const props = defineProps<{
    * string; pagination is appended here.
    */
   catalogBase?: string
+  /** Validation state owned by the parent form. */
+  invalid?: boolean
+  errorId?: string
 }>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
 const { t } = useI18n()
@@ -24,6 +27,10 @@ const error = ref('')
 const errorKind = ref<'repositories' | 'branches'>('repositories')
 const selectedRepo = computed(() =>
   repositories.value.find((repo) => repo.id === repositoryId.value)
+)
+const repositoryInvalid = computed(() => props.invalid === true && repositoryId.value === 0)
+const branchInvalid = computed(
+  () => props.invalid === true && repositoryId.value !== 0 && !branchName.value
 )
 let generation = 0
 /* Identity of the last emitted selection. Loading more branches grows
@@ -139,7 +146,12 @@ onBeforeUnmount(() => {
     <div class="gsp-row">
       <label class="control-field"
         >{{ t('gitSource.authorizedRepository') }}
-        <UiSelect v-model.number="repositoryId" :aria-label="t('gitSource.authorizedRepository')">
+        <UiSelect
+          v-model.number="repositoryId"
+          :aria-label="t('gitSource.authorizedRepository')"
+          :aria-invalid="repositoryInvalid ? 'true' : undefined"
+          :aria-describedby="repositoryInvalid && errorId ? errorId : undefined"
+        >
           <option :value="0" disabled>{{ t('gitSource.selectRepository') }}</option>
           <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
             repo.name
@@ -157,7 +169,12 @@ onBeforeUnmount(() => {
     <div v-if="repositoryId" class="gsp-row">
       <label class="control-field"
         >{{ t('gitSource.repositoryBranch') }}
-        <UiSelect v-model="branchName" :aria-label="t('gitSource.repositoryBranch')">
+        <UiSelect
+          v-model="branchName"
+          :aria-label="t('gitSource.repositoryBranch')"
+          :aria-invalid="branchInvalid ? 'true' : undefined"
+          :aria-describedby="branchInvalid && errorId ? errorId : undefined"
+        >
           <option value="" disabled>{{ t('gitSource.selectBranch') }}</option>
           <option v-for="branch in branches" :key="branch.name">{{ branch.name }}</option>
         </UiSelect>

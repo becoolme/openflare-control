@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
 import {
@@ -56,11 +57,14 @@ const envOpen = ref(false)
 const envName = ref('')
 const envEgress = ref<'internet' | 'none'>('internet')
 const envError = ref<string | null>(null)
+const envFieldError = ref('')
 async function createEnv() {
   envError.value = null
+  envFieldError.value = ''
   const name = envName.value.trim()
   if (!DNS_LABEL.test(name)) {
-    envError.value = 'Lowercase letters, digits and hyphens (a DNS label).'
+    envFieldError.value = 'Lowercase letters, digits and hyphens (a DNS label).'
+    await focusControlById('project-environment-name')
     return
   }
   const done = await action.run(
@@ -68,7 +72,10 @@ async function createEnv() {
     { success: `environment ${name} created` }
   )
   if (done === undefined) {
-    envError.value = action.error.value
+    if (isFieldValidationStatus(action.errorDetail.value?.status)) {
+      envFieldError.value = action.error.value ?? ''
+      await focusControlById('project-environment-name')
+    } else envError.value = action.error.value
     return
   }
   envOpen.value = false
@@ -86,7 +93,7 @@ async function createEnv() {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ projectName }}</h1>
         <p v-if="project?.description" class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ project.description }}</p>
       </div>
-      <UiButton variant="secondary" @click="envOpen = true; envError = null"><UiIcon name="plus" :size="13" />New environment</UiButton>
+      <UiButton variant="secondary" @click="envOpen = true; envError = null; envFieldError = ''"><UiIcon name="plus" :size="13" />New environment</UiButton>
     </div>
     <p v-if="error" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">Retry</UiButton></p>
 
@@ -117,14 +124,15 @@ async function createEnv() {
     <UiDialog :open="envOpen" label="New environment" width="420px" @close="envOpen = false">
       <template #title>New environment</template>
       <form class="dlg-body" @submit.prevent="createEnv">
-        <label class="dlg-field">Name<input v-model="envName" class="inp mono" placeholder="staging" aria-label="Environment name" /></label>
+        <label class="dlg-field">Name<input id="project-environment-name" v-model="envName" class="inp mono" placeholder="staging" aria-label="Environment name" :aria-invalid="envFieldError ? 'true' : undefined" :aria-describedby="envFieldError ? 'project-environment-name-error' : undefined" @input="envFieldError = ''" /></label>
         <label class="dlg-field">Outbound internet
           <UiSelect v-model="envEgress" aria-label="Egress mode">
             <option value="internet">Allowed</option>
             <option value="none">Blocked</option>
           </UiSelect>
         </label>
-        <p v-if="envError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ envError }}</p>
+        <p v-if="envFieldError" id="project-environment-name-error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ envFieldError }}</p>
+        <p v-else-if="envError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ envError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="envOpen = false">Cancel</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>

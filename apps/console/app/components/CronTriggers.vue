@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, ref, useId } from 'vue'
 interface Trigger {
   scheduleId: string
   expression: string
@@ -13,7 +14,11 @@ const previewed = ref(false)
 const busy = ref(false)
 const error = ref('')
 const scheduleIdError = ref('')
-const scheduleIdErrorId = `cron-schedule-id-error-${useId()}`
+const expressionError = ref('')
+const scheduleIdInputId = `cron-schedule-id-${useId()}`
+const expressionInputId = `cron-expression-${useId()}`
+const scheduleIdErrorId = `${scheduleIdInputId}-error`
+const expressionErrorId = `${expressionInputId}-error`
 let generation = 0
 function clearPreview() {
   generation++
@@ -21,6 +26,7 @@ function clearPreview() {
   previewed.value = false
   error.value = ''
   scheduleIdError.value = ''
+  expressionError.value = ''
   busy.value = false
 }
 watch([expression, id], clearPreview, { flush: 'sync' })
@@ -43,28 +49,40 @@ async function preview() {
     previewed.value = true
     return true
   } catch (e) {
-    if (seq === generation) error.value = e instanceof Error ? e.message : String(e)
+    if (seq === generation) expressionError.value = e instanceof Error ? e.message : String(e)
     return false
   } finally {
     if (seq === generation) busy.value = false
   }
 }
+async function invalidScheduleId(message: string) {
+  error.value = ''
+  scheduleIdError.value = message
+  await nextTick()
+  document.getElementById(scheduleIdInputId)?.focus()
+}
+
 async function save() {
   const scheduleId = id.value.trim()
   if (!/^[A-Za-z0-9_.:-]+$/.test(scheduleId) || scheduleId.length > 128) {
-    scheduleIdError.value =
+    await invalidScheduleId(
       'Invalid schedule ID — use letters, digits, . _ : - only, up to 128 characters.'
+    )
     return
   }
   if (props.triggers.some((t) => t.scheduleId === scheduleId && t.scheduleId !== editing.value)) {
-    error.value = 'Schedule ID already exists'
+    await invalidScheduleId('Schedule ID already exists')
     return
   }
   if (!editing.value && props.triggers.length >= 32) {
-    error.value = 'Maximum 32 schedules per Worker'
+    await invalidScheduleId('Maximum 32 schedules per Worker')
     return
   }
-  if (!previewed.value && !(await preview())) return
+  if (!previewed.value && !(await preview())) {
+    await nextTick()
+    document.getElementById(expressionInputId)?.focus()
+    return
+  }
   const updated = { scheduleId, expression: expression.value.trim() }
   emit(
     'change',
@@ -100,6 +118,7 @@ function remove(trigger: Trigger) {
       <p v-if="!triggers.length" class="pnl-empty">No cron triggers yet.</p>
       <div class="pnl-form cron-form">
         <input
+          :id="scheduleIdInputId"
           v-model="id"
           placeholder="Schedule ID"
           aria-label="Schedule ID"
@@ -107,10 +126,13 @@ function remove(trigger: Trigger) {
           :aria-describedby="scheduleIdError ? scheduleIdErrorId : undefined"
         />
         <input
+          :id="expressionInputId"
           v-model="expression"
           class="mono"
           placeholder="*/5 * * * *"
           aria-label="Cron expression"
+          :aria-invalid="expressionError ? true : undefined"
+          :aria-describedby="expressionError ? expressionErrorId : undefined"
         />
         <UiButton size="sm" :disabled="busy || !expression.trim()" @click="preview"
           >Preview UTC</UiButton
@@ -128,7 +150,8 @@ function remove(trigger: Trigger) {
         times.length ? times.join(' · ') : 'No run in the next 8 years'
       }}</p>
       <p v-if="scheduleIdError" :id="scheduleIdErrorId" role="alert">{{ scheduleIdError }}</p>
-      <p v-else-if="error" role="alert">{{ error }}</p>
+      <p v-if="expressionError" :id="expressionErrorId" role="alert">{{ expressionError }}</p>
+      <p v-if="error" role="alert">{{ error }}</p>
     </fieldset>
   </details>
 </template>
