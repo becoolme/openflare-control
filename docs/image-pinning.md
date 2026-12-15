@@ -71,11 +71,11 @@ Multi-platform releases add comment-only evidence, which those clients ignore:
 
 ```text
 # platforms: linux/amd64,linux/arm64
-# compose-sha256: <compose-tarball-sha256>
 # image: openflare-plane
 ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
 # platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+# compose-sha256: <compose-tarball-sha256>
 ```
 
 The `config` digest is the digest of the platform image config. It uniquely
@@ -135,7 +135,7 @@ after the train is published. `scripts/release/stamp-compose-digests.mjs`
 reads the build-time `image-digests.txt` record and rewrites every shipped
 compose default that uses `OPENFLARE_IMAGE_TAG` into the equivalent
 `<release-tag>@sha256:<digest>` reference, preserving the exact tag as the
-update coordinate while making the digest the pulled content. Before
+human-readable release coordinate while making the digest the pulled content. Before
 `image-digests.txt` is keyless-signed, the workflow appends exactly one
 `# compose-sha256: <64 lowercase hex>` comment recording the sha256 of the
 resulting `openflare-compose.tar.gz`. Both assets are published for stable and
@@ -152,7 +152,9 @@ literally the same signed artifact the installer and updater authenticate:
 the quickstart uses the record as the offline pin for the compose archive,
 while installer/updater additionally compare post-pull daemon evidence
 against the record. A mutable tag moving after publication cannot select
-different content in either path.
+different content in either path. The quickstart must not override
+`OPENFLARE_IMAGE_TAG` to another release: the digest would still pin the
+original content, but the rendered tag would no longer name it honestly.
 
 Digest evidence is also the update-discovery visibility gate: mutable GHCR tag
 intersection alone is never enough to offer a release. Discovery requires a

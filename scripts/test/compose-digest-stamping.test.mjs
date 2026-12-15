@@ -103,6 +103,7 @@ test('quickstart documentation verifies the signed record before extracting the 
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   for (const file of [
     'README.md',
+    'README.zh-CN.md',
     'docs/quickstart.zh-CN.md',
     'docs-site/src/content/docs/getting-started/quickstart.md',
   ]) {
@@ -127,9 +128,34 @@ test('quickstart documentation verifies the signed record before extracting the 
       /compose_file=\$release_dir\/compose\/docker-compose\.all-in-one\.yml/,
       `${file} does not name the extracted compose file`
     )
+    assert.doesNotMatch(
+      text,
+      /docker compose -f docker-compose\.all-in-one\.yml up -d/,
+      `${file} must not start mutable tag-only release defaults`
+    )
     assert.match(
       text,
       /certificate-identity https:\/\/github\.com\/becoolme\/openflare-control\/\.github\/workflows\/release-images\.yml@refs\/heads\/main/
+    )
+  }
+})
+
+test('other direct-compose guides point at the verified compose bundle', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  for (const file of [
+    'deploy/docker/all-in-one/README.md',
+    'docs-site/src/content/docs/docker/manual-compose.md',
+  ]) {
+    const text = readFileSync(join(root, file), 'utf8')
+    assert.doesNotMatch(
+      text,
+      /docker compose -f docker-compose\.all-in-one\.yml up -d/,
+      `${file} must not start mutable tag-only release defaults`
+    )
+    assert.match(
+      text,
+      /docker compose --project-directory \. -f "\$compose_file" up -d/,
+      `${file} must use the verified compose file with the checkout as project directory`
     )
   }
 })

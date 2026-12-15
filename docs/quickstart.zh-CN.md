@@ -62,8 +62,10 @@ docker compose --project-directory . -f "$compose_file" up -d
 compose 文件时，仍从 checkout 解析相对辅助文件和 `.env`。first-party 镜像引用同时携带精确
 release tag 和 `sha256` digest；这些 digest 与 installer/updater 验证的签名
 `image-digests.txt` 证据来自同一发布记录；压缩包字节也由该记录中的
-`# compose-sha256:` 行固定。之后在这个直接 Compose checkout 中执行 Compose 命令时，
-都要使用相同的 `--project-directory .` 与 `-f` 参数。
+`# compose-sha256:` 行固定。不要在这个 checkout 中把 `OPENFLARE_IMAGE_TAG` 指向其他
+release：验证过的 compose 包里的 tag 是版本坐标，digest 才是实际拉取的内容。之后在这个
+直接 Compose checkout 中执行 Compose 命令时，都要使用相同的 `--project-directory .`
+与 `-f` 参数。
 
 `all-in-one-setup.mjs` 只写一次 `.env`，并生成数据库、签名和会话所需的随机密钥。
 `cell-init` 随后创建单元、签发拉取令牌、渲染配置并写入共享密钥，重复运行是安全的。

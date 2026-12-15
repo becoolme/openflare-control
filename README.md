@@ -105,8 +105,11 @@ references carry both the exact release tag and the release train's `sha256`
 digest. They are stamped from the same signed `image-digests.txt` evidence
 that the installer and updater verify before starting or rolling out a
 release, and the archive bytes are pinned by that record's
-`# compose-sha256:` binding. Use the same `--project-directory .` and `-f`
-arguments for every later Compose command in this direct-compose checkout.
+`# compose-sha256:` binding. Do not point `OPENFLARE_IMAGE_TAG` at a
+different release in this checkout: the tag in the verified bundle is the
+release coordinate and its digest is the pulled content. Use the same
+`--project-directory .` and `-f` arguments for every later Compose command in
+this direct-compose checkout.
 
 `cell-init` provisions the cell, issues its pull token, renders every config
 and seeds the shared secrets — all idempotent. To browse worker hostnames

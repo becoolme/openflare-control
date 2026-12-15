@@ -19,7 +19,7 @@ This is the **loopback development path**. For a server reachable from the inter
 
 ## 1. Get the authenticated release files
 
-Choose the exact published release tag you want to run. The direct Compose files are published as `openflare-compose.tar.gz`, whose first-party image references carry the release-time digests. The archive is not signed separately; instead, the sigstore-signed `image-digests.txt` record pins both the release commit and the archive's exact sha256. Verify both before extracting anything:
+Choose the exact published release tag you want to run. The shipped Compose files that reference first-party release images are published as `openflare-compose.tar.gz`, whose image references carry the release-time digests. The archive does not ship its own cosign bundle; instead, the sigstore-signed `image-digests.txt` record pins both the release commit and the archive's exact sha256. Verify both before extracting anything:
 
 ```bash
 tag=vX.Y.Z   # choose a published release tag

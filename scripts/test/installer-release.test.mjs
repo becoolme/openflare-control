@@ -527,6 +527,40 @@ test('verifyReleaseInstallerAssets enforces the compose bundle hash binding in s
   assert.ok(mismatch.errors.some((e) => e.includes('openflare-compose.tar.gz sha256 mismatch')))
 })
 
+test('verifyReleaseInstallerAssets hashes compose archive bytes instead of decoded text', async () => {
+  const { bundle, assets } = remoteArgs()
+  const binary = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xfe, 0x80, 0x00, 0x7f])
+  const binaryHash = sha256Hex(binary)
+  const decodedHash = sha256Hex(binary.toString('utf8'))
+  assert.notEqual(decodedHash, binaryHash, 'fixture must distinguish bytes from decoded text')
+
+  const withHash = (hash) => ({
+    ...assets,
+    'openflare-compose.tar.gz': binary,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /# compose-sha256: [0-9a-f]{64}/,
+      `# compose-sha256: ${hash}`
+    ),
+  })
+  const verify = async (fixture) =>
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: fixtureFetch(fixture),
+      expectedBundle: bundle,
+    })
+
+  const bytesReport = await verify(withHash(binaryHash))
+  assert.equal(bytesReport.ok, true, bytesReport.errors.join('; '))
+
+  const decodedReport = await verify(withHash(decodedHash))
+  assert.equal(decodedReport.ok, false)
+  assert.ok(
+    decodedReport.errors.some((e) => e.includes('openflare-compose.tar.gz sha256 mismatch'))
+  )
+})
+
 test('release asset downloads abort at the configured timeout', async () => {
   const { assets } = remoteArgs()
   const slowFetch = (url, init) => {
@@ -986,6 +1020,15 @@ test('release-images.yml publishes the installer asset contract after the images
     assetSteps,
     /# compose-sha256: %s\\n/,
     'compose bundle sha256 binding missing from the signed digest record'
+  )
+  const stampAt = assetSteps.indexOf('stamp-compose-digests.mjs')
+  const composeBindingAt = assetSteps.indexOf('# compose-sha256: %s')
+  const signAt = assetSteps.indexOf(
+    'sign-blob --yes \\\n  --bundle image-digests.txt.sigstore.json'
+  )
+  assert.ok(
+    stampAt !== -1 && stampAt < composeBindingAt && composeBindingAt < signAt,
+    'the compose bundle hash must be appended to the digest record before that record is signed'
   )
   assert.match(
     assetSteps,

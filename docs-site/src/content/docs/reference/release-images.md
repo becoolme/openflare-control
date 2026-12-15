@@ -98,7 +98,7 @@ The checksum detects corruption and a mismatch between assets. It is a transport
 
 ## The digest record
 
-`image-digests.txt` starts with comment lines naming the tag, the platform set (`# platforms: linux/amd64,linux/arm64`), the registry, the release commit (`# commit: <sha>` — installer/updater compare the tag's resolved commit against it) and the direct-compose archive hash (`# compose-sha256: <sha256>`), then lists one line per image in the form `<registry>/<image>@sha256:<digest>`. The digests come from the build's own metadata and are never re-resolved from mutable tags after the push, and the whole record is sigstore-signed.
+`image-digests.txt` begins with comment lines naming the tag, the platform set (`# platforms: linux/amd64,linux/arm64`), the registry and the release commit (`# commit: <sha>` — installer/updater compare the tag's resolved commit against it), then lists one line per image in the form `<registry>/<image>@sha256:<digest>` with comment-only per-platform evidence. It ends with the direct-compose archive hash (`# compose-sha256: <sha256>`). The digests come from the build's own metadata and are never re-resolved from mutable tags after the push, and the whole record is sigstore-signed.
 
 The installer also records the digests it actually pulled on your host, at `/var/lib/openflare/image-digests.txt` (mode 0644).
 

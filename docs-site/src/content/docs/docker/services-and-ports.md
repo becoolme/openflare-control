@@ -3,7 +3,7 @@ title: Services and ports
 description: Every service in the OpenFlare all-in-one Docker stack, with its image, purpose, networks, volumes, published ports, health checks and dependencies, plus the network isolation model.
 ---
 
-This page describes every service defined in `docker-compose.all-in-one.yml`. Read it top-down: published ports first, then the always-on services, then the optional profile-gated ones (a Compose *profile* is an opt-in group of services that starts only when the profile is enabled; the *cell* is the runtime that serves workers). Images come from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at tag `${OPENFLARE_IMAGE_TAG}` unless noted. For the variables mentioned here, see [Configuration](/docker/configuration/).
+This page describes every service defined in `docker-compose.all-in-one.yml`. Read it top-down: published ports first, then the always-on services, then the optional profile-gated ones (a Compose *profile* is an opt-in group of services that starts only when the profile is enabled; the *cell* is the runtime that serves workers). Images come from `${OPENFLARE_REGISTRY}` (default `ghcr.io/becoolme`) at tag `${OPENFLARE_IMAGE_TAG}` unless noted; in the verified direct-compose bundle each first-party reference also carries the release digest (`tag@sha256:…`). For the variables mentioned here, see [Configuration](/docker/configuration/).
 
 ## Published ports
 
