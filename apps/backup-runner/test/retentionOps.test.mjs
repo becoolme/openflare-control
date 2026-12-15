@@ -65,27 +65,75 @@ test('#901 sweep settings fail closed on any fetch error but the confirmed-absen
   }
 })
 
-test('#919 revalidation treats disabled destinations as gone and tolerates fetch failures', async () => {
-  const enabledOnly = fakeApi([
-    ['GET', '/api/internal/backup/destinations', { destinations: [{ id: 'd1' }] }],
-  ])
-  assert.equal(await destinationStillEnabled(enabledOnly, 'd1'), true)
-  // d2 is no longer in the enabled list: it was disabled or deleted.
-  assert.equal(await destinationStillEnabled(enabledOnly, 'd2'), false)
+const SNAPSHOT = {
+  id: 'd1',
+  name: 'primary',
+  endpoint: 'https://s3.example',
+  bucket: 'backups',
+  accessKey: 'access-key',
+  secretKey: 'secret-key',
+  region: 'auto',
+  prefix: 'p',
+}
 
+test('#919 revalidation requires the unchanged snapshot and fails closed', async () => {
+  const enabledOnly = fakeApi([
+    ['GET', '/api/internal/backup/destinations', { destinations: [SNAPSHOT] }],
+  ])
+  assert.equal(await destinationStillEnabled(enabledOnly, SNAPSHOT), true)
+  // A destination no longer in the enabled list was disabled or deleted.
+  assert.equal(await destinationStillEnabled(enabledOnly, { ...SNAPSHOT, id: 'd2' }), false)
+
+  // Same id but a changed target: not the destination that was fetched.
+  for (const field of ['endpoint', 'bucket', 'accessKey', 'secretKey', 'region', 'prefix']) {
+    const changed = fakeApi([
+      [
+        'GET',
+        '/api/internal/backup/destinations',
+        { destinations: [{ ...SNAPSHOT, [field]: 'changed-value' }] },
+      ],
+    ])
+    assert.equal(
+      await destinationStillEnabled(changed, SNAPSHOT),
+      false,
+      `${field} change must fail revalidation`
+    )
+  }
+
+  // A display-only rename does not retarget the upload.
+  const renamed = fakeApi([
+    [
+      'GET',
+      '/api/internal/backup/destinations',
+      { destinations: [{ ...SNAPSHOT, name: 'renamed' }] },
+    ],
+  ])
+  assert.equal(await destinationStillEnabled(renamed, SNAPSHOT), true)
+
+  // An incomplete snapshot cannot prove the target is unchanged.
+  assert.equal(await destinationStillEnabled(enabledOnly, { id: 'd1' }), false)
+  assert.equal(await destinationStillEnabled(enabledOnly, 'd1'), false)
+
+  // Fail closed: an uncompleted recheck must not let the caller proceed.
   const failing = fakeApi([['GET', '/api/internal/backup/destinations', new Error('timeout')]])
-  assert.equal(await destinationStillEnabled(failing, 'd2'), true)
+  assert.equal(await destinationStillEnabled(failing, SNAPSHOT), false)
+
+  // Fail closed on a malformed reply too.
+  for (const reply of [{}, { destinations: null }, { destinations: 'd1' }]) {
+    const malformed = fakeApi([['GET', '/api/internal/backup/destinations', reply]])
+    assert.equal(await destinationStillEnabled(malformed, SNAPSHOT), false)
+  }
 })
 
 test('#919 throttled multipart check queries at most once per interval', async () => {
   let calls = 0
-  let live = [{ id: 'd1' }]
+  let live = [SNAPSHOT]
   const api = async () => {
     calls += 1
     return { destinations: live }
   }
   let nowMs = 1000
-  const check = throttledDestinationCheck(api, 'd1', 5000, () => nowMs)
+  const check = throttledDestinationCheck(api, SNAPSHOT, 5000, () => nowMs)
   assert.equal(await check(), true)
   assert.equal(await check(), true)
   assert.equal(calls, 1)
@@ -98,6 +146,27 @@ test('#919 throttled multipart check queries at most once per interval', async (
   nowMs += 5000
   assert.equal(await check(), false)
   assert.equal(calls, 2)
+})
+
+test('#919 throttled multipart check fails closed when a revalidation cannot complete', async () => {
+  let failing = false
+  let live = [SNAPSHOT]
+  const api = async () => {
+    if (failing) throw new Error('plane timeout')
+    return { destinations: live }
+  }
+  let nowMs = 1000
+  const check = throttledDestinationCheck(api, SNAPSHOT, 5000, () => nowMs)
+  assert.equal(await check(), true)
+  // Past the interval a failed revalidation is a veto, not a cached allow.
+  failing = true
+  nowMs += 5000
+  assert.equal(await check(), false)
+  // A retargeted destination under the same id is likewise a veto.
+  failing = false
+  live = [{ ...SNAPSHOT, secretKey: 'rotated-secret' }]
+  nowMs += 5000
+  assert.equal(await check(), false)
 })
 
 test('#872 offsite deletion follows recorded keys and flags orphaned copies', async () => {
@@ -196,6 +265,36 @@ test('#1609 offsite delete failures are reported as failed so retention can retr
   })
   assert.equal(result.failed, true)
   assert.deepEqual(attempted, ['backup-1.tar.age', 'backup-1.tar.age.sha256'])
+})
+
+test('#919 offsite prune revalidates before deleting and defers on failure', async () => {
+  for (const secondReply of [
+    new Error('plane timeout'),
+    { destinations: [{ ...SNAPSHOT, endpoint: 'https://other.example' }] },
+    { destinations: [] },
+  ]) {
+    let calls = 0
+    const api = async () => {
+      calls += 1
+      if (calls === 1) return { destinations: [SNAPSHOT] }
+      if (secondReply instanceof Error) throw secondReply
+      return secondReply
+    }
+    let attempted = false
+    const result = await pruneOffsite({
+      api,
+      names: ['backup-1.tar.age'],
+      deleteImpl: async () => {
+        attempted = true
+      },
+      deleteKeyImpl: async () => {
+        attempted = true
+      },
+      log: () => {},
+    })
+    assert.equal(result.failed, true)
+    assert.equal(attempted, false)
+  }
 })
 
 test('#1609 a destination-list failure attempts nothing and is failed', async () => {

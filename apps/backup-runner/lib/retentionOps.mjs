@@ -30,16 +30,51 @@ export async function loadRetentionSettings({ api, effective, log }) {
 }
 
 /**
- * True while the destination still appears in the plane's enabled list.
- * A failed revalidation is not proof of revocation: the answer defaults to
- * true and the next checkpoint re-checks.
+ * The fields that decide where bytes go and how they are signed. A
+ * revalidation must compare the whole snapshot, not only the destination
+ * id: an endpoint, bucket or credential change under the same id is a
+ * different target than the one the caller fetched.
  */
-export async function destinationStillEnabled(api, destinationId) {
+const DESTINATION_SNAPSHOT_FIELDS = [
+  'endpoint',
+  'bucket',
+  'accessKey',
+  'secretKey',
+  'region',
+  'prefix',
+]
+
+const destinationMatchesSnapshot = (entry, expected) =>
+  entry?.id === expected.id &&
+  DESTINATION_SNAPSHOT_FIELDS.every((field) => entry[field] === expected[field])
+
+/**
+ * True only while the plane's enabled list still contains the destination
+ * exactly as fetched: same id and same endpoint, bucket, credentials,
+ * region and prefix. Display-only fields such as the name may change.
+ *
+ * Fail closed: a recheck that cannot be completed (fetch error, malformed
+ * reply, or a snapshot missing fields to compare against) is not evidence
+ * the destination is unchanged, so the answer is false and the caller
+ * skips or aborts instead of continuing on the stale snapshot. The next
+ * job or sweep fetches a fresh list.
+ */
+export async function destinationStillEnabled(api, expected) {
+  if (
+    !expected ||
+    typeof expected !== 'object' ||
+    typeof expected.id !== 'string' ||
+    expected.id === '' ||
+    DESTINATION_SNAPSHOT_FIELDS.some((field) => expected[field] === undefined)
+  ) {
+    return false
+  }
   try {
-    const live = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
-    return live.some((entry) => entry.id === destinationId)
+    const live = (await api('GET', '/api/internal/backup/destinations'))?.destinations
+    if (!Array.isArray(live)) return false
+    return live.some((entry) => destinationMatchesSnapshot(entry, expected))
   } catch {
-    return true
+    return false
   }
 }
 
@@ -47,16 +82,16 @@ export async function destinationStillEnabled(api, destinationId) {
  * Time-throttled wrapper around destinationStillEnabled for multipart
  * uploads: one revalidation per few seconds, never one per part.
  */
-export function throttledDestinationCheck(api, destinationId, intervalMs = 5000, now = Date.now) {
+export function throttledDestinationCheck(api, expected, intervalMs = 5000, now = Date.now) {
   // Negative infinity forces the first call to revalidate: an upload must
   // never run on a verdict that was never fetched.
   let lastCheck = Number.NEGATIVE_INFINITY
-  let lastVerdict = true
+  let lastVerdict = false
   return async () => {
     const nowMs = now()
     if (nowMs - lastCheck < intervalMs) return lastVerdict
     lastCheck = nowMs
-    lastVerdict = await destinationStillEnabled(api, destinationId)
+    lastVerdict = await destinationStillEnabled(api, expected)
     return lastVerdict
   }
 }
@@ -128,6 +163,18 @@ export async function pruneOffsite({
     }
   }
   for (const dest of destinations) {
+    // Same revalidation as the upload path: the list above is a snapshot,
+    // and a destination disabled or retargeted since it was taken must not
+    // keep receiving deletes against the old credentials. Deferring keeps
+    // the journal/tombstone for a later sweep with a fresh list.
+    if (!(await destinationStillEnabled(api, dest))) {
+      failed = true
+      log(
+        `retention: destination '${dest.name}' is no longer available unchanged; deferring its offsite deletes`,
+        'error'
+      )
+      continue
+    }
     const s3Target = {
       endpoint: dest.endpoint,
       bucket: dest.bucket,

@@ -66,25 +66,28 @@ export async function executeBackupJob({
         const destinations =
           (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
         // A destination is a stale authorization snapshot: the operator can
-        // disable it while a job — or a long multipart upload — is in flight.
-        // Revalidate against the live list immediately before each upload and,
-        // for multipart copies, between parts (throttled: one revalidation per
-        // destination per few seconds, never one per part).
-        const stillEnabled = (destinationId) => destinationStillEnabledImpl(api, destinationId)
-        const throttledContinue = (destinationId) =>
-          throttledDestinationCheckImpl(api, destinationId)
+        // disable or retarget it while a job — or a long multipart upload —
+        // is in flight. Revalidate the fetched snapshot against the live
+        // list immediately before each upload and, for multipart copies,
+        // between parts (throttled: one revalidation per destination per
+        // few seconds, never one per part). The revalidation compares the
+        // endpoint, bucket, credentials, region and prefix, and fails
+        // closed when it cannot be completed, so a changed or unconfirmed
+        // destination is skipped or aborted rather than used as fetched.
+        const stillEnabled = (destination) => destinationStillEnabledImpl(api, destination)
+        const throttledContinue = (destination) => throttledDestinationCheckImpl(api, destination)
         uploads = await Promise.all(
           destinations.map(async (dest) => {
             try {
-              if (!(await stillEnabled(dest.id))) {
+              if (!(await stillEnabled(dest))) {
                 logger.log(
-                  `[backup-runner] job ${job.id}: destination '${dest.name}' disabled before upload, skipping`
+                  `[backup-runner] job ${job.id}: destination '${dest.name}' disabled or changed before upload, skipping`
                 )
                 return {
                   destinationId: dest.id,
                   name: dest.name,
                   status: 'failed',
-                  error: 'destination disabled before upload',
+                  error: 'destination disabled or changed before upload',
                 }
               }
               const s3Target = {
@@ -99,15 +102,17 @@ export async function executeBackupJob({
                 s3Target,
                 `${config.backupDir}/${artifact.file}`,
                 artifact.file,
-                { shouldContinue: throttledContinue(dest.id) }
+                { shouldContinue: throttledContinue(dest) }
               )
               // The checksum sidecar travels with the offsite copy as a
               // corruption check only. It is uploaded under the same
               // credentials and prefix as the artifact, so it is not a trust
               // gate: scripts/restore.sh requires the independently recorded
               // console/API artifactSha256 (--sha256) for a root restore.
-              if (!(await stillEnabled(dest.id))) {
-                throw new Error('destination disabled while the artifact upload was in flight')
+              if (!(await stillEnabled(dest))) {
+                throw new Error(
+                  'destination disabled or changed while the artifact upload was in flight'
+                )
               }
               await uploadToS3Impl(
                 s3Target,
