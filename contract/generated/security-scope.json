@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 191,
   "scopedRoutes": [
     {
       "method": "DELETE",

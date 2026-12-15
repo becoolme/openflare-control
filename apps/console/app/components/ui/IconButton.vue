@@ -10,12 +10,12 @@ const props = withDefaults(
   defineProps<{
     icon: ContentIconName
     size?: number
-    label?: string
+    label: string
     to?: RouteLocationRaw
     disabled?: boolean
     loading?: boolean
   }>(),
-  { size: 14, label: undefined, to: undefined, disabled: false, loading: false }
+  { size: 14, to: undefined, disabled: false, loading: false }
 )
 const attrs = useAttrs()
 const { busy, disabled, onClick } = useBusyClick({

@@ -162,7 +162,7 @@ async function run() {
         </div>
         <div v-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">Could not load declared datasets: {{ declaredError.message }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">Retry</UiButton></div>
         <div v-if="!declared.length && !declaredPending && !declaredError && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
-        <textarea v-model="sql" class="mono" rows="8" style="width:100%;resize:vertical" spellcheck="false" />
+        <textarea v-model="sql" class="mono" rows="8" aria-label="SQL query" style="width:100%;resize:vertical" spellcheck="false" />
         <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><UiButton v-if="running" variant="secondary" data-testid="ae-cancel" style="margin-left:8px" @click="cancelRun">Cancel query</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>

@@ -18,6 +18,8 @@ import {
   passkeyErrorMessage,
   passkeyProof,
   passkeySupport,
+  passkeySupportText,
+  type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
 
@@ -38,7 +40,10 @@ const signedInAs = ref<ConsolePrincipal | null>(null)
 /** What the principal holds, as the plane reports it. */
 const reported = ref<string[] | undefined>(undefined)
 /** Why a passkey cannot be used here, when the principal has one. */
-const passkeyBlocked = ref<string | null>(null)
+const passkeyBlocked = ref<PasskeySupport | null>(null)
+const passkeyBlockedText = computed(() =>
+  passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
+)
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
 
 interface SignInData {
@@ -52,7 +57,7 @@ function enterSecondStep(data: SignInData | undefined) {
   signedInAs.value = data?.principal ?? null
   reported.value = Array.isArray(data?.secondFactorMethods) ? data.secondFactorMethods : undefined
   const support = passkeySupport()
-  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support.message : null
+  passkeyBlocked.value = reported.value?.includes('passkey') && !support.ok ? support : null
   method.value = methods.value[0] ?? 'recovery'
   code.value = ''
   step.value = 'second'
@@ -144,12 +149,12 @@ async function verify() {
     let proof: unknown
     if (method.value === 'passkey') {
       try {
-        proof = await passkeyProof('sign_in')
+        proof = await passkeyProof('sign_in', undefined, t)
       } catch (e) {
         if (e instanceof PasskeyRequestError) {
           if (e.code === 'OF_PASSKEYS_UNAVAILABLE') {
             // The plane has no relying party (any more): fall back to codes.
-            passkeyBlocked.value = e.message
+            passkeyBlocked.value = { ok: false, code: 'unavailable', message: e.message }
             method.value = methods.value[0] ?? 'recovery'
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
@@ -161,7 +166,7 @@ async function verify() {
             e.code === 'OF_PASSKEYS_UNAVAILABLE'
               ? null
               : describe(e.status, e.code, e.retryAfter ?? null)
-        } else error.value = passkeyErrorMessage(e)
+        } else error.value = passkeyErrorMessage(e, t)
         return
       }
     } else proof = { method: method.value, code: code.value.replace(/\s+/g, '') }
@@ -274,7 +279,7 @@ async function startOver(): Promise<boolean> {
           v-if="passkeyBlocked && method !== 'passkey'"
           class="muted signin-hint"
           data-test="passkey-unavailable"
-          >{{ passkeyBlocked }}</p
+          >{{ passkeyBlockedText }}</p
         >
         <label v-if="method !== 'passkey'" class="control-field"
           >{{ method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')

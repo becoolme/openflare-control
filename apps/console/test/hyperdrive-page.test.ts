@@ -17,6 +17,7 @@ import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
 import {
   elideSslRootCert,
   parseHyperdriveOrigin,
@@ -93,6 +94,19 @@ async function openCreateForm(panel: ReturnType<typeof mountPage>) {
 }
 
 describe('hyperdrive create form', () => {
+  it('renders the list headings in zh-CN when that locale is selected', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const panel = mountPage()
+      await flushPromises()
+      expect(panel.text()).toContain('\u521b\u5efa\u914d\u7f6e')
+      expect(panel.text()).not.toContain('Create config')
+      expect(panel.text()).toContain('PostgreSQL \u8fde\u63a5\u6c60\u3002')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
   it('splits credentials embedded in the connection URI instead of asking twice', async () => {
     createHyperdrive.mockResolvedValue({ hyperdrive: {} })
     const panel = mountPage()
