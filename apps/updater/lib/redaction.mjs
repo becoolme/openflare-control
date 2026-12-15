@@ -16,7 +16,8 @@ const KEY_LINE = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)$/
 // including the hand-edited `accessKey` spelling, which `ACCESS_?KEY`
 // catches — and over-redacting a rare non-secret key-shaped value in an
 // error is the safe direction. Keep in step with the reconcile registry in
-// scripts/all-in-one-reconcile.mjs.
+// scripts/all-in-one-reconcile.mjs, whose uppercase-only parser needs no
+// ACCESS_?KEY alternative.
 const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_?KEY|_KEY)/i
 
 /**
