@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref, watchEffect } from 'vue'
 import D1QueryMetrics from '~/components/D1QueryMetrics.vue'
 import MetricChart from '~/components/MetricChart.vue'
+import { useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
+afterEach(() => useI18n().setLocale('en'))
 
 const global = { components: { MetricChart } }
 
@@ -77,6 +79,14 @@ describe('D1QueryMetrics', () => {
     expect(sum.text()).toContain('3 rows written')
     expect(sum.text()).toContain('2 errors') // one per slot
     expect(sum.text()).toContain('2 constraint')
+  })
+
+  it('localizes the error-class breakdown', async () => {
+    useI18n().setLocale('zh-CN')
+    api.mockResolvedValue(payload)
+    const w = mountIt()
+    await flushPromises()
+    expect(w.get('.dq-sum').text()).toContain('2 \u7ea6\u675f')
   })
 
   it('renders the three charts only when slots were sampled', async () => {

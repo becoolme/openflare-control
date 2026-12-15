@@ -9,7 +9,7 @@ import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   key: (route) => route.fullPath,
   nav: 'Workflows',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name) }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const { t } = useI18n()
 const route = useRoute()

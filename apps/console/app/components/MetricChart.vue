@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 /**
  * Line chart over plane metric series. Missing points (`null`) break the line:
  * they are never drawn as zero. A sample with no sampled neighbour is a dot.
@@ -16,6 +18,7 @@ interface ChartSeries {
   points: ChartPoint[]
   dashed?: boolean
 }
+const { t } = useI18n()
 const props = defineProps<{
   title: string
   series: ChartSeries[]
@@ -239,7 +242,7 @@ const bucketText = computed(() => {
         </li>
       </ul>
     </header>
-    <p v-if="!hasData" class="pnl-empty">No samples in this period</p>
+    <p v-if="!hasData" class="pnl-empty">{{ t('chart.noSamples') }}</p>
     <div
       v-else
       ref="plot"
@@ -333,7 +336,9 @@ const bucketText = computed(() => {
       </template>
     </div>
     <footer v-if="hasData" class="mc-foot mono">
-      <span data-since>{{ domain.cropped ? `since ${when(domain.t0)}` : when(domain.t0) }}</span>
+      <span data-since>{{
+        domain.cropped ? t('chart.since', { time: when(domain.t0) }) : when(domain.t0)
+      }}</span>
       <span>{{ when(domain.t1) }}</span>
     </footer>
   </section>

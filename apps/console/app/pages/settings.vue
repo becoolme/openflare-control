@@ -28,7 +28,9 @@ import type { ActionErrorInfo } from '~/composables/useAction'
 import {
   type GitConnectionDraft,
   type GitInstallationDraft,
+  type GitInstallationValidationError,
   gitInstallationInputFrom,
+  gitInstallationValidationKey,
   normalizeGitConnectionCreateDraft,
   normalizeGitConnectionPatchDraft,
   normalizeGitInstallationDraft,
@@ -73,7 +75,12 @@ const gitInstallationsError = ref<string | null>(null)
 const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
-const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationValidationError = ref<GitInstallationValidationError | null>(null)
+const gitInstallationFormError = computed(() =>
+  gitInstallationValidationError.value
+    ? t(gitInstallationValidationKey(gitInstallationValidationError.value))
+    : null
+)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
@@ -135,7 +142,7 @@ async function refreshGitHubApps() {
 function openGitInstallationAdd() {
   fillGitInstallationForm()
   gitInstallationEditing.value = false
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
@@ -143,21 +150,21 @@ function openGitInstallationAdd() {
 function openGitInstallationEdit(installation: GitInstallationInfo) {
   fillGitInstallationForm(installation)
   gitInstallationEditing.value = true
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
 
 function closeGitInstallationDialog() {
   gitInstallationDialogOpen.value = false
-  gitInstallationFormError.value = null
+  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
 }
 
 async function saveGitInstallation() {
   gitInstallationFormActionError.value = null
-  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
-  if (gitInstallationFormError.value) return
+  gitInstallationValidationError.value = validateGitInstallationDraft(gitInstallationForm)
+  if (gitInstallationValidationError.value) return
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
   const editing = gitInstallationEditing.value
   const saved = await gitInstallationAction.run(

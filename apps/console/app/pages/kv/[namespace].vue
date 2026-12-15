@@ -7,7 +7,7 @@ import { paramText } from '~/utils/routeParam'
  *  "failed". */
 definePageMeta({
   nav: 'KV',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace) }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace), dynamic: true }],
 })
 const route = useRoute()
 const router = useRouter()
