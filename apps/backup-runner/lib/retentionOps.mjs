@@ -136,6 +136,7 @@ export async function pruneOffsite({
     log('retention: destination fetch returned a malformed list', 'error')
     return { destinations: 0, orphans: 0, failed: true }
   }
+  destinations = destinations.filter((dest) => dest !== null && typeof dest === 'object')
   const liveIds = new Set(destinations.map((dest) => dest.id))
   const objectBase = (key) => key.slice(key.lastIndexOf('/') + 1)
   const orphaned = recorded.filter((rec) => !liveIds.has(rec.destinationId))

@@ -174,6 +174,37 @@ test('#919 a destination changed after the artifact upload receives no sidecar',
   assert.match(reportedUploads[0].error, /disabled or changed/)
 })
 
+test('#919 malformed destination entries do not block valid destinations', async () => {
+  const api = async (method, path) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [null, DEST] }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  const uploaded = []
+  let reportedUploads = null
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async ({ uploads }) => {
+      reportedUploads = uploads
+      return { reported: true }
+    },
+    uploadToS3Impl: async (_target, _path, name) => {
+      uploaded.push(name)
+      return { key: `p/${name}`, bytes: 10 }
+    },
+    logger: silent,
+  })
+  assert.equal(uploaded.length, 2)
+  assert.deepEqual(reportedUploads, [
+    { destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${artifact.file}` },
+  ])
+})
+
 test('an execution failure still reports failed', async () => {
   const posts = []
   const api = async (method, path, body) => {

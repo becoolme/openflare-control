@@ -63,8 +63,11 @@ export async function executeBackupJob({
       // the honest signal the operator acts on.
       let uploads = []
       try {
-        const destinations =
-          (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+        const fetchedDestinations = (await api('GET', '/api/internal/backup/destinations'))
+          ?.destinations
+        const destinations = (Array.isArray(fetchedDestinations) ? fetchedDestinations : []).filter(
+          (dest) => dest !== null && typeof dest === 'object'
+        )
         // A destination is a stale authorization snapshot: the operator can
         // disable or retarget it while a job — or a long multipart upload —
         // is in flight. Revalidate the fetched snapshot against the live

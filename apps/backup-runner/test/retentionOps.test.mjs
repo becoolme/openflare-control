@@ -318,6 +318,23 @@ test('#919 a malformed destination list attempts nothing and is failed', async (
   }
 })
 
+test('#919 malformed destination entries are ignored without blocking valid ones', async () => {
+  const api = fakeApi([
+    ['GET', '/api/internal/backup/destinations', { destinations: [null, SNAPSHOT] }],
+  ])
+  const deleted = []
+  const result = await pruneOffsite({
+    api,
+    names: ['backup-1.tar.age'],
+    deleteImpl: async (_target, object) => {
+      deleted.push(object)
+    },
+    log: () => {},
+  })
+  assert.equal(result.failed, false)
+  assert.deepEqual(deleted, ['backup-1.tar.age', 'backup-1.tar.age.sha256'])
+})
+
 test('#1609 a destination-list failure attempts nothing and is failed', async () => {
   const api = fakeApi([['GET', '/api/internal/backup/destinations', new Error('plane timeout')]])
   let attempted = false
