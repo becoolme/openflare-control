@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsoleApi'
+import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
 
 const POLL_MS = 30 * 60 * 1000
@@ -11,8 +12,8 @@ function retryFeed() {
   feedErrorDismissed.value = false
   void refresh()
 }
-let timer: ReturnType<typeof setInterval> | undefined
-let stopped = false
+const pollingActive = ref(true)
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 
 const banners = computed(() => active.value.filter((advisory) => advisory.announce === 'banner'))
 const modal = computed(() => active.value.find((advisory) => advisory.announce === 'modal') ?? null)
@@ -40,15 +41,9 @@ async function acknowledge(advisory: SystemAdvisory) {
   }
 }
 
+useVisiblePolling(() => refresh(), POLL_MS, pollingActive)
 onMounted(() => {
-  void refresh()
-  timer = setInterval(() => {
-    if (!stopped) void refresh()
-  }, POLL_MS)
-})
-onBeforeUnmount(() => {
-  stopped = true
-  if (timer) clearInterval(timer)
+  if (!isHidden()) void refresh()
 })
 </script>
 
@@ -60,7 +55,12 @@ onBeforeUnmount(() => {
         missing.</span
       >
       <UiButton size="sm" @click="retryFeed">Retry</UiButton>
-      <UiButton size="sm" @click="feedErrorDismissed = true">Dismiss</UiButton>
+      <UiButton
+        size="sm"
+        aria-label="Dismiss advisory feed error"
+        @click="feedErrorDismissed = true"
+        >Dismiss</UiButton
+      >
     </UiBanner>
   </div>
   <div v-if="banners.length" class="advisories" data-advisory-banners>
@@ -91,6 +91,8 @@ onBeforeUnmount(() => {
           type="button"
           class="advisory-dismiss"
           :disabled="dismissing === advisory.id"
+          :aria-label="`Dismiss advisory ${advisory.title}`"
+          :aria-busy="dismissing === advisory.id || undefined"
           @click="acknowledge(advisory)"
         >
           {{ dismissing === advisory.id ? 'Dismissing…' : 'Dismiss' }}
@@ -132,7 +134,12 @@ onBeforeUnmount(() => {
         >
       </p>
       <div class="advisory-actions">
-        <UiButton variant="primary" :disabled="dismissing === modal.id" @click="acknowledge(modal)">
+        <UiButton
+          variant="primary"
+          :disabled="dismissing === modal.id"
+          :aria-label="`Acknowledge advisory ${modal.title}`"
+          @click="acknowledge(modal)"
+        >
           {{ dismissing === modal.id ? 'Dismissing…' : 'Acknowledge' }}
         </UiButton>
       </div>

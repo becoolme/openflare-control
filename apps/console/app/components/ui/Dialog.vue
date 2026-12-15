@@ -11,7 +11,7 @@ const props = withDefaults(
   defineProps<{
     /** truthiness-gated like v-if — callers pass object-or-null state too */
     open: unknown
-    /** accessible name; fall back to the title text when they match */
+    /** accessible name when no title is rendered */
     label?: string
     /** plain-text header (use the #title slot for interpolated markup) */
     title?: string
@@ -123,8 +123,8 @@ onBeforeUnmount(restoreFocus)
         :class="['dlg', dlgClass]"
         :role="alert ? 'alertdialog' : 'dialog'"
         aria-modal="true"
-        :aria-label="label"
-        :aria-labelledby="label || (!title && !$slots.title) ? undefined : titleId"
+        :aria-label="title || $slots.title ? undefined : label"
+        :aria-labelledby="title || $slots.title ? titleId : undefined"
         :style="width ? `width: ${width}` : undefined"
         tabindex="-1"
         ref="panel"

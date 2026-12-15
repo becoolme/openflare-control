@@ -1227,6 +1227,7 @@ maybe('authorization negative matrix e2e', () => {
         ['POST', teamA, hook],
         ['PATCH', channel, { enabled: false }],
         ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['DELETE', channel],
         // A's channel id under B's URL must not resolve either.
@@ -1249,6 +1250,7 @@ maybe('authorization negative matrix e2e', () => {
         ['POST', teamA, hook],
         ['PATCH', channel, { enabled: false }],
         ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['DELETE', channel],
         ['GET', global],
@@ -1263,8 +1265,10 @@ maybe('authorization negative matrix e2e', () => {
       expect((await call('GET', g, reader)).status).toBe(200)
       for (const [method, path, body] of [
         ['PATCH', channel, { enabled: false }],
+        ['POST', channel + '/reveal-secret'],
         ['POST', channel + '/test'],
         ['POST', g + '/rotate-secret'],
+        ['POST', g + '/reveal-secret'],
         ['DELETE', g],
       ] as [string, string, unknown?][]) {
         expect((await call(method, path, reader, body)).status, `${method} ${path}`).toBe(403)

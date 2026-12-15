@@ -64,6 +64,7 @@ function mountManager(props: Record<string, unknown> = {}) {
       dialogOpen: false,
       editing: false,
       formError: null,
+      fieldErrors: {},
       webhookSecret: null,
       webhookSecretPath: null,
       provider: 'gitlab',
@@ -245,6 +246,19 @@ describe('GitConnections', () => {
       .find((button) => button.text() === 'I saved it')!
       .trigger('click')
     expect(wrapper.emitted('dismissSecret')).toHaveLength(1)
+  })
+
+  it('associates a field error with its control and reports edits to the parent', async () => {
+    const wrapper = mountManager({
+      dialogOpen: true,
+      fieldErrors: { baseUrl: 'Invalid request: baseUrl' },
+    })
+    const input = wrapper.get('#git-connection-base-url')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe('git-connection-base-url-error')
+    expect(wrapper.get('#git-connection-base-url-error').text()).toBe('Invalid request: baseUrl')
+    await input.setValue('https://gitlab.example.test')
+    expect(wrapper.emitted('clearField')).toEqual([['baseUrl']])
   })
 
   it('renders empty, loading and server-error states inline', () => {

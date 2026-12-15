@@ -279,7 +279,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     delete process.env.OPENFLARE_UPDATER_TOKEN
   })
 
-  async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
+  async function openPage(
+    path: string,
+    opts: { clipboard?: boolean; beforeOpen?: (page: Page) => Promise<void> } = {}
+  ): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
     })
@@ -289,6 +292,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       })
     }
     const page = await ctx.newPage()
+    if (opts.beforeOpen) await opts.beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: the settings page polls the updater job, so network
     // silence never comes. The SPA is client-rendered, so wait for `<main>`
@@ -316,6 +320,16 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     }
     return page
   }
+
+  const interceptTeams = (page: Page, shouldFail: () => boolean) =>
+    page.route('**/api/v1/teams', async (route) => {
+      if (!shouldFail()) return route.fallback()
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'teams unavailable' } }),
+      })
+    })
 
   const listKeys = async () =>
     (
@@ -365,6 +379,13 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.getByLabel('Label').fill(`none-${suffix}`)
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect.poll(() => page.getByText('Select at least one permission').isVisible()).toBe(true)
+    await page.waitForFunction(() => document.activeElement?.id === 'api-key-permission-first')
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-invalid')).toBe(
+      'true'
+    )
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-describedby')).toBe(
+      'api-key-scopes-error'
+    )
 
     // ---- full access
     await page.getByLabel('Label').fill(`full-${suffix}`)
@@ -700,10 +721,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(d2.bucket).toBe('bk-renamed')
     expect(d2.secret_key).toBe(d1.secret_key)
 
-    await destRow.getByRole('button', { name: 'enabled' }).click()
+    await destRow.getByRole('button', { name: `Disable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toContain('disabled')
     expect((await destDb()).enabled).toBe(false)
-    await destRow.getByRole('button', { name: 'disabled' }).click()
+    await destRow.getByRole('button', { name: `Enable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toMatch(/\benabled\b/)
     expect((await destDb()).enabled).toBe(true)
 
@@ -717,6 +738,90 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await destDb()).toBeUndefined()
     await page.context().close()
     await page2.context().close()
+  }, 60_000)
+
+  // ------------------------------------------------------------- failure states
+  it('settings surfaces a GitHub installations load failure with retry', async () => {
+    let failInstallations = true
+    const page = await openPage('/settings#github', {
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/api/v1/git-deploy/installations', async (route) => {
+          if (!failInstallations || route.request().method() !== 'GET') return route.fallback()
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'installations unavailable' } }),
+          })
+        })
+      },
+    })
+    try {
+      const card = page.locator('#github')
+      const failure = card.locator('[data-test="git-installations-load-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('GitHub installations could not be loaded')
+      expect(await failure.innerText()).toContain('installations unavailable')
+      expect(await card.getByText('No installations', { exact: true }).count()).toBe(0)
+      expect(await card.getByText('Not configured', { exact: true }).count()).toBe(0)
+      expect(
+        await card.getByRole('button', { name: 'Add installation', exact: true }).isDisabled()
+      ).toBe(true)
+
+      failInstallations = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect
+        .poll(() => card.locator('[data-test="git-installations-load-error"]').count())
+        .toBe(0)
+      await card.getByText('No installations', { exact: true }).waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('alerts surfaces a team-scope fetch failure with retry', async () => {
+    let failTeams = true
+    const page = await openPage('/alerts', {
+      beforeOpen: (newPage) => interceptTeams(newPage, () => failTeams),
+    })
+    try {
+      const failure = page.locator('[data-test="alert-team-scope-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('Could not load team scopes')
+      expect(await failure.innerText()).toContain('teams unavailable')
+
+      failTeams = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect.poll(() => page.locator('[data-test="alert-team-scope-error"]').count()).toBe(0)
+      await page.getByRole('button', { name: 'New rule', exact: true }).click()
+      await expect.poll(() => page.getByLabel('Scope', { exact: true }).inputValue()).toBe(team)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('notifications surfaces a team-scope fetch failure with retry', async () => {
+    let failTeams = true
+    const page = await openPage('/notifications', {
+      beforeOpen: (newPage) => interceptTeams(newPage, () => failTeams),
+    })
+    try {
+      const failure = page.locator('[data-test="notification-team-scope-error"]')
+      await failure.waitFor()
+      expect(await failure.innerText()).toContain('Could not load team scopes')
+      expect(await failure.innerText()).toContain('teams unavailable')
+
+      failTeams = false
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await expect
+        .poll(() => page.locator('[data-test="notification-team-scope-error"]').count())
+        .toBe(0)
+      const scope = page.getByLabel('Channel scope', { exact: true })
+      await expect
+        .poll(() => scope.locator('option').allTextContents())
+        .toContainEqual(`Team: Admin E2E`)
+    } finally {
+      await page.context().close()
+    }
   }, 60_000)
 
   // ---------------------------------------------------------------- alert rules

@@ -10728,6 +10728,55 @@ EOF_FAKE_BOOTSTRAP_COSIGN
       OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
       sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
 
+  # Trust-root env invariants: a leaked non-canonical OPENFLARE_RELEASE_REPO
+  # must not re-trust a fork signer, and the cosign override pairing /
+  # mutual-exclusion rules mirror the installer's validation. All refusals
+  # happen before anything is downloaded or installed.
+  expect_failure_with 'refusing OPENFLARE_RELEASE_REPO=attacker/openflare-control' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.9 \
+      OPENFLARE_RELEASE_REPO=attacker/openflare-control \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'OPENFLARE_COSIGN_SHA256 only makes sense together' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.9 \
+      OPENFLARE_COSIGN_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_COSIGN_BIN="$root/fake-cosign" \
+      OPENFLARE_COSIGN_URL="file://$root/fake-cosign" \
+      OPENFLARE_COSIGN_SHA256="$fake_cosign_sha" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # Explicit mirror mode is the only unlock for a non-canonical repo: the
+  # sigstore identity then follows the mirror slug the operator named.
+  : >"$cosign_log"
+  out=$(
+    TMPDIR="$tmpdir" \
+      FAKE_COSIGN_LOG="$cosign_log" \
+      OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_RELEASE_REPO=attacker/openflare-control \
+      OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1 \
+      OPENFLARE_COSIGN_BIN="$root/fake-cosign" \
+      OPENFLARE_COSIGN_SHA256="$fake_cosign_sha" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" 2>"$root/bootstrap-mirror.err"
+  )
+  [[ $out == *'FAKE_OFCTL:v9.9.6:install'* ]] || {
+    test_fail "mirror-mode bootstrap did not install and run ofctl: $out ($(cat "$root/bootstrap-mirror.err"))"
+    return 1
+  }
+  grep -Fq -- '--certificate-identity https://github.com/attacker/openflare-control/.github/workflows/release-images.yml@refs/heads/main' "$cosign_log" || {
+    test_fail "mirror-mode bootstrap did not require the mirror identity: $(cat "$cosign_log")"
+    return 1
+  }
+
   # Base URL allow-list: plain http is only for an explicitly ported loopback
   # authority, and userinfo is always refused.
   expect_failure_with 'refusing an insecure release base URL' \

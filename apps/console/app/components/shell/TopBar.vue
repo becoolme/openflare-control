@@ -11,8 +11,21 @@ import ThemeToggle from './ThemeToggle.vue'
 defineProps<{ crumbs: Crumb[] }>()
 const { t } = useI18n()
 const crumbLabel = (crumb: Crumb) => crumbDisplayLabel(crumb, t)
-const { cells, cellId, refresh } = useCellSelection()
-const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
+const {
+  cells,
+  cellId,
+  activeCell,
+  pending: cellsPending,
+  error: cellsError,
+  refresh,
+} = useCellSelection()
+const {
+  teams,
+  teamId,
+  pending: teamsPending,
+  error: teamsError,
+  refresh: refreshTeams,
+} = useTeamSelection()
 const auth = useConsoleAuth()
 const toasts = useToasts()
 const signingOut = ref(false)
@@ -35,8 +48,21 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 const navOpen = useState('nav-open', () => false)
+const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
+const cellStatusTone = computed(() => {
+  const status = activeCellInfo.value?.status
+  if (status === 'DRAINING') return 'err'
+  if (status === 'ACTIVE') return 'ok'
+  return 'neu'
+})
+const cellStatusText = computed(() => {
+  const status = activeCellInfo.value?.status
+  if (status === 'DRAINING') return t('topbar.cellDraining')
+  if (status === 'ACTIVE') return t('topbar.cellActive')
+  if (cellsPending.value && !cells.value.length) return t('topbar.cellChecking')
+  return t('topbar.cellUnknown')
+})
 const router = useRouter()
-const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
@@ -174,24 +200,71 @@ function onPaletteKeydown(event: KeyboardEvent) {
     </button>
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" :title="t('topbar.team')">
-      <UiSelect v-model="teamId" :aria-label="t('topbar.team')" variant="bare">
-        <option v-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
+    <span class="crumb" :title="t('topbar.team')">
+      <UiSelect
+        v-if="teams.length > 0 || !teamsError"
+        v-model="teamId"
+        :aria-label="t('topbar.team')"
+        variant="bare"
+      >
+        <option v-if="teamsPending && teams.length === 0" :value="null">{{
+          t('topbar.loadingTeams')
+        }}</option>
+        <option v-else-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
           t.name ?? t.teamId
         }}</option>
       </UiSelect>
-    </label>
+      <template v-if="teamsError">
+        <span
+          role="alert"
+          data-test="team-load-error"
+          :title="teamsError"
+          style="color: var(--err); font-size: 12px"
+          >{{ t('topbar.teamsLoadFailed') }}</span
+        >
+        <UiButton variant="secondary" size="sm" :disabled="teamsPending" @click="refreshTeams()">{{
+          t('common.retry')
+        }}</UiButton>
+      </template>
+    </span>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" :title="t('topbar.cell')">
-      <span class="st ok" style="font-size: 13.5px"><i></i></span>
-      <UiSelect v-model="cellId" :aria-label="t('topbar.cell')" variant="bare">
-        <option v-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
+    <span class="crumb" :title="t('topbar.cell')">
+      <span
+        v-if="!cellsError && (cells.length > 0 || cellsPending)"
+        class="st"
+        :class="cellStatusTone"
+        style="font-size: 12px"
+        data-test="cell-status"
+        ><i></i>{{ cellStatusText }}</span
+      >
+      <UiSelect
+        v-if="cells.length > 0 || !cellsError"
+        v-model="cellId"
+        :aria-label="t('topbar.cell')"
+        variant="bare"
+      >
+        <option v-if="cellsPending && cells.length === 0" :value="null">{{
+          t('topbar.loadingCells')
+        }}</option>
+        <option v-else-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
           {{ cell.cellId }}
         </option>
       </UiSelect>
-    </label>
+      <template v-if="cellsError">
+        <span
+          role="alert"
+          data-test="cell-load-error"
+          :title="cellsError"
+          style="color: var(--err); font-size: 12px"
+          >{{ t('topbar.cellsLoadFailed') }}</span
+        >
+        <UiButton variant="secondary" size="sm" :disabled="cellsPending" @click="refresh()">{{
+          t('common.retry')
+        }}</UiButton>
+      </template>
+    </span>
     <template v-for="(crumb, index) in crumbs" :key="index">
       <span class="sep" aria-hidden="true">/</span>
       <span

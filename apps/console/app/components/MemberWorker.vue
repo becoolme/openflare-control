@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, watch } from 'vue'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 
@@ -43,17 +44,66 @@ const uploading = ref(false)
 const failure = ref('')
 const failureDetail = ref('')
 const result = ref('')
-function openOrReload() {
+// Both confirmation bars leave their trigger buttons mounted, so the
+// clicked element can be kept and refocused when the bar goes away.
+let reloadTrigger: HTMLElement | null = null
+let publishTrigger: HTMLElement | null = null
+function eventTrigger(event: MouseEvent) {
+  return (
+    (event.currentTarget as HTMLElement | null) ??
+    (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  )
+}
+watch(confirmReload, async (armed) => {
+  if (!armed) return
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="member-confirm-reload"]')?.focus()
+})
+watch(confirmPublish, async (armed) => {
+  if (!armed) return
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="member-confirm-publish"]')?.focus()
+})
+async function restoreReloadFocus() {
+  await nextTick()
+  const trigger = reloadTrigger
+  reloadTrigger = null
+  if (trigger?.isConnected) trigger.focus()
+}
+async function restorePublishFocus() {
+  await nextTick()
+  const trigger = publishTrigger
+  publishTrigger = null
+  if (trigger?.isConnected) trigger.focus()
+}
+function cancelReload() {
+  if (busy.value || uploading.value) return
+  confirmReload.value = false
+  void restoreReloadFocus()
+}
+function cancelPublish() {
+  if (busy.value || uploading.value) return
+  confirmPublish.value = false
+  void restorePublishFocus()
+}
+function armPublish(event: MouseEvent) {
+  publishTrigger = eventTrigger(event)
+  confirmPublish.value = true
+}
+function openOrReload(event?: MouseEvent) {
   if (!modules.value.length || !dirty.value) {
     confirmReload.value = false
     void edit()
     return
   }
+  reloadTrigger = event ? eventTrigger(event) : reloadTrigger
   confirmReload.value = true
 }
 async function edit() {
+  const wasArmed = confirmReload.value
   confirmReload.value = false
   confirmPublish.value = false
+  publishTrigger = null
   busy.value = true
   modules.value = []
   snapshot.value = ''
@@ -85,9 +135,11 @@ async function edit() {
     failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
+    if (wasArmed) await restoreReloadFocus()
   }
 }
 async function deploy() {
+  const wasArmed = confirmPublish.value
   confirmPublish.value = false
   busy.value = true
   failure.value = ''
@@ -108,6 +160,7 @@ async function deploy() {
     failureDetail.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
+    if (wasArmed) await restorePublishFocus()
   }
 }
 </script>
@@ -156,7 +209,7 @@ async function deploy() {
     <div class="pnl-h">
       <h2 class="pnl-t">{{ t('memberWorker.source') }}</h2>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy || uploading" @click="openOrReload()">{{
+        ><UiButton size="sm" :disabled="busy || uploading" @click="openOrReload($event)">{{
           modules.length ? t('memberWorker.reloadSource') : t('memberWorker.openEditor')
         }}</UiButton></div
       >
@@ -164,17 +217,23 @@ async function deploy() {
     <div
       v-if="confirmReload"
       class="pnl-note"
-      role="alertdialog"
+      role="group"
       :aria-label="t('memberWorker.confirmReloadAria')"
+      @keydown.esc.prevent="cancelReload"
     >
       {{ t('memberWorker.reloadDiscards') }}
-      <UiButton size="sm" class="danger" :disabled="busy || uploading" @click="edit()">{{
-        t('memberWorker.confirmReload')
-      }}</UiButton>
-      <UiButton size="sm" :disabled="busy || uploading" @click="confirmReload = false">{{
+      <UiButton
+        size="sm"
+        class="danger"
+        data-test="member-confirm-reload"
+        :aria-label="t('memberWorker.confirmReloadAria')"
+        :disabled="busy || uploading"
+        @click="edit()"
+        >{{ t('memberWorker.confirmReload') }}</UiButton
+      >
+      <UiButton size="sm" :disabled="busy || uploading" @click="cancelReload">{{
         t('common.cancel')
       }}</UiButton>
-      >
     </div>
     <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
       ><label class="control-field"
@@ -196,8 +255,9 @@ async function deploy() {
       <div
         v-if="confirmPublish"
         class="pnl-note"
-        role="alertdialog"
+        role="group"
         :aria-label="t('memberWorker.confirmPublishAria')"
+        @keydown.esc.prevent="cancelPublish"
       >
         {{
           t(
@@ -207,15 +267,20 @@ async function deploy() {
             { main, count: modules.length }
           )
         }}
-        <UiButton variant="primary" :disabled="busy || uploading" @click="deploy()">{{
-          busy ? t('memberWorker.publishing') : t('memberWorker.confirmPublish')
-        }}</UiButton>
-        <UiButton :disabled="busy || uploading" @click="confirmPublish = false">{{
+        <UiButton
+          variant="primary"
+          data-test="member-confirm-publish"
+          :aria-label="t('memberWorker.confirmPublishButtonAria', { main })"
+          :disabled="busy || uploading"
+          @click="deploy()"
+          >{{ busy ? t('memberWorker.publishing') : t('memberWorker.confirmPublish') }}</UiButton
+        >
+        <UiButton :disabled="busy || uploading" @click="cancelPublish">{{
           t('common.cancel')
         }}</UiButton>
       </div>
       <div class="pnl-form-acts"
-        ><UiButton variant="primary" :disabled="busy || uploading" @click="confirmPublish = true">{{
+        ><UiButton variant="primary" :disabled="busy || uploading" @click="armPublish">{{
           busy ? t('memberWorker.publishing') : t('memberWorker.publish')
         }}</UiButton></div
       ></fieldset

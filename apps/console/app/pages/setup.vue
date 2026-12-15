@@ -4,24 +4,27 @@
  *  (signed in as `admin`) an email and a password, and optionally creates the
  *  first team. Once done the plane closes setup for good and this page sends
  *  the browser to sign-in. */
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
 import {
   accountCall,
   accountError,
-  passwordIssue,
-  setupRequired,
+  checkSetupRequired,
+  passwordFieldIssue,
   signInAfter,
+  type SetupRequiredCheck,
 } from '~/utils/accountLinks'
+import { focusFirstInvalidControl } from '~/utils/formValidation'
 import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
 
 const { t } = useI18n()
-const step = ref<'checking' | 'token' | 'owner' | 'closed' | 'done'>('checking')
+const step = ref<'checking' | 'token' | 'owner' | 'closed' | 'done' | 'error'>('checking')
 const pending = ref(false)
 const error = ref<string | null>(null)
+const checkError = ref<string | null>(null)
 const token = ref('')
 const email = ref('')
 const displayName = ref('')
@@ -32,15 +35,57 @@ const teamId = ref('')
 const teamName = ref('')
 /** Signing in after setup did not work: the page links to sign-in instead. */
 const signInFailed = ref(false)
+const fieldErrors = reactive({ token: '', email: '', password: '', confirm: '', teamId: '' })
 
-onMounted(async () => {
-  step.value = (await setupRequired()) ? 'token' : 'closed'
-})
+function clearFieldErrors(...fields: (keyof typeof fieldErrors)[]) {
+  for (const field of fields) fieldErrors[field] = ''
+}
+
+function applyPasswordIssue() {
+  const issue = passwordFieldIssue(password.value, confirm.value, t, {
+    login: 'admin',
+    email: email.value.trim(),
+  })
+  if (!issue) return false
+  error.value = null
+  if (issue.fields.includes('password')) fieldErrors.password = issue.message
+  if (issue.fields.includes('confirm')) fieldErrors.confirm = issue.message
+  return true
+}
+
+async function focusInvalid() {
+  await focusFirstInvalidControl()
+}
+
+function setupCheckError(result: SetupRequiredCheck) {
+  if (result.retryAfterSeconds) {
+    return t('setup.errorCheckRetryAfter', { seconds: result.retryAfterSeconds })
+  }
+  if (result.status === 0 || result.status === 502 || result.status === 503) {
+    return t('setup.errorPlaneUnreachable')
+  }
+  return t('setup.errorCheckFailed')
+}
+
+async function loadSetupState() {
+  step.value = 'checking'
+  checkError.value = null
+  const result = await checkSetupRequired()
+  if (result.state === 'required') step.value = 'token'
+  else if (result.state === 'closed') step.value = 'closed'
+  else {
+    checkError.value = setupCheckError(result)
+    step.value = 'error'
+  }
+}
+
+onMounted(() => void loadSetupState())
 
 async function verify() {
   if (pending.value) return
   pending.value = true
   error.value = null
+  clearFieldErrors('token')
   const result = await accountCall('/api/v1/setup/verify', { token: token.value.trim() })
   pending.value = false
   if (result.ok) {
@@ -48,16 +93,20 @@ async function verify() {
     return
   }
   if (result.code === 'OF_SETUP_CLOSED') step.value = 'closed'
-  else error.value = accountError(result, t)
+  else if (result.code === 'OF_SETUP_TOKEN_INVALID') {
+    fieldErrors.token = accountError(result, t)
+    await focusInvalid()
+  } else error.value = accountError(result, t)
 }
 
 async function complete() {
   if (pending.value) return
-  error.value = passwordIssue(password.value, confirm.value, t, {
-    login: 'admin',
-    email: email.value.trim(),
-  })
-  if (error.value) return
+  error.value = null
+  clearFieldErrors('email', 'password', 'confirm', 'teamId')
+  if (applyPasswordIssue()) {
+    await focusInvalid()
+    return
+  }
   pending.value = true
   const result = await accountCall('/api/v1/setup/complete', {
     token: token.value.trim(),
@@ -71,7 +120,14 @@ async function complete() {
   if (!result.ok) {
     pending.value = false
     if (result.code === 'OF_SETUP_CLOSED') step.value = 'closed'
-    else error.value = accountError(result, t)
+    else {
+      const message = accountError(result, t)
+      if (result.code === 'OF_PASSWORD_WEAK') fieldErrors.password = message
+      else if (result.code === 'OF_USER_EMAIL_TAKEN') fieldErrors.email = message
+      else if (result.code === 'OF_TEAM_EXISTS') fieldErrors.teamId = message
+      else error.value = message
+      if (!error.value) await focusInvalid()
+    }
     return
   }
   const signedIn = await signInAfter('admin', password.value)
@@ -88,7 +144,13 @@ async function complete() {
 
 <template>
   <AccountCard :title="t('setup.title')" :busy="step === 'checking'">
-    <template v-if="step === 'closed'">
+    <template v-if="step === 'error'">
+      <p class="account-error" role="alert" data-test="setup-check-error">{{ checkError }}</p>
+      <UiButton variant="primary" type="button" data-test="setup-check-retry" @click="loadSetupState()">
+        {{ t('common.retry') }}
+      </UiButton>
+    </template>
+    <template v-else-if="step === 'closed'">
       <p class="muted account-hint" data-test="setup-closed">{{ t('setup.closed') }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
     </template>
@@ -97,6 +159,11 @@ async function complete() {
         signInFailed ? t('setup.doneSignIn') : t('setup.done')
       }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
+    </template>
+    <template v-else-if="step === 'checking'">
+      <p class="muted account-hint" role="status" data-test="setup-checking">
+        {{ t('common.checking') }}
+      </p>
     </template>
     <form
       v-else-if="step === 'owner'"
@@ -108,6 +175,7 @@ async function complete() {
       <label class="control-field"
         >{{ t('account.email')
         }}<input
+          id="setup-email"
           v-model="email"
           name="email"
           type="email"
@@ -115,7 +183,13 @@ async function complete() {
           autocomplete="email"
           required
           maxlength="254"
+          :aria-invalid="fieldErrors.email ? 'true' : undefined"
+          :aria-describedby="fieldErrors.email ? 'setup-email-error' : undefined"
+          @input="fieldErrors.email = ''"
       /></label>
+      <p v-if="fieldErrors.email" id="setup-email-error" role="alert" class="account-error">
+        {{ fieldErrors.email }}
+      </p>
       <label class="control-field"
         >{{ t('account.displayNameOptional')
         }}<input
@@ -128,6 +202,7 @@ async function complete() {
       <label class="control-field"
         >{{ t('account.newPassword')
         }}<input
+          id="setup-password"
           v-model="password"
           name="password"
           type="password"
@@ -135,11 +210,18 @@ async function complete() {
           autocomplete="new-password"
           required
           maxlength="1024"
+          :aria-invalid="fieldErrors.password ? 'true' : undefined"
+          :aria-describedby="fieldErrors.password ? 'setup-password-error' : undefined"
+          @input="fieldErrors.password = ''"
       /></label>
+      <p v-if="fieldErrors.password" id="setup-password-error" role="alert" class="account-error">
+        {{ fieldErrors.password }}
+      </p>
       <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
       <label class="control-field"
         >{{ t('account.confirmPassword')
         }}<input
+          id="setup-confirm"
           v-model="confirm"
           name="confirm"
           type="password"
@@ -147,7 +229,13 @@ async function complete() {
           autocomplete="new-password"
           required
           maxlength="1024"
+          :aria-invalid="fieldErrors.confirm ? 'true' : undefined"
+          :aria-describedby="fieldErrors.confirm ? 'setup-confirm-error' : undefined"
+          @input="fieldErrors.confirm = ''"
       /></label>
+      <p v-if="fieldErrors.confirm" id="setup-confirm-error" role="alert" class="account-error">
+        {{ fieldErrors.confirm }}
+      </p>
       <label class="setup-check"
         ><input v-model="withTeam" name="withTeam" type="checkbox" />{{
           t('setup.createTeam')
@@ -161,6 +249,7 @@ async function complete() {
         <label class="control-field"
           >{{ t('setup.teamId')
           }}<input
+            id="setup-team-id"
             v-model="teamId"
             name="teamId"
             class="inp mono"
@@ -169,7 +258,13 @@ async function complete() {
             required
             pattern="[a-z0-9][a-z0-9\-]{0,62}"
             maxlength="63"
+            :aria-invalid="fieldErrors.teamId ? 'true' : undefined"
+            :aria-describedby="fieldErrors.teamId ? 'setup-team-id-error' : undefined"
+            @input="fieldErrors.teamId = ''"
         /></label>
+        <p v-if="fieldErrors.teamId" id="setup-team-id-error" role="alert" class="account-error">
+          {{ fieldErrors.teamId }}
+        </p>
         <p class="muted account-hint">{{ t('setup.teamIdHint') }}</p>
       </template>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
@@ -182,6 +277,7 @@ async function complete() {
       <label class="control-field"
         >{{ t('setup.token')
         }}<input
+          id="setup-token-input"
           v-model="token"
           name="token"
           type="password"
@@ -191,9 +287,15 @@ async function complete() {
           spellcheck="false"
           required
           maxlength="1024"
+          :aria-invalid="fieldErrors.token ? 'true' : undefined"
+          :aria-describedby="fieldErrors.token ? 'setup-token-error' : undefined"
+          @input="fieldErrors.token = ''"
       /></label>
+      <p v-if="fieldErrors.token" id="setup-token-error" role="alert" class="account-error">
+        {{ fieldErrors.token }}
+      </p>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
-      <UiButton variant="primary" type="submit" :disabled="pending || step === 'checking'">{{
+      <UiButton variant="primary" type="submit" :disabled="pending">{{
         pending ? t('signIn.verifying') : t('setup.continue')
       }}</UiButton>
     </form>

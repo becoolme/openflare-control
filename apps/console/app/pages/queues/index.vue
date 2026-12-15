@@ -104,14 +104,14 @@ async function submitDelete() {
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
             <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, q)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: q.name })" @click.stop="openRowMenu($event, q)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

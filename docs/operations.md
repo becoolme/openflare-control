@@ -134,6 +134,55 @@ sudo ofctl install --non-interactive \
 sudo ofctl install --non-interactive --config answers.env
 ```
 
+The one-liner is trust-on-first-use (TOFU): the bootstrap script executes
+over TLS to GitHub before any signature check can run - the verification
+logic is part of the payload it executes - and `latest` moves as new
+releases publish. Once running, the bootstrap verifies the downloaded
+`ofctl` before installing it: the published sha256 must match and the
+sigstore bundle must verify with a sha256-pin-verified cosign under the
+exact release-workflow certificate identity
+(`https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main`,
+issuer `https://token.actions.githubusercontent.com`). The verified
+alternative pins a tag, downloads the bootstrap with its checksum and
+signature assets, verifies both with a locally trusted `cosign`, and only
+then runs it:
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sh install
+```
+
+The sha256 asset is a transport/TOFU integrity check (it proves the bytes
+match the published checksum); the sigstore check is the authenticity
+proof. Both must pass before `sh install` runs.
+
+Bootstrap trust-root environment invariants mirror the installer and
+updater validation, because a `curl | sh` run inherits its wrapper's
+environment:
+
+- `OPENFLARE_RELEASE_REPO` is accepted only with the canonical value
+  `becoolme/openflare-control`. Any other repository is refused before any
+  download, instead of deriving the sigstore identity from itself and
+  re-trusting a fork's signer while the checks still pass. A deliberate
+  mirror operator sets `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` explicitly;
+  only then does the identity follow the mirror repository.
+- `OPENFLARE_COSIGN_SHA256` (64 lowercase hex characters) is valid only
+  together with `OPENFLARE_COSIGN_URL` or `OPENFLARE_COSIGN_BIN`; a
+  standalone value is refused instead of re-pinning the verifier for the
+  default cosign download URL.
+- `OPENFLARE_COSIGN_URL` and `OPENFLARE_COSIGN_BIN` are mutually exclusive.
+
+These refusals apply even under `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`,
+exactly as in the installer. See [image pinning](image-pinning.md#escape-hatch-and-air-gap-operation)
+for the mirror/air-gap modes.
+
 | Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
@@ -234,7 +283,21 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
 > a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
 > otherwise a client picks its own address for every attempt and only the
-> per-login and account-wide ceilings still hold.
+> per-login and account-wide ceilings still hold. `CF-Connecting-IP` and
+> `True-Client-IP` are stripped inbound at the console proxy before
+> anything reaches the plane. The console itself reads
+> `CF-Connecting-IP` only when `CONSOLE_TRUST_PROXY` is on **and** the
+> last `X-Forwarded-For` hop falls inside Cloudflare's published IP
+> ranges (kept fresh by the background sync in
+> `apps/console/server/cloudflareRanges.mjs`, which caches the lists in
+> memory and falls back to a built-in snapshot when fetching fails) -
+> that proves the request
+> really arrived via a Cloudflare edge, which is what makes the header
+> (set by Cloudflare, overwriting any client copy) believable. In every
+> other case the header is ignored and the recorded address is the last
+> proxy hop or the socket peer. If Cloudflare's ranges change and this
+> hop stops matching, the recorded address degrades to the edge hop -
+> less precise, never forgeable.
 
 > **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for
@@ -1154,12 +1217,12 @@ volumes are untouched. Disabling the scan leaves certificates to expire
 without replacement, so it is a deliberate operator choice, not a tuning
 knob.
 
-| Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state, fail or complete call from the old attempt. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
-| Backup (backup-runner)                        | `pending` → `running` → `succeeded`; or `failed`                                                                                 | A claim with `{ "heartbeat": true }` gets a 5 min lease. The runner heartbeats every lease/5. A legacy claim without heartbeats gets a 6 h lease. A job whose lease lapsed becomes `failed` with a "stopped heartbeating" error. A `pending` job unclaimed for 24 h becomes `failed` with a "no backup runner claimed" error. The plane answers a late complete or heartbeat from a reaped job with 404 `OF_BACKUP_JOB_NOT_RUNNING`. Enqueueing reaps dead jobs first, so a crashed runner never blocks new backups with `OF_BACKUP_BUSY`.                                                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (backup), `apps/backup-runner/test/heartbeat.test.mjs`                                                                              |
-| Cell publication (cell ack)                   | `PENDING` → `APPLIED`, `PARTIAL` or `REJECTED` (with reason); or `EXPIRED` or `SUPERSEDED` (with reason)                         | A publication stays visibly `PENDING`, with its `expiresAt`, while the cell is offline. Once the signature expires (1 h TTL, renewed every 15 min while the plane is up), the sweeper marks it `SUPERSEDED` if the cell already acknowledged a newer revision, and `EXPIRED` otherwise. A genuine late ack still replaces `EXPIRED` or `SUPERSEDED`. An edge render failure is acked as `REJECTED` with the cell's reason, and a sweep never overwrites it.                                                                                                                                                        | `apps/plane/src/jobTerminalStates.e2e.test.ts` (publication)                                                                                                                       |
-| Upgrade / edge mode / scale-to-zero (updater) | `QUEUED` → `RUNNING` (per step) → `SUCCEEDED`; or `FAILED` (at the failed step, with error) or `INTERRUPTED`                     | If the updater restarts while a job is active, the job becomes `INTERRUPTED` and keeps its step, a reason and `finishedAt`. Later mutating jobs are blocked until the operator acknowledges it, and repeated restarts never rewrite that verdict. A reconcile or `cell-init` render failure during an edge-mode switch ends the job as `FAILED` at `reconcile` or `restart`, and no later container is recreated. Reconcile and compose calls have hard exec timeouts.                                                                                                                                             | `apps/updater/test/jobs.test.mjs` ("updater interrupted mid-job ..."), `apps/updater/test/edgeMode.test.mjs` ("edge render failure ...", "cell-init client-IP render failure ...") |
+| Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Pinned by                                                                                                                                                                          |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible — except `VERIFYING`: activation, `active_version_id`, the signed publication and the job coordinates commit atomically when the job enters `VERIFYING`, so a lease that lapses after that commit reconciles the job to `SUCCEEDED` from the stored coordinates (event step `lease-expired`) instead of marking the live deployment `FAILED`. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state or fail call from the old attempt; a late complete that re-presents the exact stored coordinates is acknowledged (idempotently once `SUCCEEDED`), because it only confirms an activation that already committed. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
+| Backup (backup-runner)                        | `pending` → `running` → `succeeded`; or `failed`                                                                                 | A claim with `{ "heartbeat": true }` gets a 5 min lease. The runner heartbeats every lease/5. A legacy claim without heartbeats gets a 6 h lease. A job whose lease lapses is requeued to `pending` while attempts remain (at most 2 claims total, so a heartbeat-lost claim response — the runner never learned the job id — recovers on the next claim instead of burning the scheduled backup); only when the attempt budget is exhausted does it become `failed` with a "stopped heartbeating" error. A `pending` job unclaimed (or un-reclaimed after a requeue) for 24 h becomes `failed` with a "no backup runner claimed" error. A `done` report from a runner that finished during a partition longer than the lease is still recorded inside a 24 h grace window after the requeue/reap, flagged `late` on the job and every upload; heartbeats and `failed` reports from a reaped job keep answering 404 `OF_BACKUP_JOB_NOT_RUNNING`. Enqueueing reaps dead jobs first, so a crashed runner never blocks new backups with `OF_BACKUP_BUSY` once the attempt budget is exhausted.                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (backup), `apps/backup-runner/test/heartbeat.test.mjs`                                                                              |
+| Cell publication (cell ack)                   | `PENDING` → `APPLIED`, `PARTIAL` or `REJECTED` (with reason); or `EXPIRED` or `SUPERSEDED` (with reason)                         | A publication stays visibly `PENDING`, with its `expiresAt`, while the cell is offline. Once the signature expires (1 h TTL, renewed every 15 min while the plane is up), the sweeper marks it `SUPERSEDED` if the cell already acknowledged a newer revision, and `EXPIRED` otherwise. A genuine late ack still replaces `EXPIRED` or `SUPERSEDED`. An edge render failure is acked as `REJECTED` with the cell's reason, and a sweep never overwrites it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (publication)                                                                                                                       |
+| Upgrade / edge mode / scale-to-zero (updater) | `QUEUED` → `RUNNING` (per step) → `SUCCEEDED`; or `FAILED` (at the failed step, with error) or `INTERRUPTED`                     | If the updater restarts while a job is active, the job becomes `INTERRUPTED` and keeps its step, a reason and `finishedAt`. Later mutating jobs are blocked until the operator acknowledges it, and repeated restarts never rewrite that verdict. A reconcile or `cell-init` render failure during an edge-mode switch ends the job as `FAILED` at `reconcile` or `restart`, and no later container is recreated. Reconcile and compose calls have hard exec timeouts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `apps/updater/test/jobs.test.mjs` ("updater interrupted mid-job ..."), `apps/updater/test/edgeMode.test.mjs` ("edge render failure ...", "cell-init client-IP render failure ...") |
 
 Known follow-ups (not fixed here):
 
@@ -1168,9 +1231,12 @@ Known follow-ups (not fixed here):
 - Raw meter batches (`plane_meter_batches`) and per-team CPU deltas
   (`plane_team_cpu_usage`) still grow indefinitely. Retention needs per-day
   rollups first, because past-month team usage reads the raw rows directly.
-- Backup completion is fenced by job status, not by a per-claim lease token.
-  This is correct because backup job ids are never requeued. If reclaiming a
-  backup job is ever added, it needs a lease id the way git deployments have one.
+- Backup completion is fenced by job status plus the lease-expiry state
+  windows (requeued `pending`, or `failed` with the lease-expired error), not
+  by a per-claim lease token. That relies on the single-flight runner model:
+  with several backup-runner replicas sharing one token, a stale attempt's
+  heartbeat could extend a newer attempt's lease and a per-claim token (the
+  way git deployments fence by runner id) would be needed.
 - Cell operations and container deployments are outside this guarantee and need
   their own lease and sweep audit.
 

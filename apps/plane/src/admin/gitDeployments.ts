@@ -41,7 +41,7 @@ import {
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import { mintInstallationToken } from '../gitProviders/githubAppApi.js'
-import { isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
+import { GIT_STALE_DEPLOYMENT_SQL, isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
 import { assertGitConnectionOwnedByTeam } from '../gitConnectionOwnership.js'
 import {
   assertGitHubInstallationOwnedByTeam,
@@ -420,6 +420,7 @@ const bindingSelect = `
          and lower(d.repo_owner)=lower(b.repo_owner)
          and lower(d.repo_name)=lower(b.repo_name)
          and d.branch=b.branch
+         and not ${GIT_STALE_DEPLOYMENT_SQL}
        order by d.created_at desc, d.deployment_id desc
        limit 1
     ) latest on true

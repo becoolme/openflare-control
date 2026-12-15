@@ -44,7 +44,19 @@ const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
   login: 'admin',
 })
 const legacyBasicAuth = ref(false)
+const buildSettingsData = ref<unknown>({
+  enabled: true,
+  maxUploadBytes: 104_857_600,
+  uploadTtlMs: 86_400_000,
+})
+const buildSettingsPending = ref(false)
+const buildSettingsError = ref<Error | null>(null)
+const refreshBuildSettings = vi.fn()
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
+
+function mockHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+}
 
 /** The detail shape the plane serves, normalized as the composable does. */
 function planeContainer(over: Record<string, unknown> = {}): StandaloneContainer {
@@ -176,6 +188,7 @@ const NuxtLink = defineComponent({
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  mockHidden(false)
   api.mockReset()
   refresh.mockReset()
   refresh.mockResolvedValue(undefined)
@@ -186,6 +199,14 @@ beforeEach(() => {
   toastErr.mockReset()
   principal.value = { kind: 'admin', login: 'admin' }
   legacyBasicAuth.value = false
+  buildSettingsData.value = {
+    enabled: true,
+    maxUploadBytes: 104_857_600,
+    uploadTtlMs: 86_400_000,
+  }
+  buildSettingsPending.value = false
+  buildSettingsError.value = null
+  refreshBuildSettings.mockReset()
   current = planeContainer()
   for (const [name, value] of Object.entries({
     computed,
@@ -215,22 +236,27 @@ beforeEach(() => {
       refresh,
     }),
     useCellSelection: () => ({ activeCell: ref('cell-1') }),
-    useLazyAsyncData: (key: () => string) => ({
-      data: ref(
-        key().startsWith('image-build-settings')
-          ? { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
-          : null
-      ),
-      pending: ref(false),
-      error: ref(null),
-      refresh: vi.fn(),
-    }),
+    useLazyAsyncData: (key: () => string) =>
+      key().startsWith('image-build-settings')
+        ? {
+            data: buildSettingsData,
+            pending: buildSettingsPending,
+            error: buildSettingsError,
+            refresh: refreshBuildSettings,
+          }
+        : {
+            data: ref(null),
+            pending: ref(false),
+            error: ref(null),
+            refresh: vi.fn(),
+          },
     consoleApi: api,
   }))
     vi.stubGlobal(name, value)
 })
 afterEach(() => {
   vi.useRealTimers()
+  mockHidden(false)
   vi.unstubAllGlobals()
 })
 
@@ -305,6 +331,42 @@ describe('standalone container overview', () => {
     w.unmount()
     await vi.advanceTimersByTimeAsync(20000)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses convergence polling while hidden and resumes when the tab returns', async () => {
+    current = planeContainer({
+      runtime: {
+        deploymentId: 'dep_1',
+        desiredReplicas: 1,
+        readyReplicas: 0,
+        error: null,
+        observedAt: null,
+        instances: [],
+      },
+    })
+    mockHidden(true)
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(refresh).not.toHaveBeenCalled()
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+
+    mockHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+
+    mockHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(3)
+    w.unmount()
   })
 
   it('stops polling after unmount while a refresh is still in flight', async () => {
@@ -502,6 +564,106 @@ describe('standalone container deployments', () => {
     expect(w.text()).toContain('frozen image digest is available')
   })
 
+  it('does not let a cancelled rollback plan arm the next deployment dialog', async () => {
+    const planFor = (targetDeploymentId: string, explanation: string) => ({
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId,
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation,
+    })
+    const diffFor = (key: string) => ({ frozenWins: [key], removedSince: [], addedSince: [] })
+    const pendingPlans = new Map<
+      string,
+      (value: { plan: ReturnType<typeof planFor>; envDiff: ReturnType<typeof diffFor> }) => void
+    >()
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18' },
+            },
+            {
+              deploymentId: 'dep_3',
+              cause: 'DEPLOY',
+              createdAt: '2026-12-08T00:00:00Z',
+              spec: { image: 'postgres:18' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+            },
+          ],
+        }
+      const planMatch = path.match(new RegExp(`/rollback/(dep_\\d)/plan$`))
+      if (planMatch)
+        return new Promise((resolve) => {
+          pendingPlans.set(planMatch[1]!, resolve)
+        })
+      return {}
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const rollbackButton = (id: string) =>
+      w.findAll(`[data-deployment="${id}"] button`).find((b) => b.text() === 'Roll back')!
+    const dialogButton = (text: string) =>
+      w
+        .findAll('button')
+        .filter((b) => b.text() === text)
+        .pop()!
+
+    await rollbackButton('dep_1').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Checking the frozen deployment')
+    // Cancel A while its plan is in flight, then open B.
+    await dialogButton('Cancel').trigger('click')
+    await rollbackButton('dep_3').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Roll back to dep_3?')
+
+    // A's late plan must not arm B's dialog.
+    pendingPlans.get('dep_1')!({
+      plan: planFor('dep_1', 'plan belonging to dep_1'),
+      envDiff: diffFor('KEY_FROM_A'),
+    })
+    await flushPromises()
+    expect(w.text()).toContain('Checking the frozen deployment')
+    expect(w.text()).not.toContain('plan belonging to dep_1')
+    expect(w.text()).not.toContain('KEY_FROM_A')
+    expect((dialogButton('Roll back').element as HTMLButtonElement).disabled).toBe(true)
+
+    pendingPlans.get('dep_3')!({
+      plan: planFor('dep_3', 'plan belonging to dep_3'),
+      envDiff: diffFor('KEY_FROM_B'),
+    })
+    await flushPromises()
+    expect(w.text()).toContain('plan belonging to dep_3')
+    expect(w.text()).toContain('KEY_FROM_B')
+    expect((dialogButton('Roll back').element as HTMLButtonElement).disabled).toBe(false)
+
+    await dialogButton('Roll back').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/rollback`, {
+      method: 'POST',
+      body: {
+        deploymentId: 'dep_3',
+        confirmation: {
+          activeDeploymentId: 'dep_2',
+          mode: 're-pull-digest',
+          envDiff: diffFor('KEY_FROM_B'),
+        },
+      },
+    })
+  })
+
   it('shows image and upload deployment status, source, build state and stage logs', async () => {
     current = planeContainer({ activeDeploymentId: 'dep_image' })
     const imageDeployment = {
@@ -624,6 +786,63 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(viewer.find('[data-upload-deploy]').exists()).toBe(false)
     viewer.unmount()
+  })
+
+  it('shows image-build settings failure as an error and recovers on retry', async () => {
+    buildSettingsData.value = null
+    buildSettingsError.value = new Error('image build settings unavailable')
+    refreshBuildSettings.mockImplementation(() => {
+      buildSettingsError.value = null
+      buildSettingsData.value = {
+        enabled: true,
+        maxUploadBytes: 104_857_600,
+        uploadTtlMs: 86_400_000,
+      }
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const failure = w.get('[data-upload-deploy-error]')
+    expect(failure.text()).toContain('Could not load image build settings')
+    expect(failure.text()).toContain('image build settings unavailable')
+    expect(w.find('[data-upload-deploy-disabled]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(false)
+
+    await failure.get('button').trigger('click')
+    await flushPromises()
+    expect(refreshBuildSettings).toHaveBeenCalled()
+    expect(w.find('[data-upload-deploy-error]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(true)
+  })
+
+  it('shows member-role failure in the upload section and recovers on retry', async () => {
+    principal.value = { kind: 'member', login: 'deployer1' }
+    let failIdentity = true
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/identity/workers') {
+        if (failIdentity) throw new Error('identity temporarily unavailable')
+        return { teams: [{ teamId: 'team-1', role: 'deployer' }] }
+      }
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const failure = w.get('[data-member-role-error]')
+    expect(failure.text()).toContain('Could not verify write access')
+    expect(failure.text()).toContain('identity temporarily unavailable')
+    expect(w.find('[data-upload-drop]').exists()).toBe(false)
+
+    failIdentity = false
+    await failure.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-member-role-error]').exists()).toBe(false)
+    expect(w.find('[data-upload-drop]').exists()).toBe(true)
   })
 
   it('shows generated-build strategy, template and evidence and downloads the Dockerfile', async () => {

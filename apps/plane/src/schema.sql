@@ -144,6 +144,16 @@ alter table plane_backup_jobs add column if not exists uploads jsonb not null de
 -- by the job sweeper instead of staying 'running' (and blocking enqueue).
 alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
 alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
+-- Lease-expiry reconciliation (#1773): a claim increments attempt_count, a
+-- first lease expiry requeues the job (bounded by BACKUP_MAX_ATTEMPTS), and a
+-- done report that arrives after requeue/terminal reap but inside the late
+-- grace window records its artifact flagged late instead of being fenced out.
+alter table plane_backup_jobs add column if not exists attempt_count int not null default 0;
+alter table plane_backup_jobs add column if not exists late boolean not null default false;
+alter table plane_backup_jobs add column if not exists requeued_at timestamptz;
+-- Rows already running when the column was added were claimed once already;
+-- starting them at zero would grant them an extra requeue beyond the bound.
+update plane_backup_jobs set attempt_count=1 where attempt_count=0 and status='running';
 -- Backups are serialized infrastructure work: at most one job may be pending or
 -- running. Both enqueue paths insert straight into this table, so this partial
 -- unique index — not a check-then-insert read — is what makes enqueue
@@ -894,6 +904,14 @@ create index if not exists plane_git_deployments_lease_expiry
 -- second pending deployment for the worker.
 create unique index if not exists plane_git_deployments_worker_commit_queued
   on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
+-- Push ordering (ancestor-or-equal and exact-redelivery checks) is scoped by
+-- binding and ref; these indexes keep those lookups off full history scans.
+create index if not exists plane_git_deployments_binding_ref_commit
+  on plane_git_deployments (binding_id, ref, commit_sha);
+create index if not exists plane_git_deployments_binding_ref_before
+  on plane_git_deployments (binding_id, ref, before_commit_sha);
+create index if not exists plane_git_deployments_binding_ref_created
+  on plane_git_deployments (binding_id, ref, created_at desc, deployment_id desc);
 
 -- State transitions carry bounded metadata. Stage captures are stored separately.
 -- Changed-file routing: a service may add repository-relative globs beyond its
@@ -1501,6 +1519,15 @@ create table if not exists plane_d1_ops (
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
 create index if not exists plane_d1_ops_cell on plane_d1_ops (cell_id, id);
+-- First-offer stamp for the cell pull below, mirroring plane_cell_ops: an
+-- expired PENDING op that was never offered can never be acked, so the job
+-- sweeper expires it instead of leaving it PENDING until retention reaps
+-- the row. Delivered ops keep the late-ack grace path.
+alter table plane_d1_ops add column if not exists delivered_at timestamptz;
+create index if not exists plane_d1_ops_pending_undelivered
+  on plane_d1_ops (expires_at) where status='PENDING' and delivered_at is null;
+create index if not exists plane_cell_ops_pending_undelivered
+  on plane_cell_ops (expires_at) where status='PENDING' and delivered_at is null;
 
 -- Same observability provenance as plane_cell_ops. D1 uses its own legacy op
 -- channel, but the management activity view must treat both channels alike.
@@ -2191,6 +2218,39 @@ create unique index if not exists plane_containers_environment_name
 create unique index if not exists plane_containers_team_cell_name
   on plane_containers(team_id, cluster_id, name) where deleted_at is null;
 create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+
+-- Compose deploy intent (issue #1775). Compose services still commit one by
+-- one, but the natural intent key (cell/team/revision), the planned service
+-- names and per-service completion survive a plane restart. Containers carry
+-- the intent id so a retry can distinguish its own partial stack from an
+-- unrelated name collision, and the startup/job reconciler can visibly
+-- interrupt and eventually roll back an abandoned attempt.
+create table if not exists plane_compose_deploy_intents (
+  intent_id text primary key,
+  team_id text not null,
+  cell_id text not null,
+  project_name text not null,
+  environment_name text not null,
+  revision text not null,
+  status text not null
+    check (status in ('deploying','deployed','interrupted','failed','rolled_back')),
+  planned_names jsonb not null,
+  completed_names jsonb not null default '[]'::jsonb,
+  error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  interrupted_at timestamptz,
+  completed_at timestamptz
+);
+create index if not exists plane_compose_deploy_intents_scope
+  on plane_compose_deploy_intents(team_id, cell_id, revision);
+create index if not exists plane_compose_deploy_intents_recovery
+  on plane_compose_deploy_intents(status, updated_at)
+  where status in ('deploying','interrupted','failed');
+alter table plane_containers add column if not exists compose_intent_id text
+  references plane_compose_deploy_intents(intent_id) on delete set null;
+create index if not exists plane_containers_compose_intent
+  on plane_containers(compose_intent_id) where compose_intent_id is not null;
 -- A soft-deleted container is retention/backup state and can outlive the
 -- project environment it belonged to (notably the volume-backup policy that
 -- must keep pruning archives after the volume itself is purged). Environment
@@ -4104,6 +4164,10 @@ create index if not exists plane_git_previews_team
 create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
   where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
+-- Tombstone lookups consult the latest row per (binding, pull request),
+-- including terminal rows the live-only unique index does not cover.
+create index if not exists plane_git_previews_binding_pr_created
+  on plane_git_previews (binding_id, pr_number, created_at desc);
 
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed

@@ -31,7 +31,7 @@
         "apps/plane/src/standaloneContainers.e2e.test.ts",
         "apps/plane/src/appCatalog.unit.test.ts"
       ],
-      "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them."
+      "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them. Multi-service templates return stack.services[] (key, primary, dependsOn, recipe) instead of a top-level recipe; settings whose value embeds a stack-shared or serviceHost token are also non-editable. The list marks a stack available only when every service is deployable on the cell."
     }
   ],
   "responseCoverage": [
@@ -120,6 +120,29 @@
         "template.recipe.volumes[].readOnly",
         "template.recipe.volumes[].sizeGb",
         "template.serviceCount",
+        "template.stack.services[].dependsOn[]",
+        "template.stack.services[].key",
+        "template.stack.services[].primary",
+        "template.stack.services[].recipe.autoDomain",
+        "template.stack.services[].recipe.domainRequests[].path",
+        "template.stack.services[].recipe.domainRequests[].portName",
+        "template.stack.services[].recipe.domainRequests[].requestedHost",
+        "template.stack.services[].recipe.image",
+        "template.stack.services[].recipe.ports[].containerPort",
+        "template.stack.services[].recipe.ports[].name",
+        "template.stack.services[].recipe.ports[].protocol",
+        "template.stack.services[].recipe.settings[].defaultValue",
+        "template.stack.services[].recipe.settings[].editable",
+        "template.stack.services[].recipe.settings[].generated",
+        "template.stack.services[].recipe.settings[].inputPlaceholder",
+        "template.stack.services[].recipe.settings[].key",
+        "template.stack.services[].recipe.settings[].kind",
+        "template.stack.services[].recipe.settings[].required",
+        "template.stack.services[].recipe.settings[].sensitive",
+        "template.stack.services[].recipe.volumes[].mountPath",
+        "template.stack.services[].recipe.volumes[].name",
+        "template.stack.services[].recipe.volumes[].readOnly",
+        "template.stack.services[].recipe.volumes[].sizeGb",
         "template.status",
         "template.tags[]",
         "template.unavailableReason",

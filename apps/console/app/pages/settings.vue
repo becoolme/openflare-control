@@ -26,16 +26,22 @@ import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
+  focusControlById,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+import {
   type GitConnectionDraft,
   type GitInstallationDraft,
-  type GitInstallationValidationError,
   gitInstallationInputFrom,
   gitInstallationValidationKey,
   normalizeGitConnectionCreateDraft,
   normalizeGitConnectionPatchDraft,
   normalizeGitInstallationDraft,
-  validateGitConnectionDraft,
-  validateGitInstallationDraft,
+  validateGitConnectionDraftFields,
+  validateGitInstallationDraftFields,
+  type GitConnectionValidationField,
+  type GitInstallationValidationField,
 } from '~/utils/gitDeploy'
 
 definePageMeta({
@@ -75,12 +81,6 @@ const gitInstallationsError = ref<string | null>(null)
 const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
-const gitInstallationValidationError = ref<GitInstallationValidationError | null>(null)
-const gitInstallationFormError = computed(() =>
-  gitInstallationValidationError.value
-    ? t(gitInstallationValidationKey(gitInstallationValidationError.value))
-    : null
-)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
@@ -89,6 +89,17 @@ const gitInstallationForm = reactive<GitInstallationDraft>({
   accountLogin: '',
   accountType: 'Organization',
   status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+const gitInstallationFieldErrors = reactive<
+  Record<GitInstallationValidationField, string>
+>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: '',
+  status: '',
   privateKeySecretRef: '',
   webhookSecretRef: '',
 })
@@ -104,19 +115,53 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
 }
 
+function clearGitInstallationFieldErrors() {
+  for (const field of Object.keys(gitInstallationFieldErrors) as GitInstallationValidationField[])
+    gitInstallationFieldErrors[field] = ''
+}
+
+function gitInstallationFieldId(field: GitInstallationValidationField): string {
+  return `git-installation-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitInstallationFieldOrder: GitInstallationValidationField[] = [
+  'installationId',
+  'appId',
+  'accountLogin',
+  'accountType',
+  'status',
+  'privateKeySecretRef',
+  'webhookSecretRef',
+]
+
+async function focusGitInstallationInvalid() {
+  const field = gitInstallationFieldOrder.find((name) => gitInstallationFieldErrors[name])
+  if (field) await focusControlById(gitInstallationFieldId(field))
+}
+
+function validateGitInstallationForm(): boolean {
+  clearGitInstallationFieldErrors()
+  const errors = validateGitInstallationDraftFields(gitInstallationForm)
+  for (const [field, error] of Object.entries(errors)) {
+    gitInstallationFieldErrors[field as GitInstallationValidationField] = t(
+      gitInstallationValidationKey(error)
+    )
+  }
+  return !gitInstallationFieldOrder.some((field) => gitInstallationFieldErrors[field])
+}
+
 async function refreshGitInstallations() {
   gitInstallationsError.value = null
   gitInstallationsActionError.value = null
+  gitInstallationsUnavailable.value = false
+  gitInstallationsLoading.value = true
   try {
     const data = await apiGitInstallations()
     gitInstallations.value = data.installations
     gitInstallationsUnavailable.value = false
   } catch (error) {
-    gitInstallations.value = []
-    if (
-      error instanceof ConsoleApiError &&
-      (error.status === 404 || [0, 502, 503].includes(error.status))
-    ) {
+    if (error instanceof ConsoleApiError && error.status === 404) {
+      gitInstallations.value = []
       gitInstallationsUnavailable.value = true
     } else {
       gitInstallationsError.value = error instanceof Error ? error.message : String(error)
@@ -142,29 +187,31 @@ async function refreshGitHubApps() {
 function openGitInstallationAdd() {
   fillGitInstallationForm()
   gitInstallationEditing.value = false
-  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
   gitInstallationDialogOpen.value = true
 }
 
 function openGitInstallationEdit(installation: GitInstallationInfo) {
   fillGitInstallationForm(installation)
   gitInstallationEditing.value = true
-  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
   gitInstallationDialogOpen.value = true
 }
 
 function closeGitInstallationDialog() {
   gitInstallationDialogOpen.value = false
-  gitInstallationValidationError.value = null
   gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
 }
 
 async function saveGitInstallation() {
   gitInstallationFormActionError.value = null
-  gitInstallationValidationError.value = validateGitInstallationDraft(gitInstallationForm)
-  if (gitInstallationValidationError.value) return
+  if (!validateGitInstallationForm()) {
+    await focusGitInstallationInvalid()
+    return
+  }
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
   const editing = gitInstallationEditing.value
   const saved = await gitInstallationAction.run(
@@ -179,7 +226,29 @@ async function saveGitInstallation() {
     closeGitInstallationDialog()
     await refreshGitInstallations()
   } else {
-    gitInstallationFormActionError.value = gitInstallationAction.errorDetail.value
+    const detail = gitInstallationAction.errorDetail.value
+    const message = detail?.message ?? gitInstallationAction.error.value ?? ''
+    const conflict = detail?.code === 'OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
+    const field = conflict
+      ? 'privateKeySecretRef'
+      : message.includes('privateKeySecretRef and webhookSecretRef')
+        ? 'privateKeySecretRef'
+        : serverErrorField(message, [
+            ['privateKeySecretRef', ['privatekeysecretref', 'private key']],
+            ['webhookSecretRef', ['webhooksecretref', 'webhook secret']],
+            ['installationId', ['installationid', 'installation id', 'installation']],
+            ['appId', ['appid', 'app id']],
+            ['accountLogin', ['accountlogin', 'account login']],
+            ['accountType', ['accounttype', 'account type']],
+            ['status', ['status']],
+          ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitInstallationFieldErrors[field] = message
+      gitInstallationFormActionError.value = null
+      await focusGitInstallationInvalid()
+    } else {
+      gitInstallationFormActionError.value = detail
+    }
   }
 }
 
@@ -229,6 +298,14 @@ const gitConnectionForm = reactive<GitConnectionDraft>({
   status: 'ACTIVE',
   rotateWebhookSecret: false,
 })
+const gitConnectionFieldErrors = reactive<Record<GitConnectionValidationField, string>>({
+  provider: '',
+  displayName: '',
+  baseUrl: '',
+  accessToken: '',
+  tokenUsername: '',
+  status: '',
+})
 
 function fillGitConnectionForm(connection?: GitConnectionInfo) {
   gitConnectionForm.provider = connection?.provider ?? 'gitlab'
@@ -238,6 +315,36 @@ function fillGitConnectionForm(connection?: GitConnectionInfo) {
   gitConnectionForm.accessToken = ''
   gitConnectionForm.status = connection?.status ?? 'ACTIVE'
   gitConnectionForm.rotateWebhookSecret = false
+}
+
+function clearGitConnectionFieldErrors() {
+  for (const field of Object.keys(gitConnectionFieldErrors) as GitConnectionValidationField[])
+    gitConnectionFieldErrors[field] = ''
+}
+
+function gitConnectionFieldId(field: GitConnectionValidationField): string {
+  return `git-connection-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitConnectionFieldOrder: GitConnectionValidationField[] = [
+  'provider',
+  'displayName',
+  'baseUrl',
+  'tokenUsername',
+  'status',
+  'accessToken',
+]
+
+async function focusGitConnectionInvalid() {
+  const field = gitConnectionFieldOrder.find((name) => gitConnectionFieldErrors[name])
+  if (field) await focusControlById(gitConnectionFieldId(field))
+}
+
+function validateGitConnectionForm(mode: 'create' | 'edit'): boolean {
+  clearGitConnectionFieldErrors()
+  gitConnectionFormError.value = null
+  Object.assign(gitConnectionFieldErrors, validateGitConnectionDraftFields(gitConnectionForm, mode))
+  return !gitConnectionFieldOrder.some((field) => gitConnectionFieldErrors[field])
 }
 
 async function refreshGitConnections() {
@@ -259,6 +366,7 @@ function openGitConnectionAdd() {
   gitConnectionEditingId.value = null
   gitConnectionFormError.value = null
   gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
   gitConnectionDialogOpen.value = true
 }
 
@@ -290,16 +398,16 @@ function closeGitConnectionDialog() {
   gitConnectionForm.accessToken = ''
   gitConnectionFormError.value = null
   gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
 }
 
 async function saveGitConnection() {
   gitConnectionFormActionError.value = null
   const editingId = gitConnectionEditingId.value
-  gitConnectionFormError.value = validateGitConnectionDraft(
-    gitConnectionForm,
-    editingId ? 'edit' : 'create'
-  )
-  if (gitConnectionFormError.value) return
+  if (!validateGitConnectionForm(editingId ? 'edit' : 'create')) {
+    await focusGitConnectionInvalid()
+    return
+  }
   const editing = Boolean(editingId)
   const saved = await gitConnectionAction.run(
     () =>
@@ -316,7 +424,24 @@ async function saveGitConnection() {
     }
     await refreshGitConnections()
   } else {
-    gitConnectionFormActionError.value = gitConnectionAction.errorDetail.value
+    const detail = gitConnectionAction.errorDetail.value
+    const message = detail?.message ?? gitConnectionAction.error.value ?? ''
+    const field = serverErrorField(message, [
+      ['displayName', ['displayname', 'display name']],
+      ['tokenUsername', ['tokenusername', 'token username']],
+      ['accessToken', ['accesstoken', 'access token']],
+      ['baseUrl', ['baseurl', 'base url']],
+      ['provider', ['provider']],
+      ['status', ['status']],
+    ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitConnectionFieldErrors[field] = message
+      gitConnectionFormActionError.value = null
+      gitConnectionFormError.value = null
+      await focusGitConnectionInvalid()
+    } else {
+      gitConnectionFormActionError.value = detail
+    }
   }
 }
 
@@ -333,10 +458,10 @@ const gitConnectionFormDisplayError = computed(
 )
 
 const gitInstallationsDisplayError = computed(
-  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+  () => gitInstallationsActionError.value?.message ?? null
 )
 const gitInstallationFormDisplayError = computed(
-  () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
+  () => gitInstallationFormActionError.value?.message ?? null
 )
 
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
@@ -578,11 +703,37 @@ const progress = computed(() => {
 })
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTick: (() => Promise<void>) | null = null
+let pollingJobId: string | null = null
+let inFlightJobId: string | null = null
 let disposed = false
-function stopPolling() {
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function clearPollTimer() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
 }
+function stopPolling() {
+  clearPollTimer()
+  pollTick = null
+  pollingJobId = null
+}
+function schedulePollTick() {
+  clearPollTimer()
+  if (disposed || !pollTick || isHidden()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    if (pollTick) void pollTick()
+  }, 1500)
+}
+function onPollVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && pollTick && pollingJobId && inFlightJobId !== pollingJobId) void pollTick()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onPollVisibilityChange)
 
 async function refreshStatus() {
   loadError.value = null
@@ -647,14 +798,19 @@ async function submitUpdate() {
 }
 
 async function pollJob(jobId: string) {
+  if (pollingJobId === jobId && pollTick) return
   stopPolling()
+  pollingJobId = jobId
   const tick = async () => {
-    if (disposed) return
+    if (disposed || pollingJobId !== jobId || isHidden() || inFlightJobId === jobId) return
+    inFlightJobId = jobId
     try {
       const found = await apiUpdateJob(jobId)
       // A request in flight at unmount must not touch page state or schedule
-      // the next tick: that is how polling used to outlive the page.
-      if (disposed) return
+      // the next tick: that is how polling used to outlive the page. If the tab
+      // has since hidden, discard this result and fetch fresh state on return.
+      if (disposed || pollingJobId !== jobId || isHidden()) return
+      if (inFlightJobId === jobId) inFlightJobId = null
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
@@ -693,14 +849,17 @@ async function pollJob(jobId: string) {
         return
       }
     } catch (error) {
-      if (disposed) return
+      if (disposed || pollingJobId !== jobId) return
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null
     }
-    if (disposed) return
-    pollTimer = setTimeout(tick, 1500)
+    if (disposed || pollingJobId !== jobId) return
+    schedulePollTick()
   }
+  pollTick = tick
   void tick()
 }
 
@@ -777,6 +936,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onPollVisibilityChange)
 })
 </script>
 
@@ -1044,6 +1205,7 @@ onBeforeUnmount(() => {
       :editing="Boolean(gitConnectionEditingId)"
       :form-error="gitConnectionFormDisplayError"
       :form-error-code="gitConnectionFormActionError?.code ?? null"
+      :field-errors="gitConnectionFieldErrors"
       :webhook-secret="gitConnectionWebhookSecret"
       :webhook-secret-path="gitConnectionWebhookSecretPath"
       @add="openGitConnectionAdd"
@@ -1051,6 +1213,7 @@ onBeforeUnmount(() => {
       @cancel="closeGitConnectionDialog"
       @save="saveGitConnection"
       @dismiss-secret="dismissGitConnectionWebhookSecret"
+      @clear-field="gitConnectionFieldErrors[$event] = ''"
     />
 
     <GitInstallations
@@ -1065,17 +1228,21 @@ onBeforeUnmount(() => {
       :loading="gitInstallationsLoading"
       :unavailable="gitInstallationsUnavailable"
       :error="gitInstallationsDisplayError"
+      :load-error="gitInstallationsError"
       :error-code="gitInstallationsActionError?.code ?? null"
       :pending="gitInstallationAction.pending.value"
       :dialog-open="gitInstallationDialogOpen"
       :editing="gitInstallationEditing"
       :form-error="gitInstallationFormDisplayError"
       :form-error-code="gitInstallationFormActionError?.code ?? null"
+      :field-errors="gitInstallationFieldErrors"
       @add="openGitInstallationAdd"
       @edit="openGitInstallationEdit"
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"
       @transition="transitionGitInstallation"
+      @refresh="refreshGitInstallations"
+      @clear-field="gitInstallationFieldErrors[$event] = ''"
     />
 
     <GitHubAppSettings

@@ -2,6 +2,8 @@
 import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { missingTemplateCapabilities } from '~/utils/workerTemplates'
+import { randomUuid } from '~/utils/randomUuid'
 import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
@@ -10,7 +12,7 @@ definePageMeta({
 
 const { t } = useI18n()
 const overlays = useOverlays(['create', 'confirmDelete'] as const)
-const { activeCell, cells } = useCellSelection()
+const { activeCell, cells, pending: cellsPending } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 /** Placement lifecycle hint for the create dialog: the plane is the
  *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
@@ -33,7 +35,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const workers = computed(() => data.value?.workers ?? [])
 
-const { data: metrics, error: metricsError } = useLazyAsyncData(
+const { data: metrics, error: metricsError, refresh: refreshMetrics } = useLazyAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -52,6 +54,9 @@ const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
+async function refreshWorkersPage() {
+  await Promise.all([refresh(), refreshMetrics()])
+}
 const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
 
 /* ---------- real search / status filter / sort / pagination ---------- */
@@ -123,7 +128,9 @@ interface WorkerTemplate {
   key: string
   titleKey: string
   blurbKey: string
-  provision?: 'kv-d1'
+  /** Worker-name length cap when the template derives a resource name
+   *  from the Worker name (the plane enforces the same limit). */
+  maxNameLength?: number
   /** Cell capabilities the template's first version needs. Mirrors
    * templateRequiredCapabilities in the plane, which refuses the create. */
   requires?: string[]
@@ -169,8 +176,34 @@ const allTemplates: WorkerTemplate[] = [
     key: 'kv-d1',
     titleKey: 'workers.template.kvd1.title',
     blurbKey: 'workers.template.kvd1.blurb',
-    provision: 'kv-d1',
+    maxNameLength: 60,
     requires: ['kv', 'd1'],
+  },
+  {
+    key: 'analytics-engine',
+    titleKey: 'workers.template.analytics.title',
+    blurbKey: 'workers.template.analytics.blurb',
+    requires: ['analyticsEngine'],
+  },
+  {
+    key: 'r2',
+    titleKey: 'workers.template.r2.title',
+    blurbKey: 'workers.template.r2.blurb',
+    maxNameLength: 56,
+    requires: ['r2'],
+  },
+  {
+    key: 'workflow',
+    titleKey: 'workers.template.workflow.title',
+    blurbKey: 'workers.template.workflow.blurb',
+    requires: ['workflows'],
+  },
+  {
+    key: 'queue',
+    titleKey: 'workers.template.queue.title',
+    blurbKey: 'workers.template.queue.blurb',
+    maxNameLength: 57,
+    requires: ['d1', 'queue'],
   },
 ]
 
@@ -185,15 +218,13 @@ const templates = computed(() =>
     }))
 )
 
-/** Capabilities the active cell lacks for a template. A cell that has not
- * reported capabilities yet is not gated, the same as the plane. */
+/** Capabilities the active cell lacks for a template. Unreported capabilities
+ * fail closed like the plane; only the cells request still loading is exempt. */
 const cellCapabilities = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
 )
 function templateMissing(t: WorkerTemplate): string[] {
-  const caps = cellCapabilities.value
-  if (!caps) return []
-  return (t.requires ?? []).filter((k) => caps[k] !== true)
+  return missingTemplateCapabilities(t.requires, cellCapabilities.value, !cellsPending.value)
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
   const missing = templateMissing(template)
@@ -267,15 +298,6 @@ function openCreate(templateKey?: string) {
   overlays.toggle('create')
 }
 
-function createAttemptId() {
-  // getRandomValues is available on self-hosted HTTP origins as well.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-')
-}
-
 async function submitCreate() {
   createError.value = null
   createServerNameError.value = ''
@@ -295,7 +317,10 @@ async function submitCreate() {
   if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
-  if (tpl.provision && name.length > 60) { createError.value = t('workers.tooLong'); return }
+  if (tpl.maxNameLength && name.length > tpl.maxNameLength) {
+    createError.value = t('workers.tooLong', { max: tpl.maxNameLength, template: tpl.title })
+    return
+  }
   const importing = createTemplate.value === 'git'
   if (importing && !gitSource.value) {
     createError.value = t('workers.selectRepository')
@@ -314,7 +339,7 @@ async function submitCreate() {
     buildCommand: gitBuildCommand.value.trim() || undefined,
   } : undefined
   const draftKey = JSON.stringify(['of-create', cell, team, name, git ?? tpl.key])
-  const creationKey = sessionStorage.getItem(draftKey) ?? createAttemptId()
+  const creationKey = sessionStorage.getItem(draftKey) ?? randomUuid()
   sessionStorage.setItem(draftKey, creationKey)
   const created = await action.run(
     () => apiCreateWorker(cell, team, name, creationKey, git ? {...git, buildEnvironment: gitBuildEnvironment.value} : undefined, importing ? undefined : tpl.key),
@@ -461,7 +486,10 @@ onMounted(() => {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('workers.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workers.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+      <div style="display: flex; gap: 8px">
+        <UiButton variant="secondary" :disabled="pending" @click="refreshWorkersPage"><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton>
+        <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+      </div>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
@@ -497,7 +525,7 @@ onMounted(() => {
         <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.status') }}</th><th>{{ t('workers.table.deployment') }}</th><th>{{ t('workers.table.bindings') }}</th><th>{{ t('workers.table.requests') }}</th><th>{{ t('workers.table.errors') }}</th><th>{{ t('workers.table.p99') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('workers.loading')" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refreshWorkersPage">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="pageRows.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected') }) : t('workers.emptyFilter') }}</td></tr>
           <UiLinkRow
             v-for="w in pageRows"
@@ -513,7 +541,7 @@ onMounted(() => {
             <td class="num"><UiNum :value="workerMetrics[w.workerId]?.requests" /></td>
             <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''"><UiNum :value="workerMetrics[w.workerId]?.errors" /></td>
             <td class="num dim"><UiNum :value="workerMetrics[w.workerId]?.latency.p99" kind="duration" /></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('workers.moreActions')" @click.stop="openRowMenu($event, w)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: w.name })" @click.stop="openRowMenu($event, w)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

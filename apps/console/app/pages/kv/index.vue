@@ -109,7 +109,7 @@ async function submitDelete() {
           <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
             <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespace_id)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespace_id }}</div></td>
             <td><span class="wk">{{ n.team_id }}</span></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, n)" /></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: n.title || n.namespace_id })" @click.stop="openRowMenu($event, n)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

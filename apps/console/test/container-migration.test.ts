@@ -535,6 +535,12 @@ describe('container migration console flow', () => {
 
   it('plans with an idempotency key, follows the returned migration and omits manual acknowledgement', async () => {
     routeQuery = {}
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        for (let index = 0; index < bytes.length; index++) bytes[index] = index
+        return bytes
+      },
+    })
     api.mockImplementation((path: string, options: Record<string, unknown> = {}) => {
       if (options.method === 'POST' && path === `${PATH}/migrations`) {
         return Promise.resolve({
@@ -570,7 +576,7 @@ describe('container migration console flow', () => {
       cutoverMode: 'manual',
       sourceRetentionHours: 24,
     })
-    expect(String(body.callerKey)).toMatch(/^console-/)
+    expect(body.callerKey).toBe('console-00010203-0405-4607-8809-0a0b0c0d0e0f')
     expect(body).not.toHaveProperty('acknowledgeEndpointChange')
     expect(routerReplace).toHaveBeenCalledWith({ query: { migration: MIGRATION_ID } })
     expect(w.get('[data-migration-monitor]').attributes('data-migration-state')).toBe('planned')

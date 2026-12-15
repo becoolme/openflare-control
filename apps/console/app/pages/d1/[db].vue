@@ -11,6 +11,8 @@ import {
   cellText,
   columnsOf,
   downloadText,
+  followD1Op,
+  newD1SubmissionKey,
   opFailure,
   quoteIdent,
   runD1Query,
@@ -142,13 +144,38 @@ interface D1Stats {
 const errorTotal = (q: D1Stats['queries24h']) =>
   q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
+const statsError = ref<string | null>(null)
+let statsSeq = 0
 async function loadStats() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++statsSeq
   try {
-    stats.value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
-  } catch {
+    const result = await consoleApi<D1Stats>(`${path}/stats`)
+    if (seq !== statsSeq || dbPath.value !== path) return
+    stats.value = result
+    statsError.value = null
+  } catch (e) {
+    if (seq !== statsSeq || dbPath.value !== path) return
     stats.value = null
+    statsError.value = e instanceof Error ? e.message : String(e)
   }
 }
+const statsSampledFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : stats.value?.sampledAt
+      ? t('d1db.sampledAgo', { time: ago(stats.value.sampledAt) })
+      : t('d1db.notReported')
+)
+const statsReportFoot = computed(() =>
+  statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
+)
+const statsLastOpFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : t('d1db.lastOperation', { time: ago(stats.value?.lastOpAt ?? null) })
+)
 const ago = (iso: string | null) => {
   if (!iso) return t('d1db.never')
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
@@ -167,12 +194,19 @@ const ago = (iso: string | null) => {
 /* ---------- bound workers ---------- */
 const workers = ref<D1BoundWorker[] | null>(null)
 const workersError = ref('')
+let workersSeq = 0
 async function loadWorkers() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++workersSeq
   workersError.value = ''
   try {
-    workers.value = (await consoleApi<{ workers: D1BoundWorker[] }>(`${dbPath.value}/workers`)).workers
+    const result = await consoleApi<{ workers: D1BoundWorker[] }>(`${path}/workers`)
+    if (seq !== workersSeq || dbPath.value !== path) return
+    workers.value = result.workers
   } catch (e) {
-    workersError.value = e instanceof Error ? e.message : String(e)
+    if (seq === workersSeq && dbPath.value === path)
+      workersError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -207,7 +241,18 @@ async function loadSchema() {
 }
 
 watch(db, () => {
-  if (!db.value) return
+  // The database (or cell) changed underneath loads already in flight:
+  // invalidate them and drop the previous database's stats (and, with no
+  // database left, its workers) so they are never shown as the new one's.
+  statsSeq++
+  stats.value = null
+  statsError.value = null
+  if (!db.value) {
+    workersSeq++
+    workers.value = null
+    workersError.value = ''
+    return
+  }
   void loadSchema()
   void loadStats()
   void loadWorkers()
@@ -226,22 +271,98 @@ const running = ref(false)
 const queryError = ref<string | null>(null)
 const statements = ref<(D1Statement & { cols: string[] })[] | null>(null)
 const lastRawResult = ref<unknown>(null)
+/** A submitted console query still running on the cell: following it in the
+ *  background instead of reporting failure, so a manual retry cannot send
+ *  the same write twice. The idempotency key is kept until the op reaches
+ *  a known terminal state. */
+const pendingQuery = ref<{ opId: string; sql: string } | null>(null)
+const submittedNotice = ref<string | null>(null)
+const consoleKey = ref<{ key: string; sql: string } | null>(null)
+/** Separate generations for the console run and the create-table submit:
+ *  starting one must never abort the other's background follow. */
+let executeGen = 0
+let createGen = 0
+onBeforeUnmount(() => {
+  executeGen += 1
+  createGen += 1
+})
+function keyForConsole(text: string): string {
+  if (!consoleKey.value || consoleKey.value.sql !== text)
+    consoleKey.value = { key: newD1SubmissionKey(), sql: text }
+  return consoleKey.value.key
+}
+function showQueryResult(result: unknown) {
+  lastRawResult.value = result
+  statements.value = unwrapD1Statements(result).map((s) => ({ ...s, cols: columnsOf(s.rows) }))
+}
 async function execute() {
   const text = sql.value.trim()
   if (!text || !db.value || running.value) return
+  if (pendingQuery.value) {
+    // Same SQL still in flight: resending would duplicate it. Different
+    // SQL (e.g. opened from the table explorer) abandons the follow and
+    // the retained key explicitly — the earlier op may still land on the
+    // plane, so its submitted notice stays visible in the op history.
+    if (pendingQuery.value.sql === text) return
+    executeGen += 1
+    pendingQuery.value = null
+    submittedNotice.value = null
+    consoleKey.value = null
+  }
+  const cell = activeCell.value
+  const databaseId = db.value.database_id
+  const gen = ++executeGen
   running.value = true
   queryError.value = null
+  submittedNotice.value = null
   statements.value = null
   lastRawResult.value = null
   remember(text)
-  const op = await query(sql.value)
+  const op = await runD1Query(cell, databaseId, sql.value, {
+    idempotencyKey: keyForConsole(text),
+  })
+  if (gen !== executeGen) return
   running.value = false
-  if (op.status !== 'DONE') {
-    queryError.value = opFailure(op, t)
+  if (op.status === 'DONE') {
+    consoleKey.value = null
+    showQueryResult(op.result)
     return
   }
-  lastRawResult.value = op.result
-  statements.value = unwrapD1Statements(op.result).map((s) => ({ ...s, cols: columnsOf(s.rows) }))
+  if (op.id && (op.status === 'PENDING' || op.outcomeUnknown)) {
+    pendingQuery.value = { opId: op.id, sql: text }
+    submittedNotice.value = op.outcomeUnknown
+      ? opFailure(op, t)
+      : t('d1db.opSubmittedPending', { opId: op.id })
+    void (async () => {
+      const latest = await followD1Op(cell, op.id!, {
+        isAborted: () => gen !== executeGen,
+        expiresAt: op.expiresAt ?? null,
+      })
+      if (latest === null || gen !== executeGen) return
+      if (latest.status === 'DONE') {
+        pendingQuery.value = null
+        submittedNotice.value = null
+        consoleKey.value = null
+        showQueryResult(latest.result)
+        void loadSchema()
+      } else if (latest.status === 'PENDING') {
+        // Follow bound passed with the ack still missing: keep the
+        // submitted state (and the key) rather than inviting a resend.
+        submittedNotice.value = opFailure(latest, t)
+      } else {
+        pendingQuery.value = null
+        submittedNotice.value = null
+        consoleKey.value = null
+        queryError.value = opFailure(latest, t)
+      }
+    })()
+    return
+  }
+  queryError.value = opFailure(op, t)
+  // A terminal op failure is known-finished: the next run is a new intent.
+  // A submit failure with no op id may still have been accepted by the
+  // plane, so its key (tied to this exact SQL) is kept for a safe replay.
+  if (op.id && !op.outcomeUnknown) consoleKey.value = null
 }
 function exportResult(s: D1Statement & { cols: string[] }, i: number, format: 'csv' | 'json') {
   const stem = `${db.value?.name ?? 'd1'}-result${statements.value && statements.value.length > 1 ? `-${i + 1}` : ''}`
@@ -341,30 +462,95 @@ const createSql = computed(() => {
   return `CREATE TABLE ${quoteIdent(t)} (\n  ${cols.join(',\n  ')}\n);`
 })
 const creating = ref(false)
+const createPending = ref<string | null>(null)
+const createKey = ref<{ key: string; sql: string } | null>(null)
+function finishCreate(name: string) {
+  createPending.value = null
+  createKey.value = null
+  creating.value = false
+  createOpen.value = false
+  createName.value = ''
+  createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
+  useToasts().ok(t('d1db.tableCreated'))
+  void loadSchema()
+  void navigateTo(tabTo('tables', { table: name }))
+}
 function closeCreate() {
   if (!creating.value) createOpen.value = false
 }
 async function submitCreate() {
   createError.value = null
-  if (!createSql.value) {
-    createError.value = t('d1db.createTableRequired')
+  if (!createSql.value || creating.value || createPending.value) {
+    if (!createSql.value) createError.value = t('d1db.createTableRequired')
     return
   }
-  creating.value = true
+  const cell = activeCell.value
+  const databaseId = db.value!.database_id
+  const createText = createSql.value
+  if (!createKey.value || createKey.value.sql !== createText)
+    createKey.value = { key: newD1SubmissionKey(), sql: createText }
   const name = createName.value.trim()
-  const op = await query(createSql.value)
+  const gen = ++createGen
+  creating.value = true
+  const op = await runD1Query(cell, databaseId, createText, {
+    idempotencyKey: createKey.value.key,
+  })
+  if (gen !== createGen) return
   creating.value = false
   if (op.status === 'DONE') {
-    createOpen.value = false
-    createName.value = ''
-    createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
-    useToasts().ok(t('d1db.tableCreated'))
-    await loadSchema()
-    void navigateTo(tabTo('tables', { table: name }))
-  } else {
-    createError.value = opFailure(op, t)
+    finishCreate(name)
+    return
   }
+  if (op.id && (op.status === 'PENDING' || op.outcomeUnknown)) {
+    // Submitted, not failed: follow it instead of inviting a duplicate
+    // CREATE. The dialog stays open with resubmission disabled.
+    createPending.value = op.id
+    createError.value = op.outcomeUnknown
+      ? opFailure(op, t)
+      : t('d1db.opSubmittedPending', { opId: op.id })
+    void (async () => {
+      const latest = await followD1Op(cell, op.id!, {
+        isAborted: () => gen !== createGen,
+        expiresAt: op.expiresAt ?? null,
+      })
+      if (latest === null || gen !== createGen) return
+      if (latest.status === 'DONE') {
+        if (createOpen.value) {
+          finishCreate(name)
+        } else {
+          // The dialog was closed while following: record the outcome
+          // without yanking the operator to the tables tab.
+          createPending.value = null
+          createKey.value = null
+          useToasts().ok(t('d1db.tableCreated'))
+          void loadSchema()
+        }
+      } else if (latest.status === 'PENDING') {
+        createError.value = opFailure(latest, t)
+      } else {
+        createPending.value = null
+        createKey.value = null
+        createError.value = opFailure(latest, t)
+      }
+    })()
+    return
+  }
+  createError.value = opFailure(op, t)
+  if (op.id && !op.outcomeUnknown) createKey.value = null
 }
+/** A cell switch abandons background follows (their ops belong to the old
+ *  cell's database) so the new cell's console is never blocked by them. */
+watch(activeCell, () => {
+  executeGen += 1
+  createGen += 1
+  running.value = false
+  pendingQuery.value = null
+  submittedNotice.value = null
+  consoleKey.value = null
+  creating.value = false
+  createPending.value = null
+  createKey.value = null
+})
 </script>
 
 <template><div class="wrap pg-d1">
@@ -395,10 +581,14 @@ async function submitCreate() {
     <template v-if="db">
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
+      <div v-if="statsError" role="alert" data-d1-stats-error style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--err); font-size: 13px">
+        <span>{{ t('d1db.statsUnavailable') }}: {{ statsError }}</span>
+        <UiButton variant="secondary" size="sm" @click="loadStats">{{ t('common.retry') }}</UiButton>
+      </div>
       <div class="d1-ov">
         <UiMetricCard :label="t('d1db.databaseSize')">
           <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
-          <UiMetricFoot>{{ stats?.sampledAt ? t('d1db.sampledAgo', { time: ago(stats.sampledAt) }) : t('d1db.notReported') }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsSampledFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.tab.tables')">
           <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
@@ -406,7 +596,7 @@ async function submitCreate() {
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.operations')">
           <template #value><UiNum :value="stats?.ops ?? null" /></template>
-          <UiMetricFoot>{{ t('d1db.lastOperation', { time: ago(stats?.lastOpAt ?? null) }) }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsLastOpFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.failedPendingOps')">
           <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
@@ -427,7 +617,7 @@ async function submitCreate() {
               }) }}<template v-if="errorTotal(stats.queries24h)">
                 · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.queryLatency24h')">
@@ -436,7 +626,7 @@ async function submitCreate() {
             <template v-if="stats?.queries24h">
               {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
             </template>
-            <template v-else>{{ t('d1db.notReported') }}</template>
+            <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
         </UiMetricCard>
       </div>
@@ -452,7 +642,7 @@ async function submitCreate() {
         </section>
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.boundWorkers') }}</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">{{ t('d1db.settingsLink') }}</NuxtLink></div>
-          <div v-if="workersError" class="d1-pad" style="color: var(--err); font-size: 12.5px">{{ workersError }}</div>
+          <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">{{ t('common.retry') }}</UiButton></div>
           <div v-else-if="workers && workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
           <div v-else-if="workers" class="d1-chips">
             <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
@@ -508,7 +698,7 @@ async function submitCreate() {
           @keydown.ctrl.enter="execute"
         />
         <div style="display: flex; align-items: center; gap: 10px">
-          <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
+          <UiButton variant="primary" size="sm" :disabled="running || !!pendingQuery" @click="execute">{{ running || pendingQuery ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
           <span class="muted" style="font-size: 12px">{{ t('d1db.runShortcutBefore') }} <span class="mono">;</span></span>
           <div style="flex: 1"></div>
           <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">{{ t('d1db.rawJson') }}</a>
@@ -519,6 +709,7 @@ async function submitCreate() {
           <button v-for="(h, i) in history" :key="i" type="button" role="listitem" class="mono d1-hist-i" :title="h" @click="pickHistory(h)">{{ h }}</button>
           <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a class="lnk" href="#" style="font-size: 12px" @click.prevent="clearHistory">{{ t('d1db.clearHistory') }}</a></div>
         </div>
+        <div v-if="submittedNotice" role="status" style="font-size: 12.5px; color: var(--t2)">{{ submittedNotice }}</div>
         <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
       </div>
       <div v-for="(s, si) in statements ?? []" :key="si" class="d1-stmt" :aria-label="t('d1db.statementResult', { number: si + 1 })">
@@ -572,7 +763,7 @@ async function submitCreate() {
     <D1Transfer v-else-if="tab === 'transfer'" :key="db.database_id" :cell="activeCell" :db="db" />
 
     <!-- ============ settings ============ -->
-    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" />
+    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" @retry-workers="loadWorkers" />
     </template>
 
     <!-- cell / raw json viewer -->
@@ -601,13 +792,13 @@ async function submitCreate() {
           {{ t('d1db.columns') }}
           <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>{{ t('d1db.column') }}</span><span>{{ t('d1db.type') }}</span><span>{{ t('d1db.pk') }}</span><span>{{ t('d1db.notNull') }}</span><span></span></div>
           <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
-            <input v-model="col.name" class="inp mono" placeholder="name" />
-            <UiSelect v-model="col.type" class="mono">
+            <input v-model="col.name" class="inp mono" placeholder="name" :aria-label="t('d1db.columnNameAria', { index: i + 1 })" />
+            <UiSelect v-model="col.type" class="mono" :aria-label="t('d1db.columnTypeAria', { index: i + 1 })">
               <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
             </UiSelect>
-            <input v-model="col.pk" type="checkbox" style="justify-self: center" />
-            <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
-            <UiIconButton icon="trash" :label="t('d1db.removeColumn')" :disabled="createCols.length <= 1" @click="removeCol(i)" />
+            <input v-model="col.pk" type="checkbox" style="justify-self: center" :aria-label="t('d1db.columnPkAria', { index: i + 1 })" />
+            <input v-model="col.notNull" type="checkbox" style="justify-self: center" :aria-label="t('d1db.columnNotNullAria', { index: i + 1 })" />
+            <UiIconButton icon="trash" :label="t('d1db.removeColumnFor', { index: i + 1 })" :disabled="createCols.length <= 1" @click="removeCol(i)" />
           </div>
           <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />{{ t('d1db.addColumn') }}</UiButton>
         </div>
@@ -615,7 +806,7 @@ async function submitCreate() {
         <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="creating" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" :disabled="!createSql || creating" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
+          <UiButton variant="primary" :disabled="!createSql || creating || !!createPending" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
         </div>
       </div>
     </UiDialog>

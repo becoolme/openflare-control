@@ -62,8 +62,14 @@ async function submitEndpointsInner(cell: CellInfo) {
     let hadEndpoints = (cell.endpoints ?? []).length > 0
     try {
       await refresh()
-    } catch {
-      // Fall back to the snapshot taken when the dialog opened.
+    } catch (refreshFailure) {
+      endpointError.value =
+        refreshFailure instanceof Error ? refreshFailure.message : String(refreshFailure)
+      return
+    }
+    if (error.value) {
+      endpointError.value = error.value.message || String(error.value)
+      return
     }
     const fresh = cells.value.find((c) => c.cellId === cell.cellId)
     if ((fresh?.endpoints ?? []).length > 0) hadEndpoints = true
@@ -175,7 +181,7 @@ async function submitToggleDrain() {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">No cells yet.</td>
@@ -254,7 +260,7 @@ async function submitToggleDrain() {
                 >Keep endpoints</UiButton
               >
             </div>
-            <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
+            <p v-if="endpointError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">Cancel</UiButton>
               <UiButton

@@ -48,32 +48,46 @@ export function gitInstallationValidationKey(error: GitInstallationValidationErr
   return `gitValidation.${error}`
 }
 
-export function validateGitInstallationDraft(
+export type GitInstallationValidationField =
+  | 'installationId'
+  | 'appId'
+  | 'accountLogin'
+  | 'accountType'
+  | 'status'
+  | 'privateKeySecretRef'
+  | 'webhookSecretRef'
+
+export function validateGitInstallationDraftFields(
   draft: GitInstallationDraft
-): GitInstallationValidationError | null {
+): Partial<Record<GitInstallationValidationField, GitInstallationValidationError>> {
+  const errors: Partial<Record<GitInstallationValidationField, GitInstallationValidationError>> = {}
   const normalized = normalizeGitInstallationDraft(draft)
   const input = normalized.input
-  if (!isValidGitInstallationId(normalized.installationId)) return 'invalidInstallationId'
-  if (!isValidGitInstallationId(input.appId)) return 'invalidAppId'
-  if (input.accountLogin.length < 1 || input.accountLogin.length > 100) {
-    return 'invalidAccountLogin'
-  }
-  if (input.accountType !== 'User' && input.accountType !== 'Organization') {
-    return 'invalidAccountType'
-  }
-  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? '')) return 'invalidStatus'
+  if (!isValidGitInstallationId(normalized.installationId))
+    errors.installationId = 'invalidInstallationId'
+  if (!isValidGitInstallationId(input.appId)) errors.appId = 'invalidAppId'
+  if (input.accountLogin.length < 1 || input.accountLogin.length > 100)
+    errors.accountLogin = 'invalidAccountLogin'
+  if (input.accountType !== 'User' && input.accountType !== 'Organization')
+    errors.accountType = 'invalidAccountType'
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? ''))
+    errors.status = 'invalidStatus'
   // A console-managed App keeps its credentials in the plane. An empty pair is
   // therefore valid for editing that installation; legacy registrations must
   // name both external references.
   if (input.privateKeySecretRef !== undefined || input.webhookSecretRef !== undefined) {
-    if (!isValidGitSecretReference(input.privateKeySecretRef ?? '')) {
-      return 'invalidPrivateKeySecretRef'
-    }
-    if (!isValidGitSecretReference(input.webhookSecretRef ?? '')) {
-      return 'invalidWebhookSecretRef'
-    }
+    if (!isValidGitSecretReference(input.privateKeySecretRef ?? ''))
+      errors.privateKeySecretRef = 'invalidPrivateKeySecretRef'
+    if (!isValidGitSecretReference(input.webhookSecretRef ?? ''))
+      errors.webhookSecretRef = 'invalidWebhookSecretRef'
   }
-  return null
+  return errors
+}
+
+export function validateGitInstallationDraft(
+  draft: GitInstallationDraft
+): GitInstallationValidationError | null {
+  return Object.values(validateGitInstallationDraftFields(draft))[0] ?? null
 }
 
 export function normalizeGitInstallationDraft(draft: GitInstallationDraft): {
@@ -145,25 +159,36 @@ const validGitTokenUsername = (value: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value)
 const validGitAccessToken = (value: string): boolean => /^[!-~]{10,512}$/.test(value)
 
+export type GitConnectionValidationField =
+  'provider' | 'displayName' | 'baseUrl' | 'accessToken' | 'tokenUsername' | 'status'
+
+export function validateGitConnectionDraftFields(
+  draft: GitConnectionDraft,
+  mode: 'create' | 'edit'
+): Partial<Record<GitConnectionValidationField, string>> {
+  const errors: Partial<Record<GitConnectionValidationField, string>> = {}
+  if (!['gitlab', 'gitea'].includes(draft.provider)) errors.provider = 'Invalid provider.'
+  const displayName = draft.displayName.trim()
+  if (displayName.length === 0 || displayName.length > 100 || hasControlCharacters(displayName))
+    errors.displayName = 'Invalid display name.'
+  if (!isValidGitForgeBaseUrl(draft.baseUrl.trim())) errors.baseUrl = 'Invalid base URL.'
+  const accessToken = draft.accessToken.trim()
+  if (mode === 'create' && !validGitAccessToken(accessToken))
+    errors.accessToken = 'Invalid access token.'
+  if (mode === 'edit' && accessToken && !validGitAccessToken(accessToken))
+    errors.accessToken = 'Invalid access token.'
+  const tokenUsername = draft.tokenUsername.trim()
+  if (tokenUsername && !validGitTokenUsername(tokenUsername))
+    errors.tokenUsername = 'Invalid token username.'
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status)) errors.status = 'Invalid status.'
+  return errors
+}
+
 export function validateGitConnectionDraft(
   draft: GitConnectionDraft,
   mode: 'create' | 'edit'
 ): string | null {
-  if (!['gitlab', 'gitea'].includes(draft.provider)) return 'Invalid provider.'
-  const displayName = draft.displayName.trim()
-  if (displayName.length === 0 || displayName.length > 100 || hasControlCharacters(displayName)) {
-    return 'Invalid display name.'
-  }
-  if (!isValidGitForgeBaseUrl(draft.baseUrl.trim())) return 'Invalid base URL.'
-  const accessToken = draft.accessToken.trim()
-  if (mode === 'create' && !validGitAccessToken(accessToken)) return 'Invalid access token.'
-  if (mode === 'edit' && accessToken && !validGitAccessToken(accessToken)) {
-    return 'Invalid access token.'
-  }
-  const tokenUsername = draft.tokenUsername.trim()
-  if (tokenUsername && !validGitTokenUsername(tokenUsername)) return 'Invalid token username.'
-  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status)) return 'Invalid status.'
-  return null
+  return Object.values(validateGitConnectionDraftFields(draft, mode))[0] ?? null
 }
 
 /** Create input. A blank username uses the provider default; the webhook
@@ -350,20 +375,44 @@ export function gitBindingValidationKey(error: GitBindingValidationError): strin
   return `gitBindingValidation.${error}`
 }
 
-export function validateGitBindingDraft(draft: GitBindingDraft): GitBindingValidationError | null {
+export type GitBindingValidationField =
+  | 'installationId'
+  | 'connectionId'
+  | 'repository'
+  | 'branch'
+  | 'rootDirectory'
+  | 'watchPaths'
+  | 'installCommand'
+  | 'buildCommand'
+
+/** Field-addressed form of the binding draft validation. The first error
+ *  for a field wins, matching the order operators see in the form. */
+export function validateGitBindingDraftFields(
+  draft: GitBindingDraft
+): Partial<Record<GitBindingValidationField, GitBindingValidationError>> {
+  const errors: Partial<Record<GitBindingValidationField, GitBindingValidationError>> = {}
   const forge = draft.provider !== undefined && draft.provider !== 'github'
   if (forge ? !draft.connectionId : !draft.installationId) {
-    return forge ? 'connectionRequired' : 'installationRequired'
+    errors[forge ? 'connectionId' : 'installationId'] = forge
+      ? 'connectionRequired'
+      : 'installationRequired'
   }
-  if (!isValidProviderRepository(draft.provider, draft.repository)) return 'invalidRepository'
-  if (!isValidGitBranchName(draft.branch.trim())) return 'invalidBranch'
-  if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.')) return 'invalidRootDirectory'
+  if (!isValidProviderRepository(draft.provider, draft.repository))
+    errors.repository = 'invalidRepository'
+  if (!isValidGitBranchName(draft.branch.trim())) errors.branch = 'invalidBranch'
+  if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.'))
+    errors.rootDirectory = 'invalidRootDirectory'
   const watchPaths = parseGitWatchPaths(draft.watchPaths)
-  if (watchPaths.length > 20) return 'tooManyWatchPaths'
-  if (watchPaths.some((path) => !isValidGitWatchPath(path))) return 'invalidWatchPath'
-  if (draft.installCommand.trim().length > 1024) return 'installCommandTooLong'
-  if (draft.buildCommand.trim().length > 1024) return 'buildCommandTooLong'
-  return null
+  if (watchPaths.length > 20) errors.watchPaths = 'tooManyWatchPaths'
+  else if (watchPaths.some((path) => !isValidGitWatchPath(path)))
+    errors.watchPaths = 'invalidWatchPath'
+  if (draft.installCommand.trim().length > 1024) errors.installCommand = 'installCommandTooLong'
+  if (draft.buildCommand.trim().length > 1024) errors.buildCommand = 'buildCommandTooLong'
+  return errors
+}
+
+export function validateGitBindingDraft(draft: GitBindingDraft): GitBindingValidationError | null {
+  return Object.values(validateGitBindingDraftFields(draft))[0] ?? null
 }
 
 export function normalizeGitBindingDraft(draft: GitBindingDraft) {

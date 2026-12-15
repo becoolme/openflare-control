@@ -51,10 +51,32 @@ export async function accountCall<T>(
   }
 }
 
+export interface SetupRequiredCheck {
+  state: 'required' | 'closed' | 'error'
+  status: number
+  message?: string
+  retryAfterSeconds?: number
+}
+
+/** Check first-run setup without collapsing a relay failure into “closed”. */
+export async function checkSetupRequired(
+  fetcher: typeof fetch = fetch
+): Promise<SetupRequiredCheck> {
+  const result = await accountCall<{ required?: boolean }>('/api/v1/setup', undefined, fetcher)
+  if (result.ok)
+    return { state: result.data?.required === true ? 'required' : 'closed', status: result.status }
+  const retryAfter = Number(result.retryAfter)
+  return {
+    state: 'error',
+    status: result.status,
+    message: result.message,
+    retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+  }
+}
+
 /** Whether this installation still waits for its first-run setup. */
 export async function setupRequired(fetcher: typeof fetch = fetch): Promise<boolean> {
-  const result = await accountCall<{ required?: boolean }>('/api/v1/setup', undefined, fetcher)
-  return result.ok && result.data?.required === true
+  return (await checkSetupRequired(fetcher)).state === 'required'
 }
 
 const WEAKNESS_MESSAGES: Record<Exclude<PasswordWeakness, 'short'>, string> = {
@@ -65,19 +87,43 @@ const WEAKNESS_MESSAGES: Record<Exclude<PasswordWeakness, 'short'>, string> = {
   containsEmail: 'account.error.passwordContainsEmail',
 }
 
+export interface PasswordFieldIssue {
+  message: string
+  fields: ('password' | 'confirm')[]
+}
+
 /** A password the plane would refuse, before asking it: too short, too
- *  common or predictable, or built on the account's login or email. */
+ *  common or predictable, or built on the account's login or email. Password
+ *  policy belongs to the password control; a confirmation mismatch belongs
+ *  to both controls so focus and screen readers can find either one. */
+export function passwordFieldIssue(
+  password: string,
+  confirm: string,
+  t: Translate,
+  context: { login?: string; email?: string } = {}
+): PasswordFieldIssue | null {
+  const weakness = passwordWeakness(password, context)
+  if (weakness === 'short') {
+    return {
+      message: t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH }),
+      fields: ['password'],
+    }
+  }
+  if (weakness) return { message: t(WEAKNESS_MESSAGES[weakness]), fields: ['password'] }
+  if (password !== confirm) {
+    return { message: t('account.error.passwordMismatch'), fields: ['password', 'confirm'] }
+  }
+  return null
+}
+
+/** The message-only form used by older callers and tests. */
 export function passwordIssue(
   password: string,
   confirm: string,
   t: Translate,
   context: { login?: string; email?: string } = {}
 ): string | null {
-  const weakness = passwordWeakness(password, context)
-  if (weakness === 'short') return t('account.error.passwordShort', { min: PASSWORD_MIN_LENGTH })
-  if (weakness) return t(WEAKNESS_MESSAGES[weakness])
-  if (password !== confirm) return t('account.error.passwordMismatch')
-  return null
+  return passwordFieldIssue(password, confirm, t, context)?.message ?? null
 }
 
 /** The plane's password-policy details (apps/plane/src/auth/passwordStrength.ts

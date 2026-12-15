@@ -9580,6 +9580,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 4102444800
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
                   }
                 },
                 "required": [
@@ -18269,7 +18274,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_compose_deploy",
         "summary": "Deploy a reviewed compose file",
-        "description": "Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.",
+        "description": "Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. A durable deploy intent records the planned names before the first create. If a plane restart interrupts the loop, retrying the same revision adopts the services tagged with that intent instead of reporting `OF_COMPOSE_NAME_CONFLICT`, and creates only the missing ones. A same-name container from another deployment still conflicts. Within one live request, when a later service fails, services this request created are deleted newest first and the original error is returned. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed; an abandoned intent is marked interrupted and rolled back after a grace period by the job sweeper.",
         "tags": [
           "cells",
           "teams"
@@ -19065,6 +19070,42 @@
                               "maximum": 100
                             }
                           },
+                          "services": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 63
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "values": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "volumes": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 100
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
                           "domains": {
                             "maxItems": 32,
                             "type": "array",
@@ -19080,6 +19121,11 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 64
+                                },
+                                "service": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 63
                                 }
                               },
                               "required": [
@@ -19202,11 +19248,40 @@
                               },
                               "value": {
                                 "type": "string"
+                              },
+                              "service": {
+                                "type": "string"
                               }
                             },
                             "required": [
                               "name",
                               "value"
+                            ]
+                          }
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "container": {
+                                "$ref": "#/components/schemas/Container"
+                              },
+                              "deployment": {
+                                "$ref": "#/components/schemas/ContainerDeployment"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "name",
+                              "container",
+                              "deployment"
                             ]
                           }
                         },
@@ -25804,7 +25879,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_uploads_by_uploadId_detection_preview",
         "summary": "Preview app build detection for an uploaded build context",
-        "description": "Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the Dockerfile from the context root. No archive is extracted to disk, and no build job runs. A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.",
+        "description": "Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the Dockerfile from the context root. No archive is extracted to disk, and no build job runs. A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`. Previews are bounded process-wide and per principal and team: excess concurrent previews answer `429 OF_BUILD_CONTEXT_DETECTION_BUSY`, a preview that exceeds the plane deadline answers `504 OF_BUILD_CONTEXT_TIMEOUT`, and disconnecting the client cancels the inspection.",
         "tags": [
           "cells",
           "teams",
@@ -38706,7 +38781,11 @@
                       "kv-d1",
                       "cron",
                       "durable-object",
-                      "container"
+                      "container",
+                      "analytics-engine",
+                      "r2",
+                      "workflow",
+                      "queue"
                     ]
                   },
                   "git": {
@@ -43211,7 +43290,7 @@
       "post": {
         "operationId": "post_notifications_channels",
         "summary": "Create a global notification channel",
-        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.",
         "tags": [
           "management"
         ],
@@ -44010,11 +44089,82 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/notifications/channels/{channelId}/reveal-secret": {
+      "post": {
+        "operationId": "post_notifications_channels_by_channelId_reveal_secret",
+        "summary": "Reveal a global webhook channel signing secret",
+        "description": "Authorized recovery read for the current secret; the secret itself is never written to audit details.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "secret"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "notifications:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "notifications:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/notifications/channels/{channelId}/rotate-secret": {
       "post": {
         "operationId": "post_notifications_channels_by_channelId_rotate_secret",
         "summary": "Rotate a global webhook channel signing secret",
-        "description": "The new secret is returned once, by this call only.",
+        "description": "The new secret is returned in this response and can be re-read through the audited reveal-secret operation.",
         "tags": [
           "management"
         ],
@@ -47800,7 +47950,7 @@
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels",
         "summary": "Create a team notification channel",
-        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.",
         "tags": [
           "teams"
         ],
@@ -48641,11 +48791,90 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret": {
+      "post": {
+        "operationId": "post_teams_by_teamId_notifications_channels_by_channelId_reveal_secret",
+        "summary": "Reveal a team webhook channel signing secret",
+        "description": "Authorized recovery read for the current secret; the secret itself is never written to audit details.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "secret"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "notifications:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "notifications:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret": {
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels_by_channelId_rotate_secret",
         "summary": "Rotate a team webhook channel signing secret",
-        "description": "The new secret is returned once, by this call only.",
+        "description": "The new secret is returned in this response and can be re-read through the audited reveal-secret operation.",
         "tags": [
           "teams"
         ],
@@ -52845,6 +53074,184 @@
               "autoDomain",
               "domainRequests",
               "settings"
+            ]
+          },
+          "stack": {
+            "type": "object",
+            "properties": {
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "boolean"
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "recipe": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string"
+                        },
+                        "ports": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "containerPort": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "protocol": {
+                                "type": "string",
+                                "enum": [
+                                  "http",
+                                  "tcp"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "containerPort"
+                            ]
+                          }
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "mountPath": {
+                                "type": "string"
+                              },
+                              "readOnly": {
+                                "type": "boolean"
+                              },
+                              "sizeGb": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "mountPath",
+                              "readOnly",
+                              "sizeGb"
+                            ]
+                          }
+                        },
+                        "autoDomain": {
+                          "type": "boolean"
+                        },
+                        "domainRequests": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "requestedHost": {
+                                "type": "string"
+                              },
+                              "portName": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "requestedHost",
+                              "portName"
+                            ]
+                          }
+                        },
+                        "settings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "env",
+                                  "secret"
+                                ]
+                              },
+                              "sensitive": {
+                                "type": "boolean"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              },
+                              "inputPlaceholder": {
+                                "type": "boolean"
+                              },
+                              "generated": {
+                                "type": "boolean"
+                              },
+                              "editable": {
+                                "type": "boolean"
+                              },
+                              "defaultValue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "kind",
+                              "sensitive",
+                              "required",
+                              "inputPlaceholder",
+                              "generated",
+                              "editable",
+                              "defaultValue"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "ports",
+                        "volumes",
+                        "autoDomain",
+                        "domainRequests",
+                        "settings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "primary",
+                    "dependsOn",
+                    "recipe"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "services"
             ]
           }
         },

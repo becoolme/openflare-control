@@ -55,6 +55,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
       <div style="display: flex; gap: 8px; align-items: center">
         <UiSelect
           v-model="selected"
+          aria-label="D1 database"
           class="mono"
           style="
             padding: 7px 10px;

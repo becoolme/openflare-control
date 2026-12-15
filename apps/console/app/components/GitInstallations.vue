@@ -5,7 +5,7 @@ import type {
   GitInstallationStatus,
 } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
-import { formatGitTimestamp } from '~/utils/gitDeploy'
+import { formatGitTimestamp, type GitInstallationValidationField } from '~/utils/gitDeploy'
 
 const { t } = useI18n()
 const props = defineProps<{
@@ -13,12 +13,14 @@ const props = defineProps<{
   loading: boolean
   unavailable: boolean
   error: string | null
+  loadError: string | null
   errorCode?: string | null
   pending: boolean
   dialogOpen: boolean
   editing: boolean
   formError: string | null
   formErrorCode?: string | null
+  fieldErrors: Partial<Record<GitInstallationValidationField, string>>
 }>()
 
 const installationId = defineModel<string>('installationId', { required: true })
@@ -40,6 +42,17 @@ function pickInstallation(
   accountLogin.value = choice.accountLogin
   accountType.value = choice.accountType
   status.value = choice.status
+  for (const field of [
+    'installationId',
+    'appId',
+    'accountLogin',
+    'accountType',
+    'status',
+    'privateKeySecretRef',
+    'webhookSecretRef',
+  ] as const) {
+    emit('clearField', field)
+  }
   const active = props.installations.find((i) => i.appId === choice.appId && i.status === 'ACTIVE')
   if (active) {
     privateKeySecretRef.value = active.privateKeySecretRef ?? ''
@@ -53,7 +66,21 @@ const emit = defineEmits<{
   cancel: []
   save: []
   transition: [installation: GitInstallationInfo, status: GitInstallationStatus]
+  refresh: []
+  clearField: [field: GitInstallationValidationField]
 }>()
+
+function fieldId(field: GitInstallationValidationField): string {
+  return `git-installation-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+function fieldProps(field: GitInstallationValidationField) {
+  return {
+    id: fieldId(field),
+    'aria-invalid': props.fieldErrors[field] ? ('true' as const) : undefined,
+    'aria-describedby': props.fieldErrors[field] ? `${fieldId(field)}-error` : undefined,
+  }
+}
 
 function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' {
   if (installationStatus === 'ACTIVE') return 'ok'
@@ -79,18 +106,40 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       <UiButton
         variant="primary"
         size="sm"
-        :disabled="loading || unavailable || pending"
+        :disabled="loading || unavailable || Boolean(loadError) || pending"
         @click="emit('add')"
       >
         {{ t('gitInstallations.add') }}
       </UiButton>
     </div>
 
+    <div
+      v-if="loadError"
+      role="alert"
+      data-test="git-installations-load-error"
+      style="
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--b1);
+        color: var(--err);
+        font-size: 12.5px;
+      "
+    >
+      {{ t('gitInstallations.loadFailed', { message: loadError }) }}
+      <UiButton
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        :disabled="loading"
+        @click="emit('refresh')"
+      >
+        {{ t('common.retry') }}
+      </UiButton>
+    </div>
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
-    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">
+    <div v-else-if="unavailable && !loadError" class="muted" style="padding: 14px 16px">
       {{ t('gitDeployments.notConfigured') }}
     </div>
-    <table v-else class="tbl">
+    <table v-else-if="installations.length > 0 || !loadError" class="tbl">
       <thead>
         <tr>
           <th>{{ t('gitInstallations.installation') }}</th>
@@ -216,30 +265,88 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 autocomplete="off"
                 :disabled="editing"
                 class="mono"
+                v-bind="fieldProps('installationId')"
+                @input="emit('clearField', 'installationId')"
               />
+              <span
+                v-if="fieldErrors.installationId"
+                id="git-installation-installation-id-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.installationId }}</span
+              >
             </label>
             <label class="control-field">
               <span class="muted">{{ t('githubApp.appId') }}</span>
-              <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
+              <input
+                v-model="appId"
+                inputmode="numeric"
+                autocomplete="off"
+                class="mono"
+                v-bind="fieldProps('appId')"
+                @input="emit('clearField', 'appId')"
+              />
+              <span
+                v-if="fieldErrors.appId"
+                id="git-installation-app-id-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.appId }}</span
+              >
             </label>
             <label class="control-field">
               <span class="muted">{{ t('gitInstallations.accountLogin') }}</span>
-              <input v-model="accountLogin" autocomplete="off" class="mono" />
+              <input
+                v-model="accountLogin"
+                autocomplete="off"
+                class="mono"
+                v-bind="fieldProps('accountLogin')"
+                @input="emit('clearField', 'accountLogin')"
+              />
+              <span
+                v-if="fieldErrors.accountLogin"
+                id="git-installation-account-login-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.accountLogin }}</span
+              >
             </label>
             <label class="control-field">
               <span class="muted">{{ t('gitInstallations.accountType') }}</span>
-              <UiSelect v-model="accountType">
+              <UiSelect
+                v-model="accountType"
+                v-bind="fieldProps('accountType')"
+                @change="emit('clearField', 'accountType')"
+              >
                 <option value="Organization">{{ t('githubApp.ownerOrganization') }}</option>
                 <option value="User">{{ t('githubApp.ownerUser') }}</option>
               </UiSelect>
+              <span
+                v-if="fieldErrors.accountType"
+                id="git-installation-account-type-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.accountType }}</span
+              >
             </label>
             <label v-if="editing" class="control-field">
               <span class="muted">{{ t('common.status') }}</span>
-              <UiSelect v-model="status">
+              <UiSelect
+                v-model="status"
+                v-bind="fieldProps('status')"
+                @change="emit('clearField', 'status')"
+              >
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
                 <option value="REMOVED">REMOVED</option>
               </UiSelect>
+              <span
+                v-if="fieldErrors.status"
+                id="git-installation-status-error"
+                role="alert"
+                class="git-field-error"
+                >{{ fieldErrors.status }}</span
+              >
             </label>
           </div>
           <label class="control-field">
@@ -250,7 +357,16 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               autocomplete="off"
               spellcheck="false"
               class="mono"
+              v-bind="fieldProps('privateKeySecretRef')"
+              @input="emit('clearField', 'privateKeySecretRef')"
             />
+            <span
+              v-if="fieldErrors.privateKeySecretRef"
+              id="git-installation-private-key-secret-ref-error"
+              role="alert"
+              class="git-field-error"
+              >{{ fieldErrors.privateKeySecretRef }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">{{ t('gitInstallations.webhookSecretRef') }}</span>
@@ -260,7 +376,16 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               autocomplete="off"
               spellcheck="false"
               class="mono"
+              v-bind="fieldProps('webhookSecretRef')"
+              @input="emit('clearField', 'webhookSecretRef')"
             />
+            <span
+              v-if="fieldErrors.webhookSecretRef"
+              id="git-installation-webhook-secret-ref-error"
+              role="alert"
+              class="git-field-error"
+              >{{ fieldErrors.webhookSecretRef }}</span
+            >
           </label>
           <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
             {{ formError }}
@@ -281,3 +406,10 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     </Teleport>
   </section>
 </template>
+
+<style scoped>
+.git-field-error {
+  color: var(--err);
+  font-size: 12px;
+}
+</style>

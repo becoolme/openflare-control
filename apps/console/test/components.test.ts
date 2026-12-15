@@ -156,6 +156,48 @@ describe('UiIconButton', () => {
       class: 'ib',
     })
   })
+
+  it('does not navigate or fire the handler on a disabled link', async () => {
+    let clicks = 0
+    const wrapper = mount(IconButton, {
+      props: { icon: 'ext', label: 'Open', to: '/workers', disabled: true },
+      attrs: { onClick: () => clicks++ },
+      global,
+    })
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+    wrapper.element.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(clicks).toBe(0)
+  })
+
+  it('routes an enabled link click through the busy guard exactly once', async () => {
+    let clicks = 0
+    const wrapper = mount(IconButton, {
+      props: { icon: 'ext', label: 'Open', to: '/workers' },
+      attrs: { onClick: () => clicks++ },
+      global,
+    })
+    expect(wrapper.attributes('aria-disabled')).toBeUndefined()
+    await wrapper.trigger('click')
+    expect(clicks).toBe(1)
+  })
+
+  it('shows the spinner and busy state on a loading link and blocks its click', async () => {
+    let clicks = 0
+    const wrapper = mount(IconButton, {
+      props: { icon: 'ext', label: 'Open', to: '/workers', loading: true },
+      attrs: { onClick: () => clicks++ },
+      global,
+    })
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.classes()).toContain('is-loading')
+    expect(wrapper.find('svg').classes()).toContain('spin')
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+    wrapper.element.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(clicks).toBe(0)
+  })
 })
 
 describe('ResourceBindingChip', () => {

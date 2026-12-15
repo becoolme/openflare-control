@@ -728,6 +728,52 @@ maybe('standalone app pull request preview lifecycle', () => {
     expect(productionSecret.rows[0].n).toBe(1)
   })
 
+  it('does not resurrect a closed app preview from a delayed synchronize, but a reopen does', async () => {
+    const prNumber = 53
+    try {
+      const opened = await openPreview(prNumber, COMMIT_1)
+      const closed = await dispatch(prEvent(prNumber, COMMIT_1, 'close'))
+      expect(closed.outcome).toBe('PREVIEW_CLOSED')
+      await teardownPreviews(
+        { pool, signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1') },
+        closed.previewTeardownIds!
+      )
+      expect((await previewRow(opened.previewId)).status).toBe('CLOSED')
+
+      // Delayed pre-close synchronizes (fresh delivery ids) are tombstoned:
+      // no new preview row and no recreated preview container.
+      for (const staleSha of [COMMIT_1, COMMIT_2]) {
+        const delayed = await dispatch(prEvent(prNumber, staleSha, 'upsert'))
+        expect(delayed.outcome).toBe('PREVIEW_IGNORED')
+        expect(delayed.deploymentId).toBeNull()
+        const rows = await pool.query(
+          'select status from plane_git_previews where binding_id=$1 and pr_number=$2',
+          [bindingId, prNumber]
+        )
+        expect(rows.rows).toEqual([{ status: 'CLOSED' }])
+        const containers = await pool.query(
+          'select count(*)::int as n from plane_containers where name=$1 and deleted_at is null',
+          [`pr-${prNumber}--${containerName}`]
+        )
+        expect(containers.rows[0].n).toBe(0)
+      }
+
+      // An explicit reopen starts a fresh lifetime with a new container.
+      const reopened = await dispatch(prEvent(prNumber, COMMIT_2, 'upsert', 'reopened'))
+      expect(reopened.outcome).toBe('PREVIEW_ENQUEUED')
+      const rows = await pool.query(
+        'select preview_id, status, head_sha from plane_git_previews where binding_id=$1 and pr_number=$2 order by created_at desc',
+        [bindingId, prNumber]
+      )
+      expect(rows.rows).toHaveLength(2)
+      expect(rows.rows[0]).toMatchObject({ status: 'ACTIVE', head_sha: COMMIT_2 })
+      expect(rows.rows[0].preview_id).not.toBe(opened.previewId)
+      expect(rows.rows[1]).toMatchObject({ status: 'CLOSED' })
+    } finally {
+      await deleteLivePreviews()
+    }
+  })
+
   it('enforces app and shared preview quotas, teardown-pending accounting, and retry', async () => {
     const quota = await call('PATCH', `/api/v1/teams/${team}`, {
       quotas: { previewsMax: 2, appPreviewsMax: 1 },

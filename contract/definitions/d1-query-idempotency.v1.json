@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "d1-query-idempotency",
+  "version": 1,
+  "owner": "d1",
+  "inputCoverage": [
+    {
+      "operation": "d1.query.idempotency",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "io": "body",
+      "fields": ["idempotencyKey"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/d1OpSerialization.e2e.test.ts exercises the real endpoint: sequential and racing retries with one key enqueue one EXECUTE op, the same key with a different payload is refused, and a new key is a new statement; derived parser replay covers the 1-256 character constraints"
+    }
+  ]
+}

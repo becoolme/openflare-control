@@ -2,7 +2,12 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Button from '~/components/ui/Button.vue'
 import { translate } from '~/composables/useI18n'
-import { accountError, passwordIssue, setupRequired } from '~/utils/accountLinks'
+import {
+  accountError,
+  checkSetupRequired,
+  passwordIssue,
+  setupRequired,
+} from '~/utils/accountLinks'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('definePageMeta', () => undefined)
@@ -55,8 +60,9 @@ afterEach(() => {
   vi.stubGlobal('definePageMeta', () => undefined)
 })
 
-const mountPage = async (page: Promise<{ default: unknown }>) => {
+const mountPage = async (page: Promise<{ default: unknown }>, attach = false) => {
   const wrapper = mount((await page).default as never, {
+    ...(attach ? { attachTo: document.body } : {}),
     global: { components: { UiButton: Button } },
   })
   await flushPromises()
@@ -111,21 +117,67 @@ describe('account link helpers', () => {
     expect(accountError({ ok: false, status: 503 }, t)).toContain('unreachable')
   })
 
-  it('reads whether setup is required, false on any failure', async () => {
+  it('reads whether setup is required and preserves check failures', async () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
     expect(await setupRequired()).toBe(true)
+    expect((await checkSetupRequired()).state).toBe('required')
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
     expect(await setupRequired()).toBe(false)
+    expect((await checkSetupRequired()).state).toBe('closed')
     replies['GET /api/v1/setup'] = { status: 502, body: {} }
     expect(await setupRequired()).toBe(false)
+    expect(await checkSetupRequired()).toMatchObject({ state: 'error', status: 502 })
+    replies['GET /api/v1/setup'] = {
+      status: 429,
+      body: { error: { message: 'slow down' } },
+      headers: { 'retry-after': '30' },
+    }
+    expect(await checkSetupRequired()).toMatchObject({
+      state: 'error',
+      status: 429,
+      message: 'slow down',
+      retryAfterSeconds: 30,
+    })
   })
 })
 
 describe('setup page', () => {
+  it('shows a visible checking state while the setup check runs', async () => {
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    const wrapper = mount((await import('~/pages/setup.vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="setup-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="setup-checking"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('says setup is done when the plane has closed it', async () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
     const wrapper = await mountPage(import('~/pages/setup.vue'))
     expect(wrapper.find('[data-test="setup-closed"]').exists()).toBe(true)
+  })
+
+  it('shows a setup-state check failure and retries it', async () => {
+    replies['GET /api/v1/setup'] = { status: 503, body: {} }
+    const wrapper = await mountPage(import('~/pages/setup.vue'))
+    const failure = wrapper.get('[data-test="setup-check-error"]')
+    expect(failure.text()).toContain('control plane is unreachable')
+    expect(wrapper.find('[data-test="setup-closed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(false)
+    const before = calls.filter((c) => c.path === '/api/v1/setup').length
+
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    await wrapper.get('[data-test="setup-check-retry"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.path === '/api/v1/setup')).toHaveLength(before + 1)
+    expect(wrapper.find('[data-test="setup-check-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="setup-token"]').exists()).toBe(true)
   })
 
   it('verifies the token, completes setup and signs in as admin', async () => {
@@ -195,7 +247,70 @@ describe('setup page', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').text()).toBe('Use at least 12 characters.')
+    const input = wrapper.get('#setup-password')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe('setup-password-error')
+    expect(wrapper.get('#setup-confirm').attributes('aria-invalid')).toBeUndefined()
     expect(calls.some((c) => c.path === '/api/v1/setup/complete')).toBe(false)
+  })
+
+  it('marks both password controls on a mismatch and focuses the first one', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    replies['POST /api/v1/setup/verify'] = { status: 200, body: { data: { valid: true } } }
+    const wrapper = await mountPage(import('~/pages/setup.vue'), true)
+    await wrapper.find('input[name="token"]').setValue('t')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    await wrapper.find('input[name="email"]').setValue('owner@example.com')
+    await wrapper.find('input[name="password"]').setValue('Xq9$mzL!vT4^wry')
+    await wrapper.find('input[name="confirm"]').setValue('Xq9$mzL!vT4^wrx')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    for (const id of ['#setup-password', '#setup-confirm']) {
+      expect(wrapper.get(id).attributes('aria-invalid')).toBe('true')
+      expect(wrapper.get(id).attributes('aria-describedby')).toBe(`${id.slice(1)}-error`)
+    }
+    expect(wrapper.get('#setup-password-error').text()).toBe('The passwords do not match.')
+    expect(focusSpy).toHaveBeenCalled()
+    expect(calls.some((c) => c.path === '/api/v1/setup/complete')).toBe(false)
+    focusSpy.mockRestore()
+    document.body.innerHTML = ''
+  })
+
+  it('puts a plane password-policy failure on the password control', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
+    replies['POST /api/v1/setup/verify'] = { status: 200, body: { data: { valid: true } } }
+    replies['POST /api/v1/setup/complete'] = {
+      status: 400,
+      body: {
+        error: {
+          code: 'OF_PASSWORD_WEAK',
+          message: 'The password must not contain the login',
+        },
+      },
+    }
+    const wrapper = await mountPage(import('~/pages/setup.vue'), true)
+    await wrapper.find('input[name="token"]').setValue('t')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    await wrapper.find('input[name="email"]').setValue('owner@example.com')
+    await wrapper.find('input[name="password"]').setValue('Xq9$mzL!vT4^wry')
+    await wrapper.find('input[name="confirm"]').setValue('Xq9$mzL!vT4^wry')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const input = wrapper.get('#setup-password')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe('setup-password-error')
+    expect(wrapper.get('#setup-password-error').text()).toBe(
+      'The password must not contain the login.'
+    )
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    document.body.innerHTML = ''
   })
 })
 
@@ -210,6 +325,21 @@ describe('invite page', () => {
     expiresAt: null,
     existingUser: false,
   }
+
+  it('shows a visible checking state while the invite loads', async () => {
+    replies['POST /api/v1/invites/inspect'] = { status: 200, body: { data: info } }
+    const wrapper = mount((await import('~/pages/invite/[token].vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="invite-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="invite-checking"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="invite-summary"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 
   it('creates the account and signs the new member in', async () => {
     replies['POST /api/v1/invites/inspect'] = { status: 200, body: { data: info } }
@@ -363,6 +493,22 @@ describe('sign-in page', () => {
     replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: true } } }
     await mountPage(import('~/pages/sign-in.vue'))
     expect(replace).toHaveBeenCalledWith('/setup')
+  })
+
+  it('shows a visible checking state while the session check runs', async () => {
+    replies['GET /console-auth/state'] = { status: 200, body: { data: { legacyBasicAuth: false } } }
+    replies['GET /api/v1/setup'] = { status: 200, body: { data: { required: false } } }
+    replies['GET /api/v1/auth/session'] = { status: 401, body: {} }
+    const wrapper = mount((await import('~/pages/sign-in.vue')).default as never, {
+      global: { components: { UiButton: Button } },
+    })
+    const checking = wrapper.find('[data-test="signin-checking"]')
+    expect(checking.exists()).toBe(true)
+    expect(checking.attributes('role')).toBe('status')
+    expect(checking.text()).toContain('Checking')
+    await flushPromises()
+    expect(wrapper.find('[data-test="signin-checking"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('links to the forgotten-password page', async () => {

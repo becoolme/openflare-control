@@ -494,14 +494,24 @@ export function registerInternalCellRoutes(
     try {
       const cellId = await auth(c, deps)
       const limit = parseCellOpsPullLimit(c.req.query('limit'))
-      const { rows } = await deps.pool.query(
-        `select id, seq, database_id, kind, payload, expires_at
-           from plane_d1_ops
+      // Stamping delivered_at on first offer mirrors plane_cell_ops: it is
+      // what lets the job sweeper tell an expired op the cell never saw
+      // (safe to expire) from one that may still ack late. The update is
+      // coalesce-only, so re-offering a pending op never moves the stamp.
+      const { rows: offered } = await deps.pool.query(
+        `update plane_d1_ops set delivered_at = coalesce(delivered_at, now())
           where cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
-          order by seq limit $2`,
+            and id in (
+              select id from plane_d1_ops
+               where cell_id=$1 and status='PENDING'
+                 and (expires_at is null or expires_at > now())
+               order by seq limit $2
+            )
+          returning id, seq, database_id, kind, payload, expires_at`,
         [cellId, limit]
       )
+      const rows = [...offered].sort((a, b) => Number(a.seq) - Number(b.seq))
       return c.json({
         data: {
           ops: rows.map((r) => ({

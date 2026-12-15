@@ -926,17 +926,27 @@ describe('kv detail clipboard failures', () => {
 
 describe('notifications event-type catalog failure', () => {
   const api = vi.fn()
+  const teamsPending = ref(false)
+  const teamsError = ref<string | null>(null)
+  const refreshTeams = vi.fn(async () => {})
   let failCatalog = true
+  let failChannels = false
 
   beforeEach(() => {
     failCatalog = true
+    teamsPending.value = false
+    teamsError.value = null
+    refreshTeams.mockClear()
+    failChannels = false
     api.mockReset()
     stubVueGlobals()
     stubAction()
     vi.stubGlobal('useTeamSelection', () => ({
       activeTeam: ref('team-1'),
       teams: ref([]),
-      refresh: vi.fn(async () => {}),
+      pending: teamsPending,
+      error: teamsError,
+      refresh: refreshTeams,
     }))
     vi.stubGlobal('useLazyAsyncData', asyncDataStub)
     vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
@@ -957,7 +967,9 @@ describe('notifications event-type catalog failure', () => {
           ],
         }
       }
+      if (url.includes('/rotate-secret')) return { secret: 'rotated-secret' }
       if (url.includes('/notifications/channels')) {
+        if (failChannels) throw new Error('channels down')
         return [
           {
             id: 'ch-1',
@@ -995,6 +1007,61 @@ describe('notifications event-type catalog failure', () => {
     expect(wrapper.text()).not.toContain('event types down')
     expect(wrapper.text()).toContain('worker.failed')
     expect(buttonWith(wrapper, 'Create channel')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows a team-scope fetch failure with retry instead of silently using platform scope', async () => {
+    teamsError.value = 'teams endpoint down'
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    const failure = wrapper.get('[data-test="notification-team-scope-error"]')
+    expect(failure.text()).toContain('Could not load team scopes')
+    expect(failure.text()).toContain('teams endpoint down')
+    await failure.find('button').trigger('click')
+    expect(refreshTeams).toHaveBeenCalled()
+  })
+
+  it('confirms a secret rotation naming the channel before POSTing', async () => {
+    const confirm = vi.fn().mockReturnValue(false)
+    const originalConfirm = window.confirm
+    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
+    try {
+      const wrapper = mount(NotificationsPage, {
+        global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+      })
+      await flushPromises()
+      expect(wrapper.text()).toContain('ops-hook')
+
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith(
+        "Rotate the signing secret for 'ops-hook'? The old secret stops working immediately."
+      )
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+
+      confirm.mockReturnValue(true)
+      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+      await flushPromises()
+      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(true)
+      expect(wrapper.text()).toContain('rotated-secret')
+    } finally {
+      Object.defineProperty(window, 'confirm', { configurable: true, value: originalConfirm })
+    }
+  })
+
+  it('retries the channel list from its error row', async () => {
+    failChannels = true
+    const wrapper = mount(NotificationsPage, {
+      global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('channels down')
+    failChannels = false
+    await buttonWith(wrapper, 'Retry')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('channels down')
+    expect(wrapper.text()).toContain('ops-hook')
   })
 })
 

@@ -118,7 +118,13 @@ reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
 the per-address second-factor limit). Only set it when the proxy overwrites
 those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
-edge.
+edge. Responses in secure-cookie mode (a TLS socket, a trusted proxy's
+`X-Forwarded-Proto: https`, or an `https:` Origin) also carry
+`Strict-Transport-Security: max-age=31536000`; plain-HTTP loopback development
+responses do not. Console-served responses carry a restrictive
+`Content-Security-Policy` (same-origin by default, with hashes for the built
+SPA's inline scripts); replacing the built SPA files requires restarting the
+console so the new hashes are collected.
 
 ### Setup, invitations and password resets
 
@@ -306,6 +312,14 @@ session revocation. Unset it to switch to sign-in sessions. The mode will be
 removed in a later release. Basic auth stops working for any login with a second factor, since a
 browser prompt cannot carry the code: the console answers `401` until the
 factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
+
+When the plane is upgraded before the console, the plane also refuses
+console-marked mutations (`x-openflare-console-request`) from a console that
+predates the legacy Basic marker (`x-openflare-legacy-basic`), so factor
+enrollment closes that path without waiting for the console update. Those
+older consoles do not mark GET requests, however. If legacy Basic is enabled
+and the admin has a factor, upgrade the console before or together with the
+plane so unmarked reads are covered too.
 
 ## Worker API tokens
 

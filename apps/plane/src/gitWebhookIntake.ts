@@ -19,6 +19,7 @@ import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
+  GIT_STALE_DEPLOYMENT_SQL,
   GIT_TARGET_TYPES,
   TERMINAL_GIT_DEPLOYMENT_STATUSES,
   assertJsonMetadata,
@@ -441,7 +442,7 @@ export async function queueWorkerImport(
 }
 
 export interface PushJob {
-  outcome: 'ENQUEUED' | 'DEDUPLICATED' | 'SKIPPED'
+  outcome: 'ENQUEUED' | 'DEDUPLICATED' | 'SKIPPED' | 'SUPERSEDED'
   bindingId: string
   deploymentId: string
   supersededIds: string[]
@@ -579,6 +580,309 @@ function routeOneService(
   return route.deploy[0] ?? route.skip[0]
 }
 
+/**
+ * Push ordering facts scoped to one binding, target and ref. Provider
+ * signatures cover the body only, so a captured signed payload can be
+ * replayed under a fresh (unsigned) delivery id, and a provider backlog
+ * can deliver an older push after a newer one already deployed. Delivery
+ * receipts alone cannot stop either case; the persisted
+ * `before_commit_sha -> commit_sha` chain can: every processed push
+ * records the tip it advanced from, so an ancestor-or-equal commit is
+ * recognizable even when its own delivery arrives first time, late.
+ */
+export interface GitPushOrderingFacts {
+  queuedDeploymentId: string | null
+  queuedStatus: string | null
+  exactDeploymentId: string | null
+  exactStatus: string | null
+  exactIsStaleRecord: boolean
+  commitDeploymentId: string | null
+  commitIsBefore: boolean
+  beforeIsKnown: boolean
+  headCommitSha: string | null
+  headDeploymentId: string | null
+  commitSha: string
+  /** Normalized incoming `beforeCommitSha` (the all-zero creation sha is null). */
+  beforeCommitSha: string | null
+}
+
+export type GitPushOrderingDecision =
+  | { kind: 'enqueue' }
+  | { kind: 'duplicate'; deploymentId: string; status: string | null }
+  | {
+      kind: 'stale'
+      /** Existing row to reference, or null when a stale record must be inserted. */
+      deploymentId: string | null
+      headDeploymentId: string | null
+      headCommitSha: string | null
+      reason: 'exact-stale-record' | 'known-commit' | 'known-before' | 'ancestor-before'
+    }
+
+/**
+ * Pure ordering decision over {@link GitPushOrderingFacts}:
+ * - a QUEUED job for the same commit, or an exact `(commit, before)`
+ *   redelivery of any already-processed push, is a duplicate;
+ * - a push whose before tip is the current head enqueues, even for a
+ *   commit seen before (a force-push rollback to an earlier deploy);
+ * - a commit that is already a processed tip (as a commit or as another
+ *   push's before) is ancestor-or-equal of the current head;
+ * - a push whose before tip is known but is no longer the head was
+ *   generated before the current head and is stale even when its own
+ *   commit never appeared in a processed push (a later push jumped over it);
+ * - anything else (first push, in-order push whose before is the head, or
+ *   a push whose before is unknown, e.g. a recreated branch) enqueues.
+ */
+export function decideGitPushOrdering(facts: GitPushOrderingFacts): GitPushOrderingDecision {
+  if (facts.queuedDeploymentId !== null) {
+    return { kind: 'duplicate', deploymentId: facts.queuedDeploymentId, status: facts.queuedStatus }
+  }
+  if (facts.exactDeploymentId !== null) {
+    return facts.exactIsStaleRecord
+      ? {
+          kind: 'stale',
+          deploymentId: facts.exactDeploymentId,
+          headDeploymentId: facts.headDeploymentId,
+          headCommitSha: facts.headCommitSha,
+          reason: 'exact-stale-record',
+        }
+      : { kind: 'duplicate', deploymentId: facts.exactDeploymentId, status: facts.exactStatus }
+  }
+  // A push that advances from the current head is new work even when its
+  // commit was processed before: a force-push rolling the branch back to an
+  // earlier deployed commit names the head as its before tip. A delayed push
+  // cannot do that (the head has moved past its before), and an exact replay
+  // of an earlier head push is caught by the tuple check above.
+  if (facts.beforeCommitSha !== null && facts.beforeCommitSha === facts.headCommitSha) {
+    return { kind: 'enqueue' }
+  }
+  if (facts.commitDeploymentId !== null) {
+    return {
+      kind: 'stale',
+      deploymentId: facts.commitDeploymentId,
+      headDeploymentId: facts.headDeploymentId,
+      headCommitSha: facts.headCommitSha,
+      reason: 'known-commit',
+    }
+  }
+  if (facts.commitIsBefore) {
+    return {
+      kind: 'stale',
+      deploymentId: null,
+      headDeploymentId: facts.headDeploymentId,
+      headCommitSha: facts.headCommitSha,
+      reason: 'known-before',
+    }
+  }
+  if (
+    facts.beforeCommitSha !== null &&
+    facts.beforeIsKnown &&
+    facts.headCommitSha !== null &&
+    facts.beforeCommitSha !== facts.headCommitSha
+  ) {
+    return {
+      kind: 'stale',
+      deploymentId: null,
+      headDeploymentId: facts.headDeploymentId,
+      headCommitSha: facts.headCommitSha,
+      reason: 'ancestor-before',
+    }
+  }
+  return { kind: 'enqueue' }
+}
+
+const ZERO_COMMIT_SHA = '0000000000000000000000000000000000000000'
+// Stored zero befores (branch creation) mean "no previous tip". Point
+// lookups below compare plain columns (so the binding/ref indexes apply):
+// a queried commit or normalized before is never the zero sha, so stored
+// zero rows simply never match them, while the exact-tuple lookup keeps the
+// raw before (zero and null are distinct stored forms; the known-commit
+// tier backstops a cross-form redelivery).
+
+const normalizeBeforeCommitSha = (sha: string | null | undefined): string | null =>
+  sha == null || sha === ZERO_COMMIT_SHA ? null : sha
+
+interface GitPushOrderingScope {
+  targetType: GitTargetType
+  targetId: string
+  bindingId: string
+  ref: string
+}
+
+async function classifyGitPushOrdering(
+  client: PoolClient,
+  scope: GitPushOrderingScope,
+  commitSha: string,
+  beforeCommitSha: string | null | undefined
+): Promise<GitPushOrderingDecision> {
+  const targetIdColumn = scope.targetType === 'app' ? 'container_id' : 'worker_id'
+  const scopeSql = `target_type=$1 and ${targetIdColumn}=$2 and binding_id=$3 and ref=$4`
+  const scopeParams = [scope.targetType, scope.targetId, scope.bindingId, scope.ref]
+  const rawBefore = beforeCommitSha ?? null
+  const before = normalizeBeforeCommitSha(beforeCommitSha)
+
+  const queued = await client.query(
+    `select deployment_id, status
+       from plane_git_deployments
+      where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3 and status='QUEUED'
+      order by created_at asc limit 1
+        for update`,
+    [scope.targetType, scope.targetId, commitSha]
+  )
+  const queuedRow = queued.rows[0] as SqlRow | undefined
+
+  const exact = await client.query(
+    `select deployment_id, status, error_code
+       from plane_git_deployments
+      where ${scopeSql} and commit_sha=$5
+        and before_commit_sha is not distinct from $6
+      order by created_at asc, deployment_id asc limit 1`,
+    [...scopeParams, commitSha, rawBefore]
+  )
+  const exactRow = exact.rows[0] as SqlRow | undefined
+
+  const commitRow = await client.query(
+    `select deployment_id
+       from plane_git_deployments
+      where ${scopeSql} and commit_sha=$5
+      order by created_at asc, deployment_id asc limit 1`,
+    [...scopeParams, commitSha]
+  )
+  const commitDeploymentId = nullableText((commitRow.rows[0] as SqlRow | undefined)?.deployment_id)
+
+  const head = await client.query(
+    `select deployment_id, commit_sha
+       from plane_git_deployments
+      where ${scopeSql} and not ${GIT_STALE_DEPLOYMENT_SQL}
+      order by created_at desc, deployment_id desc limit 1`,
+    scopeParams
+  )
+  const headRow = head.rows[0] as SqlRow | undefined
+  const headCommitSha = nullableText(headRow?.commit_sha)
+
+  const commitAsBefore = await client.query(
+    `select 1 from plane_git_deployments
+      where ${scopeSql} and before_commit_sha=$5 limit 1`,
+    [...scopeParams, commitSha]
+  )
+
+  let beforeIsKnown = false
+  if (before !== null && headCommitSha !== null && before !== headCommitSha) {
+    const known = await client.query(
+      `select 1 from plane_git_deployments
+        where ${scopeSql} and (commit_sha=$5 or before_commit_sha=$5) limit 1`,
+      [...scopeParams, before]
+    )
+    beforeIsKnown = known.rows.length > 0
+  }
+
+  return decideGitPushOrdering({
+    queuedDeploymentId: queuedRow ? text(queuedRow.deployment_id) : null,
+    queuedStatus: queuedRow ? nullableText(queuedRow.status) : null,
+    exactDeploymentId: exactRow ? text(exactRow.deployment_id) : null,
+    exactStatus: exactRow ? nullableText(exactRow.status) : null,
+    exactIsStaleRecord:
+      exactRow !== undefined &&
+      text(exactRow.status) === 'SUPERSEDED' &&
+      text(exactRow.error_code) === 'STALE_PUSH',
+    commitDeploymentId,
+    commitIsBefore: commitAsBefore.rows.length > 0,
+    beforeIsKnown,
+    headCommitSha,
+    headDeploymentId: nullableText(headRow?.deployment_id),
+    commitSha,
+    beforeCommitSha: before,
+  })
+}
+
+/**
+ * Record an ignored stale push as a birth-terminal SUPERSEDED deployment so
+ * operators can audit why the push did not deploy, without queueing runner
+ * work or superseding the current head. The row is excluded from head
+ * determination (`STALE_PUSH`) so it can never become the effective tip.
+ */
+async function recordStaleGitDeployment(
+  client: PoolClient,
+  intent: TargetDeploymentIntent,
+  decision: Extract<GitPushOrderingDecision, { kind: 'stale' }>
+): Promise<PushJob> {
+  const binding = intent.binding
+  const deploymentId = newResourceId('gd')
+  const metadata = assertJsonMetadata({
+    ...intent.metadata,
+    stalePush: {
+      reason: decision.reason,
+      commitSha: intent.commitSha,
+      beforeCommitSha: intent.beforeCommitSha ?? null,
+      headCommitSha: decision.headCommitSha,
+      headDeploymentId: decision.headDeploymentId,
+    },
+  })
+  await client.query(
+    `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id,
+          team_id, cell_id, target_type, worker_id, worker_name, container_id, container_name,
+          repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
+          commit_message, commit_author_login, root_directory, install_command, build_command,
+          strategy_preference, dockerfile_path, build_target, build_args, build_overrides,
+          status, error_code, superseded_by_deployment_id, finished_at,
+          metadata, build_environment, provider, connection_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,'SUPERSEDED','STALE_PUSH',$29,now(),$30::jsonb,$31,$32,$33)
+       returning deployment_id`,
+    [
+      deploymentId,
+      binding.binding_id,
+      intent.deliveryId,
+      binding.installation_id,
+      binding.team_id,
+      binding.cell_id,
+      intent.targetType,
+      intent.targetType === 'worker' ? intent.targetId : null,
+      intent.targetType === 'worker' ? intent.targetName : null,
+      intent.targetType === 'app' ? intent.targetId : null,
+      intent.targetType === 'app' ? intent.targetName : null,
+      binding.repo_owner,
+      binding.repo_name,
+      intent.branch,
+      intent.ref,
+      intent.commitSha,
+      intent.beforeCommitSha ?? null,
+      intent.actorLogin ?? null,
+      intent.commitMessage ?? null,
+      intent.commitAuthorLogin ?? null,
+      binding.root_directory,
+      binding.install_command,
+      binding.build_command,
+      binding.strategy_preference ?? null,
+      binding.dockerfile_path ?? null,
+      binding.build_target ?? null,
+      binding.build_args ?? null,
+      binding.build_overrides ?? null,
+      decision.headDeploymentId,
+      JSON.stringify(metadata),
+      intent.buildEnvironment,
+      providerValue(binding.provider),
+      binding.connection_id ?? null,
+    ]
+  )
+  await insertDeploymentEvent(client, deploymentId, {
+    state: 'SUPERSEDED',
+    step: 'queue',
+    message: 'ignored: stale push is ancestor-or-equal of the current head',
+    metadata: {
+      deliveryId: intent.deliveryId,
+      reason: decision.reason,
+      headCommitSha: decision.headCommitSha,
+      headDeploymentId: decision.headDeploymentId,
+    },
+  })
+  return {
+    outcome: 'SUPERSEDED',
+    bindingId: text(binding.binding_id),
+    deploymentId,
+    supersededIds: [],
+  }
+}
+
 async function enqueueBoundPush(
   client: PoolClient,
   candidate: SqlRow,
@@ -642,6 +946,53 @@ async function enqueueBoundPush(
     buildEnvironment: nullableText(lockedBinding.build_environment),
     queueLocked: true,
   }
+  // Ordering guard runs before changed-file routing: a delayed ancestor
+  // push must be recorded stale even when this service would have skipped
+  // it, and a skipped stale row must never become the effective head.
+  const ordering = await classifyGitPushOrdering(
+    client,
+    {
+      targetType,
+      targetId,
+      bindingId: text(lockedBinding.binding_id),
+      ref: baseIntent.ref,
+    },
+    baseIntent.commitSha,
+    baseIntent.beforeCommitSha
+  )
+  if (ordering.kind === 'duplicate') {
+    if (targetType === 'app' && ordering.status === 'QUEUED') {
+      await markAppContainerBuildingForSourceJob(client, targetId)
+    }
+    return {
+      outcome: 'DEDUPLICATED',
+      bindingId: text(lockedBinding.binding_id),
+      deploymentId: ordering.deploymentId,
+      supersededIds: [],
+    }
+  }
+  if (ordering.kind === 'stale') {
+    if (ordering.deploymentId !== null) {
+      return {
+        outcome: 'SUPERSEDED',
+        bindingId: text(lockedBinding.binding_id),
+        deploymentId: ordering.deploymentId,
+        supersededIds: [],
+      }
+    }
+    const service = route ? routeOneService(lockedBinding, input) : undefined
+    return recordStaleGitDeployment(
+      client,
+      {
+        ...baseIntent,
+        metadata:
+          route && service
+            ? { ...metadata, routing: routingMetadata(lockedBinding, route, service) }
+            : metadata,
+      },
+      ordering
+    )
+  }
   if (route) {
     const service = routeOneService(lockedBinding, input)
     if (!service) return 'IGNORED_REPOSITORY'
@@ -692,11 +1043,13 @@ export interface WorkerDeploymentIntent extends Omit<
 }
 
 /**
- * Queue a job for one target inside the caller's transaction: dedupe against a
- * QUEUED job for the same commit, insert the immutable snapshot and its queue
- * event, then supersede every other QUEUED job for that target. App targets
- * additionally signal already-running older checkouts; the runner observes the
- * request and the handoff fence rejects it if it still reaches the plane.
+ * Queue a job for one target inside the caller's transaction, under the
+ * per-target queue lock: dedupe an exact redelivery and ignore a stale
+ * ancestor-or-equal push (see {@link classifyGitPushOrdering}), insert the
+ * immutable snapshot and its queue event, then supersede every other QUEUED
+ * job for that target. App targets additionally signal already-running older
+ * checkouts; the runner observes the request and the handoff fence rejects
+ * it if it still reaches the plane.
  */
 export async function enqueueGitTargetDeployment(
   client: PoolClient,
@@ -708,25 +1061,38 @@ export async function enqueueGitTargetDeployment(
   }
   const metadata = assertJsonMetadata(intent.metadata)
   const targetIdColumn = intent.targetType === 'app' ? 'container_id' : 'worker_id'
-  const existingQueued = await client.query(
-    `select deployment_id, binding_id
-         from plane_git_deployments
-        where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3 and status='QUEUED'
-        order by created_at asc limit 1
-        for update`,
-    [intent.targetType, intent.targetId, intent.commitSha]
+  const ordering = await classifyGitPushOrdering(
+    client,
+    {
+      targetType: intent.targetType,
+      targetId: intent.targetId,
+      bindingId: text(binding.binding_id),
+      ref: intent.ref,
+    },
+    intent.commitSha,
+    intent.beforeCommitSha ?? null
   )
-  const queued = existingQueued.rows[0] as SqlRow | undefined
-  if (queued) {
-    if (intent.targetType === 'app') {
+  if (ordering.kind === 'duplicate') {
+    if (intent.targetType === 'app' && ordering.status === 'QUEUED') {
       await markAppContainerBuildingForSourceJob(client, intent.targetId)
     }
     return {
       outcome: 'DEDUPLICATED',
       bindingId: text(binding.binding_id),
-      deploymentId: text(queued.deployment_id),
+      deploymentId: ordering.deploymentId,
       supersededIds: [],
     }
+  }
+  if (ordering.kind === 'stale') {
+    if (ordering.deploymentId !== null) {
+      return {
+        outcome: 'SUPERSEDED',
+        bindingId: text(binding.binding_id),
+        deploymentId: ordering.deploymentId,
+        supersededIds: [],
+      }
+    }
+    return recordStaleGitDeployment(client, { ...intent, metadata }, ordering)
   }
 
   const deploymentId = newResourceId('gd')

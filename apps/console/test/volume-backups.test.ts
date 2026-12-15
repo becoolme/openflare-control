@@ -171,9 +171,14 @@ describe('volume backup helpers', () => {
     )
     expect(bad.body).toBeNull()
     expect(bad.errors).toHaveLength(4)
-    expect(policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v']).errors).toEqual([
-      'Daily hour must be 0–23 (UTC).',
-    ])
+    expect(bad.fieldErrors).toEqual({
+      intervalHours: 'Interval must be 1–720 hours.',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
+    const badDaily = policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v'])
+    expect(badDaily.errors).toEqual(['Daily hour must be 0–23 (UTC).'])
+    expect(badDaily.fieldErrors).toEqual({ dailyAtUtc: 'Daily hour must be 0–23 (UTC).' })
   })
 
   it('validates system settings, blank meaning the env default', () => {
@@ -191,9 +196,13 @@ describe('volume backup helpers', () => {
       retentionCount: 14,
       retentionDays: 30,
     })
-    expect(
-      settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 }).errors
-    ).toHaveLength(3)
+    const invalid = settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 })
+    expect(invalid.errors).toHaveLength(3)
+    expect(invalid.fieldErrors).toEqual({
+      scheduleHours: 'Interval must be 0–720 hours (0 turns scheduled backups off).',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
   })
 
   it('builds staged prepare and apply commands only for intact successful backups', () => {
@@ -423,6 +432,59 @@ describe('Backups → Apps', () => {
       destinationId: null,
     })
     expect(w.find('[data-policy-form]').exists()).toBe(false)
+  })
+
+  it('attaches policy validation errors to their fields and focuses the first one', async () => {
+    api.mockImplementation(async () => listing([volume()]))
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await flushPromises()
+
+    await w.get('input[aria-label="Interval hours"]').setValue(0)
+    await w.get('input[aria-label="Keep count"]').setValue(0)
+    await w.get('input[aria-label="Keep days"]').setValue(-1)
+    const policyForm = w.get('[data-policy-form]')
+    expect(policyForm.attributes('novalidate')).toBeDefined()
+    await policyForm.trigger('submit')
+    await flushPromises()
+
+    const interval = w.get('input[aria-label="Interval hours"]')
+    const keepCount = w.get('input[aria-label="Keep count"]')
+    const keepDays = w.get('input[aria-label="Keep days"]')
+    expect(interval.attributes('aria-invalid')).toBe('true')
+    expect(interval.attributes('aria-describedby')).toBe('volume-policy-interval-error')
+    expect(w.get('#volume-policy-interval-error').text()).toContain('1–720 hours')
+    expect(keepCount.attributes('aria-invalid')).toBe('true')
+    expect(keepCount.attributes('aria-describedby')).toBe('volume-policy-retention-count-error')
+    expect(w.get('#volume-policy-retention-count-error').text()).toContain('1–1000')
+    expect(keepDays.attributes('aria-invalid')).toBe('true')
+    expect(keepDays.attributes('aria-describedby')).toBe('volume-policy-retention-days-error')
+    expect(w.get('#volume-policy-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(interval.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+
+    await w.get('select[aria-label="Schedule kind"]').setValue('daily')
+    await w.get('input[aria-label="Daily hour UTC"]').setValue(24)
+    await policyForm.trigger('submit')
+    await flushPromises()
+    const daily = w.get('input[aria-label="Daily hour UTC"]')
+    expect(daily.attributes('aria-invalid')).toBe('true')
+    expect(daily.attributes('aria-describedby')).toBe('volume-policy-daily-error')
+    expect(w.get('#volume-policy-daily-error').text()).toContain('0–23')
+    expect(focused[1]).toBe(daily.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
   })
 
   it('removes a policy only after confirming the volume count', async () => {
@@ -690,17 +752,41 @@ describe('Backups → System settings', () => {
     })
   })
 
-  it('refuses out-of-range values without calling the API', async () => {
+  it('attaches out-of-range values to their fields without calling the API', async () => {
     api.mockResolvedValue({
       settings: { scheduleHours: null, retentionCount: null, retentionDays: null, updatedAt: null },
     })
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
     const w = mountIt(BackupSystemSettings)
     await flushPromises()
+    await w.get('input[aria-label="Schedule interval hours"]').setValue(721)
     await w.get('input[aria-label="Retention count"]').setValue(0)
-    await w.get('[data-backup-settings] form').trigger('submit')
+    await w.get('input[aria-label="Retention days"]').setValue(3651)
+    const settingsForm = w.get('[data-backup-settings] form')
+    expect(settingsForm.attributes('novalidate')).toBeDefined()
+    await settingsForm.trigger('submit')
     await flushPromises()
-    expect(w.get('[role="alert"]').text()).toContain('Keep count must be 1–1000.')
+
+    const schedule = w.get('input[aria-label="Schedule interval hours"]')
+    const count = w.get('input[aria-label="Retention count"]')
+    const days = w.get('input[aria-label="Retention days"]')
+    expect(schedule.attributes('aria-invalid')).toBe('true')
+    expect(schedule.attributes('aria-describedby')).toBe('backup-schedule-hours-error')
+    expect(w.get('#backup-schedule-hours-error').text()).toContain('0–720 hours')
+    expect(count.attributes('aria-invalid')).toBe('true')
+    expect(count.attributes('aria-describedby')).toBe('backup-retention-count-error')
+    expect(w.get('#backup-retention-count-error').text()).toContain('1–1000')
+    expect(days.attributes('aria-invalid')).toBe('true')
+    expect(days.attributes('aria-describedby')).toBe('backup-retention-days-error')
+    expect(w.get('#backup-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(schedule.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
   })
 })
 

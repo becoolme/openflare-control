@@ -13,10 +13,19 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '~/pages/settings.vue'
 import GitConnections from '~/components/GitConnections.vue'
+import GitInstallations from '~/components/GitInstallations.vue'
 import { useAction } from '~/composables/useAction'
-import type { GitConnectionInfo } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type GitConnectionInfo } from '~/composables/useConsoleApi'
 
 const mocks = vi.hoisted(() => ({
+  ConsoleApiError: class ConsoleApiError extends Error {
+    constructor(
+      public status: number,
+      message: string
+    ) {
+      super(message)
+    }
+  },
   status: vi.fn(),
   job: vi.fn(),
   check: vi.fn(),
@@ -34,13 +43,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('~/composables/useConsoleApi', () => ({
-  ConsoleApiError: class ConsoleApiError extends Error {
-    status: number
-    constructor(message: string, status = 0) {
-      super(message)
-      this.status = status
-    }
-  },
+  ConsoleApiError: mocks.ConsoleApiError,
   apiUpdateStatus: mocks.status,
   apiUpdateJob: mocks.job,
   apiUpdateCheck: mocks.check,
@@ -92,11 +95,13 @@ function status() {
   }
 }
 
-function mountPage() {
+function mountPage(attach = false) {
   return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {
         GitConnections,
+        GitInstallations,
         UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
         UiBadge: { template: '<span><slot /></span>' },
         UiBanner: { template: '<div><slot /></div>' },
@@ -109,7 +114,7 @@ function mountPage() {
 }
 
 beforeEach(() => {
-  for (const fn of Object.values(mocks)) fn.mockReset()
+  for (const fn of Object.values(mocks)) if (vi.isMockFunction(fn)) fn.mockReset()
   mocks.gitConnections.mockResolvedValue({ connections: [connection] })
   mocks.gitConnection.mockResolvedValue({ connection })
   mocks.patchGitConnection.mockResolvedValue({ connection, webhookSecret: 'rotated-secret' })
@@ -182,6 +187,62 @@ describe('settings git connection management', () => {
     expect(section.get('[data-test="git-connection-webhook-secret"]').text()).toBe('created-secret')
   })
 
+  it('marks invalid create fields, associates the messages and focuses the first one', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    const page = mountPage(true)
+    await flushPromises()
+
+    const section = page.get('section.git-connections')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Add connection')!
+      .trigger('click')
+    await section.get('form').trigger('submit')
+    await flushPromises()
+
+    const displayName = section.get('#git-connection-display-name')
+    expect(displayName.attributes('aria-invalid')).toBe('true')
+    expect(displayName.attributes('aria-describedby')).toBe('git-connection-display-name-error')
+    expect(section.get('#git-connection-display-name-error').text()).toBe('Invalid display name.')
+    expect(section.get('#git-connection-base-url-error').text()).toBe('Invalid base URL.')
+    expect(section.get('#git-connection-access-token-error').text()).toBe('Invalid access token.')
+    expect(mocks.createGitConnection).not.toHaveBeenCalled()
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    page.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('puts a server validation failure on the named connection field', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    mocks.createGitConnection.mockRejectedValue(
+      new ConsoleApiError(400, 'Invalid request: baseUrl')
+    )
+    const page = mountPage(true)
+    await flushPromises()
+
+    const section = page.get('section.git-connections')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Add connection')!
+      .trigger('click')
+    await section.get('#git-connection-display-name').setValue('Corp GitLab')
+    await section.get('#git-connection-base-url').setValue('https://gitlab.example.test')
+    await section.get('#git-connection-access-token').setValue('abcdefghijklmnopqrstuvwxyz')
+    await section.get('form').trigger('submit')
+    await flushPromises()
+
+    const baseUrl = section.get('#git-connection-base-url')
+    expect(baseUrl.attributes('aria-invalid')).toBe('true')
+    expect(baseUrl.attributes('aria-describedby')).toBe('git-connection-base-url-error')
+    expect(section.get('#git-connection-base-url-error').text()).toBe('Invalid request: baseUrl')
+    expect(section.findAll('form [role="alert"]')).toHaveLength(1)
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    page.unmount()
+    document.body.innerHTML = ''
+  })
+
   it('re-reads the item before editing and patches the edit draft', async () => {
     const page = mountPage()
     await flushPromises()
@@ -241,5 +302,39 @@ describe('settings git connection management', () => {
     await flushPromises()
     expect(mocks.gitConnection).toHaveBeenCalledTimes(1)
     expect(page.get('section.git-connections').text()).toContain('Edit connection')
+  })
+
+  it('shows a GitHub-installations outage with retry instead of Not configured', async () => {
+    mocks.gitInstallations.mockRejectedValue(
+      new mocks.ConsoleApiError(503, 'control plane unavailable')
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    const section = page.get('section.git-installations')
+    const failure = section.get('[data-test="git-installations-load-error"]')
+    expect(failure.text()).toContain('GitHub installations could not be loaded')
+    expect(failure.text()).toContain('control plane unavailable')
+    expect(section.text()).not.toContain('Not configured')
+
+    mocks.gitInstallations.mockResolvedValue({ installations: [] })
+    await failure
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.gitInstallations).toHaveBeenCalledTimes(2)
+    expect(section.find('[data-test="git-installations-load-error"]').exists()).toBe(false)
+    expect(section.text()).toContain('No installations')
+  })
+
+  it('keeps the genuine unconfigured GitHub-installations state for a missing feature', async () => {
+    mocks.gitInstallations.mockRejectedValue(new mocks.ConsoleApiError(404, 'not configured'))
+    const page = mountPage()
+    await flushPromises()
+
+    const section = page.get('section.git-installations')
+    expect(section.text()).toContain('Not configured')
+    expect(section.find('[data-test="git-installations-load-error"]').exists()).toBe(false)
   })
 })

@@ -11,7 +11,7 @@ it must fail if any boundary below is widened.
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)            | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`             | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                                     |
-| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                              | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                                                                                                         |
+| MCP OAuth client | OAuth access token → delegated master token, operator API key, member credential or worker token                                  | `mcp/`                                              | The same model as the delegated credential; `execute` replays requests through the admin app with it. Member API keys are not accepted as delegated MCP credentials. A delegated member `ofm_` bearer keeps that credential's step-up enforcement.                                                                                                                                                                                                                                     |
 | Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
 | Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
 | Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. Membership, role, revocation, expiry and policy are re-read on every request.                                                                                                                                                              |
@@ -236,10 +236,15 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   nothing on their own.
 
 - **Not covered by the second factor.** The admin Bearer token used by
-  automation, operator API keys (`ofk_`), member API keys (`ofp_`), worker tokens (`ofw_`) and MCP
-  calls are **not** asked for a second factor, at sign-in or at step-up;
-  treat them as secrets that bypass it. Issuing each of them is itself a
-  protected step-up action ([Step-up](#step-up)).
+  automation, operator API keys (`ofk_`), member API keys (`ofp_`) and worker
+  tokens (`ofw_`) are **not** asked for a second factor, at sign-in or at
+  step-up; treat them as secrets that bypass it. Issuing each of them is
+  itself a protected step-up action ([Step-up](#step-up)). MCP calls that
+  delegate the master token, an operator API key or a worker token inherit
+  the same exemption. An MCP grant cannot delegate an `ofp_` key, and a
+  grant delegating a member `ofm_` bearer does not bypass step-up: the
+  bearer cannot prove a factor through OAuth consent, so protected actions
+  keep their direct REST behavior.
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
@@ -274,13 +279,16 @@ but for `TOKEN` previews its answer decrypts the persistent preview access
 token into the share URL, like `containers.secret.reveal`.
 
 Secret-returning notification routes are protected in both scopes. Creating
-a channel returns a generated generic-webhook signing secret once and
-rotating replaces it, so `notifications.channel.create`,
+a channel returns a generated generic-webhook signing secret and rotating
+replaces it, so `notifications.channel.create`,
 `notifications.channel.rotate_secret`, `teams.notification_channel.create`
 and `teams.notification_channel.rotate_secret` are Recommended `grace` for
 an interactive console session (the team pair is in the secrets category at
-medium risk). Changing, deleting or testing a team channel returns no
-secret and stays routine (`off` under Recommended).
+medium risk). Re-reading the current secret is a separate critical
+sensitive-read action, `notifications.channel.reveal_secret` or
+`teams.notification_channel.reveal_secret`, also Recommended `grace`.
+Changing, deleting or testing a team channel returns no secret and stays
+routine (`off` under Recommended).
 
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
@@ -315,8 +323,11 @@ secret and stays routine (`off` under Recommended).
     protected action is refused with `methods: []`, unless the policy sets
     `memberBearerAllowed`. The MCP consent form refuses a member credential
     the same way.
-  - The master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
-    and MCP calls are not enforced.
+  - The master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
+    (`ofw_`) are not enforced. MCP calls that delegate the master token, an
+    operator API key or a worker token keep the exemption; MCP calls
+    delegating a member `ofm_` bearer are enforced exactly like the direct
+    bearer request.
 - **Exempt from the middleware.** Removing a factor and regenerating
   recovery codes check a fresh proof carried in the body (above), which is
   stronger than either mode. Adding a factor next to an existing one
@@ -347,8 +358,10 @@ OF_STEP_UP_REQUIRED` to the page, so a stolen admin session cannot start an
 Pinned by `stepUp.unit.test.ts` (catalog coverage, presets, policy
 validation), `stepUp.e2e.test.ts` (policy API), `stepUpEnforce.e2e.test.ts`
 (grace, always tokens and their binding, member credentials, unenforced
-principals, enrollment gate, audit), the negatives in `authz.e2e.test.ts`
-and the console's `e2e.backend.test.ts` and `e2e.stepup.browser.test.ts`.
+principals, enrollment gate, audit), `mcp.e2e.test.ts` (member-bearer
+enforcement and policy tightening inside MCP execute), the negatives in
+`authz.e2e.test.ts` and the console's `e2e.backend.test.ts` and
+`e2e.stepup.browser.test.ts`.
 
 ## Tenancy boundary
 
@@ -717,7 +730,7 @@ API, and only allowlisted file reads).
 `/api/v1/notifications/channels/...` (installation-wide) and
 `/api/v1/teams/:teamId/notifications/channels/...` (per team) share the
 `notifications` API-key resource: `notifications:read` for GET,
-`notifications:write` for create/update/delete/`rotate-secret`/`test`. Like
+`notifications:write` for create/update/delete/`rotate-secret`/`reveal-secret`/`test`. Like
 every key, it is installation-wide and is not pinned to a team.
 
 Members reach only their own team's channels: any grant reads them, and
@@ -727,8 +740,9 @@ member surface, and they are the only ones that receive operator events
 (`backup.failed`, `cell.*`). `GET /api/v1/notifications/event-types` is open
 to every member and every key with `notifications:read`.
 
-Responses never return the generic-webhook signing secret except from create and
-`rotate-secret`, and they mask the stored URL. Slack, Discord and Gotify webhook URLs are
+Responses never return the generic-webhook signing secret except from create,
+`rotate-secret` and the audited `reveal-secret` recovery read, and they mask
+the stored URL. Slack, Discord and Gotify webhook URLs are
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
@@ -975,8 +989,14 @@ The route streams the stored gzip tar through a bounded parser and captures only
 the detector's allowlisted root files plus the root `Dockerfile`; it never
 extracts the archive to disk. Malformed input is `400 OF_BUILD_CONTEXT_INVALID`
 and an archive that exceeds the expanded-byte or entry caps is
-`413 OF_BUILD_CONTEXT_TOO_LARGE`. Pinned by `containerUploads.e2e.test.ts`,
-`containerUploadDetection.test.ts` and `authz.e2e.test.ts`.
+`413 OF_BUILD_CONTEXT_TOO_LARGE`. The inflation work itself is bounded: previews
+run under process-wide, per-principal and per-team concurrency caps (excess
+previews refuse `429 OF_BUILD_CONTEXT_DETECTION_BUSY`), one preview has an
+overall deadline (`504 OF_BUILD_CONTEXT_TIMEOUT`), and a client disconnect
+cancels the inspection (`499 OF_BUILD_CONTEXT_CANCELLED`) — the bounds are
+deployment configuration (`PLANE_CONTAINER_UPLOAD_DETECTION_*`), not caller
+input. Pinned by `containerUploads.e2e.test.ts`, `containerUploadDetection.test.ts`,
+`admin/containerUploads.test.ts` and `authz.e2e.test.ts`.
 
 ## Container exec
 

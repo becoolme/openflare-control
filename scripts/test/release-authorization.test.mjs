@@ -8,8 +8,8 @@
 // authorization job (the default-branch copy) verifies the actor, that
 // the named tag exists, and that it resolves to a commit on `main`, and
 // every downstream job checks out that exact commit. The npm dispatcher
-// references its publish workflow at `main`, whose copy re-checks the
-// ref and actor. Both paths additionally require approval of the
+// references its publish workflow at a full commit SHA; the pinned copy
+// re-checks the ref and actor. Both paths additionally require approval of the
 // protected `release-publish` GitHub environment (required reviewers
 // plus a deployment-ref policy restricted to `main`, configured in
 // repository settings — see docs/security/release-authorization.md).
@@ -26,6 +26,8 @@ import { parse } from 'yaml'
 
 const ENVIRONMENT = 'release-publish'
 const MAIN_GUARD = "github.ref == 'refs/heads/main'"
+const NPM_PUBLISH_WORKFLOW_PIN =
+  'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178'
 
 const load = () => ({
   images: parse(
@@ -211,13 +213,13 @@ function checkImages(images) {
 }
 
 function checkNpm(npm, npmPublish) {
-  // The dispatcher must reference the publish workflow at the default
-  // branch, so the guards that run are that copy even when the
-  // dispatcher is started from another ref.
+  // The dispatcher must reference the publish workflow at an immutable
+  // commit, so a later default-branch change cannot silently replace the
+  // guards or publish logic executed by future dispatches.
   assert.equal(
     npm.jobs.publish.uses,
-    'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main',
-    'npm dispatcher must call the publish workflow pinned to the main ref'
+    NPM_PUBLISH_WORKFLOW_PIN,
+    'npm dispatcher must call the publish workflow pinned to a full commit SHA'
   )
   assert.equal(
     npm.jobs.publish.if,
@@ -656,12 +658,12 @@ for (const [name, mutate, message] of [
     /npm dispatcher must be main-only/,
   ],
   [
-    'npm publish workflow not pinned to main',
+    'npm publish workflow pin replaced by a mutable ref',
     (w) => {
       w.npm.jobs.publish.uses =
         'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@v1'
     },
-    /pinned to the main ref/,
+    /pinned to a full commit SHA/,
   ],
   [
     'npm dispatcher does not pass NPM_TOKEN to the reusable workflow',

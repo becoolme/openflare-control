@@ -25,6 +25,7 @@ import {
   plannedMigrationEndpoints,
 } from '~/utils/containerMigration'
 import type { ContainerMigration, ContainerMigrationStep } from '~/types/generated/plane-openapi.v1'
+import { randomUuid } from '~/utils/randomUuid'
 import { standaloneApiPath, type StandaloneContainer } from '~/utils/standaloneContainers'
 
 interface MigrationDetail {
@@ -320,11 +321,6 @@ watch([targetCellId, planningEndpointFingerprint], () => {
 })
 
 const callerKeyMemory = new Map<string, string>()
-function attemptId(): string {
-  const cryptoApi = globalThis.crypto
-  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID()
-  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 18)}`
-}
 function migrationDraftKey() {
   return JSON.stringify([
     'container-migration',
@@ -343,7 +339,7 @@ function callerKeyForDraft(): { key: string; draftKey: string } {
   } catch {
     if (memory) return { key: memory, draftKey }
   }
-  const key = `console-${attemptId()}`.slice(0, 255)
+  const key = `console-${randomUuid()}`.slice(0, 255)
   callerKeyMemory.set(draftKey, key)
   try {
     window.sessionStorage.setItem(draftKey, key)

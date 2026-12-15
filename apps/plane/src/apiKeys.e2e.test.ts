@@ -518,6 +518,97 @@ maybe('api keys e2e', () => {
       expect(finished.body.data.op.status).toBe('DONE')
     })
 
+    it('re-authorizes a waited R2 stats scan against key revocation and narrowing', async () => {
+      await pool.query(
+        `update plane_cells set capabilities = coalesce(capabilities, '{}'::jsonb) || '{"r2":true}'::jsonb
+          where cell_id=$1`,
+        [fixture.cell]
+      )
+      const statsPath = `${fixture.base}/r2/buckets/${fixture.bucket}/stats?refresh=1&waitMs=8000`
+
+      async function mintR2(label: string) {
+        const created = await call('POST', '/api/v1/api-keys', { label, scopes: ['r2:read'] })
+        expect(created.status).toBe(201)
+        return {
+          id: created.body.data.key.id as string,
+          auth: {
+            authorization: `Bearer ${created.body.data.key.token}`,
+            'content-type': 'application/json',
+          },
+        }
+      }
+
+      // Start a refreshing stats read and return once its R2_STATS op
+      // exists and the handler is inside the wait loop.
+      async function startWaitedStats(auth: Record<string, string>) {
+        const waiting = call('GET', statsPath, undefined, auth)
+        let opId: string | null = null
+        for (let i = 0; i < 100 && !opId; i++) {
+          const found = await pool.query(
+            `select id from plane_cell_ops
+              where cell_id=$1 and kind='R2_STATS' and status='PENDING'
+              order by seq desc limit 1`,
+            [fixture.cell]
+          )
+          opId = (found.rows[0]?.id as string | undefined) ?? null
+          if (!opId) await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        expect(opId).toBeTruthy()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return { waiting, opId: opId! }
+      }
+
+      async function completeStatsOp(opId: string) {
+        await pool.query(
+          `update plane_cell_ops
+              set status='DONE',
+                  result=$2::jsonb
+            where id=$1`,
+          [
+            opId,
+            JSON.stringify({
+              objects: 7,
+              sizeBytes: 70,
+              truncated: false,
+              sampledAtMs: Date.now(),
+            }),
+          ]
+        )
+      }
+
+      // Revocation mid-wait: the completed scan must not reach the dead key.
+      const revoked = await mintR2('r2 stats revoked mid wait')
+      const revokedPoll = await startWaitedStats(revoked.auth)
+      expect((await call('DELETE', `/api/v1/api-keys/${revoked.id}`)).status).toBe(200)
+      await completeStatsOp(revokedPoll.opId)
+      const revokedResult = await revokedPoll.waiting
+      expect(revokedResult.status).toBe(401)
+      expect(JSON.stringify(revokedResult.body)).not.toContain('"objects":7')
+
+      // Narrowing mid-wait: dropping r2:read is the same failure.
+      const narrowed = await mintR2('r2 stats narrowed mid wait')
+      const narrowedPoll = await startWaitedStats(narrowed.auth)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${narrowed.id}`, {
+            scopes: ['kv:read'],
+          })
+        ).status
+      ).toBe(200)
+      await completeStatsOp(narrowedPoll.opId)
+      const narrowedResult = await narrowedPoll.waiting
+      expect(narrowedResult.status).toBe(403)
+      expect(JSON.stringify(narrowedResult.body)).not.toContain('"objects":7')
+
+      // Control: a key that stays live and scoped receives the scan.
+      const live = await mintR2('r2 stats live control')
+      const livePoll = await startWaitedStats(live.auth)
+      await completeStatsOp(livePoll.opId)
+      const finished = await livePoll.waiting
+      expect(finished.status).toBe(200)
+      expect(finished.body.data).toMatchObject({ objects: 7, sizeBytes: 70, pending: false })
+    })
+
     it('fails closed for ambiguous d1 sql and mutating queue operations', async () => {
       const d1Read = await mintKey('d1 read', ['d1:read'])
       const d1Write = await mintKey('d1 write', ['d1:write'])
@@ -695,18 +786,34 @@ maybe('api keys e2e', () => {
     expect((await call('DELETE', `/api/v1/api-keys/${id}`)).status).toBe(200)
     expect((await call('GET', '/api/v1/backups', undefined, auth)).status).toBe(401)
 
+    // A key cannot be created already expired; an existing key is expired
+    // by moving its expiry into the past, after which it stops authenticating.
+    const pastExpiry = new Date(Date.now() - 1000).toISOString()
+    expect(
+      (
+        await call('POST', '/api/v1/api-keys', {
+          label: 'expired',
+          scopes: ['*'],
+          expiresAt: pastExpiry,
+        })
+      ).status
+    ).toBe(400)
     const expiring = await call('POST', '/api/v1/api-keys', {
       label: 'expired',
       scopes: ['*'],
-      expiresAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     })
+    expect(expiring.status).toBe(201)
+    const expiringAuth = { authorization: `Bearer ${expiring.body.data.key.token}` }
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(200)
     expect(
       (
-        await call('GET', '/api/v1/backups', undefined, {
-          authorization: `Bearer ${expiring.body.data.key.token}`,
+        await call('PATCH', `/api/v1/api-keys/${expiring.body.data.key.id}`, {
+          expiresAt: pastExpiry,
         })
       ).status
-    ).toBe(401)
+    ).toBe(200)
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(401)
   })
 
   describe('identity introspection', () => {
@@ -851,8 +958,16 @@ maybe('api keys e2e', () => {
       const expired = await call('POST', '/api/v1/api-keys', {
         label: 'expired introspectee',
         scopes: ['*'],
-        expiresAt: new Date(Date.now() - 1000).toISOString(),
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       })
+      expect(expired.status).toBe(201)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${expired.body.data.key.id}`, {
+            expiresAt: new Date(Date.now() - 1000).toISOString(),
+          })
+        ).status
+      ).toBe(200)
       expect(
         (
           await call('GET', '/api/v1/identity', undefined, {

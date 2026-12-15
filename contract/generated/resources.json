@@ -2480,6 +2480,16 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].portName.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].portName.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].portName.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.values.*.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.values.*.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.values.*.wrong-type",
@@ -3656,6 +3666,11 @@
         },
         {
           "repo": "control",
+          "id": "d1-query-idempotency",
+          "source": "contract/definitions/d1-query-idempotency.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "management-reads-d1",
           "source": "contract/definitions/management-reads-d1.v1.json"
         },
@@ -3756,6 +3771,13 @@
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.null",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.omit",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.params[].null",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.params[].omit",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.above-max-length",
@@ -6646,6 +6668,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/notifications/channels/{channelId}/reveal-secret",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/notifications/channels/{channelId}/rotate-secret",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6657,6 +6684,11 @@
         },
         {
           "key": "POST /api/v1/teams/{teamId}/notifications/channels",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -6677,7 +6709,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "notifications-secret-reveal",
+          "source": "contract/definitions/notifications-secret-reveal.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_notifications_channels_channelId.body.enabled.null",

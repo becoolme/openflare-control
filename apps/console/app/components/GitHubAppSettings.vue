@@ -223,7 +223,17 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
     </div>
 
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="2" /></div>
-    <div v-else-if="error" class="muted" style="padding: 14px 16px">{{ error }}</div>
+    <div v-else-if="error" class="muted" role="alert" style="padding: 14px 16px"
+      >{{ error }}
+      <UiButton
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        :disabled="loading"
+        @click="emit('refresh')"
+        >{{ t('common.retry') }}</UiButton
+      ></div
+    >
     <div v-else-if="apps.length === 0" class="muted" style="padding: 14px 16px">
       {{ t('githubApp.empty') }}
     </div>

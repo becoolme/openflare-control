@@ -1014,7 +1014,7 @@ export interface ComposeFieldDiff {
 export interface ComposePreviewService {
   name: string
   composeName: string
-  action: 'create' | 'conflict'
+  action: 'create' | 'resume' | 'conflict'
   changes: ComposeFieldDiff[]
   service: ComposeServicePreview
 }
@@ -1161,10 +1161,81 @@ export interface CatalogTemplateRecipeInfo {
   settings: CatalogTemplateSetting[]
 }
 
+export interface CatalogStackServiceInfo {
+  key: string
+  primary?: boolean
+  dependsOn: string[]
+  recipe: CatalogTemplateRecipeInfo
+}
+
 export interface CatalogTemplateDetail extends CatalogTemplateSummary {
   features?: Record<string, unknown>
   diagnostics?: CatalogTemplateReason[]
   recipe?: CatalogTemplateRecipeInfo
+  /** Multi-service templates carry `stack` instead of a top-level `recipe`. */
+  stack?: { services: CatalogStackServiceInfo[] }
+}
+
+/** One deployable unit of a catalog template. Single-service templates yield
+ * one group with a `null` key; stacks yield one group per service. */
+export interface CatalogRecipeGroup {
+  key: string | null
+  primary: boolean
+  dependsOn: string[]
+  recipe: CatalogTemplateRecipeInfo
+}
+
+export function catalogRecipeGroups(detail: CatalogTemplateDetail | null): CatalogRecipeGroup[] {
+  if (!detail) return []
+  if (detail.stack)
+    return detail.stack.services.map((service) => ({
+      key: service.key,
+      primary: service.primary === true,
+      dependsOn: service.dependsOn,
+      recipe: service.recipe,
+    }))
+  return detail.recipe ? [{ key: null, primary: true, dependsOn: [], recipe: detail.recipe }] : []
+}
+
+export function catalogIsStack(detail: CatalogTemplateDetail | null): boolean {
+  return !!detail?.stack
+}
+
+/** Container names a create will produce: the primary is the app name, every
+ * other service is `${name}-${key}`. The primary is listed first. */
+export function catalogContainerNames(
+  name: string,
+  detail: CatalogTemplateDetail | null
+): string[] {
+  const groups = catalogRecipeGroups(detail)
+  const primary = groups.find((group) => group.primary)
+  return [
+    name,
+    ...groups
+      .filter((group) => group !== primary && group.key)
+      .map((group) => `${name}-${group.key}`),
+  ]
+}
+
+export interface CatalogDomainRequestRef {
+  /** Key into `CatalogDraft.domains`: the port name, prefixed by the service for stacks. */
+  draftKey: string
+  service: string | null
+  portName: string
+  requestedHost: string
+}
+
+export function catalogDomainRequests(
+  detail: CatalogTemplateDetail | null
+): CatalogDomainRequestRef[] {
+  return catalogRecipeGroups(detail).flatMap((group) =>
+    group.recipe.domainRequests.map((request) => ({
+      draftKey: group.key ? `${group.key}/${request.portName}` : request.portName,
+      service: group.key,
+      portName: request.portName,
+      requestedHost: request.requestedHost,
+    }))
+  )
 }
 
 export interface AppCatalogResponse {
@@ -1191,6 +1262,8 @@ export interface CatalogDraft {
   /** Keyed by the catalog port name. */
   domains: Record<string, string>
   instancePreset: CatalogInstancePreset
+  /** Per-service inputs of a stack template; empty for single-service templates. */
+  services: Record<string, { values: Record<string, string>; volumes: Record<string, number> }>
 }
 
 export function emptyCatalogDraft(): CatalogDraft {
@@ -1204,6 +1277,7 @@ export function emptyCatalogDraft(): CatalogDraft {
     domainMode: 'auto',
     domains: {},
     instancePreset: 'template',
+    services: {},
   }
 }
 
@@ -1214,16 +1288,23 @@ export function catalogDraftFor(
   prev?: Partial<CatalogDraft>
 ): CatalogDraft {
   const settings: Record<string, string> = {}
-  for (const setting of detail.recipe?.settings ?? []) {
-    settings[setting.key] =
-      !setting.generated && !setting.sensitive && !setting.inputPlaceholder
-        ? (setting.defaultValue ?? '')
-        : ''
-  }
   const volumes: Record<string, number> = {}
-  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = volume.sizeGb
+  const services: CatalogDraft['services'] = {}
+  for (const group of catalogRecipeGroups(detail)) {
+    const values: Record<string, string> = group.key ? {} : settings
+    const sizes: Record<string, number> = group.key ? {} : volumes
+    for (const setting of group.recipe.settings) {
+      values[setting.key] =
+        !setting.generated && !setting.sensitive && !setting.inputPlaceholder
+          ? (setting.defaultValue ?? '')
+          : ''
+    }
+    for (const volume of group.recipe.volumes) sizes[volume.name] = volume.sizeGb
+    if (group.key) services[group.key] = { values, volumes: sizes }
+  }
+  const requests = catalogDomainRequests(detail)
   const domains: Record<string, string> = {}
-  for (const request of detail.recipe?.domainRequests ?? []) domains[request.portName] = ''
+  for (const request of requests) domains[request.draftKey] = ''
   return {
     name: prev?.name || detail.id,
     project: prev?.project ?? '',
@@ -1231,9 +1312,10 @@ export function catalogDraftFor(
     templateId: detail.id,
     settings,
     volumes,
-    domainMode: detail.recipe?.domainRequests.length ? 'auto' : 'internal',
+    domainMode: requests.length ? 'auto' : 'internal',
     domains,
     instancePreset: 'template',
+    services,
   }
 }
 
@@ -1265,33 +1347,44 @@ export function catalogDraftErrors(
     errors.push('Choose a catalog template.')
     return errors
   }
-  if (!detail.available || !detail.recipe)
+  const groups = catalogRecipeGroups(detail)
+  if (!detail.available || !groups.length)
     errors.push('This template cannot be deployed on this cell.')
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
+  else if (catalogIsStack(detail)) {
+    for (const container of catalogContainerNames(d.name, detail))
+      if (container.length > 63)
+        errors.push(`Service container name ${container} is longer than 63 characters.`)
+  }
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))
     errors.push('Environment name must be a lowercase DNS label.')
-  for (const setting of detail.recipe?.settings ?? []) {
-    if (
-      setting.required &&
-      setting.editable &&
-      !setting.generated &&
-      (d.settings[setting.key] ?? '') === ''
-    )
-      errors.push(`Setting ${setting.key} is required.`)
-  }
-  for (const volume of detail.recipe?.volumes ?? []) {
-    const size = d.volumes[volume.name]
-    if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
-      errors.push(`Volume ${volume.name} size must be between 1 and 100 GB.`)
+  for (const group of groups) {
+    const values = group.key ? (d.services[group.key]?.values ?? {}) : d.settings
+    const sizes = group.key ? (d.services[group.key]?.volumes ?? {}) : d.volumes
+    const scope = group.key ? `${group.key}: ` : ''
+    for (const setting of group.recipe.settings) {
+      if (
+        setting.required &&
+        setting.editable &&
+        !setting.generated &&
+        (values[setting.key] ?? '') === ''
+      )
+        errors.push(`${scope}Setting ${setting.key} is required.`)
+    }
+    for (const volume of group.recipe.volumes) {
+      const size = sizes[volume.name]
+      if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
+        errors.push(`${scope}Volume ${volume.name} size must be between 1 and 100 GB.`)
+    }
   }
   if (d.domainMode === 'custom') {
     const seen = new Set<string>()
-    for (const request of detail.recipe?.domainRequests ?? []) {
-      const raw = d.domains[request.portName] ?? ''
+    for (const request of catalogDomainRequests(detail)) {
+      const raw = d.domains[request.draftKey] ?? ''
       const host = raw.trim().toLowerCase()
       if (!validHostnameText(host))
         errors.push(`Domain for port ${request.portName} must be a valid hostname.`)
@@ -1302,21 +1395,49 @@ export function catalogDraftErrors(
   return errors
 }
 
+function catalogValueOverrides(
+  recipe: CatalogTemplateRecipeInfo,
+  current: Record<string, string>
+): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const setting of recipe.settings) {
+    if (!setting.editable) continue
+    const value = current[setting.key] ?? ''
+    if (setting.generated || setting.sensitive || setting.inputPlaceholder) {
+      if (value !== '') values[setting.key] = value
+    } else if (value !== (setting.defaultValue ?? '')) values[setting.key] = value
+  }
+  return values
+}
+
 /** Body for an application catalog `POST …/containers`. Blank generated and
  * sensitive fields are omitted so the plane uses the recipe default or creates
  * the helper value; changing a static default to blank is still sent as an
  * explicit blank override. */
 export function catalogPayload(d: CatalogDraft, detail: CatalogTemplateDetail) {
+  const stack = catalogIsStack(detail)
   const values: Record<string, string> = {}
-  for (const setting of detail.recipe?.settings ?? []) {
-    if (!setting.editable) continue
-    const value = d.settings[setting.key] ?? ''
-    if (setting.generated || setting.sensitive || setting.inputPlaceholder) {
-      if (value !== '') values[setting.key] = value
-    } else if (value !== (setting.defaultValue ?? '')) values[setting.key] = value
-  }
   const volumes: Record<string, number> = {}
-  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = d.volumes[volume.name]!
+  const services: Record<
+    string,
+    { values?: Record<string, string>; volumes?: Record<string, number> }
+  > = {}
+  for (const group of catalogRecipeGroups(detail)) {
+    if (group.key) {
+      const input = d.services[group.key]
+      const serviceValues = catalogValueOverrides(group.recipe, input?.values ?? {})
+      const serviceVolumes: Record<string, number> = {}
+      for (const volume of group.recipe.volumes)
+        serviceVolumes[volume.name] = input?.volumes[volume.name] ?? volume.sizeGb
+      services[group.key] = {
+        ...(Object.keys(serviceValues).length ? { values: serviceValues } : {}),
+        ...(Object.keys(serviceVolumes).length ? { volumes: serviceVolumes } : {}),
+      }
+    } else {
+      Object.assign(values, catalogValueOverrides(group.recipe, d.settings))
+      for (const volume of group.recipe.volumes) volumes[volume.name] = d.volumes[volume.name]!
+    }
+  }
   const preset = INSTANCE_PRESETS.find((entry) => entry.id === d.instancePreset)
   return {
     name: d.name,
@@ -1326,12 +1447,14 @@ export function catalogPayload(d: CatalogDraft, detail: CatalogTemplateDetail) {
     templateInput: {
       ...(Object.keys(values).length ? { values } : {}),
       ...(Object.keys(volumes).length ? { volumes } : {}),
+      ...(stack ? { services } : {}),
       autoDomain: d.domainMode === 'auto',
       ...(d.domainMode === 'custom'
         ? {
-            domains: (detail.recipe?.domainRequests ?? []).map((request) => ({
-              hostname: (d.domains[request.portName] ?? '').trim().toLowerCase(),
+            domains: catalogDomainRequests(detail).map((request) => ({
+              hostname: (d.domains[request.draftKey] ?? '').trim().toLowerCase(),
               portName: request.portName,
+              ...(request.service ? { service: request.service } : {}),
             })),
           }
         : {}),

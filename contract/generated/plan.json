@@ -92,7 +92,7 @@
             "apps/plane/src/standaloneContainers.e2e.test.ts",
             "apps/plane/src/appCatalog.unit.test.ts"
           ],
-          "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them."
+          "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them. Multi-service templates return stack.services[] (key, primary, dependsOn, recipe) instead of a top-level recipe; settings whose value embeds a stack-shared or serviceHost token are also non-editable. The list marks a stack available only when every service is deployable on the cell."
         }
       ],
       "responseCoverage": [
@@ -181,6 +181,29 @@
             "template.recipe.volumes[].readOnly",
             "template.recipe.volumes[].sizeGb",
             "template.serviceCount",
+            "template.stack.services[].dependsOn[]",
+            "template.stack.services[].key",
+            "template.stack.services[].primary",
+            "template.stack.services[].recipe.autoDomain",
+            "template.stack.services[].recipe.domainRequests[].path",
+            "template.stack.services[].recipe.domainRequests[].portName",
+            "template.stack.services[].recipe.domainRequests[].requestedHost",
+            "template.stack.services[].recipe.image",
+            "template.stack.services[].recipe.ports[].containerPort",
+            "template.stack.services[].recipe.ports[].name",
+            "template.stack.services[].recipe.ports[].protocol",
+            "template.stack.services[].recipe.settings[].defaultValue",
+            "template.stack.services[].recipe.settings[].editable",
+            "template.stack.services[].recipe.settings[].generated",
+            "template.stack.services[].recipe.settings[].inputPlaceholder",
+            "template.stack.services[].recipe.settings[].key",
+            "template.stack.services[].recipe.settings[].kind",
+            "template.stack.services[].recipe.settings[].required",
+            "template.stack.services[].recipe.settings[].sensitive",
+            "template.stack.services[].recipe.volumes[].mountPath",
+            "template.stack.services[].recipe.volumes[].name",
+            "template.stack.services[].recipe.volumes[].readOnly",
+            "template.stack.services[].recipe.volumes[].sizeGb",
             "template.status",
             "template.tags[]",
             "template.unavailableReason",
@@ -3677,7 +3700,6 @@
             "connection.public",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
-            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3685,6 +3707,7 @@
             "container.publicPorts[].listener.state",
             "container.publicPorts[].openToInternet",
             "container.publicPorts[].portName",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].status",
             "container.publicPorts[].updatedAt",
             "container.template.connection.cli",
@@ -3692,10 +3715,91 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
-            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
+            "container.template.unverifiedConnectionPort",
             "generatedSecrets[].name",
-            "generatedSecrets[].value"
+            "generatedSecrets[].service",
+            "generatedSecrets[].value",
+            "services[].container.activeDeploymentId",
+            "services[].container.cellId",
+            "services[].container.containerId",
+            "services[].container.createdAt",
+            "services[].container.environmentId",
+            "services[].container.environmentName",
+            "services[].container.hostnames[].certExpiresAt",
+            "services[].container.hostnames[].hostname",
+            "services[].container.hostnames[].kind",
+            "services[].container.hostnames[].portName",
+            "services[].container.hostnames[].preemption",
+            "services[].container.hostnames[].status",
+            "services[].container.hostnames[].tlsActionRequired",
+            "services[].container.hostnames[].tlsCheckedAt",
+            "services[].container.hostnames[].tlsError",
+            "services[].container.hostnames[].tlsErrorKind",
+            "services[].container.hostnames[].tlsNextRetryAt",
+            "services[].container.hostnames[].tlsStale",
+            "services[].container.hostnames[].tlsStatus",
+            "services[].container.hostnames[].verification.expiresAt",
+            "services[].container.hostnames[].verification.name",
+            "services[].container.hostnames[].verification.value",
+            "services[].container.name",
+            "services[].container.projectName",
+            "services[].container.publicPorts[].address",
+            "services[].container.publicPorts[].allowCidrs[]",
+            "services[].container.publicPorts[].createdAt",
+            "services[].container.publicPorts[].createdBy",
+            "services[].container.publicPorts[].hostPort",
+            "services[].container.publicPorts[].listener.error",
+            "services[].container.publicPorts[].listener.state",
+            "services[].container.publicPorts[].openToInternet",
+            "services[].container.publicPorts[].portName",
+            "services[].container.publicPorts[].showUnverifiedConnection",
+            "services[].container.publicPorts[].status",
+            "services[].container.publicPorts[].updatedAt",
+            "services[].container.rollbackRetention",
+            "services[].container.secrets[]",
+            "services[].container.status",
+            "services[].container.teamId",
+            "services[].container.template.connection.cli",
+            "services[].container.template.connection.internal",
+            "services[].container.template.connection.public",
+            "services[].container.template.id",
+            "services[].container.template.major",
+            "services[].container.template.passwordEnv",
+            "services[].container.template.unverifiedConnectionPort",
+            "services[].container.updatedAt",
+            "services[].deployment.active",
+            "services[].deployment.buildId",
+            "services[].deployment.cause",
+            "services[].deployment.createdAt",
+            "services[].deployment.createdBy",
+            "services[].deployment.deploymentId",
+            "services[].deployment.envKeys[]",
+            "services[].deployment.error.code",
+            "services[].deployment.error.message",
+            "services[].deployment.freezeState",
+            "services[].deployment.imageDigest",
+            "services[].deployment.preDeployBackups[].backupId",
+            "services[].deployment.preDeployBackups[].bytes",
+            "services[].deployment.preDeployBackups[].sha256",
+            "services[].deployment.preDeployBackups[].status",
+            "services[].deployment.preDeployBackups[].volumeId",
+            "services[].deployment.source",
+            "services[].deployment.sourceCommit",
+            "services[].deployment.sourceRef",
+            "services[].deployment.status",
+            "services[].deployment.tlsAudit.checkedAt",
+            "services[].deployment.tlsAudit.error",
+            "services[].deployment.tlsAudit.hostnames[].actionRequired",
+            "services[].deployment.tlsAudit.hostnames[].certExpiresAt",
+            "services[].deployment.tlsAudit.hostnames[].error",
+            "services[].deployment.tlsAudit.hostnames[].errorKind",
+            "services[].deployment.tlsAudit.hostnames[].hostname",
+            "services[].deployment.tlsAudit.hostnames[].status",
+            "services[].deployment.tlsAudit.status",
+            "services[].deployment.tlsAudit.version",
+            "services[].key",
+            "services[].name"
           ],
           "owner": "containers",
           "basis": {
@@ -4777,6 +4881,29 @@
         }
       ],
       "file": "d1-insights-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "d1-query-idempotency",
+      "version": 1,
+      "owner": "d1",
+      "inputCoverage": [
+        {
+          "operation": "d1.query.idempotency",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+          "io": "body",
+          "fields": [
+            "idempotencyKey"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/d1OpSerialization.e2e.test.ts exercises the real endpoint: sequential and racing retries with one key enqueue one EXECUTE op, the same key with a different payload is refused, and a new key is a new statement; derived parser replay covers the 1-256 character constraints"
+        }
+      ],
+      "file": "d1-query-idempotency.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -11801,6 +11928,43 @@
     },
     {
       "schemaVersion": 1,
+      "id": "notifications-secret-reveal",
+      "version": 1,
+      "owner": "notifications",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/notifications/channels/{channelId}/reveal-secret",
+          "method": "POST",
+          "path": "/api/v1/notifications/channels/{channelId}/reveal-secret",
+          "fields": [
+            "id",
+            "secret"
+          ],
+          "owner": "notifications",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/notifications.e2e.test.ts creates and rotates a webhook channel, re-reads the current secret through the audited reveal route, checks non-webhook rejection and confirms audit rows never contain the secret."
+        },
+        {
+          "operation": "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+          "fields": [
+            "id",
+            "secret"
+          ],
+          "owner": "notifications",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/notifications.e2e.test.ts exercises the team-scoped reveal after create and rotation; apps/plane/src/authz.e2e.test.ts pins viewer/other-team/API-key denial and apps/plane/src/stepUpEnforce.e2e.test.ts pins step-up enforcement."
+        }
+      ],
+      "file": "notifications-secret-reveal.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "observability-api",
       "version": 1,
       "owner": "observability",
@@ -16513,7 +16677,7 @@
         "apps/plane/src/standaloneContainers.e2e.test.ts",
         "apps/plane/src/appCatalog.unit.test.ts"
       ],
-      "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them."
+      "description": "Returns the public recipe settings schema for one compatible template. Concrete generated helper output and secret values are never served; hostname-backed settings are marked non-editable because the selected domain mode controls them. Multi-service templates return stack.services[] (key, primary, dependsOn, recipe) instead of a top-level recipe; settings whose value embeds a stack-shared or serviceHost token are also non-editable. The list marks a stack available only when every service is deployable on the cell."
     },
     {
       "id": "auth.sign-in",
@@ -150008,6 +150172,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150057,6 +150222,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150106,6 +150272,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150154,6 +150321,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150202,6 +150370,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150248,6 +150417,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150294,6 +150464,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150303,6 +150474,320 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -150335,6 +150820,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150373,6 +150859,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150415,6 +150902,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150460,6 +150948,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150505,6 +150994,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150549,6 +151039,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150593,6 +151084,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150635,6 +151127,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -150677,6 +151170,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "params": [
           "contract-param"
         ],
@@ -185534,6 +186028,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -185553,6 +186054,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -187347,6 +187859,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -187366,6 +187885,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -189156,6 +189686,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -189175,6 +189712,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -190957,6 +191505,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -190976,6 +191531,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -192771,6 +193337,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -192790,6 +193363,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -194576,6 +195160,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -194595,6 +195186,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -196386,6 +196988,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -196405,6 +197014,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -198191,6 +198811,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -198210,6 +198837,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -199996,6 +200634,13 @@
               }
             },
             {
+              "path": "templateInput.services.*",
+              "type": "object",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
               "path": "templateInput.domains[].hostname",
               "type": "string",
               "optional": false,
@@ -200015,6 +200660,17 @@
               "constraints": {
                 "minLength": 1,
                 "maxLength": 64
+              }
+            },
+            {
+              "path": "templateInput.domains[].service",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "minLength": 1,
+                "maxLength": 63
               }
             },
             {
@@ -220041,10 +220697,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220102,10 +220762,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220163,10 +220827,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220227,10 +220895,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220287,10 +220959,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220344,10 +221020,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220401,10 +221081,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220465,10 +221149,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220526,10 +221214,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220587,10 +221279,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220651,10 +221347,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220715,10 +221415,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220776,10 +221480,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220837,10 +221545,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220901,10 +221613,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -220965,10 +221681,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221026,10 +221746,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221087,10 +221811,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221151,10 +221879,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221219,10 +221951,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221287,10 +222023,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221352,10 +222092,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221417,10 +222161,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221477,10 +222225,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221534,10 +222286,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221591,10 +222347,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221655,10 +222415,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221719,10 +222483,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221783,10 +222551,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221846,10 +222618,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221909,10 +222685,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -221970,10 +222750,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222031,10 +222815,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222095,10 +222883,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222159,10 +222951,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222223,10 +223019,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222286,10 +223086,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222349,10 +223153,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222410,10 +223218,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222471,10 +223283,668 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.domains[].service.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.domains[].service",
+      "derivedField": {
+        "path": "templateInput.domains[].service",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.services.*",
+      "derivedField": {
+        "path": "templateInput.services.*",
+        "type": "object",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.services.*",
+      "derivedField": {
+        "path": "templateInput.services.*",
+        "type": "object",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
+            }
+          ],
+          "autoDomain": false
+        },
+        "instance": "lite"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.union-branch-2.templateInput.services.*.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "operationPart": "body",
+      "path": "templateInput.services.*",
+      "derivedField": {
+        "path": "templateInput.services.*",
+        "type": "object",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "name": "valid-name",
+        "project": "valid-name",
+        "environment": "valid-name",
+        "template": {
+          "source": "catalog",
+          "id": "valid"
+        },
+        "templateInput": {
+          "values": {
+            "contractkey": "valid"
+          },
+          "volumes": {
+            "contractkey": 1
+          },
+          "services": {
+            "contractkey": {}
+          },
+          "domains": [
+            {
+              "hostname": "valid",
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222534,10 +224004,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222594,10 +224068,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222654,10 +224132,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222722,10 +224204,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222790,10 +224276,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222858,10 +224348,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222925,10 +224419,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -222992,10 +224490,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -223057,10 +224559,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -223122,10 +224628,14 @@
           "volumes": {
             "contractkey": 1
           },
+          "services": {
+            "contractkey": {}
+          },
           "domains": [
             {
               "hostname": "valid",
-              "portName": "valid"
+              "portName": "valid",
+              "service": "valid"
             }
           ],
           "autoDomain": false
@@ -420866,7 +422376,11 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2",
+            "workflow",
+            "queue"
           ]
         },
         "values": [
@@ -420876,7 +422390,11 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2",
+          "workflow",
+          "queue"
         ]
       },
       "base": {
@@ -420945,7 +422463,11 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2",
+            "workflow",
+            "queue"
           ]
         },
         "values": [
@@ -420955,7 +422477,11 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2",
+          "workflow",
+          "queue"
         ]
       },
       "base": {
@@ -421021,7 +422547,11 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2",
+            "workflow",
+            "queue"
           ]
         },
         "values": [
@@ -421031,7 +422561,11 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2",
+          "workflow",
+          "queue"
         ]
       },
       "base": {
@@ -421097,7 +422631,11 @@
             "kv-d1",
             "cron",
             "durable-object",
-            "container"
+            "container",
+            "analytics-engine",
+            "r2",
+            "workflow",
+            "queue"
           ]
         },
         "values": [
@@ -421107,7 +422645,11 @@
           "kv-d1",
           "cron",
           "durable-object",
-          "container"
+          "container",
+          "analytics-engine",
+          "r2",
+          "workflow",
+          "queue"
         ]
       },
       "base": {

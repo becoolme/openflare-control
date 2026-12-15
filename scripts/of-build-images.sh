@@ -32,6 +32,8 @@
 # override and is meant for local, never-pushed builds):
 #   - OF_RUST_IMAGE / OF_DEBIAN_IMAGE (build-arg RUST_IMAGE /
 #     DEBIAN_IMAGE) must be pinned `name@sha256:<64 hex>`.
+#   - the Dockerfile frontend passed as BUILDKIT_SYNTAX is fixed to a pinned
+#     `name@sha256:<64 hex>` reference for every bake target.
 #   - WORKERD_SOURCE=image requires WORKERD_IMAGE pinned by digest.
 #   - WORKERD_SOURCE=file: the caller-supplied --workerd-sha256 must equal
 #     the in-repo per-arch `binarySha256` in deploy/docker/workerd.lock;
@@ -108,6 +110,11 @@ if [ "${WORKERD_SOURCE:-file}" = "file" ] && [ -z "$WORKERD_SHA256" ]; then
 fi
 
 PIN_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
+# The runtime Dockerfiles live in the pinned openflare repository, outside
+# this repository's syntax-directive inventory. Force the same digest-pinned
+# frontend for the whole bake so those release builds never re-resolve
+# docker/dockerfile:1 at build time.
+DOCKERFILE_FRONTEND='docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183'
 RUST_IMAGE_ARG="${OF_RUST_IMAGE:-}"
 DEBIAN_IMAGE_ARG="${OF_DEBIAN_IMAGE:-}"
 WORKERD_IMAGE_ARG="${WORKERD_IMAGE:-}"
@@ -122,6 +129,7 @@ require_pin() {
   echo "FATAL: ${label} must be pinned as name@sha256:<64 hex> (got '${value}'); set ALLOW_UNPINNED=1 only for local builds" >&2
   exit 2
 }
+require_pin OF_DOCKERFILE_FRONTEND "$DOCKERFILE_FRONTEND"
 require_pin OF_RUST_IMAGE "$RUST_IMAGE_ARG"
 require_pin OF_DEBIAN_IMAGE "$DEBIAN_IMAGE_ARG"
 if [ "${WORKERD_SOURCE:-file}" = "image" ]; then
@@ -169,9 +177,10 @@ trap 'rm -rf "$META_DIR"' EXIT
 node - "$CTX" "$REGISTRY" "$TAG" "$SOURCE_SHA" "$PLATFORM" "$PUSH" \
      "$RUST_IMAGE_ARG" "$DEBIAN_IMAGE_ARG" "$WORKERD_IMAGE_ARG" \
      "${WORKERD_SOURCE:-file}" "${WORKERD_SHA256:-unused}" \
-     "${OF_CACHE_FROM:-}" "${OF_CACHE_TO:-}" "$PUSH_BY_DIGEST" <<'BAKEEOF' > "${META_DIR}/bake.json"
+     "${OF_CACHE_FROM:-}" "${OF_CACHE_TO:-}" "$PUSH_BY_DIGEST" \
+     "$DOCKERFILE_FRONTEND" <<'BAKEEOF' > "${META_DIR}/bake.json"
 // argv[1] is '-' for stdin scripts — real arguments start at index 2.
-const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo, pushByDigest] =
+const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo, pushByDigest, dockerfileFrontend] =
   process.argv.slice(2);
 const labels = {
   'org.opencontainers.image.version': tag,
@@ -179,7 +188,7 @@ const labels = {
   'org.opencontainers.image.source': 'https://github.com/becoolme/openflare',
   'openflare.contract_rev': sha,
 };
-const args = {};
+const args = { BUILDKIT_SYNTAX: dockerfileFrontend };
 if (rust) args.RUST_IMAGE = rust;
 if (debian) args.DEBIAN_IMAGE = debian;
 if (workerdImage) args.WORKERD_IMAGE = workerdImage;
