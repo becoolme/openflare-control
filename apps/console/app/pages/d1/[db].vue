@@ -482,7 +482,7 @@ async function submitCreate() {
         </section>
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.boundWorkers') }}</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">{{ t('d1db.settingsLink') }}</NuxtLink></div>
-          <div v-if="workersError" class="d1-pad" style="color: var(--err); font-size: 12.5px">{{ workersError }}</div>
+          <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">{{ t('common.retry') }}</UiButton></div>
           <div v-else-if="workers && workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
           <div v-else-if="workers" class="d1-chips">
             <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
@@ -602,7 +602,7 @@ async function submitCreate() {
     <D1Transfer v-else-if="tab === 'transfer'" :key="db.database_id" :cell="activeCell" :db="db" />
 
     <!-- ============ settings ============ -->
-    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" />
+    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" @retry-workers="loadWorkers" />
     </template>
 
     <!-- cell / raw json viewer -->

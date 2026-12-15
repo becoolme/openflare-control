@@ -211,7 +211,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('hyperdrive.table.config') }}</th><th>{{ t('hyperdrive.table.origin') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.table.credentials') }}</th><th>{{ t('hyperdrive.table.cache') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">

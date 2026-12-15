@@ -8,6 +8,7 @@ import type { CellReportInstanceSet, CellReportResources } from '../cellReport.j
 import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
 import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
+import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
 
 /** Query-metrics chart windows, the same periods resource history offers. */
 const queryPeriods = new Map([
@@ -402,6 +403,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const stale = !stats || Date.now() - stats.sampledAtMs > R2_STATS_TTL_MS
     let pending = false
     let opError: string | null = null
+    let waited = false
     if ((refresh || stale) && waitMs > 0) {
       const [cellRow] = await rows(deps, 'select capabilities from plane_cells where cell_id=$1', [
         cell,
@@ -441,6 +443,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           }
         )
         pending = true
+        // Any outcome of the wait path (completed, failed or still
+        // pending) is re-authorized below before it is returned.
+        waited = true
         const deadline = Date.now() + waitMs
         while (Date.now() < deadline) {
           const [op] = await rows(
@@ -466,6 +471,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         opError = 'cell does not advertise the r2 capability'
       }
     }
+    // A scan result learned only after waiting must not reach a key that
+    // was revoked, narrowed or expired while the handler waited on the
+    // cell (the same recheck the unified ops poll applies).
+    if (waited) await reauthorizeApiKeyAfterWait(c, deps)
     const sampleIsStale = stats ? Date.now() - stats.sampledAtMs > R2_STATS_TTL_MS : null
     return c.json({
       data: {

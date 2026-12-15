@@ -35,6 +35,17 @@ export class ContainerUploadArchiveError extends Error {
   }
 }
 
+/** The preview was cancelled before it finished — the caller aborted (its
+ * deadline fired or the HTTP client disconnected) instead of the archive
+ * being refused. Kept distinct from `ContainerUploadArchiveError` so callers
+ * do not report a cancellation as a malformed upload. */
+export class ContainerUploadDetectionAbortedError extends Error {
+  constructor(message = 'Build context detection preview was cancelled') {
+    super(message)
+    this.name = 'ContainerUploadDetectionAbortedError'
+  }
+}
+
 export interface ContainerUploadDetectionOptions {
   /** Decompressed tar bytes accepted before the archive is refused. */
   maxExpandedBytes?: number
@@ -42,6 +53,12 @@ export interface ContainerUploadDetectionOptions {
   maxEntries?: number
   /** Per-file capture cap for the detector allowlist and Dockerfile. */
   maxReadBytes?: number
+  /** Cancellation from the caller: an overall deadline, an HTTP client
+   * disconnect, or both combined by the caller. Firing it destroys the
+   * source and gunzip streams so a pending read settles at once instead of
+   * inflating to the decompressed cap; the detection rejects with
+   * {@link ContainerUploadDetectionAbortedError}. */
+  signal?: AbortSignal
 }
 
 export interface ContainerUploadDetectionResult {
@@ -280,13 +297,34 @@ export async function detectUploadedAppBuild(
   const maxEntries = options.maxEntries ?? APP_BUILD_MAX_FILES
   const maxReadBytes = options.maxReadBytes ?? DEFAULT_CONTAINER_UPLOAD_MAX_READ_BYTES
 
+  const signal = options.signal
+  if (signal?.aborted) {
+    source.destroy()
+    throw new ContainerUploadDetectionAbortedError()
+  }
+
   const gunzip = createGunzip()
   let sourceError: unknown
+  let abortError: ContainerUploadDetectionAbortedError | null = null
   const onSourceError = (error: unknown) => {
     sourceError = error
     gunzip.destroy(error instanceof Error ? error : new Error(String(error)))
   }
+  // Cancellation destroys both streams (without an error argument, so no
+  // stream emits an `error` nobody is listening for): a pending chunk read
+  // settles at once instead of waiting for a stalled source or inflating on
+  // to the decompressed cap, and `abortError` — checked before the generic
+  // invalid-archive conversion below — is what the caller sees, however the
+  // interrupted read surfaces (clean EOF, truncated entry, or rejection).
+  const onAbort = () => {
+    if (abortError) return
+    abortError = new ContainerUploadDetectionAbortedError()
+    source.destroy()
+    gunzip.destroy()
+  }
   source.once('error', onSourceError)
+  signal?.addEventListener('abort', onAbort, { once: true })
+  if (signal?.aborted) onAbort()
   source.pipe(gunzip)
 
   const reader = new ByteReader(cappedChunks(gunzip, maxExpandedBytes))
@@ -356,22 +394,36 @@ export async function detectUploadedAppBuild(
     }
     if (pending.path !== null || pending.size !== null)
       throw invalid('tar archive ends with an unapplied extended header')
+    // The abort may land after the last read (the streams are already at
+    // EOF): a cancelled preview must not return a plan as if it completed.
+    if (abortError) throw abortError
+    if (signal?.aborted) throw new ContainerUploadDetectionAbortedError()
   } catch (error) {
+    if (abortError) throw abortError
+    if (signal?.aborted) throw new ContainerUploadDetectionAbortedError()
     if (sourceError) throw sourceError
     if (error instanceof ContainerUploadArchiveError) throw error
     throw invalid('Build context is not a valid gzip-compressed tar archive')
   } finally {
+    signal?.removeEventListener('abort', onAbort)
     source.off('error', onSourceError)
     gunzip.destroy()
     source.destroy()
     await reader.close().catch(() => undefined)
   }
 
+  if (abortError) throw abortError
+  if (signal?.aborted) throw new ContainerUploadDetectionAbortedError()
+
   const fileList = [...files]
   const plan = await planAppBuild({
     files: fileList,
     read: async (path) => contents.get(path) ?? null,
   })
+  // The abort listener was removed with the streams above, so an abort that
+  // landed while the plan was being built is only visible on the signal.
+  if (abortError) throw abortError
+  if (signal?.aborted) throw new ContainerUploadDetectionAbortedError()
   const dockerfilePresent = fileList.includes('Dockerfile')
   const dockerfile = dockerfilePresent ? (contents.get('Dockerfile') ?? null) : null
   const detectionPort = plan.ok ? plan.plan.port : null

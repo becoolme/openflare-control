@@ -435,5 +435,33 @@ describe('SecurityStepUp', () => {
     await panel.get('[data-test="step-up-preset-off"]').trigger('click')
     await flushPromises()
     expect(panel.get('[data-test="step-up-policy-error"]').text()).toContain('cancelled')
+    // An action failure is not an initial-load failure: no Retry reload.
+    expect(panel.findAll('button').some((b) => b.text().trim() === 'Retry')).toBe(false)
+  })
+
+  it('retries the initial load in place after a transient failure', async () => {
+    let actionsCalls = 0
+    api.mockImplementation(
+      async (path: string, options: { method?: string; body?: PolicyBody } = {}) => {
+        if (path === '/api/v1/auth/step-up/actions') {
+          actionsCalls += 1
+          if (actionsCalls === 1) throw new Error('step-up catalog down')
+          return catalog
+        }
+        if (path === '/api/v1/auth/step-up/policy' && !options.method) return policy()
+        throw new Error('unexpected ' + path)
+      }
+    )
+    const panel = mount(SecurityStepUp, { global })
+    await flushPromises()
+    expect(panel.get('[data-test="step-up-policy-error"]').text()).toContain('step-up catalog down')
+    await panel
+      .findAll('button')
+      .find((b) => b.text().trim() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(actionsCalls).toBe(2)
+    expect(panel.find('[data-test="step-up-policy-error"]').exists()).toBe(false)
+    expect(panel.find('[data-test="step-up-preset-recommended"]').exists()).toBe(true)
   })
 })

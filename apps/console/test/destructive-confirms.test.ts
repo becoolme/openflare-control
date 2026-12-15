@@ -268,6 +268,29 @@ describe('destructive confirmations', () => {
     })
   })
 
+  it('EnvVarsSecrets attaches an invalid variable name to its input and focuses it', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [], secretKeys: [] },
+      global,
+      attachTo: document.body,
+    })
+    const addVar = wrapper.findAll('button').find((b) => b.text() === 'Add var')!
+    await addVar.trigger('click')
+    await flushPromises()
+
+    const key = wrapper.get('input[aria-label="Variable name"]')
+    expect(key.attributes('aria-invalid')).toBe('true')
+    const describedBy = key.attributes('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(wrapper.get(`#${describedBy}`).text()).toContain('Var keys start with a letter')
+    expect(focusSpy).toHaveBeenCalled()
+    expect(api).not.toHaveBeenCalled()
+    focusSpy.mockRestore()
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
   it('MemberWorker guards reloading a dirty editor and confirms publishing', async () => {
     api.mockImplementation(async (path: string) => {
       if (path.endsWith('/deployment-state')) return { activeVersionId: 'v1' }

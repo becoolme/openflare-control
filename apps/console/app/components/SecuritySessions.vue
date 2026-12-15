@@ -28,9 +28,21 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
+const initialLoadFailed = ref(false)
+async function loadInitial() {
+  initialLoadFailed.value = false
+  return run(async () => {
+    try {
+      await reload()
+    } catch (e) {
+      initialLoadFailed.value = true
+      throw e
+    }
+  })
+}
 onMounted(async () => {
   await refreshAuth()
-  if (!legacyBasicAuth.value) await run(reload)
+  if (!legacyBasicAuth.value) await loadInitial()
 })
 
 const others = computed(() => sessions.value.filter((s) => !s.current).length)
@@ -205,7 +217,15 @@ async function revokeOthers() {
       class="pnl-note"
       role="alert"
       style="color: var(--err)"
-      >{{ error }}</p
+      >{{ error }}
+      <UiButton
+        v-if="initialLoadFailed"
+        size="sm"
+        :disabled="busy"
+        style="margin-left: 10px"
+        @click="loadInitial"
+        >Retry</UiButton
+      ></p
     >
     <p v-else-if="note" ref="feedbackEl" tabindex="-1" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />

@@ -64,6 +64,7 @@ function mountManager(props: Record<string, unknown> = {}) {
       dialogOpen: false,
       editing: false,
       formError: null,
+      fieldErrors: {},
       installationId: '',
       appId: '',
       accountLogin: '',
@@ -326,6 +327,23 @@ describe('GitInstallations', () => {
     const allOptions = wrapper.findAll('option').map((option) => option.text())
     expect(options).toEqual(['Organization', 'User'])
     expect(allOptions).toEqual(['Organization', 'User', 'ACTIVE', 'SUSPENDED', 'REMOVED'])
+  })
+
+  it('associates a field error with its control and reports edits to the parent', async () => {
+    const wrapper = mountManager({
+      dialogOpen: true,
+      fieldErrors: { privateKeySecretRef: 'Invalid request: privateKeySecretRef' },
+    })
+    const input = wrapper.get('#git-installation-private-key-secret-ref')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(
+      'git-installation-private-key-secret-ref-error'
+    )
+    expect(wrapper.get('#git-installation-private-key-secret-ref-error').text()).toBe(
+      'Invalid request: privateKeySecretRef'
+    )
+    await input.setValue('file:/run/secrets/github_app_private_key')
+    expect(wrapper.emitted('clearField')).toEqual([['privateKeySecretRef']])
   })
 
   it('shows form validation and server errors inside the dialog', () => {

@@ -365,6 +365,13 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.getByLabel('Label').fill(`none-${suffix}`)
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect.poll(() => page.getByText('Select at least one permission').isVisible()).toBe(true)
+    await page.waitForFunction(() => document.activeElement?.id === 'api-key-permission-first')
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-invalid')).toBe(
+      'true'
+    )
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-describedby')).toBe(
+      'api-key-scopes-error'
+    )
 
     // ---- full access
     await page.getByLabel('Label').fill(`full-${suffix}`)
