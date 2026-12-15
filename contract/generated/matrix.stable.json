@@ -6964,7 +6964,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations.",
+          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
           "fields": [
             "expiresAt",
             "kind",
@@ -6982,7 +6982,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior.",
+          "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises the publish route and apps/plane/src/publish.test.ts covers signed publication revision behavior.",
           "fields": [
             "cause",
             "versionId",
@@ -6998,7 +6998,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion.",
+          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion.",
           "fields": [
             "endpoints[]"
           ],
@@ -7012,7 +7012,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests.",
+          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior.",
           "fields": [
             "status"
           ],
@@ -7042,7 +7042,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion.",
+          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion.",
           "fields": [
             "deleted"
           ],
@@ -7068,7 +7068,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations.",
+          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
           "fields": [
             "channel",
             "id",
@@ -7083,7 +7083,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior.",
+          "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises the publish route and apps/plane/src/publish.test.ts covers signed publication revision behavior.",
           "fields": [
             "revision"
           ],
@@ -7096,7 +7096,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/bundles.ts verifies digest-addressed runtime bundle bytes before storing them; apps/plane/src/bundleStore.test.ts and apps/plane/src/publish.test.ts cover bundle object storage and publication use.",
+          "evidence": "apps/plane/src/admin/bundles.ts verifies digest-addressed runtime bundle bytes before storing them; apps/plane/src/adminRoutes.test.ts exercises upload validation, while apps/plane/src/bundleStore.test.ts and apps/plane/src/publish.test.ts cover bundle object storage and publication use.",
           "fields": [
             "bytes",
             "digest"
@@ -7110,7 +7110,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion.",
+          "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion.",
           "fields": [
             "cellId",
             "endpoints[]",
@@ -7125,7 +7125,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests.",
+          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior.",
           "fields": [
             "cellId",
             "status"
@@ -15469,7 +15469,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "backend",
             "teamId",
@@ -15485,7 +15485,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "hostname"
           ],
@@ -15499,7 +15499,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "credentials.accessKeyId",
             "credentials.secretAccessKey",
@@ -15532,7 +15532,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "enabled"
           ],
@@ -15610,7 +15610,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "<root>"
           ],
@@ -15623,7 +15623,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "deleted"
           ],
@@ -15725,7 +15725,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "opId",
             "prefix"
@@ -15739,7 +15739,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "opId",
             "queued"
@@ -15772,7 +15772,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts and apps/plane/src/r2PublicDomains.e2e.test.ts exercise backend probes, public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "enabled"
           ],

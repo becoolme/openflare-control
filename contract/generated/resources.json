@@ -103,13 +103,13 @@
         },
         {
           "repo": "control",
-          "id": "cell-protocol-typed",
-          "source": "contract/definitions/cell-protocol-typed.v1.json"
+          "id": "extended-binding-smokes",
+          "source": "contract/definitions/extended-binding-smokes.v1.json"
         },
         {
           "repo": "control",
-          "id": "extended-binding-smokes",
-          "source": "contract/definitions/extended-binding-smokes.v1.json"
+          "id": "storage-lifecycle-typed",
+          "source": "contract/definitions/storage-lifecycle-typed.v1.json"
         }
       ],
       "bindingScenarios": [

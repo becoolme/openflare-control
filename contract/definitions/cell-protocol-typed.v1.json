@@ -26,7 +26,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations."
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/publish",
@@ -38,7 +38,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior."
+      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises the publish route and apps/plane/src/publish.test.ts covers signed publication revision behavior."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/endpoint",
@@ -50,7 +50,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/status",
@@ -62,7 +62,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests."
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
     }
   ],
   "responseCoverage": [
@@ -86,7 +86,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion."
     },
     {
       "operation": "POST /api/v1/cells",
@@ -108,7 +108,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellOpsRoutes.test.ts and apps/plane/src/cellOpsPull.e2e.test.ts exercise scope rejection, expiry and polling of generic cell operations."
+      "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/publish",
@@ -119,7 +119,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/publish.test.ts covers signed publication revision behavior."
+      "evidence": "Production schema publishCellInput in apps/plane/src/admin/publications.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises the publish route and apps/plane/src/publish.test.ts covers signed publication revision behavior."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/bundles/{digest}",
@@ -130,7 +130,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/bundles.ts verifies digest-addressed runtime bundle bytes before storing them; apps/plane/src/bundleStore.test.ts and apps/plane/src/publish.test.ts cover bundle object storage and publication use."
+      "evidence": "apps/plane/src/admin/bundles.ts verifies digest-addressed runtime bundle bytes before storing them; apps/plane/src/adminRoutes.test.ts exercises upload validation, while apps/plane/src/bundleStore.test.ts and apps/plane/src/publish.test.ts cover bundle object storage and publication use."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/endpoint",
@@ -141,7 +141,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/cellEndpoints.unit.test.ts validates endpoint replacement, normalization and deletion."
+      "evidence": "Production schema cellEndpointsInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises endpoint validation, replacement, canonicalization, readback and deletion."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/status",
@@ -152,7 +152,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; placement behavior for ACTIVE and DRAINING cells is exercised through the cell lifecycle tests."
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
     }
   ]
 }
