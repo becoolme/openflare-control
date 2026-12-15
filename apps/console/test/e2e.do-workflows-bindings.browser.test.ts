@@ -707,6 +707,17 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     )
     expect(await rows.first().textContent()).toContain(stream!.stream_id)
 
+    // rename in place: same stream_id under the new name
+    await rows.first().getByRole('button', { name: 'Edit' }).click()
+    await form.getByLabel('Name').fill('clicks_renamed')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => rows.first().textContent(), T).toContain('clicks_renamed')
+    expect(await rows.first().textContent()).toContain(stream!.stream_id)
+    const [renamedStream] = await q<{ stream_id: string }>(
+      "select stream_id from plane_k2_streams where name='clicks_renamed'"
+    )
+    expect(renamedStream!.stream_id).toBe(stream!.stream_id)
+
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
@@ -715,7 +726,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       (op) => op.kind === 'DROP' && op.resourceKey === stream!.stream_id
     )
     expect(drop.payload).toEqual({ kind: 'k2', tenantId: team })
-    expect(await q("select 1 from plane_k2_streams where name='click_stream'")).toHaveLength(0)
+    expect(await q("select 1 from plane_k2_streams where name='clicks_renamed'")).toHaveLength(0)
     await page.context().close()
   }, 60_000)
 

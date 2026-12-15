@@ -1348,6 +1348,14 @@ export type Identity = {
   }
 }
 
+export type K2Stream = {
+  stream_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  created_at: string
+}
+
 export type KvNamespace = {
   namespace_id: string
   physical_id: string

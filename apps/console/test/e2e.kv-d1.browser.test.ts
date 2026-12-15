@@ -706,6 +706,21 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(page.getByRole('heading', { name: `alpha-db-${suffix}` }))
     await page.goBack()
 
+    // rename beta via row menu → same database_id under the new name
+    await rowOf(`beta-db-${suffix}`).getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Rename database' }).click()
+    const rename = page.getByRole('dialog', { name: 'Rename D1 database' })
+    await shown(rename)
+    await rename.locator('input').fill(`beta-renamed-${suffix}`)
+    await rename.getByRole('button', { name: 'Rename database' }).click()
+    await shown(toast(page, `database beta-renamed-${suffix} renamed`))
+    await shown(rowOf(`beta-renamed-${suffix}`))
+    await expect
+      .poll(async () => (await listD1()).find((d) => d.database_id === beta.database_id)?.name, {
+        timeout: 10_000,
+      })
+      .toBe(`beta-renamed-${suffix}`)
+
     // delete gamma via row menu → DROP op on the cell → row retired
     await rowOf(`gamma-db-${suffix}`).getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Delete database' }).click()

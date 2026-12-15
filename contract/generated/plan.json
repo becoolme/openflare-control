@@ -8637,6 +8637,111 @@
     },
     {
       "schemaVersion": 1,
+      "id": "resource-rename",
+      "version": 1,
+      "owner": "d1",
+      "operations": [
+        {
+          "id": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "source": "admin/services/d1.ts#registerD1Service",
+          "input": [],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/services.e2e.test.ts"
+          ],
+          "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+        },
+        {
+          "id": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "source": "admin/services/k2.ts#registerK2Service",
+          "input": [],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/k2Streams.e2e.test.ts"
+          ],
+          "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "io": "body",
+          "fields": [
+            "name"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateD1DatabaseInput imported by the OpenAPI registry; derived parser replay plus src/services.e2e.test.ts rename requests."
+        },
+        {
+          "operation": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "io": "body",
+          "fields": [
+            "name"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production updateK2StreamInput imported by the OpenAPI registry; derived parser replay plus src/k2Streams.e2e.test.ts rename requests."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "d1.database.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+          "fields": [
+            "database.cluster_id",
+            "database.created_at",
+            "database.database_id",
+            "database.name",
+            "database.team_id"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/services.e2e.test.ts asserts the renamed row round-trips through GET with the same database_id."
+        },
+        {
+          "operation": "k2.stream.rename",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+          "fields": [
+            "stream.cluster_id",
+            "stream.created_at",
+            "stream.name",
+            "stream.stream_id",
+            "stream.team_id"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/k2Streams.e2e.test.ts asserts the renamed row round-trips through GET with the same stream_id."
+        }
+      ],
+      "file": "resource-rename.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "runtime-settings",
       "version": 1,
       "owner": "runtime-settings",
@@ -11340,6 +11445,36 @@
       "owner": "queues"
     },
     {
+      "id": "d1.database.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "source": "admin/services/d1.ts#registerD1Service",
+      "input": [],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/services.e2e.test.ts"
+      ],
+      "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+    },
+    {
+      "id": "k2.stream.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "source": "admin/services/k2.ts#registerK2Service",
+      "input": [],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/k2Streams.e2e.test.ts"
+      ],
+      "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+    },
+    {
       "id": "system.settings.get",
       "method": "GET",
       "path": "/api/v1/system/settings",
@@ -11821,7 +11956,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4224,
+    "generatedCases": 4232,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -73568,6 +73703,322 @@
       "base": {
         "displayName": "valid",
         "email": "user@example.test"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_d1_databases_databaseId.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "name": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_k2_streams_streamId.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        }
+      },
+      "base": {
+        "name": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -356035,6 +356486,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "efd74345a43db0d23d33b7abb6ec6d99e2abfd29916a9856bca97cdb2e5c39ac",
-  "planDigest": "a7e40b947343b1597cabcdbfc9b7415eb5c829695f43f7602bcbdd84a386e163"
+  "definitionsDigest": "e2dbcb39b4cbf03d42b7260ff40fa42230f553570df3e04cf34ea698cc9eec7c",
+  "planDigest": "869c25f9e32e041945236a94f382a8bfbb162fd8a121d0a7b63b057b6e4c3009"
 }

@@ -90,8 +90,10 @@ import {
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
+  updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
+import { updateK2StreamInput } from '../admin/services/k2.js'
 import { createKvNamespaceInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
@@ -687,6 +689,17 @@ export const D1Database = named(
   'D1Database',
   z.looseObject({
     database_id: z.string(),
+    team_id: z.string(),
+    cluster_id: z.string(),
+    name: z.string(),
+    created_at: z.string(),
+  })
+)
+
+export const K2Stream = named(
+  'K2Stream',
+  z.looseObject({
+    stream_id: z.string(),
     team_id: z.string(),
     cluster_id: z.string(),
     name: z.string(),
@@ -2457,6 +2470,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a D1 database',
     response: z.looseObject({ database: D1Database }),
   },
+  'PATCH /api/v1/cells/:cellId/d1/databases/:databaseId': {
+    summary: 'Rename a D1 database',
+    description:
+      'Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateD1DatabaseInput,
+    response: z.looseObject({ database: D1Database }),
+  },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
     description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
@@ -2519,6 +2539,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Update queue settings',
     body: patchQueueInput,
     response: z.looseObject({ queue: Queue }),
+  },
+  'PATCH /api/v1/cells/:cellId/k2/streams/:streamId': {
+    summary: 'Rename a K2 stream',
+    description:
+      'Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.',
+    body: updateK2StreamInput,
+    response: z.looseObject({ stream: K2Stream }),
   },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',

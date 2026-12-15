@@ -1257,11 +1257,69 @@ maybe('service resource API e2e', () => {
     const dbRecreated = await call('POST', `${base}/d1/databases`, { teamId: team, name: 'db2' })
     expect(dbRecreated.status).toBe(201)
     expect(dbRecreated.body.data.database.database_id).not.toBe(dbId)
+    const recreatedId = dbRecreated.body.data.database.database_id as string
+
+    // Rename: same id, new name, round-trips through GET and stays operable.
+    const renamed = await call('PATCH', `${base}/d1/databases/${recreatedId}`, {
+      name: 'db2-renamed',
+    })
+    expect(renamed.status).toBe(200)
+    expect(renamed.body.data.database).toMatchObject({
+      database_id: recreatedId,
+      name: 'db2-renamed',
+    })
+    const gotRenamed = await call('GET', `${base}/d1/databases/${recreatedId}`)
+    expect(gotRenamed.body.data.database.name).toBe('db2-renamed')
+    expect(
+      (
+        await call('POST', `${base}/d1/databases/${recreatedId}/migrations`, {
+          migrations: [{ name: 'm1', sql: 'create table t(v int)' }],
+        })
+      ).status
+    ).toBe(202)
+    await pool.query(`update plane_d1_ops set status='DONE' where database_id=$1`, [recreatedId])
+    // Renaming to the current name is an idempotent no-op.
+    expect(
+      (await call('PATCH', `${base}/d1/databases/${recreatedId}`, { name: 'db2-renamed' })).status
+    ).toBe(200)
+    // Collision with a sibling database in the same team/cell is a 409, and
+    // the loser keeps its name.
+    const sibling = await call('POST', `${base}/d1/databases`, { teamId: team, name: 'db3' })
+    expect(sibling.status).toBe(201)
+    const collision = await call('PATCH', `${base}/d1/databases/${recreatedId}`, { name: 'db3' })
+    expect(collision.status).toBe(409)
+    expect((await call('GET', `${base}/d1/databases/${recreatedId}`)).body.data.database.name).toBe(
+      'db2-renamed'
+    )
+    // Validation first, then the resource lookup; unknown fields are rejected.
+    expect(
+      (await call('PATCH', `${base}/d1/databases/${'a'.repeat(26)}`, { name: 'BAD NAME' })).status
+    ).toBe(400)
+    expect(
+      (await call('PATCH', `${base}/d1/databases/${recreatedId}`, { name: 'ok-name', x: 1 })).status
+    ).toBe(400)
+    expect(
+      (await call('PATCH', `${base}/d1/databases/${'a'.repeat(26)}`, { name: 'ok-name' })).status
+    ).toBe(404)
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}-elsewhere/d1/databases/${recreatedId}`, {
+          name: 'ok-name',
+        })
+      ).status
+    ).toBe(404)
+
     const dbDrop2 = await call(
       'DELETE',
       `${base}/d1/databases/${dbRecreated.body.data.database.database_id}`
     )
     expect(dbDrop2.status).toBe(202)
+    // A rename must not slip in while the purge is pending.
+    const renameWhilePurging = await call('PATCH', `${base}/d1/databases/${recreatedId}`, {
+      name: 'too-late',
+    })
+    expect(renameWhilePurging.status).toBe(409)
+    expect(JSON.stringify(renameWhilePurging.body)).toContain('deletion is pending')
     await ackCellOp(dbDrop2.body.data.opId, { success: true, dropped: true }, cellE)
 
     // R2
