@@ -120,7 +120,7 @@ function canonicalSanValue(type: 'dns' | 'ip', value: string): string {
     const first = encoded.names.toJSON()[0]
     if (first?.value) return first.value.toLowerCase()
   } catch {
-    // Invalid capability addresses are left to certificate generation to reject.
+    // ignore: invalid capability addresses are left to certificate generation to reject
   }
   return trimmed.toLowerCase()
 }
@@ -245,6 +245,7 @@ export function postgresCertificateMatchesPrivateKey(
     const derived = createPublicKey(privateKey).export({ format: 'der', type: 'spki' })
     return certKey.length === derived.length && timingSafeEqual(certKey, derived)
   } catch {
+    // ignore: an unparsable chain or key cannot match, and a mismatch triggers reissue
     return false
   }
 }
@@ -272,6 +273,7 @@ export async function inspectPostgresServerCertificate(
       issuedByCa: await leaf.verify({ publicKey: ca.publicKey, signatureOnly: true }),
     }
   } catch {
+    // ignore: an unparsable certificate is reported as invalid (null) and reissued
     return null
   }
 }

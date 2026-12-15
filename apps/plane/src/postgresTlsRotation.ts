@@ -49,6 +49,7 @@ function decryptOrNull(cipher: SecretsCipher, stored: unknown): string | null {
   try {
     return cipher.decrypt(stored)
   } catch {
+    // ignore: undecryptable stored material is treated as missing and reissued
     return null
   }
 }
@@ -261,6 +262,7 @@ export async function rotatePostgresTemplateCertificatesOnce(
       if (result === 'rotated') summary.rotated += 1
       else summary.skipped += 1
     } catch (error) {
+      // ignore: per-container failures go to summary.errors, which the scan job logs
       summary.errors.push({
         containerId: s(candidate.container_id),
         error: error instanceof Error ? error.message : String(error),
