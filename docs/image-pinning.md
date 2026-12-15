@@ -145,12 +145,14 @@ The direct-compose quickstart downloads `image-digests.txt`, its sigstore
 bundle and `openflare-compose.tar.gz` for the same tag. It verifies the digest
 record before extraction, requires exactly one well-formed commit binding
 matching the same-tag checkout and exactly one well-formed compose hash
-binding matching the archive bytes, and only then runs
-`docker compose up`. This is literally the same signed artifact the installer
-and updater authenticate: the quickstart uses the record as the offline pin
-for the compose archive, while installer/updater additionally compare post-pull
-daemon evidence against the record. A mutable tag moving after publication
-cannot select different content in either path.
+binding matching the archive bytes, extracts the archive beside (not over)
+the checkout, and only then runs Compose with `--project-directory` pointing
+at the checkout and `-f` pointing at the stamped compose file. This is
+literally the same signed artifact the installer and updater authenticate:
+the quickstart uses the record as the offline pin for the compose archive,
+while installer/updater additionally compare post-pull daemon evidence
+against the record. A mutable tag moving after publication cannot select
+different content in either path.
 
 Digest evidence is also the update-discovery visibility gate: mutable GHCR tag
 intersection alone is never enough to offer a release. Discovery requires a

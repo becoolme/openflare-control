@@ -270,8 +270,8 @@ You should see every service come back `healthy` on the previous tag (`docker co
 
 | Kind | Tag shape | Images published | Installer assets | Offered by the in-panel updater |
 |---|---|---|---|---|
-| Stable | `vX.Y.Z` | Yes (all thirteen) | `install.sh` (+sha256/sigstore), `ofctl` (+sha256/sigstore), `install` bootstrap (+sha256/sigstore), signed `image-digests.txt`, `upgrade-fixture.json`, SBOMs | Yes (stable channel) |
-| Prerelease (rc) | `vX.Y.Z-rc.N` | Yes (all thirteen) | No installer assets; signed `image-digests.txt`, `upgrade-fixture.json` and SBOMs are published | Only to rc-track deployments, in the opt-in rc channel |
+| Stable | `vX.Y.Z` | Yes (all thirteen) | `install.sh` (+sha256/sigstore), `ofctl` (+sha256/sigstore), `install` bootstrap (+sha256/sigstore), signed `image-digests.txt`, hash-pinned `openflare-compose.tar.gz`, `upgrade-fixture.json`, SBOMs | Yes (stable channel) |
+| Prerelease (rc) | `vX.Y.Z-rc.N` | Yes (all thirteen) | No installer assets; signed `image-digests.txt`, hash-pinned `openflare-compose.tar.gz`, `upgrade-fixture.json` and SBOMs are published | Only to rc-track deployments, in the opt-in rc channel |
 
 Prerelease trains exist to prove the supply chain and the installer on real infrastructure before a stable version. They are fully installable and, in the rc channel, upgradeable rc-to-rc in-panel; other prerelease shapes move manually. Pin to an exact tag with `OPENFLARE_IMAGE_TAG`. There is no moving `latest` tag. See [Release images](/reference/release-images/).
 

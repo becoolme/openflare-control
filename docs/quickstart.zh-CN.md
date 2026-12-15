@@ -23,12 +23,15 @@
 镜像 digest 只有在镜像构建完成后才存在，不可能提前写进 git tag，因此发布流程会把
 `image-digests.txt` 中的 digest 烧录进这个 compose 包，并把压缩包的精确 sha256
 写回同一个签名记录。下载后先验证 `image-digests.txt` 签名与 commit 绑定，再核对
-compose 包哈希，最后才解压到同一个 tag 的检出中：
+compose 包哈希，最后才解压到检出旁边的目录中：
 
 ```sh
 tag=vX.Y.Z   # 替换为已发布版本 tag
 git clone --depth 1 --branch "$tag" https://github.com/becoolme/openflare-control
 cd openflare-control
+release_dir=../openflare-release-$tag
+mkdir -p "$release_dir/compose"
+cd "$release_dir"
 
 base="https://github.com/becoolme/openflare-control/releases/download/$tag"
 curl -fsSLO "$base/image-digests.txt" "$base/image-digests.txt.sigstore.json" "$base/openflare-compose.tar.gz"
@@ -40,22 +43,27 @@ commit_count=$(grep -c '^# commit: ' image-digests.txt || true)
 [ "$commit_count" -eq 1 ] || { echo 'image-digests.txt 必须恰好包含一条 commit 绑定' >&2; exit 1; }
 commit=$(sed -n 's/^# commit: //p' image-digests.txt)
 printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo 'image-digests.txt 的 commit 绑定格式错误' >&2; exit 1; }
-[ "$(git rev-parse HEAD)" = "$commit" ] || { echo 'release commit 绑定不匹配' >&2; exit 1; }
+[ "$(git -C ../openflare-control rev-parse HEAD)" = "$commit" ] || { echo 'release commit 绑定不匹配' >&2; exit 1; }
 compose_count=$(grep -c '^# compose-sha256: ' image-digests.txt || true)
 [ "$compose_count" -eq 1 ] || { echo 'image-digests.txt 必须恰好包含一条 compose 包哈希' >&2; exit 1; }
 compose_sha256=$(sed -n 's/^# compose-sha256: //p' image-digests.txt)
 printf '%s\n' "$compose_sha256" | grep -Eq '^[0-9a-f]{64}$' || { echo 'image-digests.txt 的 compose 包哈希格式错误' >&2; exit 1; }
 actual=$(node -e 'const c=require("crypto"),f=require("fs");process.stdout.write(c.createHash("sha256").update(f.readFileSync("openflare-compose.tar.gz")).digest("hex"))')
 [ "$actual" = "$compose_sha256" ] || { echo 'compose 包 sha256 不匹配' >&2; exit 1; }
-tar -xzf openflare-compose.tar.gz
+tar -xzf openflare-compose.tar.gz -C compose
+cd ../openflare-control
 
 node scripts/all-in-one-setup.mjs
-docker compose -f docker-compose.all-in-one.yml up -d
+compose_file=$release_dir/compose/docker-compose.all-in-one.yml
+docker compose --project-directory . -f "$compose_file" up -d
 ```
 
-解压后的 first-party 镜像引用同时携带精确 release tag 和 `sha256` digest；这些 digest
-与 installer/updater 验证的签名 `image-digests.txt` 证据来自同一发布记录；压缩包字节
-也由该记录中的 `# compose-sha256:` 行固定。
+解压后的文件留在 git 检出之外；`--project-directory .` 让 Compose 在读取 digest 烧录版
+compose 文件时，仍从 checkout 解析相对辅助文件和 `.env`。first-party 镜像引用同时携带精确
+release tag 和 `sha256` digest；这些 digest 与 installer/updater 验证的签名
+`image-digests.txt` 证据来自同一发布记录；压缩包字节也由该记录中的
+`# compose-sha256:` 行固定。之后在这个直接 Compose checkout 中执行 Compose 命令时，
+都要使用相同的 `--project-directory .` 与 `-f` 参数。
 
 `all-in-one-setup.mjs` 只写一次 `.env`，并生成数据库、签名和会话所需的随机密钥。
 `cell-init` 随后创建单元、签发拉取令牌、渲染配置并写入共享密钥，重复运行是安全的。
@@ -63,7 +71,7 @@ docker compose -f docker-compose.all-in-one.yml up -d
 检查状态：
 
 ```sh
-docker compose -f docker-compose.all-in-one.yml ps
+docker compose --project-directory . -f "$compose_file" ps
 ```
 
 控制台默认通过 Compose 暴露的端口访问。管理员使用 `admin` 和控制台密码登录；团队成员

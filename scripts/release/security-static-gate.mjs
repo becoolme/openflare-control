@@ -568,6 +568,25 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/install/lib/preflight.sh',
+    why: 'automatic Docker installation accepts the APT repository key only when its parsed primary-key fingerprint equals the pinned Docker publishing key',
+    tokens: [
+      "DOCKER_APT_REPOSITORY_KEY_FINGERPRINT='9DC858229FC7DD38854AE2D88D81803C0EBFCD88'",
+      '--show-keys --with-colons',
+      'fingerprint_count',
+      'fingerprint mismatch',
+    ],
+  },
+  {
+    file: '.github/workflows/release-images.yml',
+    why: 'the direct-compose release bundle is stamped from build-time digests and its exact hash is bound into the signed digest record before signing',
+    tokens: [
+      'scripts/release/stamp-compose-digests.mjs',
+      'openflare-compose.tar.gz',
+      'compose-sha256',
+    ],
+  },
+  {
     file: 'apps/updater/lib/cloudflareDns.mjs',
     why: 'Cloudflare API responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],

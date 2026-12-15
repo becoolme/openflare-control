@@ -101,17 +101,31 @@ test('compose stamping writes tag plus digest inside direct and nested defaults'
 
 test('quickstart documentation verifies the signed record before extracting the bundle', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-  for (const file of ['README.md', 'docs/quickstart.zh-CN.md']) {
+  for (const file of [
+    'README.md',
+    'docs/quickstart.zh-CN.md',
+    'docs-site/src/content/docs/getting-started/quickstart.md',
+  ]) {
     const text = readFileSync(join(root, file), 'utf8')
     const verify = text.indexOf('cosign verify-blob --bundle image-digests.txt.sigstore.json')
-    const commit = text.indexOf('git rev-parse HEAD')
+    const commit = text.indexOf('rev-parse HEAD')
     const composeHash = text.indexOf('compose_sha256=$(sed')
     const compare = text.indexOf('"$actual" = "$compose_sha256"')
-    const extract = text.indexOf('tar -xzf openflare-compose.tar.gz')
+    const extract = text.indexOf('tar -xzf openflare-compose.tar.gz -C compose')
+    const projectDir = text.indexOf('docker compose --project-directory .')
     assert.ok(verify !== -1, `${file} does not verify the signed digest record`)
     assert.ok(
       verify < commit && commit < composeHash && composeHash < compare && compare < extract,
       `${file} must verify the commit binding and compose hash before extraction`
+    )
+    assert.ok(
+      extract !== -1 && extract < projectDir,
+      `${file} must extract the bundle beside the checkout before running Compose with the checkout as project directory`
+    )
+    assert.match(
+      text,
+      /compose_file=\$release_dir\/compose\/docker-compose\.all-in-one\.yml/,
+      `${file} does not name the extracted compose file`
     )
     assert.match(
       text,
