@@ -883,6 +883,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .getByText(/cron \*\/5 \* \* \* \* scheduled/)
       .first()
       .waitFor()
+    // the worker's Observability link sits beside Refresh, not on its own row,
+    // and histogram bars stay slim however few buckets the window has
+    const obs = await page.getByRole('link', { name: 'Open in Observability' }).boundingBox()
+    const refresh = await page.getByRole('button', { name: 'Refresh' }).boundingBox()
+    expect(Math.abs(obs!.y - refresh!.y)).toBeLessThan(4)
+    const widths = await page
+      .locator('[data-hist-bucket] > div')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
+    expect(widths.length).toBeGreaterThan(0)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(8)
+    if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
   }, 60_000)
 
