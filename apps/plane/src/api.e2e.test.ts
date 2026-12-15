@@ -484,6 +484,76 @@ maybe('management API e2e', () => {
       )
     ).toBe('super-secret')
 
+    // Batch var/secret writes publish once per call and are all-or-nothing:
+    // three vars and two secrets below each advance the publication count by
+    // exactly one, and a conflicting entry rejects the whole batch.
+    const publicationCount = async () =>
+      Number(
+        (
+          await pool.query(
+            'select count(*)::int as n from plane_publications where cell_id=$1 and worker_id=$2',
+            [cell, `${team}:${worker}`]
+          )
+        ).rows[0].n
+      )
+    const beforeBatch = await publicationCount()
+    const batchVars = await call('PUT', `${base}/teams/${team}/workers/${worker}/vars`, {
+      entries: [
+        { key: 'BATCH_A', value: '1' },
+        { key: 'BATCH_B', value: '2' },
+        { key: 'GREETING', value: 'hi2' },
+      ],
+    })
+    expect(batchVars.status).toBe(200)
+    expect(batchVars.body.data.keys).toEqual(['BATCH_A', 'BATCH_B', 'GREETING'])
+    expect(await publicationCount()).toBe(beforeBatch + 1)
+    const batchSecrets = await call('PUT', `${base}/teams/${team}/workers/${worker}/secrets`, {
+      entries: [
+        { key: 'BATCH_S1', value: 'v1' },
+        { key: 'BATCH_S2', value: 'v2' },
+      ],
+    })
+    expect(batchSecrets.status).toBe(200)
+    expect(batchSecrets.body.data.keys).toEqual(['BATCH_S1', 'BATCH_S2'])
+    expect(await publicationCount()).toBe(beforeBatch + 2)
+    const conflict = await call('PUT', `${base}/teams/${team}/workers/${worker}/vars`, {
+      entries: [
+        { key: 'BATCH_C', value: 'x' },
+        { key: 'API_KEY', value: 'y' },
+      ],
+    })
+    expect(conflict.status).toBe(409)
+    expect(await publicationCount()).toBe(beforeBatch + 2)
+    const varsAfter = await call('GET', `${base}/teams/${team}/workers/${worker}/vars`)
+    expect(varsAfter.body.data.vars).toEqual(
+      expect.arrayContaining([
+        { key: 'BATCH_A', value: '1' },
+        { key: 'BATCH_B', value: '2' },
+        { key: 'GREETING', value: 'hi2' },
+      ])
+    )
+    expect(varsAfter.body.data.vars.some((v: { key: string }) => v.key === 'BATCH_C')).toBe(false)
+    const duplicate = await call('PUT', `${base}/teams/${team}/workers/${worker}/vars`, {
+      entries: [
+        { key: 'BATCH_DUP', value: '1' },
+        { key: 'BATCH_DUP', value: '2' },
+      ],
+    })
+    expect(duplicate.status).toBe(400)
+    expect(await publicationCount()).toBe(beforeBatch + 2)
+    // A batch that would cross the 128-entry environment budget is rejected
+    // whole: no partial import and no publication.
+    const overBudget = await call('PUT', `${base}/teams/${team}/workers/${worker}/vars`, {
+      entries: Array.from({ length: 128 }, (_, i) => ({ key: `BUDGET_${i}`, value: 'x' })),
+    })
+    expect(overBudget.status).toBe(409)
+    expect(overBudget.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
+    expect(await publicationCount()).toBe(beforeBatch + 2)
+    const varsAfterBudget = await call('GET', `${base}/teams/${team}/workers/${worker}/vars`)
+    expect(varsAfterBudget.body.data.vars.some((v: { key: string }) => v.key === 'BUDGET_0')).toBe(
+      false
+    )
+
     // version + activate
     const created = await call('POST', `${base}/teams/${team}/workers/${worker}/versions`, {
       versionId,
@@ -507,7 +577,7 @@ maybe('management API e2e', () => {
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)
     expect(detail.body.data.worker.activeVersionId).toBe(versionId)
-    expect(detail.body.data.secretKeys).toEqual(['API_KEY'])
+    expect(detail.body.data.secretKeys).toEqual(['API_KEY', 'BATCH_S1', 'BATCH_S2'])
 
     // the list surfaces the active version's real upload time as deployedAt —
     // never the compatibility date, which is a runtime contract, not a timestamp

@@ -25509,6 +25509,146 @@
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false,
         "x-mcp": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_secrets",
+        "summary": "Set container secrets in batch",
+        "description": "Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid or platform-managed. Entries upsert by key (including the optional file mount); duplicate keys are rejected. Secret values are write-only and never returned.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entries": {
+                    "minItems": 1,
+                    "maxItems": 128,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "asFile": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "entries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "keys",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}": {
@@ -26158,6 +26298,142 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_vars",
+        "summary": "Set container environment variables in batch",
+        "description": "Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid. Entries upsert by key; duplicate keys are rejected.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entries": {
+                    "minItems": 1,
+                    "maxItems": 128,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "entries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "keys",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}": {
@@ -30030,6 +30306,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -30077,6 +30356,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -30119,7 +30401,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
         "summary": "Deploy raw module sources",
-        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
         "tags": [
           "cells",
           "teams",
@@ -30842,6 +31124,9 @@
                             }
                           ]
                         },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        },
                         "bundleDigest": {
                           "type": "string"
                         }
@@ -30908,6 +31193,9 @@
                             }
                           ]
                         },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        },
                         "bundleDigest": {
                           "type": "string"
                         }
@@ -30953,7 +31241,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_deployment_state",
         "summary": "Read the deployment convergence state of a Worker",
-        "description": "With `revision`, the publication row of exactly that revision (404 when unknown); without it, `publication` is null and only the active version is reported.",
+        "description": "With `revision`, the publication row of exactly that revision (404 when unknown); without it, `publication` is null. `readiness` always describes the newest applied cell publication, independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains this Worker with at least one enabled verified route and reports no failure targeting it. `hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.",
         "tags": [
           "cells",
           "teams",
@@ -31044,12 +31332,50 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "readiness": {
+                          "type": "object",
+                          "properties": {
+                            "publicationRevision": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "versionId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "routeCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "hostnameReady": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "publicationRevision",
+                            "versionId",
+                            "routeCount",
+                            "hostnameReady"
+                          ]
                         }
                       },
                       "required": [
                         "workerId",
                         "activeVersionId",
-                        "publication"
+                        "publication",
+                        "readiness"
                       ]
                     }
                   },
@@ -35313,6 +35639,143 @@
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_secrets",
+        "summary": "Set secrets in batch",
+        "description": "Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected. Secret values are write-only and never returned.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entries": {
+                    "minItems": 1,
+                    "maxItems": 128,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "entries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "keys",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}": {
@@ -35547,7 +36010,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_template_deployment",
         "summary": "Deploy a Worker created from a template",
-        "description": "Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored receipt (`versionId` and `revision`) with 200 instead of deploying twice.",
+        "description": "Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.",
         "tags": [
           "cells",
           "teams",
@@ -35615,21 +36078,18 @@
                           "type": "string"
                         },
                         "revision": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
                         "versionId",
-                        "revision"
+                        "revision",
+                        "deploymentState"
                       ]
                     }
                   },
@@ -35654,21 +36114,18 @@
                           "type": "string"
                         },
                         "revision": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
                         "versionId",
-                        "revision"
+                        "revision",
+                        "deploymentState"
                       ]
                     }
                   },
@@ -36020,6 +36477,142 @@
         ],
         "x-openflare-scope": [
           "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_vars",
+        "summary": "Set plain-text variables in batch",
+        "description": "Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entries": {
+                    "minItems": 1,
+                    "maxItems": 128,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "entries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "keys",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
@@ -37085,6 +37678,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -38931,7 +39527,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_workers",
         "summary": "Create a worker",
-        "description": "With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.",
+        "description": "Unlike other Worker operations, the team is supplied in the request body as `teamId`. With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. When `template` is used, the returned Worker has status `PENDING_TEMPLATE` and `pendingTemplate.deploy` is the exact template-deployment call required to finish creation. The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.",
         "tags": [
           "cells",
           "workers"
@@ -58288,6 +58884,24 @@
         ],
         "description": "One normalized query shape aggregated over the requested window."
       },
+      "DeploymentStatePointer": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "path"
+        ],
+        "description": "Pointer to the publication/readiness poll for a deployment mutation."
+      },
       "Environment": {
         "type": "object",
         "properties": {
@@ -62151,7 +62765,13 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PENDING_TEMPLATE",
+              "SUSPENDED",
+              "DELETED"
+            ]
           },
           "activeVersionId": {
             "type": [
@@ -62178,19 +62798,7 @@
             ]
           },
           "pendingTemplate": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "attemptId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "attemptId"
-            ]
+            "$ref": "#/components/schemas/WorkerPendingTemplate"
           }
         },
         "required": [
@@ -63400,6 +64008,51 @@
           "updatedAt"
         ],
         "description": "One Worker git deployment job as mapped by `mapGitDeployment`."
+      },
+      "WorkerPendingTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "attemptId": {
+            "type": "string"
+          },
+          "deploy": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "POST"
+              },
+              "path": {
+                "type": "string"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "attemptId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "attemptId"
+                ]
+              }
+            },
+            "required": [
+              "method",
+              "path",
+              "body"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "attemptId",
+          "deploy"
+        ],
+        "description": "Stored template creation attempt and the exact call required to finish it."
       },
       "WorkerVersion": {
         "type": "object",

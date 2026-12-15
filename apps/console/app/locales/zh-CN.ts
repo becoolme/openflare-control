@@ -1344,6 +1344,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'envVars.targetVars': '变量',
   'envVars.targetSecrets': '密钥',
   'envVars.validEntriesDetected': '检测到 {count} 个有效条目',
+  'envVars.pasteSinglePublication': '条目将合并为一次发布保存。',
   'envVars.saveEntries': '保存条目',
   'envVars.noVarsToCopy': '没有可复制的变量。',
   'envVars.error.varKey': '变量名必须以字母或下划线开头，只能包含字母、数字和下划线。',

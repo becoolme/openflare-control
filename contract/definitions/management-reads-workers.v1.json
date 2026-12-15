@@ -67,6 +67,36 @@
       "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     },
     {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": [
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker detail and asserts the deploy method, path and attempt id body."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": [
+        "workers[].pendingTemplate.deploy.body.attemptId",
+        "workers[].pendingTemplate.deploy.method",
+        "workers[].pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker list and asserts the deploy method, path and attempt id body."
+    },
+    {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
@@ -75,13 +105,17 @@
         "publication.ackStatus",
         "publication.publishedById",
         "publication.revision",
+        "readiness.hostnameReady",
+        "readiness.publicationRevision",
+        "readiness.routeCount",
+        "readiness.versionId",
         "workerId"
       ],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+      "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",

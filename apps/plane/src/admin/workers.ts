@@ -9,6 +9,7 @@ import {
   templateRequiredCapabilities,
   provisionTemplateResources,
   TemplateReplay,
+  type TemplateReceipt,
   type WorkerTemplatePlan,
 } from '../workerTemplates.js'
 import { nextCronTimes } from '../cronPreview.js'
@@ -31,7 +32,15 @@ import {
 } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { deleteFailedDeployBytes } from '../bundleRetention.js'
-import { type AdminDeps, parse, readJson, readBoundedStream, rows, workerId } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  readBoundedStream,
+  rows,
+  workerDeploymentStatePointer,
+  workerId,
+} from './context.js'
 import {
   activateVersionInTransaction,
   activateVersionWithVarsAndPublish,
@@ -63,6 +72,31 @@ import {
 } from './workerVersionIdentifiers.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
+
+/** `parse()` reduces a schema failure to its field path, which would hide the
+ * guidance for a string submitted to `jsonVars` (the schema message names the
+ * text-variable endpoint). Re-run the map schema on failure so that custom
+ * issue message reaches the caller; failures in other fields keep the generic
+ * path-only error. */
+function jsonVariableMapFailure(value: unknown, prefix: string): OfControlError | null {
+  const result = jsonVariableMap.safeParse(value)
+  if (result.success) return null
+  const issue = result.error.issues[0]
+  const path = [prefix, ...(issue?.path ?? [])].filter(Boolean).join('.')
+  return new OfControlError(
+    400,
+    `Invalid request: ${path}: ${issue?.message ?? 'invalid JSON variables'}`
+  )
+}
+
+function parseJsonVariableMap(
+  value: unknown,
+  prefix: string
+): ReturnType<typeof jsonVariableMap.parse> {
+  const failure = jsonVariableMapFailure(value, prefix)
+  if (failure) throw failure
+  return jsonVariableMap.parse(value)
+}
 
 export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 
@@ -215,16 +249,30 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     assertNotSystemWorker(name)
     const id = workerId(team, name)
-    const request = parse(
-      z
-        .object({
-          baseVersionId: z.string().min(1).max(128),
-          jsonVars: jsonVariableMap,
-          activate: z.boolean().default(true),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const raw = await readJson(c)
+    let request: {
+      baseVersionId: string
+      jsonVars: ReturnType<typeof jsonVariableMap.parse>
+      activate: boolean
+    }
+    try {
+      request = parse(
+        z
+          .object({
+            baseVersionId: z.string().min(1).max(128),
+            jsonVars: jsonVariableMap,
+            activate: z.boolean().default(true),
+          })
+          .strict(),
+        raw
+      )
+    } catch (error) {
+      if (raw !== null && typeof raw === 'object' && 'jsonVars' in raw) {
+        const failure = jsonVariableMapFailure((raw as { jsonVars: unknown }).jsonVars, 'jsonVars')
+        if (failure) throw failure
+      }
+      throw error
+    }
     const [base] = await rows(
       deps,
       'select active_version_id from plane_workers where cluster_id=$1 and id=$2',
@@ -372,6 +420,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           ...mutation.result,
           version: workerVersionWire(mutation.result.version),
           revision: mutation.revision,
+          ...(mutation.revision === null || !mutation.result.activated
+            ? {}
+            : {
+                deploymentState: workerDeploymentStatePointer(cell, team, name, mutation.revision),
+              }),
         },
       },
       mutation.result.created ? 201 : 200
@@ -394,7 +447,15 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       if (!version) throw versionNotFoundError()
       const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
       return c.json({
-        data: { workerId: id, versionId: version.versionId, activated: true, revision },
+        data: {
+          workerId: id,
+          versionId: version.versionId,
+          activated: true,
+          revision,
+          ...(revision === null
+            ? {}
+            : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
+        },
       })
     }
   )
@@ -423,13 +484,17 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     if (!worker) throw new OfControlError(404, 'Worker not found')
     const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
+    const templateReceiptData = (receipt: TemplateReceipt) => ({
+      ...receipt,
+      deploymentState: workerDeploymentStatePointer(cell, team, name, receipt.revision),
+    })
     let template: WorkerTemplatePlan | undefined
     if (fromTemplate) {
       const { attemptId } = parse(templateDeploymentBody, input)
       const plan = worker.creation_template as WorkerTemplatePlan | null
       if (!plan || plan.attemptId !== attemptId)
         throw new OfControlError(409, 'Template attempt no longer matches this Worker')
-      if (plan.receipt) return c.json({ data: plan.receipt })
+      if (plan.receipt) return c.json({ data: templateReceiptData(plan.receipt) })
       template = plan
       // Re-check at deployment time, not only at Worker creation: version
       // creation re-checks bindings/crons/containers, but a workflow
@@ -501,7 +566,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       jsonVars = (previous.jsonVars ?? {}) as Record<string, unknown>
     }
     if (jsonPatch !== undefined) {
-      jsonVars = parse(jsonVariableMap, jsonPatch)
+      jsonVars = parseJsonVariableMap(jsonPatch, '')
     }
     const body = parse(deploySourceBody, { ...defaults, ...request })
     assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
@@ -661,12 +726,20 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       await deleteFailedDeployBytes(deps.pool, deps.bundleStore, bundle.digest).catch(() => false)
       throw error
     })
-    if (mutation instanceof TemplateReplay) return c.json({ data: mutation.receipt })
-    if (template)
+    if (mutation instanceof TemplateReplay)
+      return c.json({ data: templateReceiptData(mutation.receipt) })
+    if (template) {
+      if (mutation.revision === null) throw new Error('template deployment did not publish')
       return c.json(
-        { data: { versionId: mutation.result.version.versionId, revision: mutation.revision } },
+        {
+          data: templateReceiptData({
+            versionId: mutation.result.version.versionId,
+            revision: mutation.revision,
+          }),
+        },
         201
       )
+    }
     return c.json(
       {
         data: {
@@ -674,6 +747,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           version: workerVersionWire(mutation.result.version),
           ...(actor ? { version: { versionId: mutation.result.version.versionId } } : {}),
           revision: mutation.revision,
+          ...(mutation.revision === null || !mutation.result.activated
+            ? {}
+            : {
+                deploymentState: workerDeploymentStatePointer(cell, team, name, mutation.revision),
+              }),
           bundleDigest: bundle.digest,
         },
       },

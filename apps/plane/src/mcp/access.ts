@@ -253,6 +253,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets': writeOnlySecretAllowed,
+  'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key': writeOnlySecretAllowed,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key':
     writeOnlySecretAllowed,
@@ -264,6 +265,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/cells/:cellId/teams/:teamId/secrets-store/:storeId/:secretName':
     writeOnlySecretAllowed,
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets': writeOnlySecretAllowed,
+  'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
   'GET /api/v1/teams/:teamId/registry-credentials': writeOnlySecretAllowed,

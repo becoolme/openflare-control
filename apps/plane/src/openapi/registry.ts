@@ -37,11 +37,18 @@ import {
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
-import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import {
+  addHostnameInput,
+  defaultHostnameInput,
+  workerEnvBatchInput,
+  workerEnvValueInput,
+} from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  containerEnvBatchInput,
+  containerSecretBatchInput,
   createContainerFromGitHubInput,
   createContainerFromUploadInput,
   exposePublicPortInput,
@@ -700,6 +707,33 @@ export const Project = named(
   })
 )
 
+export const DeploymentStatePointer = named(
+  'DeploymentStatePointer',
+  z.looseObject({
+    revision: z.number().int(),
+    path: z
+      .string()
+      .describe(
+        'Worker deployment-state URL carrying the exact `?revision=` query; poll it until `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed version, or until the publication reaches a failed state.'
+      ),
+  }),
+  'Pointer to the publication/readiness poll for a deployment mutation.'
+)
+
+export const WorkerPendingTemplate = named(
+  'WorkerPendingTemplate',
+  z.looseObject({
+    name: z.string(),
+    attemptId: z.string(),
+    deploy: z.looseObject({
+      method: z.literal('POST'),
+      path: z.string().describe('Concrete template-deployment URL for this Worker.'),
+      body: z.looseObject({ attemptId: z.string() }),
+    }),
+  }),
+  'Stored template creation attempt and the exact call required to finish it.'
+)
+
 export const Worker = named(
   'Worker',
   z.looseObject({
@@ -708,13 +742,13 @@ export const Worker = named(
     clusterId: z.string(),
     name: z.string(),
     runtime: z.string(),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
     activeVersionId: z.string().nullable(),
     entrypoint: z.string(),
     compatibilityDate: z.string(),
     statusReason: z.string().nullable(),
     deployedAt: timestamp,
-    pendingTemplate: z.looseObject({ name: z.string(), attemptId: z.string() }).optional(),
+    pendingTemplate: WorkerPendingTemplate.optional(),
   })
 )
 
@@ -2942,7 +2976,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'Unlike other Worker operations, the team is supplied in the request body as `teamId`. With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'When `template` is used, the returned Worker has status `PENDING_TEMPLATE` and `pendingTemplate.deploy` is the exact template-deployment call required to finish creation. ' +
       'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
@@ -3060,6 +3095,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
     }),
   },
   [`POST ${W}/deploy-source`]: {
@@ -3070,7 +3108,8 @@ export const contracts: Record<string, OperationContract> = {
       'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
-      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+      '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
+      'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',
     body: deploySourceInput,
     status: 201,
     alsoStatus: [200],
@@ -3079,6 +3118,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
       bundleDigest: z.string(),
     }),
   },
@@ -3086,11 +3128,16 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Deploy a Worker created from a template',
     description:
       'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
-      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` ' +
+      'until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.',
     body: templateDeploymentBody,
     status: 201,
     alsoStatus: [200],
-    response: z.looseObject({ versionId: z.string(), revision }),
+    response: z.looseObject({
+      versionId: z.string(),
+      revision: z.number().int(),
+      deploymentState: DeploymentStatePointer,
+    }),
   },
   [`POST ${W}/assets/objects`]: {
     summary: 'Upload one static-asset object for a Worker',
@@ -3149,6 +3196,9 @@ export const contracts: Record<string, OperationContract> = {
       versionId: z.string(),
       activated: z.literal(true),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when activation published that cell revision.'
+      ),
     }),
   },
   // -------------------------------------------------------- vars/secrets
@@ -3157,6 +3207,13 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
     }),
+  },
+  [`PUT ${W}/vars`]: {
+    summary: 'Set plain-text variables in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`PUT ${W}/vars/:key`]: {
     summary: 'Set a plain-text variable',
@@ -3171,6 +3228,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'List secret names',
     description: 'Secret values are write-only and never returned.',
     response: z.looseObject({ keys: z.array(z.string()) }),
+  },
+  [`PUT ${W}/secrets`]: {
+    summary: 'Set secrets in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`PUT ${W}/secrets/:key`]: {
     summary: 'Set a secret',
@@ -5025,6 +5089,20 @@ export const contracts: Record<string, OperationContract> = {
       'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
     response: ContainerPostgresTlsCa,
   },
+  [`PUT ${C}/:name/vars`]: {
+    summary: 'Set container environment variables in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid. Entries upsert by key; duplicate keys are rejected.',
+    body: containerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
+  [`PUT ${C}/:name/secrets`]: {
+    summary: 'Set container secrets in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid or platform-managed. Entries upsert by key (including the optional file mount); duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: containerSecretBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',
     description:
@@ -6061,7 +6139,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
     description:
       'With `revision`, the publication row of exactly that revision (404 when unknown); ' +
-      'without it, `publication` is null and only the active version is reported.',
+      'without it, `publication` is null. `readiness` always describes the newest applied cell publication, ' +
+      'independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains ' +
+      'this Worker with at least one enabled verified route and reports no failure targeting it. ' +
+      '`hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.',
     response: z.looseObject({
       workerId: z.string(),
       activeVersionId: z.string().nullable(),
@@ -6072,6 +6153,12 @@ export const contracts: Record<string, OperationContract> = {
           publishedById: z.string().nullable(),
         })
         .nullable(),
+      readiness: z.looseObject({
+        publicationRevision: z.number().int().nullable(),
+        versionId: z.string().nullable(),
+        routeCount: z.number().int().nonnegative(),
+        hostnameReady: z.boolean(),
+      }),
     }),
   },
   [`GET ${W}/api-tokens`]: {

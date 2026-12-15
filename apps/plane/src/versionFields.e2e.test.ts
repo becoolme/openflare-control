@@ -628,7 +628,12 @@ maybe('version-scoped fields', () => {
       quotas: true,
       quotasOutboundConnections: true,
     })
-    expect((await activate('outbound')).status).toBe(200)
+    const activatedOutbound = await activate('outbound')
+    expect(activatedOutbound.status).toBe(200)
+    expect(activatedOutbound.body.data.deploymentState).toEqual({
+      revision: activatedOutbound.body.data.revision,
+      path: path + '/deployment-state?revision=' + activatedOutbound.body.data.revision,
+    })
     const current = (await peek()).body.data
     const published = await pool.query(
       'select revision::text, ack_status from plane_publications where cell_id=$1 and version_id=$2 order by revision desc limit 1',
@@ -689,6 +694,10 @@ maybe('version-scoped fields', () => {
       compatibilityFlags: ['nodejs_compat'],
     })
     expect(initial.status).toBe(201)
+    expect(initial.body.data.deploymentState).toEqual({
+      revision: initial.body.data.revision,
+      path: path + '/deployment-state?revision=' + initial.body.data.revision,
+    })
     const active = initial.body.data.version
     const count = async () =>
       Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
@@ -740,6 +749,8 @@ maybe('version-scoped fields', () => {
       publish: false,
     })
     expect(saved.status).toBe(201)
+    expect(saved.body.data.revision).toBeNull()
+    expect(saved.body.data.deploymentState).toBeUndefined()
     const candidate = saved.body.data.version.versionId
     await pool.query(
       `update plane_versions set row=jsonb_set(row,'{compatibilityFlags}','["nodejs_compat","no_nodejs_compat"]') where worker_id=$1 and version_id=$2`,
@@ -1082,15 +1093,31 @@ maybe('version-scoped fields', () => {
       [jsonVars, 'jsonVars.'],
       [patch, ''],
     ] as const) {
-      for (const [value, field] of [
-        [{ DEEP: nest(65) }, 'DEEP'],
-        [{ LONE: 'x\ud800'.split('') }, 'LONE'],
-        [{ KEY: { '\ud800': true } }, 'KEY'],
+      for (const [value, field, detail] of [
+        [{ DEEP: nest(65) }, 'DEEP', 'JSON value nests deeper than 64 levels'],
+        [
+          { LONE: 'x\ud800'.split('') },
+          'LONE',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
+        [
+          { KEY: { '\ud800': true } },
+          'KEY',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
       ] as const) {
         const refused = await send(value)
         expect(refused.status).toBe(400)
-        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}`)
+        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}: ${detail}`)
       }
+      // A string value is a text variable, not a JSON variable: the error
+      // must name the text-var endpoint instead of only the field path.
+      const stringRefused = await send({ NAME: 'text' })
+      expect(stringRefused.status).toBe(400)
+      expect(stringRefused.body.error.message).toBe(
+        `Invalid request: ${prefix}NAME: String values are text variables, not JSON variables: ` +
+          'use PUT .../vars/{key} for string values'
+      )
       // Both senders stage the same config, so the second may dedupe (200).
       const accepted = await send({ DEEP: nest(64) })
       expect([200, 201], JSON.stringify(accepted.body)).toContain(accepted.status)
@@ -1278,8 +1305,25 @@ maybe('version-scoped fields', () => {
       call('POST', root + '/workers', { ...creation, ...overrides })
     const first = await create()
     expect(first.status).toBe(201)
+    expect(first.body.data.worker.status).toBe('PENDING_TEMPLATE')
     const { attemptId } = first.body.data.worker.pendingTemplate
-    expect((await create()).body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    expect(first.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'shop/template-deployment',
+      body: { attemptId },
+    })
+    const resumedCreate = await create()
+    expect(resumedCreate.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(resumedCreate.body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    const pendingDetail = (await call('GET', path + 'shop')).body.data.worker
+    expect(pendingDetail.status).toBe('PENDING_TEMPLATE')
+    expect(pendingDetail.pendingTemplate.deploy).toEqual(
+      first.body.data.worker.pendingTemplate.deploy
+    )
+    const pendingList = await call('GET', root + '/workers?teamId=' + owner)
+    const listedShop = pendingList.body.data.workers.find((worker: any) => worker.name === 'shop')
+    expect(listedShop.status).toBe('PENDING_TEMPLATE')
+    expect(listedShop.pendingTemplate.deploy).toEqual(first.body.data.worker.pendingTemplate.deploy)
     expect((await create({ template: 'hello' })).status).toBe(409)
     const finish = (attempt = attemptId) =>
       call('POST', path + 'shop/template-deployment', { attemptId: attempt })
@@ -1295,6 +1339,14 @@ maybe('version-scoped fields', () => {
       (await create({ name: 'legacy', creationKey: legacyKey, template: 'hello' })).body.data.worker
         .pendingTemplate.name
     ).toBe('hello')
+    const patched = await call('PATCH', path + 'legacy', { compatibilityDate: '2025-01-01' })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(patched.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'legacy/template-deployment',
+      body: { attemptId: patched.body.data.worker.pendingTemplate.attemptId },
+    })
     // Fences remain effective when the logical name is reused after deletion.
     const old = await create({ name: 'recreated', creationKey: randomUUID(), template: 'hello' })
     await call('DELETE', path + 'recreated')
@@ -1343,11 +1395,16 @@ maybe('version-scoped fields', () => {
     expect(results.map((r) => r.status).sort(), JSON.stringify(results)).toEqual([200, 201])
     const receipt = results[0]!.body.data
     expect(receipt).toEqual(results[1]!.body.data)
+    expect(receipt.deploymentState).toEqual({
+      revision: receipt.revision,
+      path: path + 'shop/deployment-state?revision=' + receipt.revision,
+    })
     expect((await finish()).body.data).toEqual(receipt)
     const kv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
     expect(kv.status).toBe(201)
     expect(kv.body.data.namespace.namespace_id).toBe((await namespaces()).rows[0].namespace_id)
     const details = (await call('GET', path + 'shop')).body.data
+    expect(details.worker.status).toBe('ACTIVE')
     expect(details.worker.pendingTemplate).toBeUndefined()
     expect(details.worker.activeVersionId).toBe(receipt.versionId)
     expect(details.versions[0].bindings).toEqual(

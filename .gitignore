@@ -10,6 +10,9 @@ dist/
 node_modules
 .aio-config/
 
+# Local private-CA compose override for manual image builds.
+docker-compose.build-ca.local.yml
+
 # contract matrix execution reports (case evidence is written per run)
 contract/reports/
 

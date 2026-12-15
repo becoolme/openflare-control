@@ -61,7 +61,7 @@ All paths are under `/api/v1`. `{w}` stands for `/cells/{cell}/teams/{team}/work
 | Teams and members | `GET/POST /members`, `POST /members/{login}/rotate`, `DELETE /members/{login}`, `PUT/DELETE /teams/{teamId}/members/{login}` |
 | Workers | `POST /cells/{cell}/workers`, `{w}`, `{w}/dependencies` |
 | Versions | `{w}/deploy`, `{w}/deploy-source`, `{w}/versions/{id}/activate`, `{w}/versions/{id}/source`, `{w}/deployment-state` |
-| Config | `{w}/vars/{key}`, `{w}/secrets/{key}`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |
+| Config | `{w}/vars[/{key}]`, `{w}/secrets[/{key}]`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |
 | Hostnames | `{w}/hostnames`, `{w}/hostnames/{hostname}/verify`, `{w}/default-hostname` |
 | API tokens | `{w}/api-tokens` |
 | Static assets | Upload routes for objects and manifests, per worker |
@@ -90,7 +90,7 @@ Version rows distinguish the user-visible `versionId` from the immutable `rowId`
 
 ### Variables
 
-`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. `POST {w}/json-vars` takes `baseVersionId` (either identifier form), `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
+`PUT {w}/vars/{key}` and `{w}/secrets/{key}` take `{value}` and publish; `DELETE` on the same paths takes no body. For bulk imports, `PUT {w}/vars` and `PUT {w}/secrets` take `{entries: [{key, value}]}` (at most 128 entries, no duplicate keys) and apply the whole batch in one transaction with a single publication, or none when an entry is invalid or conflicts; standalone containers expose the same batch shape under their own paths. `POST {w}/json-vars` takes `baseVersionId` (either identifier form), `jsonVars` and `activate`; each key is at most 16 KiB and the cell needs `jsonBindings`. A string value submitted to `json-vars` is rejected with a message naming `PUT {w}/vars/{key}` as the endpoint for text values. `PUT {w}/default-hostname` takes `{hostname, enabled}`.
 
 ### Usage and limits
 
@@ -132,7 +132,7 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"teamId":"'$TEAM'","name":"hello","compatibilityDate":"2025-01-01"}'
 ```
 
-The body is strict (unknown fields are rejected). Optional fields include `entrypoint`, `template` (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow`, `queue` — every template requires a `creationKey` UUID) and `git`. A worker id that already exists in another cell returns `409`.
+The body is strict (unknown fields are rejected). Unlike worker-scoped routes, the team is in the body as `teamId`. Optional fields include `entrypoint`, `template` (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow`, `queue` — every template requires a client-generated `creationKey` UUID used for create idempotency) and `git`. A worker id that already exists in another cell returns `409`. A template create leaves the worker at status `PENDING_TEMPLATE`; its `pendingTemplate.deploy` object is the exact template-deployment call required to finish it.
 
 ### 4. Deploy module source
 
@@ -142,14 +142,14 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"mainModule":"index.js","modules":[{"name":"index.js","type":"esModule","text":"export default { fetch: () => new Response(\"hi\") }"}],"activate":true,"publish":true}'
 ```
 
-Returns `{version, created, activated, revision, bundleDigest}` with status `201` if a version was created.
+Returns `{version, created, activated, revision, bundleDigest, deploymentState}` with status `201` if a version was created. When `deploymentState` is present, poll its `path`; `readiness.hostnameReady` becomes true after the cell applies a publication containing the Worker and an enabled verified route. `readiness.versionId` identifies the served version and `readiness.routeCount` distinguishes a Worker with no ingress route from one still converging. On a redeploy, wait for both `hostnameReady` and a `versionId` match with the new version: the old version can already be ready.
 
 ### 5. Activate (roll back to) a version
 
 ```sh
 curl -sS -X POST -H "$AUTH" \
   $PLANE/api/v1/cells/$CELL/teams/$TEAM/workers/hello/versions/$VERSION/activate
-# {"data":{"workerId":"acme:hello","versionId":"...","activated":true,"revision":13}}
+# {"data":{"workerId":"acme:hello","versionId":"...","activated":true,"revision":13,"deploymentState":{"revision":13,"path":"/api/v1/cells/<cell>/teams/<team>/workers/hello/deployment-state?revision=13"}}}
 ```
 
 ### 6. Claim a hostname

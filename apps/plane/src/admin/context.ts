@@ -662,27 +662,53 @@ export function defaultHostnameFor(deps: AdminDeps, name: string) {
   }
 }
 
+export function workerApiPath(cell: string, team: string, name: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(team)}/workers/${encodeURIComponent(name)}`
+}
+
+export function workerDeploymentStatePointer(
+  cell: string,
+  team: string,
+  name: string,
+  revision: number
+): { revision: number; path: string } {
+  return {
+    revision,
+    path: `${workerApiPath(cell, team, name)}/deployment-state?revision=${revision}`,
+  }
+}
+
 export const mapWorker = (r: Row) => {
   const template = r.creation_template as {
     name: string
     attemptId: string
     receipt?: unknown
   } | null
+  const pendingTemplate =
+    template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
+      ? {
+          name: template.name,
+          attemptId: template.attemptId,
+          deploy: {
+            method: 'POST',
+            path: workerApiPath(s(r.cluster_id), s(r.team_id), s(r.name)) + '/template-deployment',
+            body: { attemptId: template.attemptId },
+          },
+        }
+      : null
   return {
     workerId: s(r.id),
     teamId: s(r.team_id),
     clusterId: s(r.cluster_id),
     name: s(r.name),
     runtime: s(r.runtime),
-    status: s(r.status),
+    status: pendingTemplate ? 'PENDING_TEMPLATE' : s(r.status),
     activeVersionId: nullableString(r.active_version_id),
     entrypoint: s(r.entrypoint),
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
-    ...(template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
-      ? { pendingTemplate: { name: template.name, attemptId: template.attemptId } }
-      : {}),
+    ...(pendingTemplate ? { pendingTemplate } : {}),
   }
 }
 

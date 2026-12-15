@@ -5124,6 +5124,134 @@
     },
     {
       "schemaVersion": 1,
+      "id": "env-batch-writes",
+      "version": 1,
+      "owner": "vars",
+      "inputCoverage": [
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "io": "body",
+          "fields": [
+            "entries[].key",
+            "entries[].value"
+          ],
+          "owner": "vars",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerEnvBatchInput in apps/plane/src/admin/config.ts (shared key/value rules and duplicate rejection over the shared workerEnvValue) is used by the handler in the same file and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/api.e2e.test.ts writes a three-entry var batch through the real HTTP route, proves the publication count advances by exactly one and that a conflicting entry rejects the whole batch (409, nothing stored); apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate, empty, oversized and NUL rejection."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "io": "body",
+          "fields": [
+            "entries[].key",
+            "entries[].value"
+          ],
+          "owner": "secrets",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerEnvBatchInput in apps/plane/src/admin/config.ts is used by the secret batch handler in the same file (values encrypted with the plane secrets cipher, never returned) and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/api.e2e.test.ts writes a two-entry secret batch through the real HTTP route and proves the publication count advances by exactly one; apps/plane/src/typedOperationSchemas.unit.test.ts pins the shared batch validation."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+          "io": "body",
+          "fields": [
+            "entries[].key",
+            "entries[].value"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema containerEnvBatchInput in apps/plane/src/admin/standaloneContainers.ts (built on the shared envName/envValue schemas from apps/plane/src/containerSpec.ts) is used by the handler in the same file and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/standaloneContainers.e2e.test.ts writes a two-entry var batch through the real HTTP route and proves exactly one new deployment is created; apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate rejection."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+          "io": "body",
+          "fields": [
+            "entries[].asFile",
+            "entries[].key",
+            "entries[].value"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema containerSecretBatchInput in apps/plane/src/admin/standaloneContainers.ts is used by the handler in the same file (per-entry platform-managed rejection and file-mount flag, values encrypted and never returned) and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/standaloneContainers.e2e.test.ts writes a two-entry secret batch including an asFile entry through the real HTTP route and proves exactly one new deployment is created; apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate rejection and the optional file-mount field."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "fields": [
+            "keys[]",
+            "revision"
+          ],
+          "owner": "vars",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/api.e2e.test.ts reads back the written keys and values through GET .../vars and checks the returned keys plus the single publication revision advance."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "fields": [
+            "keys[]",
+            "revision"
+          ],
+          "owner": "secrets",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/api.e2e.test.ts checks the returned keys carry no values and the publication count advances by exactly one for the batch."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+          "fields": [
+            "keys[]",
+            "revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts reads the batch-written vars back through GET .../vars and checks the returned keys and the single new deployment."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+          "fields": [
+            "keys[]",
+            "revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts reads the secret names back through GET .../secrets (values never returned) and checks the returned keys and the single new deployment."
+        }
+      ],
+      "file": "env-batch-writes.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "extended-binding-smokes",
       "version": 1,
       "owner": "runtime-bindings",
@@ -9773,6 +9901,36 @@
           "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker detail and asserts the deploy method, path and attempt id body."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "workers[].pendingTemplate.deploy.body.attemptId",
+            "workers[].pendingTemplate.deploy.method",
+            "workers[].pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call; apps/plane/src/versionFields.e2e.test.ts reads the pending Worker list and asserts the deploy method, path and attempt id body."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
@@ -9781,13 +9939,17 @@
             "publication.ackStatus",
             "publication.publishedById",
             "publication.revision",
+            "readiness.hostnameReady",
+            "readiness.publicationRevision",
+            "readiness.routeCount",
+            "readiness.versionId",
             "workerId"
           ],
           "owner": "workers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+          "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -16347,6 +16509,36 @@
       ],
       "responseCoverage": [
         {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the same deploy object on create, detail and list responses."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the method, path and attempt id body in the template create response."
+        },
+        {
           "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
           "method": "DELETE",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
@@ -16671,6 +16863,34 @@
       ],
       "responseCoverage": [
         {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+          "fields": [
+            "deploymentState.path",
+            "deploymentState.revision"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/workers.ts adds the exact revisioned deployment-state poll when deploy activates a version and publishes that cell revision; apps/plane/src/workerLifecycle.e2e.test.ts asserts the pointer, follows it before and after the cell ack, and observes readiness become true."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "fields": [
+            "deploymentState.path",
+            "deploymentState.revision"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/workers.ts returns the exact revisioned deployment-state poll when activation publishes that cell revision; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response."
+        },
+        {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
@@ -16678,6 +16898,8 @@
             "activated",
             "bundleDigest",
             "created",
+            "deploymentState.path",
+            "deploymentState.revision",
             "revision",
             "version"
           ],
@@ -16685,13 +16907,15 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision and bundleDigest (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP."
+          "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision, bundleDigest and, when the deploy activates a version and publishes that cell revision, the exact revisioned deployment-state poll (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP, and apps/plane/src/versionFields.e2e.test.ts asserts the deployment-state pointer and its omission for publish:false."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
           "fields": [
+            "deploymentState.path",
+            "deploymentState.revision",
             "revision",
             "versionId"
           ],
@@ -16699,7 +16923,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes."
+          "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision, deploymentState} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes and the exact revisioned deployment-state path."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
@@ -457748,6 +457972,750 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].asFile.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].asFile",
+      "derivedField": {
+        "path": "entries[].asFile",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].asFile.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].asFile",
+      "derivedField": {
+        "path": "entries[].asFile",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].asFile.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].asFile",
+      "derivedField": {
+        "path": "entries[].asFile",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].key.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].key.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].key.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].key.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].value.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].value.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_secrets.body.entries[].value.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "asFile": true,
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].key.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].key.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].key.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].key.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].value.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].value.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_vars.body.entries[].value.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_secrets_store_storeId_secretName.body.value.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -460626,6 +461594,313 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].key.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].key.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].key.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].key.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].value.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].value.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_secrets.body.entries[].value.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars_key.body.value.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -460720,6 +461995,313 @@
       },
       "base": {
         "value": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].key.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].key.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].key.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].key.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].key",
+      "derivedField": {
+        "path": "entries[].key",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].value.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].value.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_vars.body.entries[].value.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "operationPart": "body",
+      "path": "entries[].value",
+      "derivedField": {
+        "path": "entries[].value",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "entries": [
+          {
+            "key": "valid",
+            "value": "valid"
+          }
+        ]
       },
       "input": {
         "kind": "invalid",

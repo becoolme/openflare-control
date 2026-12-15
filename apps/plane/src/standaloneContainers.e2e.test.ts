@@ -1612,6 +1612,62 @@ maybe('standalone containers e2e', () => {
     const sampled = await call('GET', `${base}/shop/volumes`)
     expect(sampled.body.data.volumes[0].usedBytes).toBe(12345)
     expect(typeof sampled.body.data.volumes[0].usedBytesAt).toBe('string')
+
+    // Batch writes create one deployment per call (not one per key) and are
+    // all-or-nothing: a var named after an existing secret rejects the batch
+    // without a new deployment. (Kept at the end: the extra deployments
+    // would push `first` out of the rollback retention window above.)
+    const activeDeployment = async () =>
+      (await call('GET', `${base}/shop`)).body.data.container.activeDeploymentId as string
+    const deploymentBeforeBatch = await activeDeployment()
+    const batchVars = await call('PUT', `${base}/shop/vars`, {
+      entries: [
+        { key: 'REGION', value: 'eu' },
+        { key: 'LEVEL', value: 'verbose' },
+      ],
+    })
+    expect(batchVars.status).toBe(200)
+    expect(batchVars.body.data.keys).toEqual(['REGION', 'LEVEL'])
+    expect((await call('GET', `${base}/shop/vars`)).body.data.vars).toEqual([
+      { key: 'LEVEL', value: 'verbose' },
+      { key: 'MODE', value: 'prod' },
+      { key: 'REGION', value: 'eu' },
+    ])
+    const deploymentAfterVars = await activeDeployment()
+    expect(deploymentAfterVars).not.toBe(deploymentBeforeBatch)
+    const batchSecrets = await call('PUT', `${base}/shop/secrets`, {
+      entries: [
+        { key: 'TOKEN2', value: 's2' },
+        { key: 'TOKEN3', value: 's3', asFile: true },
+      ],
+    })
+    expect(batchSecrets.status).toBe(200)
+    expect(batchSecrets.body.data.keys).toEqual(['TOKEN2', 'TOKEN3'])
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual([
+      'DB_PASSWORD',
+      'TOKEN2',
+      'TOKEN3',
+    ])
+    const deploymentAfterSecrets = await activeDeployment()
+    expect(deploymentAfterSecrets).not.toBe(deploymentAfterVars)
+    const conflictingBatch = await call('PUT', `${base}/shop/vars`, {
+      entries: [
+        { key: 'REGION2', value: 'us' },
+        { key: 'DB_PASSWORD', value: 'x' },
+      ],
+    })
+    expect(conflictingBatch.status).toBe(400)
+    expect(await activeDeployment()).toBe(deploymentAfterSecrets)
+    expect(
+      (await call('GET', `${base}/shop/vars`)).body.data.vars.some(
+        (v: { key: string }) => v.key === 'REGION2'
+      )
+    ).toBe(false)
+    // Restore the pre-batch environment for the tests that reuse `shop`.
+    expect((await call('DELETE', `${base}/shop/vars/REGION`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/TOKEN2`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/TOKEN3`)).status).toBe(200)
   })
 
   it('lists standalone and worker-backed containers on the cell', async () => {

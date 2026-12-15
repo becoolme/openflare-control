@@ -1740,7 +1740,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars"
     },
     {
       "method": "PUT",
@@ -1776,7 +1784,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars"
     },
     {
       "method": "PUT",
@@ -20086,6 +20102,31 @@
           "defaulted": false
         },
         {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["POST"]
+          },
+          "values": ["POST"]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.pendingTemplate.name",
           "type": "string",
           "optional": false,
@@ -20101,10 +20142,14 @@
         },
         {
           "path": "worker.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
+          },
+          "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
         },
         {
           "path": "worker.statusReason",
@@ -20422,6 +20467,44 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "readiness.hostnameReady",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "readiness.publicationRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "readiness.routeCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "readiness.versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         },
         {
           "path": "workerId",
@@ -23901,6 +23984,31 @@
           "defaulted": false
         },
         {
+          "path": "workers[].pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["POST"]
+          },
+          "values": ["POST"]
+        },
+        {
+          "path": "workers[].pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "workers[].pendingTemplate.name",
           "type": "string",
           "optional": false,
@@ -23916,10 +24024,14 @@
         },
         {
           "path": "workers[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
+          },
+          "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
         },
         {
           "path": "workers[].statusReason",
@@ -31530,6 +31642,31 @@
           "defaulted": false
         },
         {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["POST"]
+          },
+          "values": ["POST"]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.pendingTemplate.name",
           "type": "string",
           "optional": false,
@@ -31545,10 +31682,14 @@
         },
         {
           "path": "worker.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
+          },
+          "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
         },
         {
           "path": "worker.statusReason",
@@ -51363,6 +51504,24 @@
           "defaulted": false
         },
         {
+          "path": "deploymentState.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deploymentState.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "revision",
           "type": "number",
           "optional": false,
@@ -52195,6 +52354,24 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deploymentState.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deploymentState.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "revision",
@@ -54232,10 +54409,28 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "deploymentState.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deploymentState.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "revision",
           "type": "number",
           "optional": false,
-          "nullable": true,
+          "nullable": false,
           "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",
@@ -55074,6 +55269,24 @@
           "values": [true]
         },
         {
+          "path": "deploymentState.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deploymentState.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "revision",
           "type": "number",
           "optional": false,
@@ -55821,6 +56034,31 @@
           "defaulted": false
         },
         {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["POST"]
+          },
+          "values": ["POST"]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.pendingTemplate.name",
           "type": "string",
           "optional": false,
@@ -55836,10 +56074,14 @@
         },
         {
           "path": "worker.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
+          },
+          "values": ["ACTIVE", "PENDING_TEMPLATE", "SUSPENDED", "DELETED"]
         },
         {
           "path": "worker.statusReason",
@@ -61870,6 +62112,109 @@
       ]
     },
     {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].asFile",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
       "typed": true,
       "bodyFields": [
@@ -62190,6 +62535,54 @@
       ]
     },
     {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
       "typed": true,
       "bodyFields": [
@@ -62208,6 +62601,54 @@
       "responseFields": [
         {
           "path": "key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "entries[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+          }
+        },
+        {
+          "path": "entries[].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[]",
           "type": "string",
           "optional": false,
           "nullable": false,

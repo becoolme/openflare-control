@@ -408,6 +408,7 @@ export function registerCellOpsReadRoutes(
         resource_key: string | null
         kind: string
         payload: unknown
+        team_id: string | null
         expires_at: string | Date | null
       }[] = []
       if (page.length) {
@@ -415,7 +416,7 @@ export function registerCellOpsReadRoutes(
           `update plane_cell_ops
               set delivered_at = coalesce(delivered_at, now()), last_delivered_at = now()
             where cell_id=$1 and status='PENDING' and id = any($2::text[])
-            returning id, seq, worker_id, resource_key, kind, payload, expires_at`,
+            returning id, seq, worker_id, resource_key, kind, payload, team_id, expires_at`,
           [cellId, page.map((candidate) => candidate.id)]
         )
         rows.push(...(marked.rows as typeof rows))
@@ -429,6 +430,9 @@ export function registerCellOpsReadRoutes(
             kind: r.kind,
             workerId: r.worker_id ?? '',
             resourceKey: r.resource_key ?? '',
+            // Control-plane-attested tenant. D1 transfer ops require it for
+            // signed of-sql quota attribution; a missing value fails the op.
+            tenantId: r.team_id ?? null,
             payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
