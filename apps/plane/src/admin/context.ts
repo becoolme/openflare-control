@@ -89,6 +89,9 @@ export interface AdminDeps {
   /** age X25519 recipients container volume archives are sealed to
       (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override for plane-dialed backup requests.
+      Production uses the pinned `private-network` lookup at connect time. */
+  backupS3Transport?: import('../s3Client.js').S3TransportOptions
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
@@ -261,6 +264,23 @@ export function requireMasterToken(
   // An admin console session resolves to the master principal; it carries no
   // Bearer header, so honour the resolved principal before the header check.
   if (isMaster(c)) return
+  requireBearerMasterToken(c, deps, code, message)
+}
+
+/**
+ * Bearer-only variant of {@link requireMasterToken}: an admin console
+ * session (the master principal) never satisfies it. Reserved for the
+ * audit-report route, whose only legitimate caller is the console server
+ * reporting its own events with the master token, while the handler trusts
+ * caller-supplied actor identity — a session principal must not be able to
+ * plant rows attributed to another operator.
+ */
+export function requireBearerMasterToken(
+  c: Context,
+  deps: Pick<AdminDeps, 'adminToken'>,
+  code = 'OF_CREDENTIAL_MASTER_ONLY',
+  message = 'Issuing or managing credentials requires the master admin token'
+): void {
   const header = c.req.header('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (!isAdminToken(token, deps.adminToken)) {

@@ -10,9 +10,15 @@
  * The base URL is immutable after creation. Moving an existing token to a new
  * host would let a metadata edit redirect a stored credential; operators
  * create a new connection instead.
+ *
+ * Connections are installation-global credential material, so creating one
+ * or patching it (including rotating the webhook secret, whose new value the
+ * PATCH response returns once) is master-only, mirroring the GitHub App
+ * surfaces in `githubApps.ts`. Reads and the `git-deploy` deploy/binding
+ * operations keep their scoped-key rules.
  */
 import { randomBytes } from 'node:crypto'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -20,7 +26,7 @@ import {
   getGitProvider,
   validateForgeBaseUrl,
 } from '../gitProviders/index.js'
-import { type AdminDeps, parse, readJson, rows } from './context.js'
+import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
 
 type SqlRow = Record<string, unknown>
 
@@ -115,6 +121,15 @@ function notFound(): never {
   throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
 }
 
+function requireMaster(c: Context, deps: AdminDeps): void {
+  requireMasterToken(
+    c,
+    deps,
+    'OF_GIT_CONNECTION_MASTER_ONLY',
+    'Creating and managing forge connections requires the master admin token'
+  )
+}
+
 export function registerGitConnections(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/git-deploy/connections', async (c) => {
     const list = await rows(
@@ -125,6 +140,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/git-deploy/connections', async (c) => {
+    requireMaster(c, deps)
     const body = parse(createGitConnectionInput, await readJson(c, 16 * 1024))
     const base = validateForgeBaseUrl(body.baseUrl)
     if (!base.ok) {
@@ -172,6 +188,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
   })
 
   app.patch('/api/v1/git-deploy/connections/:connectionId', async (c) => {
+    requireMaster(c, deps)
     const id = parse(connectionId, c.req.param('connectionId'))
     const body = parse(patchGitConnectionInput, await readJson(c, 16 * 1024))
     const sets: string[] = []

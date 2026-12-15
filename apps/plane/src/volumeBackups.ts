@@ -5,7 +5,13 @@ import { insertAuditEvent } from './audit.js'
 import { volumeBackupPayload } from './backupPayloads.js'
 import { expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
-import { abortMultipartUpload, deleteObject, prefixedKey, type S3Destination } from './s3Client.js'
+import {
+  abortMultipartUpload,
+  deleteObject,
+  prefixedKey,
+  type S3Destination,
+  type S3TransportOptions,
+} from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
 /**
@@ -38,6 +44,10 @@ export interface VolumeBackupDeps {
   secrets: SecretsCipher
   /** age X25519 recipients (`age1…`) every volume archive is sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** Test-only S3 transport override (e.g. a loopback stub server).
+      Absent: plane-dialed S3 requests resolve through the pinned
+      `private-network` lookup at connect time. */
+  backupS3Transport?: S3TransportOptions
 }
 
 type Db = Pool | PoolClient
@@ -623,9 +633,15 @@ export async function releaseUpload(
     await flagOrphanedVolumeCopy(deps.pool, row, disposition, 'release')
   } else {
     try {
-      if (row.upload_completed_at) await deleteObject(disposition.dest, String(row.object_key))
+      if (row.upload_completed_at)
+        await deleteObject(disposition.dest, String(row.object_key), deps.backupS3Transport)
       else
-        await abortMultipartUpload(disposition.dest, String(row.object_key), String(row.upload_id))
+        await abortMultipartUpload(
+          disposition.dest,
+          String(row.object_key),
+          String(row.upload_id),
+          deps.backupS3Transport
+        )
     } catch {
       return false
     }
@@ -878,7 +894,7 @@ async function pruneVictim(
         await flagOrphanedVolumeCopy(client, row, disposition, 'prune')
       } else {
         try {
-          await deleteObject(disposition.dest, String(row.object_key))
+          await deleteObject(disposition.dest, String(row.object_key), deps.backupS3Transport)
         } catch {
           // ignore: the object is still stored; roll back so the next sweep retries the delete
           await client.query('rollback')

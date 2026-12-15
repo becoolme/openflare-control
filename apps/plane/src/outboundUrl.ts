@@ -245,7 +245,13 @@ export async function resolvesGloballyRoutable(
 export function createPinnedLookup(
   resolve: OutboundDnsLookup,
   label = 'outbound',
-  isAllowed: AddressGuard = globallyRoutableIp
+  isAllowed: AddressGuard = globallyRoutableIp,
+  /** Hostnames refused without resolving. Defaults to the `public` policy's
+      internal names; the `private-network` policy passes
+      `loopbackOrMetadataHostname` so names such as `minio.internal` that
+      resolve to private addresses stay dialable, matching
+      `blockedEgressHost(hostname, 'private-network')`. */
+  isBlockedHostname: (hostname: string) => boolean = internalHostname
 ): LookupFunction {
   return (hostname, _options, callback) => {
     const literal = unbracketIpLiteral(hostname)
@@ -255,34 +261,32 @@ export function createPinnedLookup(
       else callback(new Error(`${label} IP literal is not globally routable`), '', 0)
       return
     }
-    if (internalHostname(literal)) {
+    if (isBlockedHostname(literal) || literal.includes(':') || literal.includes('%')) {
       callback(new Error(`${label} hostname is internal`), '', 0)
       return
     }
-    void resolve(literal, { all: true, verbatim: true }).then(
-      (addresses) => {
-        if (addresses.length === 0 || !addresses.every((entry) => isAllowed(entry.address))) {
-          callback(new Error(`${label} hostname resolves to a non-public address`), '', 0)
-          return
-        }
-        const selected = addresses.find((entry) => entry.family === 4) ?? addresses[0]
-        if (!selected) {
-          callback(new Error(`${label} hostname has no usable address`), '', 0)
-          return
-        }
-        if (_options.all) {
-          const allCallback = callback as unknown as (
-            error: null,
-            addresses: LookupAddress[]
-          ) => void
-          allCallback(null, [selected])
-        } else {
-          callback(null, selected.address, selected.family)
-        }
-      },
-      (error) => {
-        callback(error instanceof Error ? error : new Error(String(error)), '', 0)
+    // The async boundary matters: a resolver that throws synchronously
+    // would otherwise escape Node's lookup invocation as an uncaught
+    // exception and crash the process instead of failing this request.
+    void (async () => {
+      const addresses = await resolve(literal, { all: true, verbatim: true })
+      if (addresses.length === 0 || !addresses.every((entry) => isAllowed(entry.address))) {
+        callback(new Error(`${label} hostname resolves to a non-public address`), '', 0)
+        return
       }
-    )
+      const selected = addresses.find((entry) => entry.family === 4) ?? addresses[0]
+      if (!selected) {
+        callback(new Error(`${label} hostname has no usable address`), '', 0)
+        return
+      }
+      if (_options.all) {
+        const allCallback = callback as unknown as (error: null, addresses: LookupAddress[]) => void
+        allCallback(null, [selected])
+      } else {
+        callback(null, selected.address, selected.family)
+      }
+    })().catch((error) => {
+      callback(error instanceof Error ? error : new Error(String(error)), '', 0)
+    })
   }
 }

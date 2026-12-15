@@ -87,7 +87,15 @@ maybe('container volume backups e2e', () => {
   let s3DeleteHook: ((path: string) => Promise<void>) | null = null
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
-  const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
+  // The fake S3 listens on loopback, which the production pinned transport
+  // refuses; this test-only transport stands in for a private-network store.
+  const localS3Transport = { addressGuard: () => true }
+  const deps = () => ({
+    pool,
+    secrets: SECRETS,
+    backupAgeRecipients: [RECIPIENT],
+    backupS3Transport: localS3Transport,
+  })
 
   async function call(
     method: string,
@@ -408,6 +416,7 @@ maybe('container volume backups e2e', () => {
       secrets: SECRETS,
       signing: resolvePlaneSigningKey('vb-test-signing-key-0123456789abcdef'),
       backupToken: RUNNER,
+      backupS3Transport: localS3Transport,
     }
     app = createApp({ ...base, backupAgeRecipients: [RECIPIENT] })
     bare = createApp(base)
