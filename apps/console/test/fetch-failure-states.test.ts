@@ -124,6 +124,7 @@ function asyncDataStub(_key: unknown, fetcher: () => Promise<unknown>, opts?: { 
       data.value = await fetcher()
       error.value = null
     } catch (e) {
+      data.value = null
       error.value = e instanceof Error ? e : new Error(String(e))
     } finally {
       pending.value = false
@@ -347,6 +348,37 @@ describe('D1 list stats failures', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('does not label totals partial while stats are still loading', async () => {
+    databaseCount = 2
+    let releaseStats!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseStats = resolve
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/cells/cell-1/d1/databases') {
+        return { databases: [database(1), database(2)] }
+      }
+      const match = /\/d1\/databases\/db-(\d+)\/stats$/.exec(path)
+      if (match) return gate.then(() => stats(Number(match[1])))
+      throw new Error(`unexpected ${path}`)
+    })
+
+    const wrapper = mountPage(D1ListPage)
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await nextTick()
+
+    expect(api.mock.calls.some(([path]) => String(path).includes('/stats'))).toBe(true)
+    expect(wrapper.text()).toContain('Loading…')
+    expect(wrapper.text()).not.toContain('partial —')
+    expect(wrapper.text()).not.toContain('0 pending migrations')
+
+    releaseStats()
+    await flushPromises()
+    await nextTick()
+  })
 
   it('labels totals partial when one probe fails without truncation', async () => {
     databaseCount = 2

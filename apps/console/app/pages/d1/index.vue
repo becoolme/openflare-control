@@ -91,23 +91,24 @@ const failedStatsCount = computed(() => Object.keys(failedStats.value).length)
 const statsPartial = computed(
   () =>
     databases.value.length > 0 &&
+    !statsLoading.value &&
     (statsTruncated.value ||
       failedStatsCount.value > 0 ||
       statsReportedCount.value < statsExpectedCount.value)
 )
-const statsReported = computed(() => statsReportedCount.value > 0)
+const statsTotalsReady = computed(() => !statsLoading.value && statsReportedCount.value > 0)
 const totalBytes = computed(() =>
-  statsReported.value
+  statsTotalsReady.value
     ? Object.values(statsById.value).reduce((n, s) => n + (s.sizeBytes ?? 0), 0)
     : null
 )
 const totalTables = computed(() =>
-  statsReported.value
+  statsTotalsReady.value
     ? Object.values(statsById.value).reduce((n, s) => n + (s.tableCount ?? 0), 0)
     : null
 )
 const pendingMigrations = computed(() =>
-  statsReported.value
+  statsTotalsReady.value
     ? Object.values(statsById.value).reduce((n, s) => n + (s.pendingMigrations ?? 0), 0)
     : null
 )
@@ -246,9 +247,9 @@ async function submitDelete() {
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('d1.metric.databases')"><template #value>{{ databases.length }}</template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiNum :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiNum :value="totalTables" /></template><UiMetricFoot>{{ statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiNum :value="pendingMigrations" /></template><UiMetricFoot>{{ statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiNum :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiNum :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiNum :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0">

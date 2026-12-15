@@ -167,6 +167,11 @@ const statsSampledFoot = computed(() =>
 const statsReportFoot = computed(() =>
   statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
 )
+const statsLastOpFoot = computed(() =>
+  statsError.value
+    ? t('d1db.statsUnavailable')
+    : t('d1db.lastOperation', { time: ago(stats.value?.lastOpAt ?? null) })
+)
 const ago = (iso: string | null) => {
   if (!iso) return t('d1db.never')
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
@@ -428,7 +433,7 @@ async function submitCreate() {
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.operations')">
           <template #value><UiNum :value="stats?.ops ?? null" /></template>
-          <UiMetricFoot>{{ t('d1db.lastOperation', { time: ago(stats?.lastOpAt ?? null) }) }}</UiMetricFoot>
+          <UiMetricFoot>{{ statsLastOpFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.failedPendingOps')">
           <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
