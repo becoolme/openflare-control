@@ -2159,22 +2159,26 @@ export async function reconcileInterruptedComposeDeploys(
           const message = `compose rollback could not delete ${failures
             .map((failure) => `'${failure.name}' (${failure.reason})`)
             .join(', ')}`
+          // Back off another full grace window before retrying a rollback
+          // that cannot currently delete a container (for example one still
+          // bound by a worker), and report the same failure only once.
           await client.query(
             `update plane_compose_deploy_intents
-                set error=$2, updated_at=now()
+                set error=$2, interrupted_at=now(), updated_at=now()
               where intent_id=$1`,
             [intentId, message]
           )
-          await insertAuditEvent(client, {
-            actorKind: 'system',
-            actorId: 'compose-deploy-recovery',
-            teamId: team,
-            action: 'compose.deploy.rollback',
-            resourceKind: 'compose_deploy',
-            resourceId: intentId,
-            outcome: 'failed',
-            details: { cell, failures: failures.map((failure) => failure.name) },
-          })
+          if (current.error !== message)
+            await insertAuditEvent(client, {
+              actorKind: 'system',
+              actorId: 'compose-deploy-recovery',
+              teamId: team,
+              action: 'compose.deploy.rollback',
+              resourceKind: 'compose_deploy',
+              resourceId: intentId,
+              outcome: 'failed',
+              details: { cell, failures: failures.map((failure) => failure.name) },
+            })
           result.failed += 1
           continue
         }
