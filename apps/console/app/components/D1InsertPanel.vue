@@ -224,10 +224,11 @@ function removeGridRow(index: number) {
 }
 
 /* ---------- copy as SQL ---------- */
-const clipboardError = () =>
-  'copy failed — clipboard unavailable (select the SQL manually if it is shown)'
+const manualSql = ref('')
+const clipboardError = () => 'copy failed — clipboard unavailable (select the SQL manually below)'
 async function copySql() {
   formError.value = null
+  manualSql.value = ''
   const rows = mode.value === 'single' ? [single.value] : activeGridRows()
   if (rows.length === 0) {
     formError.value = 'Enter at least one non-default row.'
@@ -235,17 +236,15 @@ async function copySql() {
   }
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
   if (!valid) return
+  const sql = copyRowsAsSql(props.table, props.columns, rows)
   try {
-    const sql = copyRowsAsSql(props.table, props.columns, rows)
     await navigator.clipboard.writeText(sql)
     useToasts().ok('SQL copied')
-  } catch (e) {
-    formError.value =
-      e instanceof Error && /clipboard|denied|not allowed/i.test(e.message)
-        ? clipboardError()
-        : e instanceof Error
-          ? e.message
-          : String(e)
+  } catch {
+    // Any writeText rejection (denied, unavailable, plain HTTP) is a
+    // clipboard failure: show the exact SQL so it can be copied manually.
+    manualSql.value = sql
+    formError.value = clipboardError()
   }
 }
 
@@ -310,6 +309,17 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
       <a class="lnk" href="#" @click.prevent="emit('viewRows')">View rows</a>
     </div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
+    <label v-if="manualSql" class="control-field"
+      >Generated SQL — copy it manually
+      <textarea
+        :value="manualSql"
+        class="inp mono"
+        rows="6"
+        readonly
+        aria-label="Generated SQL to copy manually"
+        @focus="($event.target as HTMLTextAreaElement).select()"
+      />
+    </label>
 
     <!-- single row -->
     <form v-if="mode === 'single'" class="d1i-form" @submit.prevent="submitSingle">

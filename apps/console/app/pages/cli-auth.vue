@@ -37,6 +37,7 @@ async function approve() {
   back({ code: res.code })
 }
 function deny() {
+  if (action.pending.value || finished.value) return
   finished.value = 'denied'
   back({ error: 'access_denied' })
 }
@@ -64,8 +65,8 @@ function deny() {
       </p>
       <p v-if="action.error.value" role="status" style="margin: 0; color: var(--err)">{{ action.error.value }}</p>
       <div style="display: flex; gap: 10px">
-        <UiButton variant="primary" :disabled="action.pending.value" @click="approve">Approve</UiButton>
-        <UiButton variant="secondary" @click="deny">Deny</UiButton>
+        <UiButton variant="primary" :disabled="action.pending.value || !!finished" @click="approve">Approve</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value || !!finished" @click="deny">Deny</UiButton>
       </div>
     </section>
   </div>

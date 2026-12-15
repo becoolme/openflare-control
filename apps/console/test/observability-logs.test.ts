@@ -120,7 +120,10 @@ describe('observability logs URL state', () => {
     })
     const wrapper = mountExplorer()
     await flush()
-    await wrapper.find('tbody tr').trigger('click')
+    const opener = wrapper.get('button.log-open')
+    expect(opener.attributes('type')).toBe('button')
+    expect(opener.attributes('aria-label')).toBe('Open invocation inv-1')
+    await opener.trigger('click')
     await flush()
 
     expect(push).toHaveBeenCalled()
@@ -142,6 +145,48 @@ describe('observability logs URL state', () => {
     expect(text).toContain('v7')
     expect(text).toContain('No request body was captured for this invocation')
     expect(text).toContain('Enable request body capture')
+  })
+
+  it('exposes invocation rows through a named keyboard-operable button', async () => {
+    route.query = { view: 'invocations' }
+    const invocation = {
+      invocationId: 'inv-9',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      startedAtMs: 1_700_000_000_000,
+      finishedAtMs: 1_700_000_000_042,
+      trigger: 'http',
+      method: 'POST',
+      url: 'https://app.example.test/pay',
+      status: 200,
+      outcome: 'ok',
+      cpuMs: 7,
+      wallMs: 42,
+      scriptVersion: 'v7',
+      clientIp: null,
+      country: null,
+      asn: null,
+      logCount: 2,
+      exceptions: 0,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-9'))
+        return Promise.resolve({ invocationId: 'inv-9', logs: [] })
+      if (path.includes('/observability/invocations?'))
+        return Promise.resolve({ invocations: [invocation], nextCursor: null })
+      return Promise.resolve({ logs: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    const opener = wrapper.get('button.log-open-request')
+    expect(opener.attributes('type')).toBe('button')
+    expect(opener.attributes('aria-label')).toBe('Open invocation inv-9')
+    await opener.trigger('click')
+    await flush()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.invocation).toBe('inv-9')
   })
 
   async function mountDrawer(requestBody: unknown) {

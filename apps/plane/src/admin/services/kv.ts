@@ -27,6 +27,14 @@ const KV_KINDS = [
   'KV_BULK_DELETE',
 ] as const
 
+export const kvOpsInput = z
+  .object({
+    kind: z.enum(KV_KINDS),
+    payload: z.record(z.string(), z.unknown()).default({}),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
 const kvKey = z
   .string()
   .min(1)
@@ -185,16 +193,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(resourceId, c.req.param('namespaceId'))
-    const body = parse(
-      z
-        .object({
-          kind: z.enum(KV_KINDS),
-          payload: z.record(z.string(), z.unknown()).default({}),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(kvOpsInput, await readJson(c))
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'namespaceId' in body.payload) {
       throw new OfControlError(400, 'Scope fields are server-injected')

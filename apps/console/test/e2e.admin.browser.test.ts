@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * Browser e2e for the admin surfaces: API keys, CLI login approval, cells,
- * backups, platform update (against a fake updater sidecar) and the
- * TeamMembers card. Real plane + real console server + real Chromium.
+ * backups, alert rules, platform update (against a fake updater sidecar) and
+ * the TeamMembers card. Real plane + real console server + real Chromium.
  *
  * The harness has no backup-runner and no backup directory, so this file
  * plays the runner itself by flipping plane_backup_jobs rows the same way
@@ -405,6 +405,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await row('kv').locator('select').selectOption('read')
     await row('backups').locator('select').selectOption('write')
     await row('observability').locator('select').selectOption('read')
+    await row('vectorize').locator('select').selectOption('write')
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
@@ -417,6 +418,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       'backups:write',
       'kv:read',
       'observability:read',
+      'vectorize:write',
       'workers:read',
       'workers:write',
     ])
@@ -580,7 +582,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   }, 60_000)
 
   // ---------------------------------------------------------------- backups
-  it('backups: back up now, destinations add/toggle/remove, download', async () => {
+  it('backups: back up now, destinations add/edit/toggle/remove, download', async () => {
     const page = await openPage('/backups')
     await expect.poll(() => page.getByText('No backups yet.').isVisible()).toBe(true)
 
@@ -647,13 +649,49 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const destDb = async () =>
       (
         await h.pool.query(
-          'select enabled, secret_key from plane_backup_destinations where name=$1',
+          'select id, endpoint, bucket, enabled, secret_key from plane_backup_destinations where name=$1',
           [`offsite-${suffix}`]
         )
       ).rows[0]
     const d0 = await destDb()
     expect(d0.enabled).toBe(true)
     expect(d0.secret_key).not.toBe('fake-secret-value') // sealed at rest
+
+    // ---- edit in place: endpoint + secret change under the same destination id
+    await destRow.getByRole('button', { name: `Edit destination offsite-${suffix}` }).click()
+    await form.getByLabel('Endpoint', { exact: true }).waitFor()
+    expect(await form.getByLabel('Endpoint', { exact: true }).inputValue()).toBe(
+      'https://acct.r2.cloudflarestorage.com'
+    )
+    expect(await form.getByLabel('Secret key', { exact: true }).inputValue()).toBe('')
+    await expect
+      .poll(() => form.getByText('Leave blank to keep the current secret key.').isVisible())
+      .toBe(true)
+    await form
+      .getByLabel('Endpoint', { exact: true })
+      .fill(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    await form.getByLabel('Secret key', { exact: true }).fill('rotated-secret-value')
+    await form.locator('button[type="submit"]').click()
+    await expect
+      .poll(() => destRow.textContent())
+      .toContain(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    expect(await form.count()).toBe(0)
+    const d1 = await destDb()
+    expect(d1.id).toBe(d0.id) // same destination, not delete + recreate
+    expect(d1.endpoint).toBe(`https://other-${suffix}.r2.cloudflarestorage.com`)
+    expect(d1.secret_key).not.toBe(d0.secret_key)
+    expect(d1.secret_key).not.toBe('rotated-secret-value') // sealed at rest
+
+    // ---- edit again with the secret left blank: the stored secret is unchanged
+    await destRow.getByRole('button', { name: `Edit destination offsite-${suffix}` }).click()
+    await form.getByLabel('Bucket', { exact: true }).waitFor()
+    await form.getByLabel('Bucket', { exact: true }).fill('bk-renamed')
+    await form.locator('button[type="submit"]').click()
+    await expect.poll(() => destRow.textContent()).toContain('bk-renamed/nightly')
+    const d2 = await destDb()
+    expect(d2.id).toBe(d0.id)
+    expect(d2.bucket).toBe('bk-renamed')
+    expect(d2.secret_key).toBe(d1.secret_key)
 
     await destRow.getByRole('button', { name: 'enabled' }).click()
     await expect.poll(() => destRow.textContent()).toContain('disabled')
@@ -668,6 +706,58 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await destDb()).toBeUndefined()
     await page.context().close()
     await page2.context().close()
+  }, 60_000)
+
+  // ---------------------------------------------------------------- alert rules
+  it('alerts: edit a rule threshold in place and write the update audit entry', async () => {
+    const ruleName = `Mem high ${suffix}`
+    const created = await api(h.consolePort, 'POST', '/api/v1/metrics/alert-rules', {
+      name: ruleName,
+      teamId: team,
+      bucket: 'container',
+      metric: 'memory_bytes',
+      denominatorMetric: 'memory_max_bytes',
+      groupBy: ['container_id', 'instance'],
+      comparison: 'gt',
+      threshold: 0.9,
+      forMs: 600_000,
+    })
+    expect(created.status).toBe(201)
+    const ruleId = (created.body as unknown as { data: { rule: { ruleId: string } } }).data.rule
+      .ruleId
+    try {
+      const page = await openPage('/alerts')
+      const row = page.locator('[data-rule-row]', { hasText: ruleName })
+      await expect.poll(() => row.textContent()).toContain('0.9')
+
+      await row.getByRole('button', { name: `Edit ${ruleName}` }).click()
+      await page.getByLabel('Threshold', { exact: true }).waitFor()
+      expect(await page.getByLabel('Threshold', { exact: true }).inputValue()).toBe('0.9')
+      expect(await page.getByLabel('Metric', { exact: true }).isDisabled()).toBe(true)
+      expect(await page.getByLabel('Scope', { exact: true }).isDisabled()).toBe(true)
+      await page.getByLabel('Threshold', { exact: true }).fill('0.75')
+      await page.getByRole('button', { name: 'Save changes' }).click()
+      await expect.poll(() => row.textContent()).toContain('0.75')
+      expect(await page.getByRole('button', { name: 'Save changes' }).count()).toBe(0)
+
+      const { rows } = await h.pool.query(
+        'select rule_id, threshold from plane_alert_rules where rule_id=$1',
+        [ruleId]
+      )
+      expect(rows).toHaveLength(1)
+      expect(Number(rows[0].threshold)).toBe(0.75)
+      const audit = await h.pool.query(
+        `select action from plane_audit_events
+         where action='alert_rule.update' and resource_id=$1`,
+        [ruleId]
+      )
+      expect(audit.rows.length).toBeGreaterThanOrEqual(1)
+      await page.context().close()
+    } finally {
+      await api(h.consolePort, 'DELETE', `/api/v1/metrics/alert-rules/${ruleId}`).catch(
+        () => undefined
+      )
+    }
   }, 60_000)
 
   // ---------------------------------------------------------------- settings

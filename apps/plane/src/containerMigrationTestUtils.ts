@@ -11,6 +11,12 @@ import {
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
 } from './containerMigrationDriver.js'
+import {
+  allocateMigrationPublicPorts,
+  buildMigrationPublicTcpPlan,
+  containerMigrationEndpointDigest,
+  type MigrationPublicPortRequest,
+} from './containerMigrationEndpoints.js'
 import { migrationEnvSecretMetaFromSnapshot } from './containerMigrationShadow.js'
 import type { ContainerMigrationCutoverMode } from './containerMigrationState.js'
 import { createContainerMigration } from './containerMigrationStore.js'
@@ -74,15 +80,28 @@ export async function seedExistingContainerMigrationForTest(
   )
   const sourceTcp = await publicTcpPool(pool, input.sourceCellId)
   const targetTcp = await publicTcpPool(pool, input.targetCellId)
-  const publicTcpPlan: ContainerMigrationJsonObject = {
-    ports: publicPortRows.rows.map((port) => ({
-      portName: String(port.port_name),
-      sourceHostPort: Number(port.host_port),
-      allowCidrs: (port.allow_cidrs as string[]) ?? [],
-    })),
-    sourceAddress: publicPortRows.rows.length > 0 ? (sourceTcp?.address ?? null) : null,
-    targetAddress: publicPortRows.rows.length > 0 ? (targetTcp?.address ?? null) : null,
-  }
+  const requests: MigrationPublicPortRequest[] = publicPortRows.rows.map((port) => ({
+    portName: String(port.port_name),
+    sourceHostPort: Number(port.host_port),
+    allowCidrs: (port.allow_cidrs as string[]) ?? [],
+  }))
+  const busyRows = await pool.query(
+    `select host_port from plane_container_public_ports
+      where cluster_id=$1 and (released_at is null or reusable_after > now())`,
+    [input.targetCellId]
+  )
+  const allocations = allocateMigrationPublicPorts({
+    poolRange: targetTcp?.portRange ?? null,
+    busyHostPorts: busyRows.rows.map((port) => Number(port.host_port)),
+    requests,
+  })
+  if (!allocations)
+    throw new Error(`migration test fixture cannot allocate target public TCP ports`)
+  const publicTcpPlan: ContainerMigrationJsonObject = buildMigrationPublicTcpPlan({
+    sourceAddress: sourceTcp?.address ?? null,
+    targetAddress: targetTcp?.address ?? null,
+    allocations,
+  })
   const cutoverMode = input.cutoverMode ?? 'manual'
   return createContainerMigration(pool, {
     containerId: input.containerId,
@@ -102,7 +121,7 @@ export async function seedExistingContainerMigrationForTest(
     publicTcpPlan,
     confirmationDigest:
       cutoverMode === 'automatic'
-        ? containerMigrationInputHash({ targetCellId: input.targetCellId, publicTcpPlan })
+        ? containerMigrationEndpointDigest({ targetCellId: input.targetCellId, publicTcpPlan })
         : null,
     cutoverMode,
     ...(input.sourceRetentionHours === undefined

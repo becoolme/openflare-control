@@ -521,6 +521,9 @@ packing a context.
 - `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
   platform-default upload-storage quota. A team's `uploadStorageBytes` quota
   overrides it; `null` means this default and `0` disables uploads for the team.
+  Each stream reserves its bytes before it starts, so concurrent uploads cannot
+  overshoot the quota and a declared body that cannot fit is refused before it
+  is read.
 - `PLANE_IMAGE_STORAGE_BYTES` (default `10737418240`, 10 GiB): platform-default
   image-storage quota. A team's `imageStorageBytes` quota overrides it; `null`
   means this default and `0` disables the plane-side completion check for the
@@ -1125,6 +1128,19 @@ excluded from the scan and advance only through the operator confirm-cutover
 API call; migrations created with `cutoverMode: automatic` are confirmed by
 the same reconciler. See the migration runbook below.
 
+PostgreSQL template server certificates rotate through a separate bounded
+scan every `PLANE_POSTGRES_TLS_ROTATION_SCAN_MS` (default `60000`; `0`
+disables it). The scan evaluates a random batch of PostgreSQL template
+containers per pass and reissues the platform-CA leaf when it enters its
+renewal window (30 days before expiry), when its SAN inventory no longer
+matches the cell public TCP address, or when the stored certificate and key
+are missing, damaged or mismatched. Each rotation is an ordinary audited
+immutable deployment (`container.postgresTls.rotate`), so instances pick up
+the new secret files through the same reconciliation a deploy uses and data
+volumes are untouched. Disabling the scan leaves certificates to expire
+without replacement, so it is a deliberate operator choice, not a tuning
+knob.
+
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state, fail or complete call from the old attempt. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
@@ -1161,19 +1177,30 @@ every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
 
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
-  cutover through the API (bound to the endpoint-diff digest) enters the
-  point of no return. Creation can instead set `cutoverMode: automatic`,
-  which records the creation-time endpoint digest and lets the migration
-  reconciler perform that confirmation when `awaiting-cutover` is reached.
-  If the planned public-TCP edge address changes, automatic creation requires
+  cutover through the API binds the exact endpoint-diff digest, including
+  every planned target host port. Creation can instead set
+  `cutoverMode: automatic`, which records the creation-time endpoint digest
+  and lets the migration reconciler perform that confirmation when
+  `awaiting-cutover` is reached. If the planned public-TCP edge address or
+  host-port mapping changes, automatic creation requires
   `acknowledgeEndpointChange: true`, matching the manual confirmation rule.
   `sourceRetentionHours` chooses the source grace window (default 24 hours,
-  bounded to 1-168 hours) and is fixed for the migration. One cutover
-  transaction then moves the container and its live volumes to the target
-  cell, releases the source public-TCP ports into a 24h cooldown, allocates
-  target exposures (same host port preferred; any change is recorded under
+  bounded to 1-168 hours) and is fixed for the migration. Before the cutover
+  transaction changes ownership, it recomputes the target allocation under
+  the target public-port allocation lock, treating active and cooling-down
+  ports as busy. If that exact mapping no longer matches the confirmed
+  digest, the transaction writes the refreshed plan, clears the stale
+  confirmation, returns the migration to `awaiting-cutover`, and makes no
+  ownership, volume, route, source-port-release or target-port-allocation
+  change; an old digest then answers
+  409 `OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH` and the refreshed
+  endpoint must be confirmed again. Once the mapping still matches, the same
+  transaction moves the container and its live volumes to the target cell,
+  releases the source public-TCP ports into a 24h cooldown, allocates target
+  exposures (same host port preferred; any change is recorded under
   `endpointChanges` in the `cutover` step output), and arms
-  `sourceRetainUntil`. Because hostnames stay attached to the container id,
+  `sourceRetainUntil`. That placement commit is the point of no return.
+  Because hostnames stay attached to the container id,
   the edge route index joins them to the new target placement immediately;
   public TCP is likewise absent from the retained source entry. The source
   cell otherwise keeps a byte-for-byte copy of its pre-cutover stopped
@@ -1245,6 +1272,88 @@ re-driving after a plane crash resumes instead of duplicating work.
   moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
+
+#### Console operator flow
+
+The standalone-container detail page has a **Migration** tab at
+`/apps/{name}/migration` (the legacy `/containers/s/{name}/migration`
+link redirects there). Use it as the operator surface; it calls only the
+container-scoped migration API described above.
+
+1. **Plan.** Choose the target cell, cutover mode and source retention
+   window. When public TCP exposures exist, review the pre-creation
+   source/target edge-endpoint preview; the exact target host port is still
+   assigned during cutover. Automatic cutover cannot be armed from the
+   console without acknowledging a previewed edge-address change. The
+   console keeps one browser-local caller key for the unchanged draft, so
+   retrying the same interrupted submission asks the plane to
+   resume the same migration rather than creating a duplicate. If planning
+   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
+   created and the container was not frozen; do not treat the form as an
+   in-progress migration. A caller-key or active-migration conflict is a
+   refusal too. Retrying the unchanged draft resumes the migration that
+   caller key originally created; for an active-migration conflict, locate
+   the existing migration id through audit output or runbook evidence and
+   open it instead of planning a duplicate.
+2. **Open existing work.** There is no container-scoped migration list
+   endpoint. Paste a migration id from audit output, a plane response, or
+   the runbook evidence into the **Open migration id** form. Absence of the
+   id in the console is not evidence that no migration exists.
+3. **Monitor.** The state banner and step table are the authoritative
+   migration state machine and executor evidence. The console polls while
+   the migration is non-terminal; do not infer progress from cell ops,
+   container status, target shadows or volume rows alone. A step in `CONFLICT`
+   or non-retryable `FAILED` blocks that migration until the recovery procedure
+   below is completed.
+4. **Confirm cutover.** In manual mode, confirmation is bound to the exact
+   endpoint-diff digest shown by the plane. Review the planned source and
+   target edge endpoints before submitting; the target host port is only
+   evidence after the cutover allocation. If the public edge address changes,
+   the console requires the endpoint-change acknowledgement, matching the
+   plane's 400 `OF_CONFIRMATION_REQUIRED` rule. If the target address is
+   operator-controlled DNS or an external edge mapping rather than a plane
+   edge address, repointing that DNS/configuration is an operator checklist
+   item: neither the plane nor the console performs it. Cutover is the point
+   of no return.
+5. **Finish.** After `done`, inspect the recorded endpoint changes and use
+   the target-cell switch to operate the container on its new cell. Source
+   data remains until `sourceRetainUntil`; `done` is not evidence that the
+   source copy has already been cleaned.
+
+#### Conflict and rollback recovery
+
+Use rollback as the recovery mechanism for a migration blocked before
+`cutover`. Do not edit the frozen source deployment, copy data by hand, or
+delete target volumes as a substitute for rollback.
+
+- **`MIGRATION_TARGET_VOLUME_CONFLICT`:** the target volume was pre-existing,
+  non-empty, or its emptiness was unknown. This happens before any apply
+  operation is minted, so the migration did not write that target volume.
+  Inspect the conflict details and step error in the console, decide whether
+  the target volume may be emptied outside the migration or whether another
+  target/volume layout is required, then roll the migration back. Only plan
+  a fresh migration after the conflict cause is removed. Unknown emptiness
+  is deliberately treated as a conflict; never force or overwrite it.
+- **`MIGRATION_RESTORE_APPLY_INCONCLUSIVE`:** an apply operation reached a
+  terminal failure after writing may already have started, so the target may
+  be partially written. First inspect the named target volume and the cell
+  operation/restore evidence. Clean or retire the affected target volume
+  outside the migration only after that inspection; rollback intentionally
+  retains target volume data and will not clean it. Then request rollback
+  from the console with a reason that records the evidence. Do not retry the
+  same blocked step and do not delete source data.
+- **Rollback verification:** `rolling-back` is not complete merely because
+  the target shadow disappeared. Wait for `rolled-back`, which is entered
+  only after target absence evidence and a fresh source full-cell status
+  report prove the exact frozen deployment is desired, non-stopped and
+  ready. Read the rollback step output for the publication/status revisions,
+  superseded operation identities, released backup protections and
+  `targetVolumes: retained` / `retainedTargetVolumes` evidence. If rollback
+  remains in `waiting` evidence, repair the reporting cell rather than
+  starting the source manually.
+- **After `cutover`:** rollback is unavailable by design. Use forward
+  recovery on the target cell and the recorded cutover/step evidence; do not
+  attempt to reverse the migration through the rollback API.
 
 ## Failure modes
 

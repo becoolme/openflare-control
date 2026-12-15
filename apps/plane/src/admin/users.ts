@@ -34,6 +34,7 @@ import {
 import { hashPassword, passwordProblem, PASSWORD_MAX_LENGTH } from '../auth/password.js'
 import { secondFactorExistsSql } from '../mfa/store.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
+import { rekeySecondFactors } from '../mfa/rekey.js'
 
 /**
  * Console users (multi-user sign-in, phase 1): `plane_users` rows, their
@@ -50,9 +51,14 @@ import { revokeMemberCredentialGrants } from '../mcp/principal.js'
  *  - `GET/PATCH /api/v1/auth/profile`: the caller's own display name and
  *    email.
  *
- * Moving a user between the member role and owner/admin changes its
- * principal kind, which re-keys its second factors and sessions; that lands
- * with login rename and is refused here for now (409 OF_ROLE_KIND_CHANGE).
+ *  - `POST /api/v1/users/:login/rename`: a user renames itself, or an owner
+ *    or admin renames another user. The old login is retired for good.
+ *
+ * Second factors, sessions and attempt counters are keyed by
+ * `(principal kind, login)`. Moving a user between the member role and
+ * owner/admin, or renaming it, moves its second factors to the new key
+ * (mfa/rekey.ts) and ends its sessions; a self-rename carries the current
+ * session over.
  */
 
 export const PLATFORM_ROLES = ['owner', 'admin', 'member'] as const
@@ -60,9 +66,9 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number]
 
 export const userLoginSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/)
 const roleSchema = z.enum(PLATFORM_ROLES)
-const emailSchema = z.string().trim().toLowerCase().email().max(254)
-const displayNameSchema = z.string().trim().min(1).max(100)
-const passwordSchema = z.string().min(1).max(PASSWORD_MAX_LENGTH)
+export const emailSchema = z.string().trim().toLowerCase().email().max(254)
+export const displayNameSchema = z.string().trim().min(1).max(100)
+export const passwordSchema = z.string().min(1).max(PASSWORD_MAX_LENGTH)
 
 export const createUserInput = z
   .object({
@@ -73,6 +79,13 @@ export const createUserInput = z
     displayName: displayNameSchema.nullable().optional(),
   })
   .strict()
+
+/** Logins nobody may take: `admin` is the installation's first owner (the
+ * master token and legacy console password act as it) and `master` is how
+ * the audit log names that identity. */
+export const RESERVED_LOGINS = new Set(['admin', 'master'])
+
+export const renameUserInput = z.object({ login: userLoginSchema }).strict()
 
 export const updateUserInput = z
   .object({
@@ -124,7 +137,7 @@ export function mapUser(row: Record<string, unknown>) {
   }
 }
 
-async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false) {
+export async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false) {
   const [row] = await rows(
     db,
     `select ${USER_COLUMNS} from plane_users u where u.login=$1${lock ? ' for update' : ''}`,
@@ -134,7 +147,7 @@ async function loadUser(db: AdminDeps | PoolClient, login: string, lock = false)
 }
 
 /** Role of the caller managing users: the master token acts as an owner. */
-async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
+export async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
   if (!isMaster(c))
     throw new OfControlError(
       403,
@@ -159,7 +172,7 @@ async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
 
 const privileged = (role: string) => role === 'owner' || role === 'admin'
 
-function requireOwnerFor(manager: PlatformRole, ...roles: Array<string | undefined>): void {
+export function requireOwnerFor(manager: PlatformRole, ...roles: Array<string | undefined>): void {
   if (manager !== 'owner' && roles.some((role) => role !== undefined && privileged(role)))
     throw new OfControlError(
       403,
@@ -172,6 +185,123 @@ function emailConflict(error: unknown): never {
   if ((error as { code?: string }).code === '23505')
     throw new OfControlError(409, 'That email belongs to another user', 'OF_USER_EMAIL_TAKEN')
   throw error
+}
+
+/** Insert a console user with a password, inside a transaction. A login is
+ * never reused, not even one a member principal held or a renamed user gave
+ * up (409 OF_USER_EXISTS); emails are unique (409 OF_USER_EMAIL_TAKEN). A
+ * member user also gets its member principal, whose credential is random and
+ * never revealed: the user signs in with the password. */
+export async function insertUser(
+  db: PoolClient,
+  user: {
+    login: string
+    email: string | null
+    displayName: string | null
+    role: PlatformRole
+    passwordHash: string
+    createdBy: string
+  }
+): Promise<void> {
+  if (RESERVED_LOGINS.has(user.login))
+    throw new OfControlError(409, `The login \`${user.login}\` is reserved`, 'OF_USER_EXISTS')
+  const [inserted] = await rows(
+    db,
+    `insert into plane_users
+       (login, email, display_name, platform_role, password_hash, password_updated_at, created_by)
+     values ($1, $2, $3, $4, $5, now(), $6)
+     on conflict (login) do nothing returning login`,
+    [user.login, user.email, user.displayName, user.role, user.passwordHash, user.createdBy]
+  ).catch(emailConflict)
+  const [taken] = inserted
+    ? await rows(
+        db,
+        `select 1 from plane_members where login=$1
+         union all select 1 from plane_retired_logins where login=$1 limit 1`,
+        [user.login]
+      )
+    : [true]
+  if (taken) throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
+  if (user.role === 'member')
+    await db.query('insert into plane_members (login, credential_hash) values ($1, $2)', [
+      user.login,
+      sha256('ofm_' + randomBytes(32).toString('hex')),
+    ])
+}
+
+/** True when `login` is or was held by a user or member principal, or is
+ * reserved. */
+async function loginUnavailable(db: PoolClient, login: string): Promise<boolean> {
+  if (RESERVED_LOGINS.has(login)) return true
+  const [row] = await rows(
+    db,
+    `select 1 from plane_users where login=$1
+     union all select 1 from plane_members where login=$1
+     union all select 1 from plane_retired_logins where login=$1
+     limit 1`,
+    [login]
+  )
+  return Boolean(row)
+}
+
+function loginConflict(error: unknown): never {
+  if ((error as { code?: string; constraint?: string }).code === '23505')
+    throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
+  throw error
+}
+
+/** Move a user between the member role and owner/admin. Inside the
+ * transaction, with the user row locked. */
+async function changeRoleKind(
+  deps: AdminDeps,
+  db: PoolClient,
+  login: string,
+  fromRole: string,
+  toRole: string,
+  current: Record<string, unknown>
+) {
+  const hasPassword = current.has_password === true
+  if (login === 'admin')
+    throw new OfControlError(
+      409,
+      'The `admin` user cannot become a member',
+      'OF_USER_LOGIN_RESERVED'
+    )
+  if (!hasPassword)
+    // Its only sign-in is the legacy credential of the old kind.
+    throw new OfControlError(
+      409,
+      'The user must set a password before moving between member and owner/admin',
+      'OF_PASSWORD_REQUIRED'
+    )
+  const fromKind = platformKind(fromRole)
+  const toKind = platformKind(toRole)
+  const revoked = await revokeUserAccess(db, login, fromRole)
+  if (toKind === 'admin') {
+    // Admins hold every permission; stale team grants would come back if
+    // the user were later made a member again.
+    await db.query('delete from plane_team_members where login=$1', [login])
+  } else {
+    await db.query(
+      `update plane_users set session_epoch=replace(gen_random_uuid()::text, '-', '') where login=$1`,
+      [login]
+    )
+    // A random, never-revealed credential: the user signs in with its
+    // password. A disabled user's principal stays revoked.
+    await db.query(
+      `insert into plane_members (login, credential_hash, revoked_at) values ($1, $2, $3)
+       on conflict (login) do update
+         set revoked_at=excluded.revoked_at, credential_hash=excluded.credential_hash`,
+      [login, sha256('ofm_' + randomBytes(32).toString('hex')), current.disabled_at ?? null]
+    )
+  }
+  const moved = await rekeySecondFactors(
+    db,
+    deps.secrets.hmacSha256Hex,
+    { kind: fromKind, login },
+    { kind: toKind, login }
+  )
+  return { revoked, moved }
 }
 
 /** Refuse leaving the installation without an enabled owner. Runs inside
@@ -283,8 +413,8 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const manager = await managerRole(c, deps)
     const body = parse(createUserInput, await readJson(c))
     requireOwnerFor(manager, body.role)
-    if (body.role === 'member' && body.login === 'admin')
-      throw new OfControlError(409, 'The login `admin` is reserved', 'OF_USER_EXISTS')
+    if (RESERVED_LOGINS.has(body.login))
+      throw new OfControlError(409, `The login \`${body.login}\` is reserved`, 'OF_USER_EXISTS')
     const problem = passwordProblem(body.password, body.login)
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
     const passwordHash = await hashPassword(body.password)
@@ -295,27 +425,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: { role: body.role, email: body.email ?? null },
     })
     const created = await withTransaction(deps, async (db) => {
-      const [inserted] = await rows(
-        db,
-        `insert into plane_users
-           (login, email, display_name, platform_role, password_hash, password_updated_at, created_by)
-         values ($1, $2, $3, $4, $5, now(), $6)
-         on conflict (login) do nothing returning login`,
-        [body.login, body.email ?? null, body.displayName ?? null, body.role, passwordHash, actor]
-      ).catch(emailConflict)
-      // A login is never reused, not even one a member principal held.
-      const [taken] = inserted
-        ? await rows(db, 'select 1 from plane_members where login=$1', [body.login])
-        : [true]
-      if (taken) throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
-      if (body.role === 'member') {
-        // The member principal behind the user. Its credential is random
-        // and never revealed: the user signs in with the password.
-        await db.query('insert into plane_members (login, credential_hash) values ($1, $2)', [
-          body.login,
-          sha256('ofm_' + randomBytes(32).toString('hex')),
-        ])
-      }
+      await insertUser(db, {
+        login: body.login,
+        email: body.email ?? null,
+        displayName: body.displayName ?? null,
+        role: body.role,
+        passwordHash,
+        createdBy: actor,
+      })
       return loadUser(db, body.login)
     })
     return c.json({ data: mapUser(created!) }, 201)
@@ -338,13 +455,12 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         apiKeysRevoked: 0,
       }
       if (body.role !== undefined && body.role !== fromRole) {
-        if (platformKind(body.role) !== platformKind(fromRole))
-          throw new OfControlError(
-            409,
-            'Moving a user between the member role and owner/admin is not supported yet',
-            'OF_ROLE_KIND_CHANGE'
-          )
         if (fromRole === 'owner') await assertAnotherOwner(db, login)
+        if (platformKind(body.role) !== platformKind(fromRole)) {
+          const kindChange = await changeRoleKind(deps, db, login, fromRole, body.role, current)
+          revoked = kindChange.revoked
+          changes.secondFactorsMoved = kindChange.moved
+        }
         await db.query('update plane_users set platform_role=$2 where login=$1', [login, body.role])
         changes.role = { from: fromRole, to: body.role }
       }
@@ -354,7 +470,12 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
             throw new OfControlError(409, 'You cannot disable yourself', 'OF_USER_SELF_DISABLE')
           if (fromRole === 'owner') await assertAnotherOwner(db, login)
           await db.query('update plane_users set disabled_at=now() where login=$1', [login])
-          revoked = await revokeUserAccess(db, login, body.role ?? fromRole)
+          const disabled = await revokeUserAccess(db, login, body.role ?? fromRole)
+          revoked = {
+            sessionsRevoked: revoked.sessionsRevoked + disabled.sessionsRevoked,
+            memberApiKeysRevoked: revoked.memberApiKeysRevoked + disabled.memberApiKeysRevoked,
+            apiKeysRevoked: revoked.apiKeysRevoked + disabled.apiKeysRevoked,
+          }
         } else {
           await db.query('update plane_users set disabled_at=null where login=$1', [login])
           if (platformKind(body.role ?? fromRole) === 'member') {
@@ -408,6 +529,107 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       },
     })
     return c.json({ data: mapUser(result.user!) })
+  })
+
+  app.post('/api/v1/users/:login/rename', async (c) => {
+    const login = parse(userLoginSchema, c.req.param('login'))
+    const body = parse(renameUserInput, await readJson(c))
+    const session = c.get('consoleSession')
+    const self = session?.login === login
+    // Anyone renames itself; renaming someone else is user management.
+    const manager = self ? null : await managerRole(c, deps)
+    if (login === 'admin')
+      throw new OfControlError(409, 'The `admin` user cannot be renamed', 'OF_USER_LOGIN_RESERVED')
+    const to = body.login
+    if (to === login) throw new OfControlError(400, 'That is already the login', 'OF_BAD_REQUEST')
+    const result = await withTransaction(deps, async (db) => {
+      const current = await loadUser(db, login, true)
+      if (!current) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      const role = String(current.platform_role)
+      if (manager) requireOwnerFor(manager, role)
+      if (self && current.disabled_at != null)
+        throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
+      if (await loginUnavailable(db, to))
+        throw new OfControlError(409, 'Login already exists', 'OF_USER_EXISTS')
+      const kind = platformKind(role)
+      await db.query('savepoint user_rename')
+      try {
+        // plane_members first: its team grants and member API keys follow
+        // through `on update cascade`.
+        await db.query('update plane_members set login=$2 where login=$1', [login, to])
+        await db.query('update plane_users set login=$2 where login=$1', [login, to])
+      } catch (error) {
+        await db.query('rollback to savepoint user_rename').catch(() => {
+          // ignore: loginConflict below rethrows the original error, and the
+          // caller's transaction rolls back if the savepoint is gone.
+        })
+        loginConflict(error)
+      }
+      await db.query('insert into plane_retired_logins (login, renamed_to) values ($1, $2)', [
+        login,
+        to,
+      ])
+      // MCP grants a member made keep working (they follow its credential);
+      // keep their principal id in step so revocation by login finds them.
+      for (const table of ['plane_oauth_tokens', 'plane_oauth_authorization_codes'])
+        await db.query(
+          `update ${table} set principal_id=$2 where principal_type='member' and principal_id=$1`,
+          [login, to]
+        )
+      // `ofk_` keys an owner or admin minted stay theirs, so disabling the
+      // renamed user still revokes them.
+      await db.query('update plane_api_keys set created_by=$2 where created_by=$1', [login, to])
+      await db.query('update plane_invites set created_by=$2 where created_by=$1', [login, to])
+      const moved = await rekeySecondFactors(
+        db,
+        deps.secrets.hmacSha256Hex,
+        { kind, login },
+        { kind, login: to }
+      )
+      // Sessions stay keyed by the old login, so they end; a self-rename
+      // carries the current one over. An admin's session fingerprint binds
+      // the login, a member's is its (unchanged) credential hash.
+      let carried = false
+      if (self && session) {
+        const [epoch] = await rows(
+          db,
+          `select u.session_epoch, m.credential_hash from plane_users u
+             left join plane_members m on m.login = u.login
+            where u.login=$1`,
+          [to]
+        )
+        const fingerprint =
+          kind === 'admin'
+            ? userSessionFingerprint(deps, to, String(epoch!.session_epoch))
+            : String(epoch!.credential_hash)
+        const { rowCount } = await db.query(
+          `update plane_console_sessions set login=$2, credential_fingerprint=$3
+            where id_hash=$1 and revoked_at is null`,
+          [session.idHash, to, fingerprint]
+        )
+        carried = Boolean(rowCount)
+      }
+      const sessionsRevoked = await revokePrincipalSessions(db, kind, login)
+      return { user: await loadUser(db, to), moved, sessionsRevoked, carried }
+    })
+    auditHint(c, {
+      resourceKind: 'user',
+      resourceId: login,
+      details: {
+        from: login,
+        to,
+        self,
+        secondFactorsMoved: result.moved,
+        ...(result.sessionsRevoked ? { sessionsRevoked: result.sessionsRevoked } : {}),
+      },
+    })
+    return c.json({
+      data: {
+        user: mapUser(result.user!),
+        sessionsRevoked: result.sessionsRevoked,
+        sessionContinues: result.carried,
+      },
+    })
   })
 
   app.post('/api/v1/auth/password', async (c) => {
@@ -470,6 +692,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       )
       if (!user) throw new OfControlError(404, 'User not found', 'OF_USER_NOT_FOUND')
       let fingerprint: string
+      let apiKeysRevoked = 0
       if (principal.kind === 'member') {
         // The new random credential is the member's session epoch; the old
         // `ofm_` (legacy sign-in, Basic, credential-derived MCP grants) ends.
@@ -482,6 +705,14 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         await revokeMemberCredentialGrants(db, principal.login)
       } else {
         fingerprint = userSessionFingerprint(deps, principal.login, String(user.session_epoch))
+        // `ofk_` keys its console sessions minted (`of login` included) end
+        // with the old password, like every other session: rotating a
+        // leaked password must not leave the leaker a `*` key.
+        const { rowCount } = await db.query(
+          'update plane_api_keys set revoked_at=now() where created_by=$1 and revoked_at is null',
+          [principal.login]
+        )
+        apiKeysRevoked = rowCount ?? 0
       }
       // Keep the current session on the new credential; end every other.
       await db.query(
@@ -494,7 +725,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         principal.login,
         session.idHash
       )
-      return { sessionsRevoked }
+      return { sessionsRevoked, apiKeysRevoked }
     })
     auditHint(c, {
       resourceKind: 'user',
@@ -502,6 +733,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       details: {
         first: proved.legacy,
         ...(result.sessionsRevoked ? { sessionsRevoked: result.sessionsRevoked } : {}),
+        ...(result.apiKeysRevoked ? { revokedApiKeyCount: result.apiKeysRevoked } : {}),
       },
     })
     return c.json({ data: { changed: true, sessionsRevoked: result.sessionsRevoked } })

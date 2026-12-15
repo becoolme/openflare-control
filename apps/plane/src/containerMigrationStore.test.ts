@@ -234,6 +234,65 @@ maybe('container migration Postgres store', () => {
     expect(remaining.rows[0]).toEqual({ migrations: 1, events: 1 })
   })
 
+  it('allows endpoint reconfirmation reversal only before placement is armed', async () => {
+    const fixture = await createFixture()
+    const migration = await createContainerMigration(pool, inputFor(fixture, `caller-${suffix}-6`))
+    const digest = 'c'.repeat(64)
+    for (const state of [
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+    ]) {
+      await pool.query('update plane_container_migrations set state=$2 where migration_id=$1', [
+        migration.migrationId,
+        state,
+      ])
+    }
+    await pool.query(
+      'update plane_container_migrations set state=$2, confirmation_digest=$3 where migration_id=$1',
+      [migration.migrationId, 'cutover', digest]
+    )
+
+    // Keeping the old digest while moving backward is not a reconfirmation.
+    await expect(
+      pool.query('update plane_container_migrations set state=$2 where migration_id=$1', [
+        migration.migrationId,
+        'awaiting-cutover',
+      ])
+    ).rejects.toMatchObject({ code: '23514' })
+
+    await pool.query(
+      'update plane_container_migrations set state=$2, confirmation_digest=null where migration_id=$1',
+      [migration.migrationId, 'awaiting-cutover']
+    )
+    await pool.query(
+      'update plane_container_migrations set state=$2, confirmation_digest=$3 where migration_id=$1',
+      [migration.migrationId, 'cutover', digest]
+    )
+
+    // Once the placement transaction armed source retention, the point of no
+    // return has been reached even if a buggy writer also clears confirmation.
+    await pool.query(
+      `update plane_container_migrations
+          set source_cleanup_state='retained', source_retain_until=now()+interval '1 hour'
+        where migration_id=$1`,
+      [migration.migrationId]
+    )
+    await expect(
+      pool.query(
+        'update plane_container_migrations set state=$2, confirmation_digest=null where migration_id=$1',
+        [migration.migrationId, 'awaiting-cutover']
+      )
+    ).rejects.toMatchObject({ code: '23514' })
+    const row = await pool.query(
+      'select state, source_cleanup_state from plane_container_migrations where migration_id=$1',
+      [migration.migrationId]
+    )
+    expect(row.rows[0]).toMatchObject({ state: 'cutover', source_cleanup_state: 'retained' })
+  })
+
   it('rejects invalid state transitions in the database', async () => {
     const fixture = await createFixture()
     const migration = await createContainerMigration(pool, inputFor(fixture, `caller-${suffix}-3`))

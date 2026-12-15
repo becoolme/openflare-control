@@ -222,6 +222,22 @@ describe('OpenAPI management spec', () => {
         'x-openflare-master-only': true,
         security: [{ adminToken: [] }],
       })
+    // Flagship apps are feature-flag configuration consumed by a team's
+    // Workers, so they carry their own scope rather than inheriting the
+    // containing `teams` segment.
+    const flagship = '/api/v1/cells/:cellId/teams/:teamId/flagship/apps'
+    expect(op('GET', flagship)).toMatchObject({
+      'x-openflare-scope': ['flagship:read'],
+      'x-openflare-scope-check': 'scope',
+      security: [{ adminToken: [] }, { apiKey: ['flagship:read'] }],
+    })
+    for (const method of ['PUT', 'DELETE']) {
+      expect(op(method, `${flagship}/:appId`), `${method} flagship app`).toMatchObject({
+        'x-openflare-scope': ['flagship:write'],
+        'x-openflare-scope-check': 'scope',
+        security: [{ adminToken: [] }, { apiKey: ['flagship:write'] }],
+      })
+    }
     expect(op('GET', '/api/v1/identity')).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', OPENAPI_PATH)).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', '/api/v1/cells/:cellId/ops/:id')).toMatchObject({

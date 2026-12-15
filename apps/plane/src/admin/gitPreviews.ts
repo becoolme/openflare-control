@@ -632,7 +632,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
       )
     }
     const resumed = await resumeAppPreview(
-      { pool: deps.pool, signing: deps.signing ?? null },
+      { pool: deps.pool, signing: deps.signing ?? null, secrets: deps.secrets },
       previewId,
       { bindingId }
     )

@@ -154,6 +154,9 @@ doctor_load_config() {
   DOCTOR_PUBLIC_IPV4=$(doctor_env OPENFLARE_PUBLIC_IPV4)
   DOCTOR_EDGE_MODE=$(doctor_env OPENFLARE_CLOUDFLARE_EDGE_MODE mixed)
   DOCTOR_PROFILES=$(doctor_env COMPOSE_PROFILES)
+  DOCTOR_ENABLE_CONTAINERS=$(doctor_env OPENFLARE_ENABLE_CONTAINERS 0)
+  DOCTOR_ENABLE_STANDALONE_CONTAINERS=$(doctor_env OPENFLARE_ENABLE_STANDALONE_CONTAINERS 0)
+  DOCTOR_TLS_BIND=$(doctor_env OF_TLS_BIND)
   DOCTOR_CELL_ID=$(doctor_env OF_CELL_ID local)
   DOCTOR_BACKUP_HOURS=$(doctor_env OPENFLARE_BACKUP_SCHEDULE_HOURS 24)
   DOCTOR_AGE_RECIPIENTS=$(doctor_env OPENFLARE_BACKUP_AGE_RECIPIENTS)
@@ -201,6 +204,51 @@ doctor_profile_enabled() {
   repair_profile_present "$1" "$DOCTOR_PROFILES"
 }
 
+# Same overlay contract as the installer and updater: OPENFLARE_ENABLE_CONTAINERS=1
+# layers the Containers overlay, and OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+# then adds the Standalone overlay after it.
+doctor_containers_overlay_enabled() {
+  [[ ${DOCTOR_ENABLE_CONTAINERS:-0} == 1 ]]
+}
+
+# The -f arguments a recreate hint must carry: recreating a service from the
+# base file alone would drop the overlays' network and topology settings.
+doctor_compose_file_args() {
+  local args="-f $DOCTOR_INSTALL_DIR/docker-compose.all-in-one.yml"
+  if doctor_containers_overlay_enabled; then
+    args+=" -f $DOCTOR_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+    if [[ ${DOCTOR_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+      args+=" -f $DOCTOR_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+    fi
+  fi
+  printf '%s' "$args"
+}
+
+# Where Traefik's 80/443 listener answers on this host. Compose publishes
+# ${OF_TLS_BIND:-0.0.0.0}:443; a wildcard bind answers on loopback, but a
+# specific address (Standalone installs pin one) does not, so probing
+# 127.0.0.1 there reports a healthy edge as down.
+doctor_edge_address() {
+  local bind=${DOCTOR_TLS_BIND:-}
+  case $bind in
+    ''|0.0.0.0|'::'|'[::]') printf '127.0.0.1' ;;
+    \[*\]) printf '%s' "$bind" ;;
+    *:*) printf '[%s]' "$bind" ;;
+    *) printf '%s' "$bind" ;;
+  esac
+}
+
+# The cell's control-plane path: plane-loopback forwards it in the base
+# topology; the Containers overlay retires plane-loopback (the plane's
+# published loopback port answers in the host netns instead).
+doctor_cell_path_containers() {
+  if doctor_containers_overlay_enabled; then
+    printf 'cell-controller container and its logs'
+  else
+    printf 'plane-loopback and cell-controller containers and their logs'
+  fi
+}
+
 # ---------------------------------------------------------------- containers
 
 DOCTOR_CONTAINERS=''
@@ -218,7 +266,7 @@ doctor_container_for() {
 
 doctor_check_containers() {
   local out service name state status line problems=0 total=0 required
-  local -a required_services=(postgres plane console of-host cell-controller plane-loopback cell-router backup-runner traefik)
+  local -a required_services=(postgres plane console of-host cell-controller cell-router backup-runner traefik)
 
   DOCTOR_DOCKER_OK=0
   DOCTOR_CONTAINERS=''
@@ -232,6 +280,8 @@ doctor_check_containers() {
   DOCTOR_DOCKER_OK=1
   DOCTOR_CONTAINERS=$out
 
+  # The Containers overlay retires plane-loopback on purpose.
+  doctor_containers_overlay_enabled || required_services+=(plane-loopback)
   doctor_profile_enabled gitdeploy && required_services+=(git-runner)
   doctor_profile_enabled update && required_services+=(updater)
   if doctor_profile_enabled builds; then
@@ -241,7 +291,7 @@ doctor_check_containers() {
     if ! doctor_container_for "$required" >/dev/null; then
       problems=$((problems + 1))
       doctor_report FAIL containers "$required: container does not exist" \
-        "recreate it: docker compose --project-directory $DOCTOR_INSTALL_DIR --env-file $OPENFLARE_ENV_FILE -f $DOCTOR_INSTALL_DIR/docker-compose.all-in-one.yml up -d $required"
+        "recreate it: docker compose --project-directory $DOCTOR_INSTALL_DIR --env-file $OPENFLARE_ENV_FILE $(doctor_compose_file_args) up -d $required"
     fi
   done
 
@@ -552,7 +602,8 @@ doctor_check_dns() {
 # ---------------------------------------------------------------------- TLS
 
 doctor_check_tls() {
-  local entry label host scan err xerr enddate first
+  local entry label host scan err xerr enddate first edge
+  edge=$(doctor_edge_address)
   scan="$INSTALLER_TMPDIR/doctor-cert.pem"
   err="$INSTALLER_TMPDIR/doctor-cert.err"
   xerr="$INSTALLER_TMPDIR/doctor-x509.err"
@@ -564,10 +615,13 @@ doctor_check_tls() {
     : >"$err"
     # The origin certificate is the one doctor can act on, so connect to the
     # local listener with the real SNI, independent of DNS and Cloudflare.
-    if ! edge_openssl s_client -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
+    # edge_openssl bounds s_client with a wall-clock deadline, so a listener
+    # that accepts TCP but stalls the handshake reports FAIL here and the
+    # remaining checks still run instead of hanging doctor forever.
+    if ! edge_openssl s_client -connect "$edge:443" -servername "$host" -verify_return_error \
         -verify_hostname "$host" "${INSTALLER_ACME_OPENSSL_CA_ARGS[@]}" </dev/null >"$scan" 2>"$err"; then
       first=$(grep -m 1 -iE 'verify error|error|refused|unable' "$err" 2>/dev/null || head -n 1 "$err" 2>/dev/null || true)
-      doctor_report FAIL tls "$label $host: TLS handshake or verification failed on 127.0.0.1:443 (${first:0:140})" \
+      doctor_report FAIL tls "$label $host: TLS handshake or verification failed on $edge:443 (${first:0:140})" \
         'check ACME errors with docker logs --tail 200 on the traefik container; DNS and ports 80/443 must reach this host, and the Cloudflare DNS token must still be valid'
       continue
     fi
@@ -593,7 +647,7 @@ doctor_check_edge_to_cell() {
   body_file="$INSTALLER_TMPDIR/doctor-edge-body"
   err_file="$INSTALLER_TMPDIR/doctor-edge.err"
 
-  edge_https_request "$host" '/' '127.0.0.1' "$body_file" "$err_file" || true
+  edge_https_request "$host" '/' "$(doctor_edge_address)" "$body_file" "$err_file" || true
   if [[ $EDGE_HTTPS_RC != 0 ]]; then
     doctor_report FAIL edge-cell "HTTPS request through the local edge failed: $(edge_https_error_summary)" \
       'traefik must be running and listening on :443; check its container status and logs'
@@ -702,14 +756,14 @@ doctor_check_cell_to_plane() {
     PENDING)
       if ((age > DOCTOR_CELL_ACK_FAIL_SECONDS)); then
         doctor_report FAIL cell-plane "cell $DOCTOR_CELL_ID has not acknowledged revision $revision for $(doctor_age_text "$age")" \
-          'the cell cannot pull from the plane: check the plane-loopback and cell-controller containers and their logs'
+          "the cell cannot pull from the plane: check the $(doctor_cell_path_containers)"
       else
         doctor_report PASS cell-plane "cell $DOCTOR_CELL_ID has revision $revision pending for $(doctor_age_text "$age")"
       fi
       ;;
     *)
       doctor_report FAIL cell-plane "newest publication for cell $DOCTOR_CELL_ID is $status (revision $revision)" \
-        'the cell stopped acknowledging: check the plane-loopback and cell-controller containers and their logs'
+        "the cell stopped acknowledging: check the $(doctor_cell_path_containers)"
       ;;
   esac
 }

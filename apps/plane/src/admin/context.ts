@@ -33,6 +33,9 @@ export interface AdminDeps {
   /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin
       sign-in through `POST /api/v1/auth/sign-in` is disabled. */
   consolePassword?: string
+  /** One-time first-run setup token (OF_SETUP_TOKEN[_FILE]); see
+      admin/setup.ts. Ignored while a console password is configured. */
+  setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
@@ -99,6 +102,9 @@ export interface AdminDeps {
   d1TransferTeamQuotaBytes?: number
   /** Per-team live transfer artifact count ceiling. */
   d1TransferTeamMaxArtifacts?: number
+  /** Composition-internal reservation ledger shared by every transfer-byte
+   * ingest path. Undefined constructs one scoped to the service registration. */
+  d1TransferQuota?: import('../d1TransferArtifacts.js').D1TransferQuota
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -342,9 +348,13 @@ export const workerId = (team: string, name: string): string => `${team}:${name}
  * resourceId (`<declaringWorkerId>:<className>`). */
 export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
 export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
+/** Advisory-lock key for one team's Flagship app set. App create/delete hold
+ * it across their capacity/reference check and write, and version admission
+ * and activation hold it across the app existence recheck and publication. */
+export const flagshipLockKey = (teamId: string): string => `flagship:${teamId}`
 
 export const rows = async (
-  deps: AdminDeps | PoolClient,
+  deps: AdminDeps | PoolClient | { pool: Pool },
   sql: string,
   params: unknown[] = []
 ): Promise<Row[]> => {
@@ -393,13 +403,25 @@ export async function withAdvisoryLocks<T>(
   } finally {
     if (!broken) {
       for (const value of [...held].reverse()) {
-        await client
-          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
-          .catch(() => undefined)
+        try {
+          const unlocked = await client.query<{ unlocked: boolean }>(
+            'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+            [value]
+          )
+          // false means this session no longer held the lock (for example a
+          // callback left an aborted transaction that swallowed an unlock).
+          if (unlocked.rows[0]?.unlocked !== true) {
+            broken = new Error(`advisory lock ${value} was not held at unlock time`)
+          }
+        } catch (error) {
+          // ignore: a failed unlock marks the session broken; the client is then discarded via release(broken)
+          broken = error as Error
+        }
       }
     }
-    // An unexpected acquisition failure leaves the session's lock state
-    // unknown; discarding the connection releases whatever it holds.
+    // An acquisition failure or a failed unlock leaves the session's lock and
+    // transaction state unknown; discarding the connection releases whatever
+    // it holds instead of handing it to the next borrower.
     client.release(broken)
   }
 }

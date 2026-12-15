@@ -99,20 +99,19 @@ async function findOp(deps: AdminDeps, cell: string, id: string) {
   return null
 }
 
+export const d1OpsInput = z
+  .object({
+    databaseId,
+    kind: z.enum(['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE']),
+    payload: z.record(z.string(), z.unknown()),
+    expiresAt: expires,
+  })
+  .strict()
+
 export function registerOps(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/d1-ops', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          databaseId,
-          kind: z.enum(['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE']),
-          payload: z.record(z.string(), z.unknown()),
-          expiresAt: expires,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1OpsInput, await readJson(c))
     const id = randomUUID()
     // Same serialization as the dedicated per-resource endpoints: the row
     // lock plus the pending-work assertion run in one transaction, so an

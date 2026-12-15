@@ -98,6 +98,7 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
         ></div
       >
       <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else-if="busy && !events.length" role="status">Loading events…</p>
       <p v-else-if="!busy && !events.length" class="pnl-empty">No events recorded</p>
       <ol class="gde-list"
         ><li v-for="event in events" :key="event.eventId"

@@ -64,7 +64,10 @@ function remove(id: string) {
 }
 function save() {
   const source = options.value.find((q) => q.queue_id === form.value.queueId)
-  if (!source) return
+  if (!source) {
+    error.value = 'Queue list not loaded yet — reopen this section to retry, then apply again'
+    return
+  }
   const next: Consumer = { queueId: source.queue_id, queueName: source.name }
   for (const [key, label, min, max, step] of numericFields) {
     const value = form.value[key]

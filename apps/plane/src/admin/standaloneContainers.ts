@@ -63,8 +63,23 @@ import {
   preemptHostnameClaim,
 } from '../hostnames.js'
 import { mutateCellAndPublish } from '../publish.js'
+import {
+  POSTGRES_SERVER_CERT_SECRET,
+  POSTGRES_SERVER_KEY_SECRET,
+  POSTGRES_TLS_CA_FILENAME,
+  issuePostgresServerCertificate,
+  postgresCertificateNames,
+  hasPostgresTlsSecretFiles,
+  postgresCommandUsesTlsSecretFiles,
+} from '../postgresTls.js'
+import { ensurePostgresTlsCa } from '../postgresTlsStore.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import { pruneDeploymentHistory } from '../containerDeploymentHistory.js'
+import {
+  insertContainerDeployment,
+  newDeploymentId,
+  secretValues,
+} from '../containerDeploymentInsert.js'
 import { containerLock } from '../containerLocks.js'
 import { mapTlsWireFields, runManualTlsCheck } from '../tlsVerification.js'
 import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
@@ -111,11 +126,7 @@ import {
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
 import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
-import {
-  assertCredentialScope,
-  createImageDigestResolver,
-  type ResolveImageDigest,
-} from '../imageResolver.js'
+import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
   composeServiceCreateInput,
@@ -130,6 +141,7 @@ import {
   containerTemplate,
   createFromTemplateInput,
   expandTemplate,
+  mysqlFamilyCredentialMigration,
   templateCatalogEntry,
   templateConnection,
   templatePasswordEnv,
@@ -158,7 +170,7 @@ import {
   expireContainerExecs,
   validateContainerExecCommand,
 } from '../containerExec.js'
-import { loadRegistryCredential } from './registryCredentials.js'
+import { assertSpecCredentialScope, loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
   DEFAULT_ROLLBACK_RETENTION,
@@ -170,14 +182,10 @@ import {
 } from '../containerRollbackPlanner.js'
 import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
-  buildEnvSnapshot,
   currentEnvSnapshot,
   decryptEnvSnapshot,
   diffEnvironment,
-  encryptEnvSnapshot,
-  envSnapshotKeys,
   specWithFrozenEnv,
-  type ContainerSecretValue,
   type FrozenContainerEnvSnapshot,
 } from '../containerRollbackState.js'
 import {
@@ -238,10 +246,8 @@ const CONTAINER_METRICS = [
 export const CONTAINER_PENDING_BUILD_IMAGE = 'openflare-build-pending@sha256:' + '0'.repeat(64)
 
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
-const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newBuildId = () => 'bld_' + randomBytes(12).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
-const newEnvSnapshotId = () => 'env_' + randomBytes(10).toString('hex')
 
 const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
 
@@ -756,7 +762,7 @@ function mapContainer(
         : {
             id: s(r.template_id),
             major: s(r.template_major),
-            unverifiedConnectionPort: unverifiedConnectionPort(s(r.template_id)),
+            unverifiedConnectionPort: unverifiedConnectionPort(s(r.template_id), secretNames, spec),
             passwordEnv:
               (spec && templatePasswordEnv(s(r.template_id), spec, secretNames)) ||
               containerTemplate(s(r.template_id))?.passwordSecret ||
@@ -783,20 +789,60 @@ function mapContainer(
   }
 }
 
-function unverifiedConnectionPort(id: string) {
+function unverifiedConnectionPort(
+  id: string,
+  secretNames: readonly string[] = [],
+  spec?: Pick<ContainerSpec, 'command'> | null
+) {
   const template = containerTemplate(id)
+  if (
+    id === 'postgres' &&
+    hasPostgresTlsSecretFiles(secretNames) &&
+    postgresCommandUsesTlsSecretFiles(spec?.command)
+  )
+    return null
   return template?.outputs.url.unverifiedPublic ? template.port.name : null
 }
 
-function assertHintSupported(row: Row, portName: string, enabled?: boolean) {
+function assertHintSupported(
+  row: Row,
+  portName: string,
+  enabled: boolean | undefined,
+  secretNames: readonly string[]
+) {
   if (
     enabled &&
-    (row.template_id == null || unverifiedConnectionPort(s(row.template_id)) !== portName)
+    (row.template_id == null ||
+      unverifiedConnectionPort(
+        s(row.template_id),
+        secretNames,
+        row.spec as ContainerSpec | null
+      ) !== portName)
   )
     throw new OfControlError(
       400,
       'This port does not support unverified connection hints',
       'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+}
+
+/**
+ * The two PostgreSQL server-TLS secret files are platform state: rotation
+ * reissues them against the platform CA, so a user write would either be
+ * silently overwritten or break the verified chain. Legacy self-signed
+ * containers never consume the files, so equally named user secrets there
+ * stay ordinary secrets.
+ */
+function assertSecretNotPlatformManaged(spec: ContainerSpec, row: Row, key: string) {
+  if (
+    (key === POSTGRES_SERVER_CERT_SECRET || key === POSTGRES_SERVER_KEY_SECRET) &&
+    s(row.template_id) === 'postgres' &&
+    postgresCommandUsesTlsSecretFiles(spec.command)
+  )
+    throw new OfControlError(
+      400,
+      `Secret '${key}' is managed by the platform PostgreSQL server-TLS rotation and cannot be changed`,
+      'OF_CONTAINER_SECRET_PLATFORM_MANAGED'
     )
 }
 
@@ -958,72 +1004,6 @@ async function viewOf(db: Db, team: string, cell: string, name: string, tlsInter
     pool,
     tlsIntervalMs
   )
-}
-
-async function secretValues(
-  client: Db,
-  cipher: AdminDeps['secrets'],
-  containerId: string
-): Promise<ContainerSecretValue[]> {
-  const list = await rows(
-    client,
-    'select key, value, as_file from plane_container_secrets where container_id=$1 order by key',
-    [containerId]
-  )
-  return list.map((row) => ({
-    name: s(row.key),
-    value: cipher.decrypt(s(row.value)),
-    asFile: row.as_file === true,
-  }))
-}
-
-const bareImageDigest = (image: string): string | null => {
-  const match = image.match(/@(sha256:[0-9a-f]{64})$/)
-  return match?.[1] ?? null
-}
-
-async function insertDeployment(
-  client: PoolClient,
-  cipher: AdminDeps['secrets'],
-  containerId: string,
-  spec: ContainerSpec,
-  cause: string,
-  actor: string,
-  preDeployBackups: PreDeployBackupResult['backups'] = []
-): Promise<Row> {
-  const deploymentId = newDeploymentId()
-  const snapshotId = newEnvSnapshotId()
-  const snapshot = buildEnvSnapshot(spec, await secretValues(client, cipher, containerId))
-  await client.query(
-    `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
-     values ($1,$2,$3)`,
-    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot)]
-  )
-  const [dep] = await rows(
-    client,
-    `insert into plane_container_deployments
-       (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
-        env_snapshot_id, env_keys, source_commit, pre_deploy_backups, status, source, activated_at)
-     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10,'ACTIVE','image',now()) returning *`,
-    [
-      deploymentId,
-      containerId,
-      JSON.stringify(spec),
-      cause,
-      actor,
-      bareImageDigest(spec.image),
-      snapshotId,
-      JSON.stringify(envSnapshotKeys(snapshot)),
-      null,
-      JSON.stringify(preDeployBackups.map((backup) => ({ ...backup }))),
-    ]
-  )
-  await client.query(
-    'update plane_containers set active_deployment_id=$2, updated_at=now() where container_id=$1',
-    [containerId, dep!.deployment_id]
-  )
-  await pruneDeploymentHistory(client, containerId)
-  return dep!
 }
 
 async function loadRollbackTarget(
@@ -1931,10 +1911,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // the admission-time resolveImage path — re-prove the credential
       // scope against the current credential, which may have narrowed or
       // been deleted since the spec was first admitted (#915).
-      if (typeof spec.imageCredentialRef === 'string' && spec.imageCredentialRef) {
-        const credential = await loadRegistryCredential(deps, client, team, spec.imageCredentialRef)
-        assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
-      }
+      await assertSpecCredentialScope(deps, client, team, spec)
       const secrets = await secretKeys(client, id)
       assertContainerSpec(
         spec,
@@ -1943,7 +1920,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await assertTcpPortsSupported(client, s(row.cluster_id), spec)
       await assertRoutedPortsKept(client, id, spec)
       await assertPublicPortsKept(client, id, spec)
-      const dep = await insertDeployment(
+      const dep = await insertContainerDeployment(
         client,
         deps.secrets,
         id,
@@ -2174,13 +2151,33 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                values ($1,$2,$3,$4,$5,$6)`,
               [newVolumeId(), containerId, team, cell, v.name, v.sizeGb]
             )
-          for (const sec of secrets)
+          let storedSecrets = secrets
+          if (template?.templateId === 'postgres') {
+            const certSecret = secrets.find((secret) => secret.name === POSTGRES_SERVER_CERT_SECRET)
+            const keySecret = secrets.find((secret) => secret.name === POSTGRES_SERVER_KEY_SECRET)
+            if (!certSecret?.asFile || !keySecret?.asFile)
+              throw new Error('postgres template expansion did not carry both TLS secret files')
+            const ca = await ensurePostgresTlsCa(client, deps.secrets)
+            const pool = publicTcpCapabilityOf(await cellCapabilities(client, cell))
+            const certificate = await issuePostgresServerCertificate(
+              ca,
+              postgresCertificateNames(`${body.name}.internal`, pool?.address)
+            )
+            storedSecrets = secrets.map((secret) =>
+              secret.name === POSTGRES_SERVER_CERT_SECRET
+                ? { ...secret, value: certificate.certificateChainPem }
+                : secret.name === POSTGRES_SERVER_KEY_SECRET
+                  ? { ...secret, value: certificate.privateKeyPem }
+                  : secret
+            )
+          }
+          for (const sec of storedSecrets)
             await client.query(
               `insert into plane_container_secrets (container_id, key, value, as_file)
                values ($1,$2,$3,$4)`,
               [containerId, sec.name, deps.secrets.encrypt(sec.value), sec.asFile === true]
             )
-          const deployment = await insertDeployment(
+          const deployment = await insertContainerDeployment(
             client,
             deps.secrets,
             containerId,
@@ -2981,13 +2978,53 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       currentSpec?.imageRef ?? currentSpec?.image,
       nextImage
     )
+    // A pre-hardening MySQL/MariaDB template container still carries the
+    // root secret under its legacy name and a data volume whose root account
+    // accepts logins from any host. Redeploying it moves the credential to
+    // the application-user name and installs the current template env/start
+    // command; the start command remediates the volume in place before
+    // serving traffic. The secret rename runs inside the redeploy
+    // transaction so the new spec never publishes without its credential.
+    let credentialMigration: string | null = null
     const mutation = await redeploy(
       c,
       cause,
-      (spec) => specFromPatch(spec, patch, image),
+      async (spec, client, row) => {
+        if (row.template_id != null) {
+          const secretNames = (await secretKeys(client, s(row.container_id))).map((x) => s(x.key))
+          const migration = mysqlFamilyCredentialMigration(s(row.template_id), spec, secretNames)
+          if (migration) {
+            const migrated = specFromPatch(
+              { ...spec, env: migration.env, command: migration.command },
+              patch,
+              image
+            )
+            // Only rename the credential when the patched spec still runs
+            // the remediating start command. A patch that replaces the
+            // command keeps the legacy credential name and rendering, so
+            // nothing is relabeled as application-scoped while the volume
+            // still holds its previous account layout.
+            const keepsRemediation = (migrated.command ?? []).some((part) =>
+              part.includes('.openflare-app-user')
+            )
+            if (keepsRemediation) {
+              await client.query(
+                'update plane_container_secrets set key=$3, updated_at=now() where container_id=$1 and key=$2',
+                [row.container_id, migration.legacySecret, migration.applicationSecret]
+              )
+              credentialMigration = migration.templateId
+              return migrated
+            }
+          }
+        }
+        return specFromPatch(spec, patch, image)
+      },
       {
         action,
-        detail: () => ({ fields: Object.keys(patch) }),
+        detail: () => ({
+          fields: Object.keys(patch),
+          ...(credentialMigration ? { templateCredentialMigration: credentialMigration } : {}),
+        }),
       },
       { preDeploy }
     )
@@ -3460,6 +3497,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const id = s(row.container_id)
       if (s(row.status) !== 'STOPPED')
         throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
+      // Starting re-runs the retained active deployment without passing
+      // the admission-time resolveImage path or the redeploy recheck —
+      // re-prove its credential scope against the live credential before
+      // the container flips back to ACTIVE (#915).
+      await assertSpecCredentialScope(deps, client, team, row.spec as ContainerSpec | null)
       await client.query(
         `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
         [id]
@@ -3693,6 +3735,30 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { keys: keys.map((x) => s(x.key)) } })
   })
 
+  app.get(`${base}/:name/postgres-tls-ca`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    if (s(row.template_id) !== 'postgres') throw notFound()
+    const secretNames = (await secretKeys(deps, s(row.container_id))).map((secret) => s(secret.key))
+    if (
+      !hasPostgresTlsSecretFiles(secretNames) ||
+      !postgresCommandUsesTlsSecretFiles((row.spec as ContainerSpec | null)?.command)
+    )
+      throw notFound()
+    const [ca] = await rows(
+      deps,
+      `select certificate_pem from plane_postgres_tls_ca where id='default'`
+    )
+    if (!ca) throw notFound()
+    c.header('cache-control', 'no-store')
+    return c.json({
+      data: {
+        fileName: POSTGRES_TLS_CA_FILENAME,
+        pem: s(ca.certificate_pem),
+      },
+    })
+  })
+
   app.post(`${base}/:name/secrets/:key/reveal`, async (c) => {
     const { cellId: cell, teamId: team, name, key } = c.req.param()
     const row = await loadContainer(deps, team, cell, name)
@@ -3752,6 +3818,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       'SECRETS',
       async (spec, client, row) => {
+        assertSecretNotPlatformManaged(spec, row, k)
         await client.query(
           `insert into plane_container_secrets (container_id, key, value, as_file) values ($1,$2,$3,$4)
            on conflict (container_id, key) do update
@@ -3771,6 +3838,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       'SECRETS',
       async (spec, client, row) => {
+        assertSecretNotPlatformManaged(spec, row, k)
         await client.query('delete from plane_container_secrets where container_id=$1 and key=$2', [
           row.container_id,
           k,
@@ -4254,7 +4322,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: portName '${body.portName}' must name a tcp port`
         )
-      assertHintSupported(row, body.portName, body.showUnverifiedConnection)
+      assertHintSupported(
+        row,
+        body.portName,
+        body.showUnverifiedConnection,
+        (await secretKeys(client, id)).map((secret) => s(secret.key))
+      )
       if (await activePublicPort(client, id, body.portName))
         throw new OfControlError(
           409,
@@ -4351,7 +4424,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           `Port '${portName}' is not exposed`,
           'OF_PUBLIC_PORT_NOT_FOUND'
         )
-      assertHintSupported(row, portName, body.showUnverifiedConnection)
+      assertHintSupported(
+        row,
+        portName,
+        body.showUnverifiedConnection,
+        (await secretKeys(client, id)).map((secret) => s(secret.key))
+      )
       const [updated] = await rows(
         client,
         `update plane_container_public_ports set allow_cidrs=$2, show_unverified_connection=coalesce($3,show_unverified_connection), updated_at=now()

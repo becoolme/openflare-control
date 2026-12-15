@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { ServiceCatalog, WorkflowStatsInfo } from '../../composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Workflows',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'workflows' }],
 })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `workflows:${activeCell.value}`,
@@ -17,7 +19,12 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const workflows = computed(() => data.value?.workflows ?? [])
 const statsById = ref<Record<string, WorkflowStatsInfo>>({})
+/* Workflows whose stats request failed: their cells read "unavailable"
+ * (not still-loading) and the header totals note them as excluded. */
+const failedStats = ref<Record<string, boolean>>({})
+const statsLoading = ref(false)
 let statsSeq = 0
+const failedCount = computed(() => Object.keys(failedStats.value).length)
 const totalInstances = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + (s.instances ?? 0), 0)
 )
@@ -30,36 +37,42 @@ const totalOps = computed(() =>
 const totalPending = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + s.pendingOps, 0)
 )
-watch(
-  [activeCell, workflows],
-  async () => {
-    const seq = ++statsSeq
-    if (!activeCell.value) {
-      statsById.value = {}
-      return
-    }
-    const entries = await Promise.all(
-      workflows.value.slice(0, 100).map(async (w) => {
-        const [teamId, ...nameParts] = w.workerId.split(':')
-        const name = nameParts.join(':')
-        try {
-          const stats = await consoleApi<WorkflowStatsInfo>(
-            `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(name)}/workflows/${encodeURIComponent(w.name)}/stats`
-          )
-          return [w.workflowId, stats] as const
-        } catch {
-          return [w.workflowId, null] as const
-        }
-      })
-    )
-    if (seq !== statsSeq) return
-    statsById.value = Object.fromEntries(entries.filter(([, v]) => v)) as Record<
-      string,
-      WorkflowStatsInfo
-    >
-  },
-  { immediate: true }
-)
+async function loadStats() {
+  const seq = ++statsSeq
+  if (!activeCell.value) {
+    statsById.value = {}
+    failedStats.value = {}
+    statsLoading.value = false
+    return
+  }
+  statsLoading.value = true
+  failedStats.value = {}
+  const entries = await Promise.all(
+    workflows.value.slice(0, 100).map(async (w) => {
+      const [teamId, ...nameParts] = w.workerId.split(':')
+      const name = nameParts.join(':')
+      try {
+        const stats = await consoleApi<WorkflowStatsInfo>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(name)}/workflows/${encodeURIComponent(w.name)}/stats`
+        )
+        return [w.workflowId, stats] as const
+      } catch {
+        return [w.workflowId, null] as const
+      }
+    })
+  )
+  if (seq !== statsSeq) return
+  statsLoading.value = false
+  const ok: Record<string, WorkflowStatsInfo> = {}
+  const failed: Record<string, boolean> = {}
+  for (const [id, stats] of entries) {
+    if (stats) ok[id] = stats
+    else failed[id] = true
+  }
+  statsById.value = ok
+  failedStats.value = failed
+}
+watch([activeCell, workflows], () => void loadStats(), { immediate: true })
 
 /* real search */
 const query = ref('')
@@ -99,11 +112,11 @@ function openRowMenu(event: MouseEvent, it: ServiceCatalog['workflows'][number])
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [
-  { key: 'open', label: 'Open workflow', icon: 'chev' },
-  { key: 'edit', label: 'Edit settings', icon: 'settings' },
-  { key: 'delete', label: 'Delete workflow', icon: 'trash', danger: true },
-]
+const rowActions = computed(() => [
+  { key: 'open', label: t('workflows.openWorkflow'), icon: 'chev' },
+  { key: 'edit', label: t('workflows.editSettings'), icon: 'settings' },
+  { key: 'delete', label: t('workflows.deleteWorkflow'), icon: 'trash', danger: true },
+])
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -126,7 +139,7 @@ async function submitDelete() {
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(workerName)}/workflows/${encodeURIComponent(it.name)}?workerId=${encodeURIComponent(it.workerId)}`,
         { method: 'DELETE',headers:{'if-match':'"'+it.configEtag+'"'} }
       ),
-    { success: `workflow ${it.name} deleted` }
+    { success: t('workflows.deleted', { name: it.name }) }
   )
   if (done !== undefined && cell===activeCell.value) {
     publication.value={cell,revision:done.revision}
@@ -140,67 +153,68 @@ async function submitDelete() {
 
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Compute</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Workflows</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Durable multi-step runs declared with <span class="mono" style="color: var(--t2)">[[workflows]]</span>. Each step is checkpointed; failed steps retry with backoff.</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Workflows') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflows.subtitleBefore') }} <span class="mono" style="color: var(--t2)">[[workflows]]</span>{{ t('workflows.subtitleAfter') }}</p>
       </div>
-      <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />Create workflow</UiButton>
+      <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />{{ t('workflows.create') }}</UiButton>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Workflows"><template #value>{{ workflows.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instances"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> on disk</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Ops" hint="all time"><template #value><UiNum :value="totalOps" /></template><UiMetricFoot><UiNum :value="totalPending" /> pending</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Per-state counters"><template #value>—</template><UiMetricFoot>the engine has no status index yet</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('nav.Workflows')"><template #value>{{ workflows.length }}</template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workflows.instances')"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> {{ t('workflows.onDisk') }}<template v-if="failedCount"> · {{ t('workflows.unavailableExcluded', { count: failedCount }) }}</template></UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workflows.ops')" :hint="t('workflows.allTime')"><template #value><UiNum :value="totalOps" /></template><UiMetricFoot><UiNum :value="totalPending" /> {{ t('workflows.pendingSuffix') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workflows.perStateCounters')"><template #value>—</template><UiMetricFoot>{{ t('workflows.noStatusIndex') }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <ConfigPublication v-if="publication" v-bind="publication" />
     <section class="card" style="padding: 0">
       <UiTabs style="padding: 0 10px">
-        <UiTab to="/workers">Workers</UiTab>
-        <UiTab active>Workflows <span class="mono dim">{{ workflows.length }}</span></UiTab>
+        <UiTab to="/workers">{{ t('nav.Workers') }}</UiTab>
+        <UiTab active>{{ t('nav.Workflows') }} <span class="mono dim">{{ workflows.length }}</span></UiTab>
       </UiTabs>
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
         <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter by workflow, class or worker…" aria-label="Filter workflows" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" :placeholder="t('workflows.filterPlaceholder')" :aria-label="t('workflows.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ workflows.length }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('hyperdrive.ofCount', { from: filtered.length, total: workflows.length }) }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Workflow</th><th>Worker</th><th>Class</th><th style="text-align: right">Instances</th><th style="text-align: right">Storage</th><th style="text-align: right">Ops</th><th style="text-align: right">Pending</th><th>Sampled</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('workflows.table.workflow') }}</th><th>{{ t('workers.table.worker') }}</th><th>{{ t('workflows.table.class') }}</th><th style="text-align: right">{{ t('workflows.instances') }}</th><th style="text-align: right">{{ t('workflows.table.storage') }}</th><th style="text-align: right">{{ t('workflows.ops') }}</th><th style="text-align: right">{{ t('workflows.table.pending') }}</th><th>{{ t('workflows.table.sampled') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="9" label="Loading workflows…" />
+          <UiSkeletonRows v-if="pending && !data" :cols="9" :label="t('workflows.loading')" />
           <tr v-else-if="error"><td colspan="9" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="workflows.length === 0"><td colspan="9" class="muted" style="padding: 18px">No workflows.</td></tr>
+          <tr v-else-if="workflows.length === 0"><td colspan="9" class="muted" style="padding: 18px">{{ t('workflows.empty') }}</td></tr>
           <tr v-for="w in filtered" :key="w.workflowId" @contextmenu="openRowMenu($event, w)">
             <td><div class="nm"><NuxtLink :to="`/workflows/${encodeURIComponent(w.name)}?workerId=${encodeURIComponent(w.workerId)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workflowId }}</div></td>
             <td><span class="wk">{{ w.workerId }}</span></td>
             <td class="num muted">{{ w.className }}</td>
-            <td class="num" style="text-align: right">{{ statsById[w.workflowId]?.instances ?? '—' }}</td>
-            <td class="num dim" style="text-align: right"><UiNum :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
-            <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.ops ?? '—' }}</td>
-            <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.pendingOps ?? '—' }}</td>
-            <td class="num muted">{{ statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, w)" /></td>
+            <td class="num" style="text-align: right">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.instances ?? '—') }}</td>
+            <td class="num dim" style="text-align: right"><template v-if="failedStats[w.workflowId]">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
+            <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.ops ?? '—') }}</td>
+            <td class="num dim" style="text-align: right">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.pendingOps ?? '—') }}</td>
+            <td class="num muted">{{ failedStats[w.workflowId] ? t('common.unavailable') : (statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : t('workflows.waiting')) }}</td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.more')" @click.stop="openRowMenu($event, w)" /></td>
           </tr>
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span>{{ filtered.length }} workflow{{ filtered.length === 1 ? '' : 's' }}</span>
+        <span>{{ t(filtered.length === 1 ? 'workflows.countOne' : 'workflows.countMany', { count: filtered.length }) }}</span>
+        <span v-if="failedCount" role="alert" style="color: var(--err)">{{ t(failedCount === 1 ? 'workflows.statsExcludedOne' : 'workflows.statsExcludedMany', { count: failedCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="loadStats()">{{ t('common.retry') }}</UiButton></span>
       </div>
     </section>
 
 
     <WorkflowSettings v-if="dialogOpen" :cell="activeCell" :workflow="editing" @close="dialogOpen=false" @saved="saved" />
     <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>Delete {{ rowMenu.item?.name }}?</template>
+      <template #title>{{ t('workflows.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
       <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">This removes the workflow declaration and its management operations.</p>
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('workflows.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

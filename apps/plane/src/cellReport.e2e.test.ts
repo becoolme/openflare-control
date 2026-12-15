@@ -915,6 +915,12 @@ maybe('cell report e2e', () => {
     const raw = report.pods[0]
     const minute = 60_000
     const start = Math.floor(Date.now() / minute) * minute - 5 * minute
+    // The latency read clamps to the team's creation time, so the backdated
+    // reports need a team that predates them.
+    await pool.query('update plane_teams set created_at=$2 where team_id=$1', [
+      team,
+      new Date(start - minute),
+    ])
     await backdatePlacement(otherWorker, other, new Date(start - minute))
     const hist = (count: number, sumSeconds: number, bounds: number[][]) => ({
       count,

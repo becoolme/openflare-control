@@ -26,6 +26,39 @@ import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 const WF_KINDS = ['WF_CREATE', 'WF_GET', 'WF_ACTION', 'WF_EVENT', 'WF_DELETE'] as const
 const workflowNameSchema = z.string().regex(WORKFLOW_NAME_RE)
+
+export const createWorkflowInput = z
+  .object({
+    name: z.string().regex(WORKFLOW_NAME_RE),
+    className: z.string().regex(WORKFLOW_IDENT_RE),
+    binding: z.string().regex(WORKFLOW_IDENT_RE).optional(),
+    limitsSteps: z.number().int().min(1).max(MAX_WORKFLOW_STEPS).nullable().optional(),
+    scriptName: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .optional(),
+    defaultRetention: z
+      .object({
+        successRetention: z.union([z.number(), z.string()]).optional(),
+        errorRetention: z.union([z.number(), z.string()]).optional(),
+      })
+      .strict()
+      .optional(),
+    concurrencyLimit: z.number().int().min(1).max(4_500).optional(),
+  })
+  .strict()
+
+export const workflowOpsInput = z
+  .object({
+    kind: z.enum(WF_KINDS),
+    instanceId: z.string().min(1).max(256).optional(),
+    params: z.unknown().optional(),
+    action: z.string().min(1).max(64).optional(),
+    eventType: z.string().min(1).max(128).optional(),
+    payload: z.unknown().optional(),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
 const MAX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const RETENTION_UNITS: Record<string, number> = {
   ms: 1,
@@ -89,29 +122,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       cell,
     ])
     if (!owner) throw new OfControlError(404, 'Worker not found')
-    const body = parse(
-      z
-        .object({
-          name: z.string().regex(WORKFLOW_NAME_RE),
-          className: z.string().regex(WORKFLOW_IDENT_RE),
-          binding: z.string().regex(WORKFLOW_IDENT_RE).optional(),
-          limitsSteps: z.number().int().min(1).max(MAX_WORKFLOW_STEPS).nullable().optional(),
-          scriptName: z
-            .string()
-            .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
-            .optional(),
-          defaultRetention: z
-            .object({
-              successRetention: z.union([z.number(), z.string()]).optional(),
-              errorRetention: z.union([z.number(), z.string()]).optional(),
-            })
-            .strict()
-            .optional(),
-          concurrencyLimit: z.number().int().min(1).max(4_500).optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createWorkflowInput, await readJson(c))
     if (body.scriptName && body.defaultRetention) {
       throw new OfControlError(400, 'defaultRetention cannot be combined with scriptName')
     }
@@ -368,20 +379,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
     const workflowName = parse(workflowNameSchema, c.req.param('workflowName'))
-    const body = parse(
-      z
-        .object({
-          kind: z.enum(WF_KINDS),
-          instanceId: z.string().min(1).max(256).optional(),
-          params: z.unknown().optional(),
-          action: z.string().min(1).max(64).optional(),
-          eventType: z.string().min(1).max(128).optional(),
-          payload: z.unknown().optional(),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(workflowOpsInput, await readJson(c))
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     const [workflow] = await rows(
       deps,
