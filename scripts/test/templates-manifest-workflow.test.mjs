@@ -36,7 +36,11 @@ function checkManifestsWorkflow(doc) {
     'string',
     'the nightly schedule must stay (it runs on the default branch, so the main guard passes)'
   )
-  assert.equal(doc.permissions?.contents, 'read', 'workflow token must default to read-only')
+  assert.deepEqual(
+    doc.permissions,
+    { contents: 'read' },
+    'workflow token must default to read-only with no other permission granted'
+  )
 
   const job = doc.jobs?.manifests
   assert.ok(job, 'manifests job missing')
@@ -45,11 +49,10 @@ function checkManifestsWorkflow(doc) {
     MAIN_GUARD,
     'manifests job must be main-only (github.ref == refs/heads/main) before it can hold the issues:write token'
   )
-  assert.equal(job.permissions?.contents, 'read')
-  assert.equal(
-    job.permissions?.issues,
-    'write',
-    'manifests job must keep only the issues:write permission it needs to open the failure issue'
+  assert.deepEqual(
+    job.permissions,
+    { contents: 'read', issues: 'write' },
+    'manifests job must keep only the read and issues:write permissions it needs to open the failure issue'
   )
   for (const [name, other] of Object.entries(doc.jobs)) {
     if (other?.permissions?.issues === 'write') {
@@ -128,6 +131,13 @@ for (const [name, mutate, message] of [
       delete checkoutStep(doc).with['persist-credentials']
     },
     /must not persist the job token/,
+  ],
+  [
+    'extra write permission granted to the manifests job',
+    (doc) => {
+      doc.jobs.manifests.permissions.packages = 'write'
+    },
+    /keep only the read and issues:write permissions/,
   ],
   [
     'second unguarded job granted issues:write',
