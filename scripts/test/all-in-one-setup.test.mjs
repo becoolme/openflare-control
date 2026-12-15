@@ -1,7 +1,8 @@
-// Behavioral regression coverage for all-in-one-setup --upgrade-env secret
-// file permissions: freshly generated credentials must never be published
-// under a permissive inherited .env mode, and the database_url secret must
-// be owner-only even when it pre-existed with group/other bits.
+// Behavioral regression coverage for all-in-one-setup secret file
+// permissions: freshly generated credentials must never be published under
+// a permissive inherited .env mode (on either the --upgrade-env or the
+// full-rewrite path), and the database_url secret must be owner-only even
+// when it pre-existed with group/other bits.
 //
 //   node --test scripts/test/all-in-one-setup.test.mjs
 
@@ -42,11 +43,15 @@ function fixtureCheckout(envMode = 0o600) {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
-function runUpgrade(dir) {
-  return spawnSync('node', [join(dir, 'scripts', 'all-in-one-setup.mjs'), '--upgrade-env'], {
+function runSetup(dir, ...args) {
+  return spawnSync('node', [join(dir, 'scripts', 'all-in-one-setup.mjs'), ...args], {
     encoding: 'utf8',
     timeout: 30_000,
   })
+}
+
+function runUpgrade(dir) {
+  return runSetup(dir, '--upgrade-env')
 }
 
 test('a permissive .env is tightened before secret additions are published', () => {
@@ -81,6 +86,60 @@ test('a pre-existing permissive database_url is rewritten owner-only', () => {
       readFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'utf8'),
       /^postgresql:\/\/of:fixture-password@/
     )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a full rewrite under --force does not keep a permissive .env mode', () => {
+  const f = fixtureCheckout(0o644)
+  try {
+    // also plant a permissive database_url so the rewrite must repair both
+    // secret files it publishes, not only the .env
+    mkdirSync(join(f.dir, '.aio-config', 'secrets'), { recursive: true })
+    writeFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'postgresql://leaked\n')
+    chmodSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 0o644)
+    const r = runSetup(f.dir, '--force')
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    const envText = readFileSync(join(f.dir, '.env'), 'utf8')
+    const mode = statSync(join(f.dir, '.env')).mode & 0o777
+    assert.equal(mode, 0o600, `.env kept mode ${mode.toString(8)} after a full rewrite`)
+    assert.match(envText, /PLANE_SIGNING_SECRET=[0-9a-f]{64}/)
+    const password = /^POSTGRES_PASSWORD=([0-9a-f]{32})$/m.exec(envText)
+    assert.ok(password, 'rewritten .env is missing its generated Postgres password')
+    const dbMode = statSync(join(f.dir, '.aio-config', 'secrets', 'database_url')).mode & 0o777
+    assert.equal(dbMode, 0o600, `database_url kept mode ${dbMode.toString(8)}`)
+    assert.equal(
+      readFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'utf8'),
+      `postgresql://of:${password[1]}@postgres:5432/of_plane`
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a --force rewrite of a read-only .env succeeds and leaves it owner-only', () => {
+  // tightening only after writing would fail here: a read-only pre-existing
+  // file cannot be overwritten until its mode is tightened first
+  const f = fixtureCheckout(0o444)
+  try {
+    const r = runSetup(f.dir, '--force')
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
+    assert.match(readFileSync(join(f.dir, '.env'), 'utf8'), /PLANE_ADMIN_TOKEN=[0-9a-f]{64}/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a freshly created .env is owner-only', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    rmSync(join(f.dir, '.env'))
+    const r = runSetup(f.dir, '--force')
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
+    assert.match(readFileSync(join(f.dir, '.env'), 'utf8'), /POSTGRES_PASSWORD=[0-9a-f]{32}/)
   } finally {
     f.cleanup()
   }
