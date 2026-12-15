@@ -91,7 +91,7 @@ function close(force = false) {
   removing.value = null
   editSnapshot.value = ''
 }
-watch(listKey, () => { close(); notice.value = '' })
+watch(listKey, () => { close(true); notice.value = '' })
 function chooseProduct(next: typeof products[number]) {
   if (next === product.value) return
   if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
