@@ -32650,7 +32650,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -32693,7 +32693,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -32736,7 +32736,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -32782,7 +32782,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -48615,7 +48615,8 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[1-9][0-9]{0,18}$"
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "check:custom": true
         }
       },
       "base": {
@@ -48663,7 +48664,8 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[1-9][0-9]{0,18}$"
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "check:custom": true
         }
       },
       "base": {
@@ -48711,7 +48713,8 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[1-9][0-9]{0,18}$"
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "check:custom": true
         }
       },
       "base": {
@@ -48762,7 +48765,8 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[1-9][0-9]{0,18}$"
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "check:custom": true
         }
       },
       "base": {
@@ -87809,52 +87813,6 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.displayName.above-max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "PATCH /api/v1/git-deploy/connections/{connectionId}",
-      "operationPart": "body",
-      "path": "displayName",
-      "derivedField": {
-        "path": "displayName",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 100,
-          "check:custom": true
-        }
-      },
-      "base": {
-        "accessToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "displayName": "valid",
-        "rotateWebhookSecret": true,
-        "status": "ACTIVE",
-        "tokenUsername": "valid.name"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "above-max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "expectReject": true,
-        "reason": "too-long"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-long"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
       "id": "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.displayName.below-min-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -87871,7 +87829,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -87901,51 +87858,6 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.displayName.max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "PATCH /api/v1/git-deploy/connections/{connectionId}",
-      "operationPart": "body",
-      "path": "displayName",
-      "derivedField": {
-        "path": "displayName",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 100,
-          "check:custom": true
-        }
-      },
-      "base": {
-        "accessToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "displayName": "valid",
-        "rotateWebhookSecret": true,
-        "status": "ACTIVE",
-        "tokenUsername": "valid.name"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
       "id": "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.displayName.min-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -87962,7 +87874,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -88007,7 +87918,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -88050,7 +87960,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -88093,7 +88002,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -144388,7 +144296,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "null",
@@ -144427,7 +144335,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "omit",
@@ -144466,7 +144374,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144513,7 +144421,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144560,7 +144468,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "valid",
@@ -144606,7 +144514,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "null",
@@ -144650,7 +144558,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "omit",
@@ -144694,7 +144602,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144741,7 +144649,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144786,7 +144694,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144831,7 +144739,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "valid",
@@ -144875,7 +144783,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "null",
@@ -144917,7 +144825,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "omit",
@@ -144959,7 +144867,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -144971,6 +144879,196 @@
       "expect": {
         "outcome": "reject",
         "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_cache_purge.body.workerName.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "operationPart": "body",
+      "path": "workerName",
+      "derivedField": {
+        "path": "workerName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "all": true,
+        "pathPrefix": "/valid",
+        "tags": [
+          "valid"
+        ],
+        "workerName": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_cache_purge.body.workerName.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "operationPart": "body",
+      "path": "workerName",
+      "derivedField": {
+        "path": "workerName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "all": true,
+        "pathPrefix": "/valid",
+        "tags": [
+          "valid"
+        ],
+        "workerName": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_cache_purge.body.workerName.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "operationPart": "body",
+      "path": "workerName",
+      "derivedField": {
+        "path": "workerName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "all": true,
+        "pathPrefix": "/valid",
+        "tags": [
+          "valid"
+        ],
+        "workerName": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_cache_purge.body.workerName.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "operationPart": "body",
+      "path": "workerName",
+      "derivedField": {
+        "path": "workerName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "all": true,
+        "pathPrefix": "/valid",
+        "tags": [
+          "valid"
+        ],
+        "workerName": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -144995,8 +145093,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -145005,7 +145105,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "null",
@@ -145038,8 +145138,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -145048,7 +145150,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "omit",
@@ -145081,8 +145183,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -145091,7 +145195,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -145127,8 +145231,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -145137,7 +145243,7 @@
         "tags": [
           "valid"
         ],
-        "workerName": "valid-name"
+        "workerName": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -293840,7 +293946,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -293993,7 +294099,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -294146,7 +294252,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -294302,7 +294408,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -295226,7 +295332,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -295379,7 +295485,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -295532,7 +295638,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -295688,7 +295794,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -336901,7 +337007,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -337054,7 +337160,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -337207,7 +337313,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -337363,7 +337469,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -338287,7 +338393,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -338440,7 +338546,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -338593,7 +338699,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -338749,7 +338855,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -340932,7 +341038,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -340996,7 +341102,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341060,7 +341166,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341123,7 +341229,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341186,7 +341292,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341247,7 +341353,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341308,7 +341414,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341372,7 +341478,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341436,7 +341542,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341500,7 +341606,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341564,7 +341670,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341627,7 +341733,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341690,7 +341796,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341751,7 +341857,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341812,7 +341918,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341876,7 +341982,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -341940,7 +342046,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342004,7 +342110,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342068,7 +342174,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342131,7 +342237,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342194,7 +342300,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342255,7 +342361,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342316,7 +342422,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342380,7 +342486,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342444,7 +342550,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342508,7 +342614,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342572,7 +342678,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342635,7 +342741,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342698,7 +342804,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342759,7 +342865,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342820,7 +342926,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342884,7 +342990,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -342948,7 +343054,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343012,7 +343118,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343076,7 +343182,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343139,7 +343245,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343202,7 +343308,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343263,7 +343369,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343324,7 +343430,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343388,7 +343494,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343452,7 +343558,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343516,7 +343622,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343580,7 +343686,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343643,7 +343749,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343706,7 +343812,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343767,7 +343873,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343828,7 +343934,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343892,7 +343998,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343907,6 +344013,260 @@
       "expect": {
         "outcome": "reject",
         "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].fromScript.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].fromScript.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].fromScript.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].fromScript.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -343931,8 +344291,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -343954,7 +344316,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -343990,8 +344352,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -344013,7 +344377,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344049,8 +344413,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -344072,7 +344438,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344111,8 +344477,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -344134,7 +344502,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344198,7 +344566,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344262,7 +344630,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344326,7 +344694,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344389,7 +344757,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344452,7 +344820,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344513,7 +344881,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344574,7 +344942,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344638,7 +345006,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344702,7 +345070,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344766,7 +345134,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344830,7 +345198,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344893,7 +345261,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -344956,7 +345324,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345017,7 +345385,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345078,7 +345446,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345142,7 +345510,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345206,7 +345574,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345270,7 +345638,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345334,7 +345702,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345397,7 +345765,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345460,7 +345828,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345521,7 +345889,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345582,7 +345950,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345646,7 +346014,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345710,7 +346078,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345774,7 +346142,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345838,7 +346206,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345901,7 +346269,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -345964,7 +346332,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346025,7 +346393,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346086,7 +346454,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346150,7 +346518,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346214,7 +346582,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346278,7 +346646,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346342,7 +346710,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346405,7 +346773,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346468,7 +346836,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346529,7 +346897,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346590,7 +346958,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346654,7 +347022,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346718,7 +347086,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346782,7 +347150,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346846,7 +347214,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346909,7 +347277,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -346972,7 +347340,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347033,7 +347401,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347094,7 +347462,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347158,7 +347526,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347222,7 +347590,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347286,7 +347654,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347350,7 +347718,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347413,7 +347781,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347476,7 +347844,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347537,7 +347905,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347598,7 +347966,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347662,7 +348030,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347677,6 +348045,260 @@
       "expect": {
         "outcome": "reject",
         "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations.body.transferredClasses[].fromScript.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations.body.transferredClasses[].fromScript.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations.body.transferredClasses[].fromScript.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations.body.transferredClasses[].fromScript.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "operationPart": "body",
+      "path": "transferredClasses[].fromScript",
+      "derivedField": {
+        "path": "transferredClasses[].fromScript",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "deletedClasses": [
+          "valid"
+        ],
+        "newClasses": [
+          "valid"
+        ],
+        "newSqliteClasses": [
+          "valid"
+        ],
+        "renamedClasses": [
+          {
+            "from": "valid",
+            "to": "valid"
+          }
+        ],
+        "transferredClasses": [
+          {
+            "from": "valid",
+            "fromScript": "valid",
+            "to": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -347701,8 +348323,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -347724,7 +348348,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347760,8 +348384,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -347783,7 +348409,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347819,8 +348445,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -347842,7 +348470,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347881,8 +348509,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -347904,7 +348534,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -347968,7 +348598,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348032,7 +348662,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348096,7 +348726,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348159,7 +348789,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348222,7 +348852,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348283,7 +348913,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348344,7 +348974,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348408,7 +349038,7 @@
         "transferredClasses": [
           {
             "from": "valid",
-            "fromScript": "valid-name",
+            "fromScript": "valid",
             "to": "valid"
           }
         ]
@@ -348911,7 +349541,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -348951,7 +349581,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -348991,7 +349621,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -349034,7 +349664,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -387328,7 +387958,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -387479,7 +388109,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -387630,7 +388260,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -387784,7 +388414,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -388696,7 +389326,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -388847,7 +389477,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -388998,7 +389628,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -389152,7 +389782,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -395144,7 +395774,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395204,7 +395834,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395264,7 +395894,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395327,7 +395957,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395390,7 +396020,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395450,7 +396080,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395510,7 +396140,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395573,7 +396203,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395636,7 +396266,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395699,7 +396329,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395762,7 +396392,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395824,7 +396454,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395886,7 +396516,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -395946,7 +396576,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396006,7 +396636,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396068,7 +396698,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396127,7 +396757,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396186,7 +396816,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396249,7 +396879,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396312,7 +396942,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396375,7 +397005,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396437,7 +397067,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396499,7 +397129,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396559,7 +397189,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396619,7 +397249,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396683,7 +397313,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396744,7 +397374,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396805,7 +397435,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396869,7 +397499,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396928,7 +397558,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -396984,7 +397614,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397040,7 +397670,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397103,7 +397733,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397166,7 +397796,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397228,7 +397858,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397288,7 +397918,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397348,7 +397978,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397411,7 +398041,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397471,7 +398101,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397531,7 +398161,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397594,7 +398224,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397657,7 +398287,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397717,7 +398347,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397777,7 +398407,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397840,7 +398470,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397903,7 +398533,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -397966,7 +398596,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398029,7 +398659,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398091,7 +398721,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398153,7 +398783,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398213,7 +398843,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398273,7 +398903,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398335,7 +398965,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398394,7 +399024,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398453,7 +399083,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398515,7 +399145,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398574,7 +399204,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398633,7 +399263,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398696,7 +399326,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398756,7 +399386,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398817,7 +399447,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398831,6 +399461,264 @@
       "expect": {
         "outcome": "reject",
         "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_workers.body.name.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/workers",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "compatibilityDate": "2025-01-01",
+        "creationKey": "00000000-0000-0000-0000-000000000000",
+        "entrypoint": "valid",
+        "git": {
+          "branch": "valid",
+          "buildCommand": "valid",
+          "buildEnvironment": [
+            {
+              "name": "valid",
+              "secret": true,
+              "value": "valid"
+            }
+          ],
+          "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "installationId": "1",
+          "installCommand": "valid",
+          "repositoryName": "valid",
+          "repositoryOwner": "valid",
+          "rootDirectory": "valid"
+        },
+        "name": "valid",
+        "teamId": "valid-name",
+        "template": "hello"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_workers.body.name.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/workers",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "compatibilityDate": "2025-01-01",
+        "creationKey": "00000000-0000-0000-0000-000000000000",
+        "entrypoint": "valid",
+        "git": {
+          "branch": "valid",
+          "buildCommand": "valid",
+          "buildEnvironment": [
+            {
+              "name": "valid",
+              "secret": true,
+              "value": "valid"
+            }
+          ],
+          "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "installationId": "1",
+          "installCommand": "valid",
+          "repositoryName": "valid",
+          "repositoryOwner": "valid",
+          "rootDirectory": "valid"
+        },
+        "name": "valid",
+        "teamId": "valid-name",
+        "template": "hello"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_workers.body.name.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/workers",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "compatibilityDate": "2025-01-01",
+        "creationKey": "00000000-0000-0000-0000-000000000000",
+        "entrypoint": "valid",
+        "git": {
+          "branch": "valid",
+          "buildCommand": "valid",
+          "buildEnvironment": [
+            {
+              "name": "valid",
+              "secret": true,
+              "value": "valid"
+            }
+          ],
+          "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "installationId": "1",
+          "installCommand": "valid",
+          "repositoryName": "valid",
+          "repositoryOwner": "valid",
+          "rootDirectory": "valid"
+        },
+        "name": "valid",
+        "teamId": "valid-name",
+        "template": "hello"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_workers.body.name.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/workers",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      },
+      "base": {
+        "compatibilityDate": "2025-01-01",
+        "creationKey": "00000000-0000-0000-0000-000000000000",
+        "entrypoint": "valid",
+        "git": {
+          "branch": "valid",
+          "buildCommand": "valid",
+          "buildEnvironment": [
+            {
+              "name": "valid",
+              "secret": true,
+              "value": "valid"
+            }
+          ],
+          "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "installationId": "1",
+          "installCommand": "valid",
+          "repositoryName": "valid",
+          "repositoryOwner": "valid",
+          "rootDirectory": "valid"
+        },
+        "name": "valid",
+        "teamId": "valid-name",
+        "template": "hello"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -398855,8 +399743,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -398880,7 +399770,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398915,8 +399805,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -398940,7 +399832,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -398975,8 +399867,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -399000,7 +399894,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399038,8 +399932,10 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
+          "minLength": 1,
+          "maxLength": 63,
           "stringFormat": "regex",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "base": {
@@ -399063,7 +399959,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399126,7 +400022,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399186,7 +400082,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399246,7 +400142,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399309,7 +400205,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399388,7 +400284,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399467,7 +400363,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399543,7 +400439,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -399619,7 +400515,7 @@
           "repositoryOwner": "valid",
           "rootDirectory": "valid"
         },
-        "name": "valid-name",
+        "name": "valid",
         "teamId": "valid-name",
         "template": "hello"
       },
@@ -401368,53 +402264,6 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_git_deploy_connections.body.displayName.above-max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/git-deploy/connections",
-      "operationPart": "body",
-      "path": "displayName",
-      "derivedField": {
-        "path": "displayName",
-        "type": "string",
-        "optional": false,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 100,
-          "check:custom": true
-        }
-      },
-      "base": {
-        "accessToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "baseUrl": "valid",
-        "displayName": "valid",
-        "provider": "gitlab",
-        "tokenUsername": "valid.name",
-        "webhookSecret": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "above-max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "expectReject": true,
-        "reason": "too-long"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-long"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
       "id": "derived.operation.POST_api_v1_git_deploy_connections.body.displayName.below-min-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -401431,7 +402280,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -401462,52 +402310,6 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_git_deploy_connections.body.displayName.max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/git-deploy/connections",
-      "operationPart": "body",
-      "path": "displayName",
-      "derivedField": {
-        "path": "displayName",
-        "type": "string",
-        "optional": false,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 100,
-          "check:custom": true
-        }
-      },
-      "base": {
-        "accessToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "baseUrl": "valid",
-        "displayName": "valid",
-        "provider": "gitlab",
-        "tokenUsername": "valid.name",
-        "webhookSecret": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
       "id": "derived.operation.POST_api_v1_git_deploy_connections.body.displayName.min-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -401524,7 +402326,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -401570,7 +402371,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -401614,7 +402414,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },
@@ -401658,7 +402457,6 @@
         "defaulted": false,
         "constraints": {
           "minLength": 1,
-          "maxLength": 100,
           "check:custom": true
         }
       },

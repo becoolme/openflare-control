@@ -16,7 +16,9 @@ import {
 import { createPlaneCellTx } from '../store.js'
 import { autoPublishCell, mutateCellAndPublish } from '../publish.js'
 
-const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/)
+// `<team>:<worker>` — the worker segment follows the canonical worker-name
+// rule (no `--`, no leading/trailing hyphen, at most 63 chars; see context.ts).
+const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export const createDoClassInput = z
   .object({

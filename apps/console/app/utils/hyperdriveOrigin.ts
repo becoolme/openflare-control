@@ -62,6 +62,10 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
     return null
   }
   if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
+  // Port 0 is never connectable (and the plane rejects it); refuse it here so
+  // the paste path fails in the form instead of at submission. Ports above
+  // 65535 already fail URL parsing above.
+  if (url.port && (Number(url.port) < 1 || Number(url.port) > 65535)) return null
   const user = decodeUserinfo(url.username)
   const password = decodeUserinfo(url.password)
   const paramIssues: string[] = []

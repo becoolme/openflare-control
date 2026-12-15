@@ -45,9 +45,16 @@ export const auditEventsQuery = z
     /** `kind` or `kind:id`. */
     resource: ident.optional(),
     outcome: z.enum(AUDIT_OUTCOMES).optional(),
+    // A 19-digit cursor above the i64 maximum would overflow the
+    // `< $n::bigint` comparison in Postgres and surface as a 500; compare as
+    // BigInt at validation time so it is a 400 instead.
     cursor: z
       .string()
       .regex(/^[1-9][0-9]{0,18}$/)
+      .refine(
+        (value) => /^[1-9][0-9]*$/.test(value) && BigInt(value) <= 9223372036854775807n,
+        'cursor exceeds the maximum event id'
+      )
       .optional(),
     limit: z.coerce.number().int().min(1).max(PAGE_MAX).optional(),
     format: z.enum(['csv', 'json']).optional(),

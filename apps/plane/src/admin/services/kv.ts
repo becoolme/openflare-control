@@ -78,10 +78,28 @@ function kvCellPayload(
       return kvPutEntry(payload)
     }
     case 'KV_LIST': {
+      // The cell accepts `limit` only in 1..=1000 and prefixes/cursors of at
+      // most 512 bytes; forwarding anything else enqueues a dead async op
+      // instead of answering the caller. Validate at this boundary so the
+      // caller gets a field-level 400 synchronously.
+      const list = parse(
+        z.object({
+          prefix: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'prefix exceeds 512 bytes')
+            .optional(),
+          cursor: z
+            .string()
+            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'cursor exceeds 512 bytes')
+            .optional(),
+          limit: z.number().int().min(1).max(1000).optional(),
+        }),
+        payload
+      )
       const out: Record<string, unknown> = {}
-      if (typeof payload.prefix === 'string') out.prefix = payload.prefix
-      if (typeof payload.cursor === 'string') out.cursor = payload.cursor
-      if (typeof payload.limit === 'number') out.limit = payload.limit
+      if (list.prefix !== undefined) out.prefix = list.prefix
+      if (list.cursor !== undefined) out.cursor = list.cursor
+      if (list.limit !== undefined) out.limit = list.limit
       return out
     }
     case 'KV_BULK_DELETE': {

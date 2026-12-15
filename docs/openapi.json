@@ -14492,7 +14492,9 @@
                 "properties": {
                   "workerName": {
                     "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                   },
                   "tags": {
                     "minItems": 1,
@@ -25185,7 +25187,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "streamingTailConsumers": {
@@ -25193,7 +25195,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "queueConsumers": {
@@ -25871,7 +25873,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "streamingTailConsumers": {
@@ -25879,7 +25881,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "queueConsumers": {
@@ -26587,7 +26589,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                       },
                       {
                         "type": "null"
@@ -26956,7 +26958,9 @@
                         },
                         "fromScript": {
                           "type": "string",
-                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                          "minLength": 1,
+                          "maxLength": 63,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                         },
                         "to": {
                           "type": "string",
@@ -27154,7 +27158,9 @@
                         },
                         "fromScript": {
                           "type": "string",
-                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                          "minLength": 1,
+                          "maxLength": 63,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                         },
                         "to": {
                           "type": "string",
@@ -31174,7 +31180,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "streamingTailConsumers": {
@@ -31182,7 +31188,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "queueConsumers": {
@@ -32900,7 +32906,9 @@
                   },
                   "name": {
                     "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                   },
                   "creationKey": {
                     "type": "string",
@@ -33751,8 +33759,7 @@
                   },
                   "displayName": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
+                    "minLength": 1
                   },
                   "baseUrl": {
                     "type": "string",
@@ -33931,8 +33938,7 @@
                 "properties": {
                   "displayName": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
+                    "minLength": 1
                   },
                   "status": {
                     "type": "string",
@@ -53908,7 +53914,7 @@
               },
               "resourceId": {
                 "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$"
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}:(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
               },
               "entrypoint": {
                 "anyOf": [

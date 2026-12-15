@@ -147,6 +147,47 @@ describe('forge connection master gate', () => {
     expect(res.status).toBe(201)
   })
 
+  it('counts display-name length in code points, like the database check', async () => {
+    // 100 emoji are 200 UTF-16 code units but 100 characters: the Postgres
+    // `length(display_name) <= 100` check accepts them, so Zod must too.
+    const { app } = harness()
+    const emojiBody = (n: number) =>
+      JSON.stringify({
+        provider: 'gitlab',
+        displayName: '😀'.repeat(n),
+        baseUrl: 'https://git.example.test/forge/',
+        accessToken: 'glpat-test-access-token-0001',
+      })
+    const jsonAdmin = json(`Bearer ${ADMIN}`)
+    expect(
+      (
+        await app.request('/api/v1/git-deploy/connections', {
+          method: 'POST',
+          headers: jsonAdmin,
+          body: emojiBody(51),
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await app.request('/api/v1/git-deploy/connections', {
+          method: 'POST',
+          headers: jsonAdmin,
+          body: emojiBody(100),
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await app.request('/api/v1/git-deploy/connections', {
+          method: 'POST',
+          headers: jsonAdmin,
+          body: emojiBody(101),
+        })
+      ).status
+    ).toBe(400)
+  })
+
   it('keeps connection reads available to a scoped key', async () => {
     const { app } = harness()
     const res = await app.request('/api/v1/git-deploy/connections', {

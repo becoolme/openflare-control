@@ -34,7 +34,10 @@ const connectionId = z.string().regex(/^gc[a-z0-9]{24}$/)
 const displayName = z
   .string()
   .min(1)
-  .max(100)
+  // Count code points, not UTF-16 code units: Zod's `.max(100)` would reject
+  // 51–100 astral characters (each emoji is two UTF-16 units) that the
+  // Postgres `length(display_name) <= 100` check counts as one character each.
+  .refine((value) => [...value].length <= 100, 'display name must be at most 100 characters')
   // Reject C0 control characters and DEL without a control-character regex.
   .refine((value) => ![...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f))
 // Personal/project/OAuth tokens are opaque printable strings. The bounds match

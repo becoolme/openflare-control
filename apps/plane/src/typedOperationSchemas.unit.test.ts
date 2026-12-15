@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { manifestStartBody } from './admin/githubApps.js'
 import { browserRunQuickActionInput } from './admin/browserRun.js'
+import { workerEnvValueInput } from './admin/config.js'
 import { deploySourceInput } from './admin/workerVersionSchemas.js'
+import { envValue as containerEnvValue } from './containerSpec.js'
 import { isValidGitHubOwner } from './gitDeploymentModel.js'
 
 describe('GitHub App manifest organization', () => {
@@ -62,6 +64,28 @@ describe('deploy-source input schema', () => {
     expect(
       deploySourceInput.safeParse({ modules, baseVersionId: 'v1', jsonVars: { X: 'str' } }).success
     ).toBe(false)
+  })
+})
+
+describe('env value NUL rejection', () => {
+  // Postgres `text` cannot store NUL: a value containing one must be a
+  // field-level 400 at the schema, not a 500 at insert.
+  const withNul = 'a\u0000b'
+
+  it('rejects NUL in worker var/secret values', () => {
+    expect(workerEnvValueInput.safeParse({ value: withNul }).success).toBe(false)
+    expect(workerEnvValueInput.safeParse({ value: 'plain' }).success).toBe(true)
+  })
+
+  it('rejects NUL in container env values', () => {
+    expect(containerEnvValue.safeParse(withNul).success).toBe(false)
+    expect(containerEnvValue.safeParse('plain').success).toBe(true)
+  })
+
+  it('rejects NUL in deploy-source string vars', () => {
+    const modules = [{ name: 'main.js', text: 'export default {}' }]
+    expect(deploySourceInput.safeParse({ modules, vars: { X: withNul } }).success).toBe(false)
+    expect(deploySourceInput.safeParse({ modules, vars: { X: 'plain' } }).success).toBe(true)
   })
 })
 

@@ -2,7 +2,7 @@
 import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
-import { workerPath } from "~/utils/workerPath"
+import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
   crumbs: () => [{ label: 'workers' }],
@@ -213,7 +213,7 @@ watch(templates, (list) => {
   if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
     createTemplate.value = 'hello'
 })
-const workerNameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
+const workerNameRe = WORKER_NAME_RE
 const createError = ref<string | null>(null)
 const createSubmitted = ref(false)
 const createServerNameError = ref('')
