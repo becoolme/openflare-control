@@ -230,7 +230,7 @@ maybe('meter ingest e2e', () => {
     const createdAt = new Date(nowMinute - 10 * 60_000)
     const beforeBucket = new Date(nowMinute - 20 * 60_000)
     const afterBucket = new Date(nowMinute - 5 * 60_000)
-    const rollup = (bucket: Date, workerId: string, team: string | null, requests: number) =>
+    const rollup = (bucket: Date, workerId: string, team: string, requests: number) =>
       pool.query(
         `insert into plane_meter_usage_rollups
            (bucket_start, cell_id, worker_id, team_id, requests, first_window_start, last_window_start)
