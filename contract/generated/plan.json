@@ -9742,6 +9742,51 @@
             "apps/plane/src/invites.e2e.test.ts"
           ],
           "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+        },
+        {
+          "id": "setup.status",
+          "method": "GET",
+          "path": "/api/v1/setup",
+          "source": "admin/setup.ts#registerSetup",
+          "input": [],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/setup.e2e.test.ts"
+          ],
+          "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+        },
+        {
+          "id": "setup.verify",
+          "method": "POST",
+          "path": "/api/v1/setup/verify",
+          "source": "admin/setup.ts#registerSetup",
+          "input": [],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/setup.e2e.test.ts"
+          ],
+          "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+        },
+        {
+          "id": "setup.complete",
+          "method": "POST",
+          "path": "/api/v1/setup/complete",
+          "source": "admin/setup.ts#registerSetup",
+          "input": [],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/setup.e2e.test.ts"
+          ],
+          "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
         }
       ],
       "inputCoverage": [
@@ -9914,6 +9959,39 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+        },
+        {
+          "operation": "setup.complete",
+          "method": "POST",
+          "path": "/api/v1/setup/complete",
+          "io": "body",
+          "fields": [
+            "displayName",
+            "email",
+            "password",
+            "team.name",
+            "team.teamId",
+            "token"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/setup.e2e.test.ts covers the accepted fields and the refusals."
+        },
+        {
+          "operation": "setup.verify",
+          "method": "POST",
+          "path": "/api/v1/setup/verify",
+          "io": "body",
+          "fields": [
+            "token"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/setup.e2e.test.ts covers the accepted fields and the refusals."
         }
       ],
       "responseCoverage": [
@@ -10279,6 +10357,72 @@
             "kind": "status-quo"
           },
           "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+        },
+        {
+          "operation": "setup.status",
+          "method": "GET",
+          "path": "/api/v1/setup",
+          "fields": [
+            "required"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
+        },
+        {
+          "operation": "setup.complete",
+          "method": "POST",
+          "path": "/api/v1/setup/complete",
+          "fields": [
+            "team.allowMemberContainerDeploy",
+            "team.createdAt",
+            "team.name",
+            "team.plan",
+            "team.quotas.appPreviewsMax",
+            "team.quotas.buildConcurrency",
+            "team.quotas.buildMinutesMonth",
+            "team.quotas.buildsMonth",
+            "team.quotas.cpuMsMonth",
+            "team.quotas.imageStorageBytes",
+            "team.quotas.previewsMax",
+            "team.quotas.requestsMonth",
+            "team.quotas.uploadStorageBytes",
+            "team.quotas.workersMax",
+            "team.teamId",
+            "team.workers",
+            "user.createdAt",
+            "user.createdBy",
+            "user.disabled",
+            "user.disabledAt",
+            "user.displayName",
+            "user.email",
+            "user.hasPassword",
+            "user.hasSecondFactor",
+            "user.lastSignInAt",
+            "user.login",
+            "user.passwordUpdatedAt",
+            "user.role"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
+        },
+        {
+          "operation": "setup.verify",
+          "method": "POST",
+          "path": "/api/v1/setup/verify",
+          "fields": [
+            "valid"
+          ],
+          "owner": "users",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
         }
       ],
       "file": "users.v1.json"
@@ -12227,6 +12371,51 @@
         "apps/plane/src/invites.e2e.test.ts"
       ],
       "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "setup.status",
+      "method": "GET",
+      "path": "/api/v1/setup",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/setup.e2e.test.ts"
+      ],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+    },
+    {
+      "id": "setup.verify",
+      "method": "POST",
+      "path": "/api/v1/setup/verify",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/setup.e2e.test.ts"
+      ],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+    },
+    {
+      "id": "setup.complete",
+      "method": "POST",
+      "path": "/api/v1/setup/complete",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/setup.e2e.test.ts"
+      ],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
     },
     {
       "id": "backups.settings.get",
@@ -335438,6 +335627,2090 @@
       },
       "expect": {
         "outcome": "accept"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.displayName.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "displayName",
+      "derivedField": {
+        "path": "displayName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.email.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "email",
+      "derivedField": {
+        "path": "email",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "stringFormat": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+          "maxLength": 254
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.password.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.name",
+      "derivedField": {
+        "path": "team.name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 191
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.teamId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.teamId",
+      "derivedField": {
+        "path": "team.teamId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.teamId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.teamId",
+      "derivedField": {
+        "path": "team.teamId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.teamId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.teamId",
+      "derivedField": {
+        "path": "team.teamId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.team.teamId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "team.teamId",
+      "derivedField": {
+        "path": "team.teamId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_complete.body.token.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/complete",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "displayName": "valid",
+        "email": "user@example.test",
+        "password": "valid",
+        "team": {
+          "name": "valid",
+          "teamId": "valid-name"
+        },
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_setup_verify.body.token.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/setup/verify",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
       },
       "basis": {
         "kind": "approved-derived-snapshot",

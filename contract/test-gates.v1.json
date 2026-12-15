@@ -813,6 +813,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/setup.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real Postgres server: each case creates its own database because setup changes installation-wide state (the owner's password, the step-up policy, the setup lock); run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/users.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

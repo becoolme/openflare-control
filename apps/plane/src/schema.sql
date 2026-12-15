@@ -273,6 +273,16 @@ create table if not exists plane_password_resets (
   used_at timestamptz
 );
 create index if not exists plane_password_resets_login on plane_password_resets(login);
+-- First-run setup (admin/setup.ts). One row: the installation-wide budget of
+-- wrong setup tokens (5, then a 15-minute lock) and when setup completed.
+-- Once `completed_at` is set, setup never opens again.
+create table if not exists plane_setup_state (
+  id smallint primary key default 1 check (id = 1),
+  failures integer not null default 0,
+  locked_until timestamptz,
+  completed_at timestamptz,
+  completed_by text
+);
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display

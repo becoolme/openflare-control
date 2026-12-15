@@ -11,6 +11,7 @@ import {
   inspectInviteInput,
 } from '../admin/invites.js'
 import { completePasswordResetInput, requestPasswordResetInput } from '../admin/passwordResets.js'
+import { completeSetupInput, verifySetupInput } from '../admin/setup.js'
 import {
   PLATFORM_ROLES,
   changePasswordInput,
@@ -3042,6 +3043,30 @@ export const contracts: Record<string, OperationContract> = {
       path: z.string(),
       expiresAt: z.string(),
     }),
+  },
+  'GET /api/v1/setup': {
+    summary: 'Whether first-run setup is open',
+    description:
+      'Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is.',
+    public: true,
+    response: z.looseObject({ required: z.boolean() }),
+  },
+  'POST /api/v1/setup/verify': {
+    summary: 'Check a first-run setup token',
+    description:
+      'Unauthenticated. Changes nothing but the failure budget: wrong tokens answer 401 OF_SETUP_TOKEN_INVALID and count against one installation-wide budget of 5, after which setup locks for 15 minutes (429 OF_RATE_LIMITED with Retry-After). 404 OF_SETUP_CLOSED once setup is not open. Wrong tokens are audited as `setup.token_rejected`.',
+    body: verifySetupInput,
+    public: true,
+    response: z.looseObject({ valid: z.literal(true) }),
+  },
+  'POST /api/v1/setup/complete': {
+    summary: 'Finish first-run setup',
+    description:
+      'Unauthenticated; the setup token is checked as in `POST /api/v1/setup/verify`. Gives the owner (login `admin`) its email, password and optional display name, and optionally creates the first team (409 OF_TEAM_EXISTS if the id is taken). When the step-up policy did not ask anyone to enroll a second factor, owners and admins now must. Setup then closes for good; sign in with `POST /api/v1/auth/sign-in`. Weak passwords 400 OF_PASSWORD_WEAK. Audited as `setup.complete`.',
+    body: completeSetupInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({ user: User, team: Team.nullable() }),
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {

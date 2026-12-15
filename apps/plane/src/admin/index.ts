@@ -3,6 +3,7 @@ import { authorizeMember, registerMembers } from './members.js'
 import { registerUsers } from './users.js'
 import { registerInvites } from './invites.js'
 import { registerPasswordResets } from './passwordResets.js'
+import { registerSetup } from './setup.js'
 import { isPublicRoute } from './accountLinks.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
@@ -205,6 +206,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerUsers(app, normalizedDeps)
   registerInvites(app, normalizedDeps)
   registerPasswordResets(app, normalizedDeps)
+  registerSetup(app, normalizedDeps)
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)

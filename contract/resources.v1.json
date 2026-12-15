@@ -906,6 +906,9 @@
         "POST /api/v1/invites",
         "POST /api/v1/invites/accept",
         "POST /api/v1/invites/inspect",
+        "GET /api/v1/setup",
+        "POST /api/v1/setup/complete",
+        "POST /api/v1/setup/verify",
         "POST /api/v1/users",
         "POST /api/v1/users/{login}/password-reset-link",
         "POST /api/v1/users/{login}/rename"
