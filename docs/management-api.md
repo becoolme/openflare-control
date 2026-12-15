@@ -223,9 +223,9 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
 or rotation and is not recoverable later. If that response is lost, an operator
-must rotate the member credential again (or delete and recreate the account):
-rotation revokes the member's sessions and personal API keys, so that
-operator-mediated second rotation is the documented lockout recovery path.
+must rotate the member credential again and capture that response: rotation
+revokes the member's sessions and personal API keys, so the second
+operator-mediated rotation is the documented lockout recovery path.
 Use it with the login to sign in to the console, or as a Bearer
 token against the management API. Console-session (and deprecated Basic-auth)
 mutations require `X-OpenFlare-Console-Request: 1`.
@@ -1405,8 +1405,9 @@ certificate, cell and quota events, either installation-wide or per team:
   `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
   channels;
 - `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
-  Secret create/update/delete and rotate are audited in the platform log; the
-  audit details identify the action but never include the secret value.
+- channel create, update, delete, secret rotation and secret reveal are audited
+  in the platform log; audit details identify the action but never include the
+  secret value;
 - `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
   secret (Slack, Discord and Gotify channels are rotated by patching a
   replacement webhook URL);

@@ -2132,6 +2132,15 @@ export async function reconcileInterruptedComposeDeploys(
               where intent_id=$1 and status in ('interrupted','failed')`,
             [intentId]
           )
+          await insertAuditEvent(client, {
+            actorKind: 'system',
+            actorId: 'compose-deploy-recovery',
+            teamId: team,
+            action: 'compose.deploy.rolled_back',
+            resourceKind: 'compose_deploy',
+            resourceId: intentId,
+            details: { cell, rollbackNames: [] },
+          })
           result.rolledBack += 1
           continue
         }
