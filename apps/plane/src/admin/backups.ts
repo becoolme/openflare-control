@@ -79,6 +79,10 @@ export function mapBackupJob(r: Record<string, unknown>) {
         )
       : [],
     error: r.error ? s(r.error) : null,
+    attemptCount: Number(r.attempt_count ?? 0),
+    // Set only when a done report was accepted after the lease had already
+    // lapsed (#1773): the artifact is a genuine restore point, recorded late.
+    late: r.late === true,
   }
 }
 
