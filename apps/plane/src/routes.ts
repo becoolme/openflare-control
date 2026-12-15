@@ -31,6 +31,11 @@ import {
   resolveGitHubWebhookSecret,
 } from './githubWebhook.js'
 import { listGitProviders } from './gitProviders/index.js'
+import {
+  createIngressLimit,
+  WEBHOOK_GLOBAL_RATE_LIMIT,
+  WEBHOOK_RATE_LIMIT,
+} from './ingressRateLimit.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 import { resolveBuildRunnerToken } from './buildRunnerAuth.js'
 import {
@@ -67,6 +72,8 @@ export interface AppDeps {
   setupToken?: string
   /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** Test override for the unauthenticated CLI login exchange limiter. */
+  cliAuthExchangeLimit?: import('./ingressRateLimit.js').IngressLimit
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */
@@ -388,6 +395,10 @@ export function createApp(deps: AppDeps): Hono {
         ids
       ),
   }
+  // One limiter for every provider route: a flood spread across GitHub,
+  // GitLab and Gitea still answers to the same process-wide cap.
+  const webhookLimit = createIngressLimit(WEBHOOK_RATE_LIMIT, WEBHOOK_GLOBAL_RATE_LIMIT)
+  const webhookTrustProxy = deps.trustProxy === true
   registerGitHubWebhook(app, {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
@@ -396,6 +407,8 @@ export function createApp(deps: AppDeps): Hono {
     previews,
     authorizePreviewLabel,
     ...(deps.gitCompare ? { compare: { ...deps.gitCompare, secrets: deps.secrets } } : {}),
+    trustProxy: webhookTrustProxy,
+    limit: webhookLimit,
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same

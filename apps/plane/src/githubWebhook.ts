@@ -3,16 +3,40 @@ import type { Context, Hono } from 'hono'
 import type { Pool } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { readBody } from './admin/context.js'
+import { requestIp } from './audit.js'
 import { envSecret } from './envSecret.js'
 import { processGitWebhook, type GitWebhookPreviewHandler } from './gitDeployments.js'
 import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
 import { resolveGitHubWebhookSecret as resolveStoredGitHubWebhookSecret } from './githubAppCredentials.js'
 import { resolvePushChangedFiles, type PushCompareDeps } from './gitPushChangedFiles.js'
+import {
+  createIngressLimit,
+  type IngressLimit,
+  WEBHOOK_GLOBAL_RATE_LIMIT,
+  WEBHOOK_RATE_LIMIT,
+} from './ingressRateLimit.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
 export { isValidGitHubSignature } from './gitProviders/github.js'
 
 const MAX_WEBHOOK_BODY = 4 * 1024 * 1024
+
+/** Shared by every provider route unless a caller supplies its own, so the
+ * process-wide cap covers all of them. */
+const defaultWebhookLimit = createIngressLimit(WEBHOOK_RATE_LIMIT, WEBHOOK_GLOBAL_RATE_LIMIT)
+
+const webhookRateLimited = (c: Context, retryAfter: number): Response =>
+  c.json(
+    {
+      data: null,
+      error: {
+        code: 'OF_WEBHOOK_RATE_LIMITED',
+        message: 'Too many webhook deliveries; try again later',
+      },
+    },
+    429,
+    { 'Retry-After': String(retryAfter) }
+  )
 
 /** Pull request previews: the in-transaction handler plus post-commit teardown. */
 export interface GitWebhookPreviewDeps {
@@ -38,6 +62,10 @@ export interface GitHubWebhookDeps {
    * outside the receipt transaction; a rejection ignores the label.
    */
   authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
+  /** Honor X-Forwarded-For for the rate-limit key (PLANE_TRUST_PROXY). */
+  trustProxy?: boolean
+  /** Shared ingress limiter; defaults to the module-wide one. */
+  limit?: IngressLimit
 }
 
 /** A verified webhook secret plus the application identity it authenticates. */
@@ -86,6 +114,10 @@ export interface GitProviderWebhookDeps {
    * outside the receipt transaction; a rejection ignores the label.
    */
   authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
+  /** Honor X-Forwarded-For for the rate-limit key (PLANE_TRUST_PROXY). */
+  trustProxy?: boolean
+  /** Shared ingress limiter; defaults to the module-wide one. */
+  limit?: IngressLimit
 }
 
 /** Resolve the optional integration secret through the plane's file-first convention. */
@@ -107,6 +139,11 @@ export function registerGitProviderWebhook(
   deps: GitProviderWebhookDeps
 ): void {
   app.post(deps.path ?? provider.webhookPath, async (c) => {
+    // Before the secret lookup and the body buffer: a flood of invalid
+    // deliveries must not reach either. The answer is a plain 429 so a
+    // retrying provider backs off instead of reading a credential error.
+    const wait = (deps.limit ?? defaultWebhookLimit).take(requestIp(c, deps.trustProxy === true))
+    if (wait > 0) return webhookRateLimited(c, wait)
     const resolved = await deps.resolveSecret(c)
     const resolution = typeof resolved === 'string' ? { secret: resolved } : resolved
     if (!resolution?.secret) {
@@ -214,6 +251,8 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
     ...(deps.previews ? { previews: deps.previews } : {}),
     ...(deps.compare ? { compare: deps.compare } : {}),
     ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),
+    ...(deps.trustProxy !== undefined ? { trustProxy: deps.trustProxy } : {}),
+    ...(deps.limit ? { limit: deps.limit } : {}),
   })
 }
 
@@ -230,6 +269,10 @@ export interface GitConnectionWebhookDeps {
    * outside the receipt transaction; a rejection ignores the label.
    */
   authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
+  /** Honor X-Forwarded-For for the rate-limit key (PLANE_TRUST_PROXY). */
+  trustProxy?: boolean
+  /** Shared ingress limiter; defaults to the module-wide one. */
+  limit?: IngressLimit
 }
 
 /**
@@ -267,6 +310,8 @@ export function registerGitConnectionWebhook(
     ...(deps.previews ? { previews: deps.previews } : {}),
     compare: { ...(deps.compare ?? {}), secrets: deps.secrets },
     ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),
+    ...(deps.trustProxy !== undefined ? { trustProxy: deps.trustProxy } : {}),
+    ...(deps.limit ? { limit: deps.limit } : {}),
     resolveSecret: async (c) => {
       const result = await deps.pool.query(
         `select webhook_secret from plane_git_connections

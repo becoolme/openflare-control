@@ -100,7 +100,12 @@ stored App's installations.
 Webhook deliveries are verified with the App's sealed webhook secret selected
 by `X-GitHub-Hook-Installation-Target-ID`. After verification, the payload's
 installation must be registered for that same App; otherwise the delivery is
-rejected with 401 before any repository binding or deployment lookup. The
+rejected with 401 before any repository binding or deployment lookup. Before
+the secret is resolved or the body (up to 4 MiB) is buffered, each delivery is
+charged against a per-client and a process-wide rate limit; past either bound
+the plane answers 429 `OF_WEBHOOK_RATE_LIMITED` with `Retry-After` and does no
+database or body work. Set `PLANE_TRUST_PROXY=1` behind the edge so the
+per-client key is the real client address rather than the proxy. The
 installer-provided `GITHUB_WEBHOOK_SECRET` remains a fallback for one upgrade
 window and authenticates only the installer-configured `GITHUB_APP_ID`.
 

@@ -24,6 +24,9 @@ browser ──▶ console:8788
 - `CONSOLE_AUTH_PASSWORD` (at least 16 characters) is the administrator's
   sign-in password. The **plane** verifies it, so both the plane and the
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
+  The plane refuses to boot when it is a common or predictable password (the
+  same check setup passwords get), so an existing weak value must be replaced
+  before upgrading.
   Every request except `/console-healthz`, `/console-auth/state`, the sign-in
   and account pages, the account routes below and the static bundle needs a
   session.

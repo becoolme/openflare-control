@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
+import { basicAuthAddress, createFailureLimiter } from './basicAuthLimiter.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
@@ -151,6 +152,63 @@ if (legacyBasicAuth) {
 const wantsAuth = (req) => {
   const got = Buffer.from(req.headers.authorization ?? '')
   return got.length !== expectedAuth.length || !timingSafeEqual(got, expectedAuth)
+}
+
+/**
+ * Legacy Basic compares the admin password in this process, so failed guesses
+ * never reach the plane's sign-in limiter. Count them per client address with
+ * backoff, answer 429 (Retry-After) while locked, and report each counted
+ * failure to the plane's audit log. The report is fire-and-forget and capped
+ * per minute: a flood must not turn failed guesses into an audit write flood.
+ */
+const basicFailures = createFailureLimiter()
+const BASIC_AUDIT_PER_MINUTE = 300
+const BASIC_AUDIT_MAX_IN_FLIGHT = 32
+let basicAuditWindowStart = 0
+let basicAuditUsed = 0
+let basicAuditInFlight = 0
+const takeBasicAuditBudget = (now = Date.now()) => {
+  if (now - basicAuditWindowStart >= 60_000) {
+    basicAuditWindowStart = now
+    basicAuditUsed = 0
+  }
+  basicAuditUsed += 1
+  return basicAuditUsed <= BASIC_AUDIT_PER_MINUTE
+}
+const reportBasicAuthFailure = (ip, lockedForSeconds) => {
+  if (!takeBasicAuditBudget() || basicAuditInFlight >= BASIC_AUDIT_MAX_IN_FLIGHT) return
+  const payload = JSON.stringify({
+    action: 'console.login.failed',
+    outcome: 'failed',
+    actorId: 'admin',
+    ...(ip ? { sourceIp: ip } : {}),
+    details: {
+      reason: 'invalid_credentials',
+      ...(lockedForSeconds ? { lockedForSeconds } : {}),
+    },
+  })
+  basicAuditInFlight += 1
+  fetch(`${planeUrl}/api/v1/audit-events`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+    body: payload,
+    signal: AbortSignal.timeout(2_000),
+  })
+    .then((response) => response.body?.cancel())
+    .catch((error) =>
+      console.error(
+        '[openflare-console] basic-auth audit report failed:',
+        error instanceof Error ? error.message : error
+      )
+    )
+    .finally(() => {
+      basicAuditInFlight -= 1
+    })
+}
+const sendBasicRateLimited = (res, retryAfter) => {
+  res
+    .writeHead(429, { 'content-type': 'text/plain', 'retry-after': String(retryAfter) })
+    .end('too many failed sign-in attempts; try again later')
 }
 
 const sendSecondFactorRequired = (res) =>
@@ -898,6 +956,17 @@ const server = createServer(async (req, res) => {
       await handleSessionRequest(req, res, url)
       return
     }
+    const basicAddress = basicAuthAddress(clientIp(req, trustProxy))
+    // A locked address is refused before the password comparison, so a guess
+    // cannot be confirmed during the backoff. Requests without a credential
+    // are not guesses and keep their plain 401.
+    if (req.headers.authorization) {
+      const locked = basicFailures.retryAfter(basicAddress)
+      if (locked > 0) {
+        sendBasicRateLimited(res, locked)
+        return
+      }
+    }
     if (wantsAuth(req)) {
       const memberBasic =
         authorization.startsWith('Basic ') &&
@@ -945,11 +1014,18 @@ const server = createServer(async (req, res) => {
           return
         }
       }
+      const lockedFor = basicFailures.fail(basicAddress)
+      reportBasicAuthFailure(clientIp(req, trustProxy), lockedFor)
+      if (lockedFor > 0) {
+        sendBasicRateLimited(res, lockedFor)
+        return
+      }
       res
         .writeHead(401, { 'www-authenticate': 'Basic realm="openflare-console"' })
         .end('unauthorized')
       return
     }
+    basicFailures.succeed(basicAddress)
     const update = updateTarget(url, req.method ?? 'GET')
     const target = update ? null : proxyTarget(url)
     // Proxied API calls carry the legacy marker and the plane refuses them

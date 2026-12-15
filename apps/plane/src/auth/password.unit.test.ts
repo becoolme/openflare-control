@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   PASSWORD_MIN_LENGTH,
   burnPasswordCheck,
+  consolePasswordProblem,
   hashPassword,
   passwordProblem,
   verifyPassword,
@@ -58,5 +59,12 @@ describe('console passwords', () => {
     expect(passwordProblem('ofm_' + 'a'.repeat(64), 'bob')).toMatch(/credential/)
     expect(passwordProblem('x'.repeat(1025), 'bob')).toBeTruthy()
     expect(passwordProblem('a perfectly fine passphrase', 'bob')).toBeNull()
+  })
+
+  it('refuses a predictable CONSOLE_AUTH_PASSWORD like a setup password', () => {
+    // Length alone used to be the only boot check; these are all >= 16.
+    expect(consolePasswordProblem('openflare-console-2025')).toMatch(/common|predictable/)
+    expect(consolePasswordProblem('changeme-changeme-changeme')).toMatch(/common|predictable/)
+    expect(consolePasswordProblem('correct horse battery staple')).toBeNull()
   })
 })
