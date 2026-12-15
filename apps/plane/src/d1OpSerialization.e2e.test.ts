@@ -141,6 +141,62 @@ maybe('d1 op serialization', () => {
     )
   })
 
+  it('serializes generic d1-ops submissions against pending work (#883)', async () => {
+    const databaseId = await createDatabase()
+    const generic = (kind: string, payload: unknown = { sql: 'select 1' }) =>
+      call('POST', `${base}/d1-ops`, { databaseId, kind, payload })
+    const consumeExecutes = () =>
+      pool.query(
+        `update plane_d1_ops set status='DONE'
+          where cell_id=$1 and database_id=$2 and kind='EXECUTE'`,
+        [cell, databaseId]
+      )
+
+    // Sibling EXECUTE ops through the generic endpoint are the normal
+    // case and must not conflict with each other.
+    const concurrent = await Promise.all([generic('EXECUTE'), generic('EXECUTE')])
+    expect(concurrent.map((response) => response.status)).toEqual([201, 201])
+
+    // Structural kinds through the generic endpoint serialize against the
+    // pending EXECUTE ops, exactly like their dedicated counterparts.
+    expect((await generic('PROMOTE', {})).status).toBe(409)
+    expect(
+      (await generic('MIGRATIONS_APPLY', { migrations: [{ name: 'm1', sql: 'select 1' }] })).status
+    ).toBe(409)
+
+    await consumeExecutes()
+    expect((await generic('EXECUTE')).status).toBe(201)
+    await consumeExecutes()
+
+    // A pending structural op from a dedicated endpoint blocks every kind
+    // submitted through the generic endpoint for the same database.
+    expect((await timeTravel(databaseId)).status).toBe(202)
+    for (const response of [
+      await generic('EXECUTE'),
+      await generic('PROMOTE', {}),
+      await generic('MIGRATIONS_APPLY', { migrations: [{ name: 'm2', sql: 'select 1' }] }),
+    ]) {
+      expect(response.status).toBe(409)
+      expect((response.body as { error: { message?: string } }).error.message ?? '').toContain(
+        'OF_D1_OPS_PENDING'
+      )
+    }
+    expect(await pendingOpCount(databaseId)).toBe(1)
+
+    await pool.query(
+      `update plane_d1_ops set status='DONE'
+        where cell_id=$1 and database_id=$2 and status='PENDING'`,
+      [cell, databaseId]
+    )
+
+    // Pending work on the generic channel (EXPORT) blocks the generic
+    // endpoint too, not only the dedicated query endpoint.
+    expect((await exportDatabase(databaseId)).status).toBe(202)
+    expect((await generic('EXECUTE')).status).toBe(409)
+    expect((await generic('PROMOTE', {})).status).toBe(409)
+    expect(await pendingOpCount(databaseId)).toBe(1)
+  })
+
   it('serializes concurrent import and export requests across op channels', async () => {
     const databaseId = await createDatabase()
     const assetId = randomBytes(13).toString('hex')
