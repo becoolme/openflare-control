@@ -28,9 +28,9 @@
  *  - the master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
  *    (`ofw_`) are not enforced here: issuing each of them is itself a
  *    protected action (docs/security/authorization-inventory.md). MCP calls
- *    delegating one of those credentials keep the same exemption, while an
- *    MCP call delegating a member bearer is enforced exactly like the direct
- *    bearer request.
+ *    delegating the master token, an operator API key or a worker token keep
+ *    the same exemption, while an MCP call delegating a member bearer is
+ *    enforced exactly like the direct bearer request.
  *
  * Factor removal and recovery-code regeneration are exempt here because the
  * request body must already carry a fresh second-factor proof, checked by the
