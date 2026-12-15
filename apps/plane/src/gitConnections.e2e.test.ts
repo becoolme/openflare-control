@@ -273,7 +273,7 @@ maybe('self-hosted forge connections', () => {
         apiKeyId,
         'forge-connections e2e',
         createHash('sha256').update(apiKeyToken).digest('hex'),
-        ['git-deploy:read', 'git-deploy:write'],
+        JSON.stringify(['git-deploy:read', 'git-deploy:write']),
       ]
     )
     const keyJson = {
