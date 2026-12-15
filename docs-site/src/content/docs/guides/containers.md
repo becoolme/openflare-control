@@ -113,7 +113,7 @@ This is the reference list of what "enabled" means. The all-in-one installer set
 The control-plane all-in-one Containers and Standalone Containers overlays are supported on a Linux host running a rootful Docker daemon. They are not supported on the macOS/Docker Desktop loopback path, OrbStack, or another VM-backed Docker service: the overlays move the cell into the host network namespace, expect host loopback semantics, grant `NET_ADMIN` to the container supervisors, use the host Docker socket group, and normally use a gVisor runtime registered with host networking (or the explicit unsandboxed `runc` development opt-in). The base loopback quickstart still works on macOS, but Container workers and Apps are effectively unavailable there. Use a Linux host for these features; the installer is the supported production path.
 :::
 
-The installer normally assembles these pieces. This section is the complete manual contract for a single Linux host, including the parts that otherwise fail one container at a time. Run its commands from the control-repository checkout root. The examples use the compose files in that checkout because this is the control-plane development path. When running published release images instead, first follow the [verified compose bundle steps](/docker/manual-compose/#get-the-verified-compose-bundle) and use the matching stamped base and overlay copies from that bundle in place of the release-owned `-f` arguments (with `--project-directory .` as that page shows); do not mix a checkout base file with overlay files from another release. The Containers overlay requires Docker Compose v2.24.4 or newer because it uses `!reset`/`!override` merge semantics, even though the base manual stack accepts Compose v2.20. It uses the test registry name `registry.openflare.test:5000` and the manual-setup config root `<checkout>/.aio-config`; replace `<checkout>` with the absolute path of that checkout.
+The installer normally assembles these pieces. This section is the complete manual contract for a single Linux host, including the parts that otherwise fail one container at a time. Run its commands from the control-repository checkout root. The examples use the compose files in that checkout because this is the control-plane development path. When running published release images instead, first follow the [verified compose bundle steps](/docker/manual-compose/#get-the-verified-compose-bundle) and use the matching stamped base and overlay copies from that bundle in place of the release-owned `-f` arguments (with `--project-directory .` as that page shows); do not mix a checkout base file with overlay files from another release. The Containers overlay requires Docker Compose v2.24.4 or newer because it uses `!reset`/`!override` merge semantics, even though the base manual stack accepts Compose v2.20. The image-build example uses the test registry name `registry.openflare.test:5000` and the manual-setup config root `<checkout>/.aio-config`; replace `<checkout>` with the absolute path of that checkout.
 
 Start from a checkout whose base manual Compose configuration has been generated but not necessarily started yet. If `.env` does not exist yet, generate it:
 
@@ -224,7 +224,7 @@ chmod 0600 .aio-config/secrets/build_runner_token .aio-config/secrets/build_regi
 install -d -m 0700 .aio-config/build-runner-workspace .aio-config/build-runner-cache
 ```
 
-The workspace and cache roots must be distinct and must not contain one another.
+The workspace and cache roots must be distinct and must not contain one another. The runner also rejects commas in the workspace, cache and registry-CA paths; keep the checkout path comma-free.
 
 The plane, registry shim and build-runner run as uid 1000. On Linux, make the `0600` secret files readable by that uid and the runner directories writable by it, without widening either one; ownership is the simplest arrangement. Run this when they are root-owned or owned by any other uid that is not 1000 (skip it only when they already belong to uid 1000):
 
@@ -233,7 +233,7 @@ sudo chown 1000:1000 .aio-config/secrets/build_runner_token .aio-config/secrets/
 sudo chown -R 1000:1000 .aio-config/build-runner-workspace .aio-config/build-runner-cache
 ```
 
-Never substitute the token or credential secret as plain environment values. Even where a consumer has a plaintext fallback for non-Compose embedding, this compose model intentionally wires file mounts; setting only the plain variable, or only the `_SOURCE` variable, leaves one of the plane, shim or runner failing closed. Generate fresh independent values for the two files; do not reuse `PLANE_ADMIN_TOKEN` or `PLANE_GIT_RUNNER_TOKEN`, and do not use the same value for both files.
+Never substitute the token or credential secret as plain environment values. Even where a consumer has a plaintext fallback for non-Compose embedding, this compose model intentionally wires file mounts; setting only the plain variable, or only the `_SOURCE` variable, leaves one of the plane, shim or runner failing closed. Generate fresh independent values for the two files; do not reuse any existing plane token (`PLANE_ADMIN_TOKEN`, `PLANE_GIT_RUNNER_TOKEN` or `PLANE_BACKUP_TOKEN`), and do not use the same value for both files.
 
 ### 4. Give the build registry a trusted certificate
 
