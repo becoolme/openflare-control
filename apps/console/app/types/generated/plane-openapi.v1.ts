@@ -321,6 +321,43 @@ export type CatalogTemplateDetail = {
       defaultValue: string | null
     }>
   }
+  stack?: {
+    services: Array<{
+      key: string
+      primary: boolean
+      dependsOn: Array<string>
+      recipe: {
+        image: string
+        ports: Array<{
+          name: string
+          containerPort: number
+          protocol?: 'http' | 'tcp'
+        }>
+        volumes: Array<{
+          name: string
+          mountPath: string
+          readOnly: boolean
+          sizeGb: number
+        }>
+        autoDomain: boolean
+        domainRequests: Array<{
+          requestedHost: string
+          portName: string
+          path?: string
+        }>
+        settings: Array<{
+          key: string
+          kind: 'env' | 'secret'
+          sensitive: boolean
+          required: boolean
+          inputPlaceholder: boolean
+          generated: boolean
+          editable: boolean
+          defaultValue: string | null
+        }>
+      }
+    }>
+  }
 }
 
 export type CatalogTemplateReason = {

@@ -86,6 +86,7 @@ function semanticValidValue(field) {
     return 'env-file:CONTRACT_SECRET_REF'
   if (field.path === 'input.url') return 'https://example.test/'
   if (field.path === 'templateInput.autoDomain') return false
+  if (field.path === 'templateInput.services.*') return {}
   if (field.path === 'instance') return 'lite'
   if (
     field.path === 'before' &&
