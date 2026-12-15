@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type {
   GitConnectionInfo,
   GitProviderId,
@@ -191,6 +191,21 @@ const canDisconnect = computed(
  * status/repository/branch (a successful disconnect or reconnect), the
  * confirmation must not lie in wait for the next binding. */
 const confirmDisconnect = ref(false)
+/* Arming swaps the Disconnect button for the confirm bar, destroying the
+ * focused element: move focus onto the confirm button, and back onto the
+ * re-rendered Disconnect button on Cancel or Escape. */
+const disconnectGroup = ref<HTMLElement | null>(null)
+async function armDisconnect() {
+  confirmDisconnect.value = true
+  await nextTick()
+  disconnectGroup.value?.querySelector<HTMLElement>('[data-test="git-disconnect-confirm"]')?.focus()
+}
+async function cancelDisconnect() {
+  if (!confirmDisconnect.value) return
+  confirmDisconnect.value = false
+  await nextTick()
+  disconnectGroup.value?.querySelector<HTMLElement>('[data-test="git-disconnect"]')?.focus()
+}
 watch(
   () =>
     [
@@ -351,8 +366,13 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       >
         {{ t('workerGitDeploy.connectRepository') }}
       </UiButton>
-      <template v-if="binding?.status === 'ACTIVE'">
-        <span v-if="confirmDisconnect" class="muted" style="font-size: 12.5px">
+      <span
+        v-if="binding?.status === 'ACTIVE'"
+        ref="disconnectGroup"
+        style="display: contents"
+        @keydown.esc.prevent="cancelDisconnect"
+      >
+        <span v-if="confirmDisconnect" class="muted" role="status" style="font-size: 12.5px">
           {{
             t('workerGitDeploy.disconnectConfirmText', {
               repository: binding.repository,
@@ -366,7 +386,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           size="sm"
           data-test="git-disconnect"
           :disabled="pending || !canDisconnect"
-          @click="confirmDisconnect = true"
+          @click="armDisconnect"
         >
           {{ t('workerGitDeploy.disconnect') }}
         </UiButton>
@@ -384,13 +404,14 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           <UiButton
             variant="secondary"
             size="sm"
+            data-test="git-disconnect-cancel"
             :disabled="pending"
-            @click="confirmDisconnect = false"
+            @click="cancelDisconnect"
           >
             {{ t('common.cancel') }}
           </UiButton>
         </template>
-      </template>
+      </span>
       <UiButton
         v-if="binding?.status === 'DISABLED'"
         variant="secondary"

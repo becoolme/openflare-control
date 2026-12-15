@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import GitDeploymentSummary from '~/components/GitDeploymentSummary.vue'
@@ -115,8 +115,9 @@ const global = {
   },
 }
 
-function mountManager(props: Record<string, unknown> = {}) {
+function mountManager(props: Record<string, unknown> = {}, options: { attachTo?: Element } = {}) {
   return mount(WorkerGitDeploy, {
+    ...options,
     props: {
       installations: [installation],
       binding: null,
@@ -453,6 +454,30 @@ describe('WorkerGitDeploy', () => {
     await wrapper.setProps({ binding })
     expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
+  })
+
+  it('moves focus into the disconnect confirmation and back on Cancel and Escape', async () => {
+    const wrapper = mountManager({ binding }, { attachTo: document.body })
+    const disconnect = () => wrapper.get('[data-test="git-disconnect"]')
+    const confirm = () => wrapper.get('[data-test="git-disconnect-confirm"]')
+    ;(disconnect().element as HTMLElement).focus()
+    await disconnect().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirm().element)
+    expect(wrapper.get('[role="status"]').text()).toContain(
+      'Disconnect openflare-test/demo (main)?'
+    )
+    await wrapper.get('[data-test="git-disconnect-cancel"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(disconnect().element)
+    await disconnect().trigger('click')
+    await flushPromises()
+    await confirm().trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(disconnect().element)
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
+    wrapper.unmount()
   })
 
   it('disarms an armed disconnect confirmation when editing ends', async () => {
