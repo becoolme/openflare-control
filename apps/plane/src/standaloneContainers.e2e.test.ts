@@ -10,10 +10,13 @@ process.env.OPENFLARE_APP_CATALOG_FILE =
   new URL('../test-fixtures/app-catalog.v1.json', import.meta.url).pathname
 
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
+  OfControlError,
   signAndRecordCellPublication,
   OF_MAX_CONTAINER_DELETIONS,
   type BundleStore,
@@ -41,6 +44,7 @@ import {
 } from './postgresTls.js'
 import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
+import { resetCatalogCacheForTests } from './appCatalog.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -74,6 +78,8 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  /** Images whose digest resolution fails, to inject a failure inside create. */
+  const failingImages = new Set<string>()
   const tlsProbeResults = new Map<string, TlsProbeResult>()
   const dnsTxt = new Map<string, string[][]>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
@@ -170,6 +176,8 @@ maybe('standalone containers e2e', () => {
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
+        if (failingImages.has(image))
+          throw new OfControlError(422, `Image '${image}' could not be resolved`)
         return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
       },
     })
@@ -3020,6 +3028,158 @@ maybe('standalone containers e2e', () => {
 
     for (const n of ['ct-notes', 'ct-storage', 'ct-sec-a', 'ct-sec-b', 'ct-sec-c', 'ct-payments'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
+  })
+
+  describe('multi-service catalog stacks', () => {
+    const stackFixtureFile = new URL('../test-fixtures/app-catalog-stack.v1.json', import.meta.url)
+    const previousCatalogFile = process.env.OPENFLARE_APP_CATALOG_FILE
+    let stackCatalogFile: string
+
+    beforeAll(async () => {
+      // Three services: web (primary) depends on db and cache.
+      const bundle = JSON.parse(await readFile(stackFixtureFile, 'utf8'))
+      const template = bundle.templates[0]
+      template.features.serviceCount = 3
+      template.features.activeServiceCount = 3
+      const web = template.stack.services.find((s: any) => s.key === 'web')
+      web.dependsOn = ['db', 'cache']
+      template.stack.services.push({
+        key: 'cache',
+        dependsOn: [],
+        recipe: {
+          autoDomain: false,
+          domainRequests: [],
+          env: [],
+          secrets: [],
+          instance: 'basic',
+          replicas: 1,
+          restartPolicy: 'always',
+          volumes: [],
+          tokens: [],
+          settings: [],
+          inputPlaceholders: [],
+          ports: [{ containerPort: 6379, name: 'p6379', protocol: 'tcp' }],
+          image: 'docker.io/library/redis:7',
+        },
+      })
+      const dir = await mkdtemp(path.join(tmpdir(), 'ctr-stack-'))
+      stackCatalogFile = path.join(dir, 'app-catalog-stack3.v1.json')
+      await writeFile(stackCatalogFile, JSON.stringify(bundle))
+    })
+    beforeEach(async () => {
+      process.env.OPENFLARE_APP_CATALOG_FILE = stackCatalogFile
+      resetCatalogCacheForTests()
+      await pool.query(
+        `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+        [cell]
+      )
+    })
+    afterEach(() => {
+      failingImages.clear()
+      if (previousCatalogFile === undefined) delete process.env.OPENFLARE_APP_CATALOG_FILE
+      else process.env.OPENFLARE_APP_CATALOG_FILE = previousCatalogFile
+      resetCatalogCacheForTests()
+    })
+
+    const liveContainers = async (prefix: string) =>
+      (
+        await pool.query(
+          `select c.name, c.template_id, p.name as project, e.name as environment
+             from plane_containers c
+             join plane_project_environments e on e.environment_id=c.environment_id
+             join plane_projects p on p.project_id=e.project_id
+            where c.team_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+              and (c.name=$3 or c.name like $3 || '-%')
+            order by c.name`,
+          [team, cell, prefix]
+        )
+      ).rows
+    const deleteAll = async (prefix: string) => {
+      for (const row of await liveContainers(prefix))
+        expect((await call('DELETE', `${base}/${row.name}?purgeVolumes=1`)).status).toBe(200)
+    }
+
+    it('creates every service of a stack template', async () => {
+      const name = 'ct-stack-ok'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const data = created.body.data
+      expect(data.container.name).toBe(name)
+      expect(data.container.template).toMatchObject({ id: 'catalog:acme-demo-stack' })
+      expect(data.deployment).toBeTruthy()
+      expect(data.services).toHaveLength(3)
+      // Dependencies first, ties by key; the primary carries the requested name.
+      expect(data.services.map((s: any) => [s.key, s.name])).toEqual([
+        ['cache', `${name}-cache`],
+        ['db', `${name}-db`],
+        ['web', name],
+      ])
+      for (const service of data.services) {
+        expect(service.container.name).toBe(service.name)
+        expect(service.deployment).toBeTruthy()
+        expect(service).not.toHaveProperty('generatedSecrets')
+      }
+      expect(data.services[2].container.id).toBe(data.container.id)
+      // Stack-level secrets, each tagged with its service; one shared password.
+      expect(data.generatedSecrets.map((s: any) => [s.service, s.name])).toEqual([
+        ['db', 'POSTGRES_PASSWORD'],
+        ['web', 'DATABASE_URL'],
+      ])
+      const password = data.generatedSecrets[0].value
+      expect(data.generatedSecrets[1].value).toBe(
+        `postgres://demo:${password}@${name}-db.internal:5432/demo`
+      )
+      expect(data.container.hostnames.map((h: any) => h.hostname)).toContain(
+        `${name}.${workerDomain}`
+      )
+
+      const rows = await liveContainers(name)
+      expect(rows.map((r: any) => [r.name, r.template_id])).toEqual([
+        [name, 'catalog:acme-demo-stack'],
+        [`${name}-cache`, 'catalog:acme-demo-stack:cache'],
+        [`${name}-db`, 'catalog:acme-demo-stack:db'],
+      ])
+      expect(new Set(rows.map((r: any) => `${r.project}/${r.environment}`))).toEqual(
+        new Set([`${name}/production`])
+      )
+      await deleteAll(name)
+    })
+
+    it('compensates earlier services when a later one fails', async () => {
+      const name = 'ct-stack-comp'
+      // web is created last; its image resolution fails inside create.
+      failingImages.add('docker.io/acme/demo-web:1.0')
+      const failed = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(failed.status, JSON.stringify(failed.body)).toBe(422)
+      expect(await liveContainers(name)).toEqual([])
+
+      failingImages.clear()
+      const retried = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(retried.status, JSON.stringify(retried.body)).toBe(201)
+      expect(await liveContainers(name)).toHaveLength(3)
+      await deleteAll(name)
+    })
+
+    it('rejects a stack whose service name already exists', async () => {
+      expect((await call('POST', base, createBody('myapp-db'))).status).toBe(201)
+      const conflict = await call('POST', base, {
+        name: 'myapp',
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(conflict.status, JSON.stringify(conflict.body)).toBe(409)
+      expect(conflict.body.error?.code ?? conflict.body.code).toBe('OF_TEMPLATE_NAME_CONFLICT')
+      expect((await liveContainers('myapp')).map((r: any) => r.name)).toEqual(['myapp-db'])
+      await deleteAll('myapp')
+    })
   })
 
   it('reveals a template password on demand with step-up, authorization and audit', async () => {

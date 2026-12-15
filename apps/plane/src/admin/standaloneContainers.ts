@@ -156,8 +156,11 @@ import {
   catalogTemplateDetail,
   catalogTemplateSummary,
   createFromCatalogTemplateInput,
+  expandCatalogStack,
   expandCatalogTemplate,
+  isCatalogStack,
   listCatalogTemplates,
+  type CreateFromCatalogTemplateInput,
   type ExpandedCatalogTemplate,
 } from '../appCatalog.js'
 import {
@@ -2312,6 +2315,67 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   }
 
   /**
+   * Create a set of containers in the given (dependency) order, all-or-nothing
+   * from the caller's view. Every body must already have passed
+   * `createContainerInput` and every name the conflict check, so failures
+   * here come from the create itself.
+   *
+   * Each container commits and publishes on its own, so a failure part-way
+   * leaves a half-deployed set whose names block any retry. Compensate in
+   * reverse order: delete what this call created, with the normal delete
+   * semantics (tombstone, publication, volume purge), so the same request can
+   * be retried after the cause is fixed. When compensation itself fails the
+   * error is a 500 `partialCode` naming what is still deployed.
+   */
+  async function deployContainerSet(
+    c: Context,
+    cell: string,
+    team: string,
+    planned: {
+      name: string
+      body: CreateContainerInput
+      template: ExpandedCatalogTemplate | null
+    }[],
+    label: string,
+    partialCode: string
+  ): Promise<{ name: string; result: Awaited<ReturnType<typeof createStandaloneContainer>> }[]> {
+    const created: {
+      name: string
+      result: Awaited<ReturnType<typeof createStandaloneContainer>>
+    }[] = []
+    try {
+      for (const { name, body, template } of planned) {
+        const result = await createStandaloneContainer(c, cell, team, body, { template })
+        created.push({ name, result })
+      }
+    } catch (error) {
+      const cleanupFailures: { name: string; reason: string }[] = []
+      for (const { name } of [...created].reverse()) {
+        try {
+          await deleteStandaloneContainer(c, { cell, team, name }, true)
+        } catch (cleanupError) {
+          const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          cleanupFailures.push({ name, reason })
+          console.error(
+            `[openflare-plane] ${label.toLowerCase()} could not delete '${name}' after a later service failed:`,
+            reason
+          )
+        }
+      }
+      if (cleanupFailures.length > 0)
+        throw new OfControlError(
+          500,
+          `${label} failed and left ${cleanupFailures
+            .map((failure) => `'${failure.name}' (${failure.reason})`)
+            .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
+          partialCode
+        )
+      throw error
+    }
+    return created
+  }
+
+  /**
    * Create a container from an uploaded build context (pipeline §9.3).
    * Ports, env, volumes and domains are validated before the shared enqueue
    * transaction starts; the container row and first BUILDING deployment are
@@ -2634,6 +2698,62 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
   }
 
+  /**
+   * Deploy every service of a multi-service catalog template into one
+   * project/environment: all names are checked and all bodies validated
+   * before the first create, services are created in dependency order, and a
+   * failure part-way deletes what was created. The response keeps the
+   * single-service shape for the primary and adds `services[]`.
+   */
+  async function createCatalogStack(
+    c: Context,
+    cell: string,
+    team: string,
+    input: CreateFromCatalogTemplateInput
+  ) {
+    const stack = expandCatalogStack(input, {
+      managedHostnameFor: (containerName, portName, _index, total) =>
+        catalogManagedHostname(deps, containerName, portName, total),
+      canonicalHostname: customHost,
+    })
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const names = stack.services.map((service) => service.expanded.body.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const conflicts = names.filter((name) => existing.has(name) || workers.has(name))
+    if (conflicts.length > 0)
+      throw new OfControlError(
+        409,
+        `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
+        'OF_TEMPLATE_NAME_CONFLICT'
+      )
+    const planned = stack.services.map((service) => ({
+      name: service.expanded.body.name,
+      body: parse(createContainerInput, service.expanded.body),
+      template: service.expanded,
+    }))
+    const created = await deployContainerSet(
+      c,
+      cell,
+      team,
+      planned,
+      'Catalog stack deploy',
+      'OF_TEMPLATE_DEPLOY_PARTIAL'
+    )
+    const services = stack.services.map((service, index) => ({
+      key: service.key,
+      name: created[index]!.name,
+      container: created[index]!.result.container,
+      deployment: created[index]!.result.deployment,
+      revision: created[index]!.result.revision,
+    }))
+    const primary = created[stack.services.findIndex((service) => service.primary)]!
+    return { ...primary.result, generatedSecrets: stack.generatedSecrets, services }
+  }
+
   app.post(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
     const raw = await readJson(c)
@@ -2648,6 +2768,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         (templateField as { source?: unknown }).source === 'catalog'
       ) {
         const catalogInput = parse(createFromCatalogTemplateInput, raw)
+        if (isCatalogStack(catalogInput.template.id))
+          return c.json({ data: await createCatalogStack(c, cell, team, catalogInput) }, 201)
         template = expandCatalogTemplate(catalogInput, {
           managedHostnameFor: (portName, index, total) =>
             catalogManagedHostname(deps, catalogInput.name, portName, total),
@@ -2846,47 +2968,21 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       service,
       body: parse(createContainerInput, composeServiceCreateInput(service, target)),
     }))
-    const created = []
-    try {
-      for (const { service, body } of planned) {
-        const result = await createStandaloneContainer(c, cell, team, body)
-        created.push({
-          name: service.name,
-          composeName: service.composeName,
-          container: result.container,
-          deployment: result.deployment,
-          revision: result.revision,
-        })
-      }
-    } catch (error) {
-      // Each service commits and publishes on its own, so a failure part-way
-      // leaves a half-deployed stack whose names block any retry. Compensate
-      // in reverse order: delete what this request created, with the normal
-      // delete semantics (tombstone, publication, volume purge), so the same
-      // compose deploy can be retried after the cause is fixed.
-      const cleanupFailures: { name: string; reason: string }[] = []
-      for (const service of [...created].reverse()) {
-        try {
-          await deleteStandaloneContainer(c, { cell, team, name: service.name }, true)
-        } catch (cleanupError) {
-          const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-          cleanupFailures.push({ name: service.name, reason })
-          console.error(
-            `[openflare-plane] compose deploy could not delete '${service.name}' after a later service failed:`,
-            reason
-          )
-        }
-      }
-      if (cleanupFailures.length > 0)
-        throw new OfControlError(
-          500,
-          `Compose deploy failed and left ${cleanupFailures
-            .map((failure) => `'${failure.name}' (${failure.reason})`)
-            .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
-          'OF_COMPOSE_DEPLOY_PARTIAL'
-        )
-      throw error
-    }
+    const deployed = await deployContainerSet(
+      c,
+      cell,
+      team,
+      planned.map(({ service, body }) => ({ name: service.name, body, template: null })),
+      'Compose deploy',
+      'OF_COMPOSE_DEPLOY_PARTIAL'
+    )
+    const created = deployed.map(({ name, result }, index) => ({
+      name,
+      composeName: planned[index]!.service.composeName,
+      container: result.container,
+      deployment: result.deployment,
+      revision: result.revision,
+    }))
     return c.json(
       {
         data: {

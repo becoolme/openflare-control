@@ -22,6 +22,7 @@ import {
   volumeName,
   type CreateContainerInput,
 } from './containerSpec.js'
+import { orderByDependencies } from './dependencyOrder.js'
 
 const projectSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
 const templateId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
@@ -1115,21 +1116,15 @@ export function lockedCatalogKeys(stack: CatalogStack, serviceKey: string): Set<
   return locked
 }
 
-/** Dependencies first (depth-first, as compose deploy orders services); roots by key. */
+/** Dependencies first (the ordering compose deploy uses); ties by service key. */
 function orderStackServices(services: readonly CatalogStackService[]): CatalogStackService[] {
-  const byKey = new Map(services.map((service) => [service.key, service]))
   const byKeyOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-  const ordered: CatalogStackService[] = []
-  const done = new Set<string>()
-  const visit = (service: CatalogStackService) => {
-    if (done.has(service.key)) return
-    done.add(service.key)
-    for (const dep of [...service.dependsOn].sort(byKeyOrder)) visit(byKey.get(dep)!)
-    ordered.push(service)
-  }
   // The loader already rejected cycles and unknown dependencies.
-  for (const key of [...byKey.keys()].sort(byKeyOrder)) visit(byKey.get(key)!)
-  return ordered
+  return orderByDependencies(
+    [...services].sort((a, b) => byKeyOrder(a.key, b.key)),
+    (service) => service.key,
+    (service) => [...service.dependsOn].sort(byKeyOrder)
+  )
 }
 
 /** Default environment of a create without one; matches the projects module. */
