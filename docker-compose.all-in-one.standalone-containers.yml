@@ -2,6 +2,11 @@
 # Containers overlay (never on its own). Adds the long-running container
 # runtime (Dokploy-style services with their own domains) to the local cell.
 #
+# Same platform boundary as the Containers overlay: this is a Linux Docker
+# host capability. Docker Desktop/OrbStack on macOS are not supported; use
+# the Linux installer with `--enable-containers` and
+# `--enable-standalone-containers`, or a dedicated Linux development host.
+#
 #   docker compose -f docker-compose.all-in-one.yml \
 #     -f docker-compose.all-in-one.containers.yml \
 #     -f docker-compose.all-in-one.standalone-containers.yml \
