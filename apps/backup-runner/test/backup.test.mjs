@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
-import { ChildProcess, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -245,7 +245,7 @@ exit 1
 
     await assert.rejects(
       executeBackup({ config, kind: 'manual', jobId, logger: { log() {} } }),
-      /Command failed: pg_dump/
+      /pg_dump failed \(exit 1\)/
     )
 
     const staged = await readFile(record, 'utf8')
@@ -332,6 +332,65 @@ printf 'dump' > "$out"
   }
 })
 
+test('pg_dump receives the connect and lock fast-fail budgets', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pg-budgets-'))
+  const prevPath = process.env.PATH
+  const prevRecord = process.env.BR_RECORD
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    const record = join(dir, 'pg-invocation')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/bin/sh
+{
+  echo "args:$*"
+  echo "connect:$PGCONNECT_TIMEOUT"
+} > "$BR_RECORD"
+out=''
+for a in "$@"; do
+  case "$a" in
+    --file=*) out=\${a#--file=} ;;
+  esac
+done
+[ -n "$out" ] || exit 2
+printf 'dump' > "$out"
+`
+    )
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    process.env.BR_RECORD = record
+
+    await executeBackup({
+      config: {
+        backupDir,
+        stateDir: join(dir, 'state'),
+        pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+        pgConnectTimeoutMs: 10_500,
+        pgLockTimeoutMs: 120_000,
+        ageRecipients: [],
+        allowPlaintext: true,
+        ageBin: 'age',
+      },
+      kind: 'manual',
+      jobId: 'ab12cd34ef56ab78cd90ef1234',
+      logger: { log() {} },
+    })
+
+    const invocation = await readFile(record, 'utf8')
+    assert.match(invocation, /--lock-wait-timeout=120000/, 'lock budget reaches pg_dump in ms')
+    assert.match(invocation, /^connect:11$/m, 'connect budget rounds up to whole libpq seconds')
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    if (prevRecord === undefined) delete process.env.BR_RECORD
+    else process.env.BR_RECORD = prevRecord
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('retention keeps the newest N artifacts and sweeps work debris', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'retention-'))
   try {
@@ -395,6 +454,20 @@ test('config integer ranges reject garbage', () => {
   assert.throws(() => loadConfig({ ...base, BACKUP_RETENTION_COUNT: '0' }), /between/)
   assert.equal(loadConfig({ ...base }).retentionCount, 14)
   assert.equal(loadConfig({ ...base }).scheduleHours, 24)
+})
+
+test('execution budget keys parse with bounds and defaults', () => {
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  const defaults = loadConfig({ ...base })
+  assert.equal(defaults.pgConnectTimeoutMs, 30_000)
+  assert.equal(defaults.pgLockTimeoutMs, 300_000)
+  assert.equal(defaults.jobTimeoutMs, 8 * 60 * 60_000)
+  assert.equal(loadConfig({ ...base, BACKUP_JOB_TIMEOUT_MS: '7200000' }).jobTimeoutMs, 7_200_000)
+  assert.throws(() => loadConfig({ ...base, BACKUP_JOB_TIMEOUT_MS: '59999' }), /between/)
+  assert.throws(() => loadConfig({ ...base, BACKUP_JOB_TIMEOUT_MS: '604800001' }), /between/)
+  assert.throws(() => loadConfig({ ...base, BACKUP_JOB_TIMEOUT_MS: 'soon' }), /integer/)
+  assert.throws(() => loadConfig({ ...base, BACKUP_PG_CONNECT_TIMEOUT_MS: '600001' }), /between/)
+  assert.throws(() => loadConfig({ ...base, BACKUP_PG_LOCK_TIMEOUT_MS: '999' }), /between/)
 })
 
 test('encrypted artifact names end in .age and still link back to their job row', () => {
@@ -679,6 +752,33 @@ test('backup child process timeouts are configurable and validated', () => {
   )
 })
 
+test('pg_dump connect and lock fast-fail budgets are configurable and validated', () => {
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  assert.equal(loadConfig(base).pgConnectTimeoutMs, 30_000)
+  assert.equal(loadConfig(base).pgLockTimeoutMs, 5 * 60_000)
+  assert.equal(
+    loadConfig({ ...base, BACKUP_PG_CONNECT_TIMEOUT_MS: '10000' }).pgConnectTimeoutMs,
+    10_000
+  )
+  assert.equal(
+    loadConfig({ ...base, BACKUP_PG_LOCK_TIMEOUT_MS: '900000' }).pgLockTimeoutMs,
+    900_000
+  )
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_PG_CONNECT_TIMEOUT_MS: '0' }),
+    /BACKUP_PG_CONNECT_TIMEOUT_MS/
+  )
+  // A connect budget beyond ten minutes defeats its fast-fail purpose.
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_PG_CONNECT_TIMEOUT_MS: '600001' }),
+    /BACKUP_PG_CONNECT_TIMEOUT_MS/
+  )
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_PG_LOCK_TIMEOUT_MS: 'never' }),
+    /BACKUP_PG_LOCK_TIMEOUT_MS/
+  )
+})
+
 test('a wedged pg_dump child is killed at its configured deadline', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'br-pg-timeout-'))
   const prevPath = process.env.PATH
@@ -706,7 +806,7 @@ test('a wedged pg_dump child is killed at its configured deadline', async () => 
         jobId: 'ab12cd34ef56ab78cd90ef1234',
         logger: { log() {} },
       }),
-      /Command failed: pg_dump/
+      /pg_dump timed out after 40 ms/
     )
     assert.ok(Date.now() - started < 2000, 'pg_dump must not keep running past its deadline')
     assert.deepEqual(await readdir(backupDir), [])
@@ -733,7 +833,7 @@ test('packPlaintext kills a wedged tar child at its deadline', async () => {
         output: join(dir, 'out.tar.gz'),
         timeoutMs: 40,
       }),
-      /Command failed/
+      /tar timed out after 40 ms/
     )
     assert.ok(Date.now() - started < 2000, 'tar must not keep running past its deadline')
   } finally {
@@ -743,20 +843,24 @@ test('packPlaintext kills a wedged tar child at its deadline', async () => {
   }
 })
 
-test('packEncrypted kills both pipeline children at its deadline', async () => {
+test('packEncrypted terminates the wedged pipeline and reaps both children at its deadline', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pack-age-timeout-'))
   const prevPath = process.env.PATH
-  const originalKill = ChildProcess.prototype.kill
-  const kills = []
-  ChildProcess.prototype.kill = function (signal) {
-    kills.push({ file: this.spawnfile, args: this.spawnargs, signal })
-    return originalKill.call(this, signal)
+  const originalKill = process.kill
+  // Supervised children are detached process-group leaders, so termination
+  // signals go to the negative pgid. Capturing them proves which processes
+  // were signalled without relying on child startup timing, and the pgid is
+  // the child pid whose death the reaping assertions below check.
+  const groupSignals = []
+  process.kill = function (pid, signal) {
+    if (typeof pid === 'number' && pid < 0) groupSignals.push({ pid: -pid, signal })
+    return originalKill.call(process, pid, signal)
   }
   try {
     const bin = join(dir, 'bin')
     await mkdir(bin)
-    await writeFile(join(bin, 'tar'), '#!/bin/sh\nsleep 2\n')
-    await writeFile(join(dir, 'fake-age'), '#!/bin/sh\nsleep 2\n')
+    await writeFile(join(bin, 'tar'), '#!/bin/sh\nexec sleep 30\n')
+    await writeFile(join(dir, 'fake-age'), '#!/bin/sh\nexec sleep 30\n')
     await chmod(join(bin, 'tar'), 0o755)
     await chmod(join(dir, 'fake-age'), 0o755)
     process.env.PATH = `${bin}:${prevPath}`
@@ -768,25 +872,329 @@ test('packEncrypted kills both pipeline children at its deadline', async () => {
         output: join(dir, 'out.age'),
         recipients: [AGE_A],
         ageBin,
-        timeoutMs: 40,
+        timeoutMs: 500,
       }),
-      /backup archive timed out after 40 ms/
+      /backup archive timed out after 500 ms/
     )
     assert.ok(
-      Date.now() - started < 1500,
-      'the pipeline must not wait for inherited pipes to close'
+      Date.now() - started < 4000,
+      'a cooperative pipeline dies on SIGTERM well before the kill grace'
     )
-    assert.equal(kills.filter((kill) => kill.file === 'tar' && kill.signal === 'SIGKILL').length, 1)
+    const terminated = groupSignals.filter((s) => s.signal === 'SIGTERM').map((s) => s.pid)
+    assert.equal(new Set(terminated).size, 2, 'both pipeline sides are terminated as one unit')
     assert.equal(
-      kills.filter(
-        (kill) => kill.file === 'sh' && kill.args?.includes(ageBin) && kill.signal === 'SIGKILL'
-      ).length,
-      1
+      groupSignals.some((s) => s.signal === 'SIGKILL'),
+      false,
+      'cooperative children never need the SIGKILL escalation'
     )
+    for (const pid of new Set(terminated)) {
+      assert.throws(
+        () => process.kill(pid, 0),
+        (error) => error.code === 'ESRCH',
+        'the pipeline child is reaped, not merely detached from the runner'
+      )
+    }
   } finally {
-    ChildProcess.prototype.kill = originalKill
+    process.kill = originalKill
     if (prevPath === undefined) delete process.env.PATH
     else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('packEncrypted escalates to SIGKILL when pipeline children ignore SIGTERM', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-age-escalate-'))
+  const prevPath = process.env.PATH
+  const originalKill = process.kill
+  const groupSignals = []
+  process.kill = function (pid, signal) {
+    if (typeof pid === 'number' && pid < 0) groupSignals.push({ pid: -pid, signal })
+    return originalKill.call(process, pid, signal)
+  }
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    // SIGTERM-ignoring wedges. The deadline is long enough that even a slow
+    // interpreter has installed its handler before the first signal lands;
+    // the escalation proof would otherwise depend on interpreter startup.
+    const stubborn = `#!/usr/bin/env node
+process.on('SIGTERM', () => {})
+setInterval(() => {}, 1000)
+`
+    await writeFile(join(bin, 'tar'), stubborn)
+    await writeFile(join(dir, 'fake-age'), stubborn)
+    await chmod(join(bin, 'tar'), 0o755)
+    await chmod(join(dir, 'fake-age'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    const ageBin = join(dir, 'fake-age')
+    const started = Date.now()
+    await assert.rejects(
+      packEncrypted({
+        dir,
+        output: join(dir, 'out.age'),
+        recipients: [AGE_A],
+        ageBin,
+        timeoutMs: 1500,
+      }),
+      /backup archive timed out after 1500 ms/
+    )
+    const elapsed = Date.now() - started
+    assert.ok(elapsed >= 3000, 'the SIGTERM grace is honored before escalation')
+    assert.ok(elapsed < 8000, 'SIGKILL still bounds the unkillable pipeline')
+    for (const pid of new Set(
+      groupSignals.filter((s) => s.signal === 'SIGTERM').map((s) => s.pid)
+    )) {
+      const signals = groupSignals.filter((s) => s.pid === pid).map((s) => s.signal)
+      assert.deepEqual(
+        signals,
+        ['SIGTERM', 'SIGKILL'],
+        'a child that survives SIGTERM is force-killed after the grace'
+      )
+      assert.throws(
+        () => process.kill(pid, 0),
+        (error) => error.code === 'ESRCH',
+        'even a SIGTERM-ignoring child is reaped'
+      )
+    }
+  } finally {
+    process.kill = originalKill
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('an encrypted pipeline whose age never consumes is killed at its deadline and cleaned up', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-age-wedge-'))
+  const prevPath = process.env.PATH
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    // tar is real; age accepts the pipe but never reads or exits — the
+    // mount-I/O wedge shape from the incident review.
+    await writeFile(join(dir, 'fake-age'), '#!/bin/sh\nexec sleep 30\n')
+    await chmod(join(dir, 'fake-age'), 0o755)
+    const src = join(dir, 'state')
+    await mkdir(src)
+    await writeFile(join(src, '.env'), 'PLANE_SECRETS_KEY=x\n')
+    const started = Date.now()
+    await assert.rejects(
+      packEncrypted({
+        sources: [{ parent: dir, base: 'state', name: 'state' }],
+        output: join(dir, 'out.age'),
+        recipients: [AGE_A],
+        ageBin: join(dir, 'fake-age'),
+        timeoutMs: 500,
+      }),
+      /backup archive timed out after 500 ms/
+    )
+    assert.ok(Date.now() - started < 4000, 'a never-consuming age cannot hold the pipeline open')
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a job whose phases outlast the whole-job budget dies at the job deadline, not the phase one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-job-timeout-'))
+  const prevPath = process.env.PATH
+  const originalKill = process.kill
+  const groupSignals = []
+  process.kill = function (pid, signal) {
+    if (typeof pid === 'number' && pid < 0) groupSignals.push({ pid: -pid, signal })
+    return originalKill.call(process, pid, signal)
+  }
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    // pg_dump completes at once; tar wedges forever. The archive phase budget
+    // is an hour, so only the whole-job budget can end this job.
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/bin/sh
+out=''
+for a in "$@"; do
+  case "$a" in
+    --file=*) out=\${a#--file=} ;;
+  esac
+done
+[ -n "$out" ] || exit 2
+printf 'dump' > "$out"
+`
+    )
+    await writeFile(join(bin, 'tar'), '#!/bin/sh\nexec sleep 60\n')
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    await chmod(join(bin, 'tar'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+
+    const started = Date.now()
+    const error = await executeBackup({
+      config: {
+        backupDir,
+        stateDir: join(dir, 'state'),
+        pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+        pgDumpTimeoutMs: 60_000,
+        archiveTimeoutMs: 3_600_000,
+        jobTimeoutMs: 900,
+        ageRecipients: [],
+        allowPlaintext: true,
+        ageBin: 'age',
+      },
+      kind: 'manual',
+      jobId: 'ab12cd34ef56ab78cd90ef1234',
+      logger: { log() {} },
+    }).catch((caught) => caught)
+
+    assert.equal(error?.code, 'BACKUP_JOB_TIMEOUT')
+    assert.match(error.message, /backup job timed out after 900 ms/)
+    assert.match(
+      error.message,
+      /last pipeline progress \d+ ms before the deadline/,
+      'the master deadline reports when bytes last moved'
+    )
+    assert.ok(
+      Date.now() - started < 6000,
+      'the job deadline fires inside the hour-long phase budget'
+    )
+    assert.deepEqual(
+      await readdir(backupDir),
+      [],
+      'staging and tmp artifacts are removed after the wedged children are reaped'
+    )
+    for (const { pid } of groupSignals) {
+      assert.throws(
+        () => process.kill(pid, 0),
+        (killError) => killError.code === 'ESRCH',
+        'every signalled pipeline child is reaped before cleanup completes'
+      )
+    }
+  } finally {
+    process.kill = originalKill
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('lease loss mid-dump cancels the pipeline: typed reason, reaped children, no leftovers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-lease-cancel-'))
+  const prevPath = process.env.PATH
+  const originalKill = process.kill
+  const groupSignals = []
+  process.kill = function (pid, signal) {
+    if (typeof pid === 'number' && pid < 0) groupSignals.push({ pid: -pid, signal })
+    return originalKill.call(process, pid, signal)
+  }
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    // pg_dump writes one chunk (observed progress) and then wedges forever.
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/bin/sh
+out=''
+for a in "$@"; do
+  case "$a" in
+    --file=*) out=\${a#--file=} ;;
+  esac
+done
+printf 'partial' > "$out"
+exec sleep 60
+`
+    )
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+
+    const controller = new AbortController()
+    const leaseLost = new Error(
+      'backup lease lost: the plane no longer considers this job running, cancelling local work'
+    )
+    leaseLost.name = 'BackupLeaseLostError'
+    leaseLost.code = 'BACKUP_LEASE_LOST'
+    setTimeout(() => controller.abort(leaseLost), 300)
+
+    const started = Date.now()
+    const error = await executeBackup({
+      config: {
+        backupDir,
+        stateDir: join(dir, 'state'),
+        pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+        pgDumpTimeoutMs: 60_000,
+        ageRecipients: [],
+        allowPlaintext: true,
+        ageBin: 'age',
+      },
+      kind: 'manual',
+      jobId: 'ab12cd34ef56ab78cd90ef1234',
+      logger: { log() {} },
+      signal: controller.signal,
+    }).catch((caught) => caught)
+
+    assert.equal(error, leaseLost, 'the typed lease-loss reason reaches the failure report')
+    assert.match(
+      error.message,
+      /last pipeline progress \d+ ms before failure/,
+      'the failure reason carries progress timing separate from heartbeat liveness'
+    )
+    assert.ok(
+      Date.now() - started < 5000,
+      'cancellation is prompt instead of burning the whole dump deadline'
+    )
+    assert.deepEqual(
+      await readdir(backupDir),
+      [],
+      'staging and tmp artifacts are removed after the children are reaped'
+    )
+    const terminated = new Set(groupSignals.map((s) => s.pid))
+    assert.ok(terminated.size > 0, 'the wedged pg_dump process group was signalled')
+    for (const pid of terminated) {
+      assert.throws(
+        () => process.kill(pid, 0),
+        (killError) => killError.code === 'ESRCH',
+        'the wedged child is reaped before cleanup completes'
+      )
+    }
+  } finally {
+    process.kill = originalKill
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a cancellation requested before execution starts refuses before touching the filesystem', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pre-cancel-'))
+  try {
+    const backupDir = join(dir, 'backups')
+    await mkdir(backupDir)
+    const controller = new AbortController()
+    const leaseLost = new Error('backup lease lost')
+    leaseLost.code = 'BACKUP_LEASE_LOST'
+    controller.abort(leaseLost)
+    await assert.rejects(
+      executeBackup({
+        config: {
+          backupDir,
+          stateDir: join(dir, 'state'),
+          pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+          ageRecipients: [],
+          allowPlaintext: true,
+          ageBin: 'age',
+        },
+        kind: 'manual',
+        jobId: 'ab12cd34ef56ab78cd90ef1234',
+        logger: { log() {} },
+        signal: controller.signal,
+      }),
+      (error) => error === leaseLost
+    )
+    assert.deepEqual(await readdir(backupDir), [])
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

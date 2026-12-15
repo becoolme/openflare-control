@@ -17,8 +17,26 @@ const envSecret = (name, env) => {
 // accepted: every child keeps a finite deadline.
 export const BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS = 60 * 60_000
 export const BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS = 6 * 60 * 60_000
+// Fast-fail budgets for the two pg_dump phases that otherwise burn the whole
+// dump deadline doing nothing: a connect is a network operation measured in
+// seconds, and a lock wait means another transaction holds the schema, not
+// that this database needs hours to read. PGCONNECT_TIMEOUT is whole seconds;
+// the millisecond budget is rounded up so it never truncates to zero.
+export const BACKUP_PG_CONNECT_TIMEOUT_DEFAULT_MS = 30_000
+export const BACKUP_PG_LOCK_TIMEOUT_DEFAULT_MS = 5 * 60_000
+// Absolute wall-clock budget for one local backup pipeline, dump start to
+// published artifact. The default exceeds the sum of the per-phase defaults
+// (1h dump + 6h archive, plus margin for checksum and publish), so it never
+// clips a run that is healthy under the default phase budgets; it exists for
+// the phases that carry no budget of their own and as the master cap an
+// operator can lower without retuning every phase. Operators who raise a
+// phase budget beyond this ceiling must raise it too.
+export const BACKUP_JOB_TIMEOUT_DEFAULT_MS = 8 * 60 * 60_000
+const BACKUP_JOB_TIMEOUT_MIN_MS = 60_000
+const BACKUP_JOB_TIMEOUT_MAX_MS = 7 * 24 * 60 * 60_000
 const BACKUP_TIMEOUT_MIN_MS = 1000
 const BACKUP_TIMEOUT_MAX_MS = 24 * 60 * 60_000
+const BACKUP_CONNECT_TIMEOUT_MAX_MS = 10 * 60_000
 
 const booleanFlag = (value, name) => {
   if (value === undefined || value === '') return false
@@ -179,6 +197,27 @@ export function loadConfig(env = process.env) {
       BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
       BACKUP_TIMEOUT_MIN_MS,
       BACKUP_TIMEOUT_MAX_MS
+    ),
+    pgConnectTimeoutMs: integerInRange(
+      env.BACKUP_PG_CONNECT_TIMEOUT_MS,
+      'BACKUP_PG_CONNECT_TIMEOUT_MS',
+      BACKUP_PG_CONNECT_TIMEOUT_DEFAULT_MS,
+      BACKUP_TIMEOUT_MIN_MS,
+      BACKUP_CONNECT_TIMEOUT_MAX_MS
+    ),
+    pgLockTimeoutMs: integerInRange(
+      env.BACKUP_PG_LOCK_TIMEOUT_MS,
+      'BACKUP_PG_LOCK_TIMEOUT_MS',
+      BACKUP_PG_LOCK_TIMEOUT_DEFAULT_MS,
+      BACKUP_TIMEOUT_MIN_MS,
+      BACKUP_TIMEOUT_MAX_MS
+    ),
+    jobTimeoutMs: integerInRange(
+      env.BACKUP_JOB_TIMEOUT_MS,
+      'BACKUP_JOB_TIMEOUT_MS',
+      BACKUP_JOB_TIMEOUT_DEFAULT_MS,
+      BACKUP_JOB_TIMEOUT_MIN_MS,
+      BACKUP_JOB_TIMEOUT_MAX_MS
     ),
   }
 }
