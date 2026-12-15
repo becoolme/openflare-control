@@ -1281,8 +1281,45 @@
       "tags": ["analytics"],
       "status": "compatible-current",
       "verification": {
-        "status": "not-run",
-        "evidence": []
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "service": "web",
+            "date": "2026-12-15",
+            "image": "ghcr.io/plausible/community-edition:v3.2.2",
+            "probe": {
+              "port": 8000,
+              "protocol": "http",
+              "httpStatus": 302
+            },
+            "restart": true
+          },
+          {
+            "type": "docker-boot-probe-restart",
+            "service": "db",
+            "date": "2026-12-15",
+            "image": "postgres:16-alpine",
+            "probe": {
+              "port": 5432,
+              "protocol": "tcp",
+              "reachedFrom": "web"
+            },
+            "restart": false
+          },
+          {
+            "type": "docker-boot-probe-restart",
+            "service": "events-db",
+            "date": "2026-12-15",
+            "image": "clickhouse/clickhouse-server:24.12-alpine",
+            "probe": {
+              "port": 8123,
+              "protocol": "http",
+              "reachedFrom": "web"
+            },
+            "restart": false
+          }
+        ]
       },
       "features": {
         "serviceCount": 3,
