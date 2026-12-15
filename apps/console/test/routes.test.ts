@@ -62,6 +62,7 @@ describe('navigation targets', () => {
       'variables.vue',
       'domains.vue',
       'volumes.vue',
+      'migration.vue',
       'settings.vue',
     ]) {
       expect(existsSync(`${pages}apps/[name]/${file}`), file).toBe(true)
