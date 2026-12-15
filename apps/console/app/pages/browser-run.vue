@@ -336,7 +336,7 @@ const restSnippet = `# OpenFlare control-plane binding record
 }
 .br-attach {
   display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 0.8fr) auto;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
   gap: 10px;
   padding: 14px 16px;
   align-items: end;

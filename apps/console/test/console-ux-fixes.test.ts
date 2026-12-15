@@ -70,11 +70,14 @@ afterEach(() => {
 })
 
 describe('responsive layouts stack on narrow viewports', () => {
-  it('stacks the Browser Run quick-action form below 560px', () => {
+  it('stacks the Browser Run quick-action form below 640px', () => {
     expect(read.quickActions).toContain('class="bra-form"')
     expect(read.quickActions).toMatch(
-      /@media \(max-width: 560px\) \{\s*\.bra-form \{\s*grid-template-columns: 1fr;/
+      /@media \(max-width: 640px\) \{\s*\.bra-form \{\s*grid-template-columns: 1fr;/
     )
+    /* The stacked bound must cover the fixed tracks plus the Run button,
+     * otherwise the form overflows just above the breakpoint. */
+    expect(read.quickActions).toMatch(/grid-template-columns: 170px minmax\(220px, 1fr\) auto;/)
   })
 
   it('collapses container metrics and wraps its tables in a scroll container', () => {
@@ -103,6 +106,11 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.browserRunPage).toContain('class="br-attach"')
     expect(read.browserRunPage).toContain('class="br-bottom"')
     expect(read.browserRunPage).toContain('class="inp br-search"')
+    /* Above the stacking breakpoint the attach tracks must be able to shrink
+     * below their old 220px/180px minimums instead of overflowing. */
+    expect(read.browserRunPage).toMatch(
+      /\.br-attach \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1\.4fr\) minmax\(0, 0\.8fr\) auto;/
+    )
     expect(read.browserRunPage).toMatch(
       /@media \(max-width: 720px\) \{[\s\S]*?\.br-metrics \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/
     )

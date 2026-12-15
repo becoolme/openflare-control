@@ -916,6 +916,9 @@ const timelineMetaOf = (row: LogRow) => {
   gap: 14px;
   align-items: start;
 }
+.logs-layout > * {
+  min-width: 0;
+}
 @media (max-width: 900px) {
   .logs-layout {
     grid-template-columns: minmax(0, 1fr);

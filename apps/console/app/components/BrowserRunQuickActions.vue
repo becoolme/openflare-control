@@ -367,7 +367,7 @@ const quickResultLang = computed(() =>
 .bra-form > * {
   min-width: 0;
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .bra-form {
     grid-template-columns: 1fr;
   }
