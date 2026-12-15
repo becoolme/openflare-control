@@ -277,6 +277,8 @@ maybe('standalone containers e2e', () => {
       error: null,
     })
     expect(typeof revision).toBe('number')
+    // A create that claimed a hostname has nothing to warn about.
+    expect(res.body.data.warnings).toEqual([])
     const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
     expect(hosts[`shop.${workerDomain}`]).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
     expect(hosts[`shop.${customDomainZone}`]).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
@@ -295,6 +297,38 @@ maybe('standalone containers e2e', () => {
 
     // Duplicate name → 409.
     expect((await call('POST', base, createBody('shop'))).status).toBe(409)
+  })
+
+  it('flags an http create that claims no hostname and stays unreachable until a domain is attached', async () => {
+    const name = 'unrouted'
+    // Same project/environment as `shop`: this test must not add a network.
+    const res = await call('POST', base, createBody(name, { project: 'shop' }))
+    expect(res.status).toBe(201)
+    expect(res.body.data.container).toMatchObject({ status: 'ACTIVE', hostnames: [] })
+    expect(res.body.data.warnings).toEqual([
+      { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+    ])
+    // The response is truthful: an ACTIVE container without a hostname has no route.
+    const entry = (await desired()).payload.tenants
+      .find((t: any) => t.tenantId === team)
+      .standaloneContainers.find((x: any) => x.name === name)
+    expect(entry.deploymentId).toBe(res.body.data.container.activeDeploymentId)
+    expect(entry.routes ?? []).toEqual([])
+
+    // The flagged container is fixable in place with a custom domain.
+    const host = `unrouted-${suffix}.test`
+    expect(
+      (
+        await call('POST', `${base}/${name}/domains`, {
+          hostname: host,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    const after = await call('GET', `${base}/${name}`)
+    expect(after.body.data.container.hostnames.map((h: any) => h.hostname)).toEqual([host])
+
+    expect((await call('DELETE', `${base}/${name}?purgeVolumes=1`)).status).toBe(200)
   })
 
   it('publishes networks, standalone containers and secret refs', async () => {
@@ -2497,6 +2531,8 @@ maybe('standalone containers e2e', () => {
       templateInput: { database: 'shop', volumeGb: 20 },
     })
     expect(created.status).toBe(201)
+    // A template with only a TCP port is internal by design: no warning.
+    expect(created.body.data.warnings).toEqual([])
     const pw = created.body.data.generatedSecrets[0]
     expect(pw.name).toBe('POSTGRES_PASSWORD')
     expect(pw.value).toMatch(/^[A-Za-z0-9]{32}$/)
@@ -3364,6 +3400,8 @@ maybe('standalone containers e2e', () => {
         expect(service.container.name).toBe(service.name)
         expect(service.deployment).toBeTruthy()
         expect(service).not.toHaveProperty('generatedSecrets')
+        // web has a managed hostname; db and cache are TCP-only.
+        expect(service.warnings).toEqual([])
       }
       expect(data.services[2].container.id).toBe(data.container.id)
       // Stack-level secrets, each tagged with its service; one shared password.
@@ -3388,6 +3426,29 @@ maybe('standalone containers e2e', () => {
       expect(new Set(rows.map((r: any) => `${r.project}/${r.environment}`))).toEqual(
         new Set([`${name}/production`])
       )
+      await deleteAll(name)
+    })
+
+    it('flags a stack service that has an http port but claims no hostname', async () => {
+      const name = 'ct-stack-internal'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+        templateInput: { autoDomain: false },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const byKey = Object.fromEntries(
+        created.body.data.services.map((service: any) => [service.key, service])
+      )
+      expect(byKey.web.container.hostnames).toEqual([])
+      expect(byKey.web.warnings).toEqual([
+        { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+      ])
+      // db and cache are TCP-only, so only the web service is flagged.
+      expect(byKey.db.warnings).toEqual([])
+      expect(byKey.cache.warnings).toEqual([])
+      // The top-level response is the primary (web) service.
+      expect(created.body.data.warnings).toEqual(byKey.web.warnings)
       await deleteAll(name)
     })
 

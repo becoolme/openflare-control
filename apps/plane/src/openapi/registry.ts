@@ -1161,6 +1161,17 @@ export const ContainerPostgresTlsCa = named(
   'Downloadable CA bundle for verified public PostgreSQL template connections.'
 )
 
+export const ContainerWarning = named(
+  'ContainerWarning',
+  z.looseObject({
+    code: z.string(),
+    message: z.string(),
+  }),
+  'Advisory note on a create response; it never blocks or changes the create. ' +
+    '`container_no_hostname` means the container declares an http port but claimed no hostname, ' +
+    'so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -2343,6 +2354,9 @@ export const MetricsAggregate = named(
     durationCount: z.number(),
     durationSumSeconds: z.number(),
     lastEventAt: z.string().nullable(),
+    sampledAt: z.string().nullable(),
+    sampleIntervalMs: z.number().nullable(),
+    nextExpectedSampleAt: z.string().nullable(),
     source: z.string(),
     note: z.string(),
     workers: z.array(
@@ -4921,6 +4935,7 @@ export const contracts: Record<string, OperationContract> = {
           'GitHub creates only: the first QUEUED source job, for the exact branch-head commit the git-runner will check out.'
         ),
       revision,
+      warnings: z.array(ContainerWarning),
       generatedSecrets: z
         .array(
           z.looseObject({
@@ -4941,6 +4956,7 @@ export const contracts: Record<string, OperationContract> = {
             name: z.string(),
             container: Container,
             deployment: ContainerDeployment,
+            warnings: z.array(ContainerWarning),
           })
         )
         .optional()
@@ -6113,12 +6129,19 @@ export const contracts: Record<string, OperationContract> = {
     }),
     description:
       'Per-minute meter rollups folded into window steps. With `metric=latency` the response ' +
-      'is the request-latency series instead of the traffic counters.',
+      'is the request-latency series instead of the traffic counters. Both shapes carry ' +
+      'sampling freshness: `sampledAt` is when the newest contributing sample was taken ' +
+      '(the newest per-minute meter bucket for traffic, the newest runtime report for ' +
+      'latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is ' +
+      'when the next sample is due; `null` means not yet observed.',
     response: z.union([
       z.looseObject({
         windowMs: z.number(),
         stepMs: z.number(),
         source: z.string(),
+        sampledAt: z.string().nullable(),
+        sampleIntervalMs: z.number().nullable(),
+        nextExpectedSampleAt: z.string().nullable(),
         points: z.array(
           z.looseObject({
             startMs: z.number(),
@@ -6134,6 +6157,9 @@ export const contracts: Record<string, OperationContract> = {
         windowMs: z.number(),
         stepMs: z.number(),
         source: z.string(),
+        sampledAt: z.string().nullable(),
+        sampleIntervalMs: z.number().nullable(),
+        nextExpectedSampleAt: z.string().nullable(),
         points: z.array(z.looseObject({})),
       }),
     ]),
@@ -6143,7 +6169,9 @@ export const contracts: Record<string, OperationContract> = {
     query: z.object({ workerId: workerIdQuery, windowMs: windowMsQuery }),
     description:
       'Counters come from the periodic cell report, falling back to ingested logs when no ' +
-      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read.',
+      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read. ' +
+      '`sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is ' +
+      'and when the next report is due (`null` when the cadence is not yet observed).',
     response: MetricsAggregate,
   },
   [`GET ${W}/metrics`]: {
@@ -6305,7 +6333,9 @@ export const contracts: Record<string, OperationContract> = {
     query: z.object({ history: historyQuery }),
     description:
       'Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker ' +
-      'lists from ACTIVE version bindings. With `history` the response is the resource history series.',
+      'lists from ACTIVE version bindings. With `history` the response is the resource history series. ' +
+      'Gauges ride the periodic cell report: `sampledAt` is the snapshot time, `sampleIntervalMs` the ' +
+      'observed report cadence, and `nextExpectedSampleAt` when the next snapshot is due.',
     response: z.looseObject({
       queueId: z.string().optional(),
       deliveryDelaySeconds: z.number().nullable().optional(),
@@ -6345,6 +6375,8 @@ export const contracts: Record<string, OperationContract> = {
       deadLetterDepth: z.number().nullable().optional(),
       delivered: z.number().nullable().optional(),
       sampledAt: z.string().nullable().optional(),
+      sampleIntervalMs: z.number().nullable().optional(),
+      nextExpectedSampleAt: z.string().nullable().optional(),
       note: z.string().optional(),
       windowMs: z.number().optional(),
       stepMs: z.number().optional(),

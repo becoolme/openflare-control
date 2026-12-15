@@ -1262,6 +1262,11 @@ export type ContainerUploadDetectionPreview = {
   portHintSource: 'detection' | 'dockerfile' | null
 }
 
+export type ContainerWarning = {
+  code: string
+  message: string
+}
+
 export type D1Database = {
   database_id: string
   team_id: string
@@ -1591,6 +1596,9 @@ export type MetricsAggregate = {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: string
   note: string
   workers: Array<{

@@ -60,6 +60,15 @@ const metricsUnavailable = computed(
   () => Boolean(metricsError.value) || (!metricsPending.value && !workerMetrics.value)
 )
 const metricsLoading = computed(() => metricsPending.value && !workerMetrics.value)
+/** Runtime-source freshness label, as on the workers list header. */
+const metricsFreshness = computed(() => {
+  const m = workerMetrics.value
+  if (!m?.sampledAt) return null
+  const time = new Date(m.sampledAt).toLocaleTimeString()
+  return m.sampleIntervalMs
+    ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
+    : t('workers.foot.asOf', { time })
+})
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -72,9 +81,9 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('overview.thisWorker')} · ${metricsFreshness}` : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
     </div>
 

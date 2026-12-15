@@ -450,7 +450,14 @@ maybe('cell report e2e', () => {
     expect(workerMetrics.body.data.requests).toBe(10)
     expect(workerMetrics.body.data.cpuMs).toBeNull()
     expect(workerMetrics.body.data.coldStarts).toBeNull()
+    expect(workerMetrics.body.data.note).toContain('not currently attributed')
     expect(workerMetrics.body.data.latency.p99).toBe(500)
+    // Freshness: the fixture report's window is the observed cadence.
+    expect(workerMetrics.body.data.sampleIntervalMs).toBe(30_000)
+    expect(Date.parse(workerMetrics.body.data.sampledAt)).toBe(report.sampledAtMs)
+    expect(Date.parse(workerMetrics.body.data.nextExpectedSampleAt)).toBe(
+      report.sampledAtMs + 30_000
+    )
 
     // An out-of-order older report must never regress the resource snapshot.
     const staleReport = await fixtureReport()
@@ -486,6 +493,12 @@ maybe('cell report e2e', () => {
       consumers: 1,
     })
     expect(qStats.body.data.oldestMessageAgeMs).toBeGreaterThanOrEqual(0)
+    // Queue gauges ride the same 30s cell report as the metrics above.
+    expect(qStats.body.data.sampledAt).toBe(new Date(report.sampledAtMs).toISOString())
+    expect(qStats.body.data.sampleIntervalMs).toBe(30_000)
+    expect(qStats.body.data.nextExpectedSampleAt).toBe(
+      new Date(report.sampledAtMs + 30_000).toISOString()
+    )
 
     // Workflow: instance count/storage real; per-state counters stay null.
     const wfStats = await call(
@@ -1123,7 +1136,12 @@ maybe('cell report e2e', () => {
       errors: 1,
       cpuMs: null,
       coldStarts: null,
+      // Logs have no sampling cadence: freshness is the newest log only.
+      sampleIntervalMs: null,
+      nextExpectedSampleAt: null,
     })
+    expect(metrics.body.data.sampledAt).toBe(metrics.body.data.lastEventAt)
+    expect(Number.isFinite(Date.parse(metrics.body.data.sampledAt))).toBe(true)
     expect((await call('DELETE', `/api/v1/cells/${other}`)).status).toBe(200)
   })
 

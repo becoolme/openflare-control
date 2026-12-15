@@ -358,6 +358,14 @@ function assertValue(assertion, value, ctx, observations) {
     case 'numberOrNull':
       if (!(typeof value === 'number' || value === null)) fail('expected number or null')
       break
+    case 'positiveOrNull':
+      if (!(value === null || (typeof value === 'number' && Number.isFinite(value) && value > 0)))
+        fail('expected positive number or null')
+      break
+    case 'isoOrNull':
+      if (!(value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)))))
+        fail('expected ISO date or null')
+      break
     case 'nonEmptyString':
       if (!(typeof value === 'string' && value.length > 0)) fail('expected non-empty string')
       break
