@@ -39,6 +39,8 @@ interface CatalogCategory {
 interface Policy {
   preset: Preset | 'custom'
   requireEnrollment: RequireEnrollment
+  /** `admin` once first-run setup has completed: owners and admins always enroll. */
+  requireEnrollmentMin?: 'off' | 'admin'
   signInRequired: boolean
   graceMinutes: number
   memberBearerAllowed: boolean
@@ -279,7 +281,9 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             v-model="draft.requireEnrollment"
             aria-label="Require a second factor"
             data-test="step-up-require-enrollment"
-            ><option value="off">Not required</option><option value="admin">For the admin</option
+            ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off"
+              >Not required</option
+            ><option value="admin">For the admin</option
             ><option value="everyone">For everyone</option></UiSelect
           ></label
         >
