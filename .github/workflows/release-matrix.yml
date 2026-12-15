@@ -497,8 +497,11 @@ jobs:
       - name: Wait for the matrix stack to become healthy
         # Same named-service wait the all-in-one lane uses after a reset:
         # `up -d` alone returns before the plane accepts API calls, and
-        # the metric runner does not retry fixture setup.
-        run: docker compose up -d --wait --wait-timeout 300 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+        # the metric runner does not retry fixture setup. plane-loopback
+        # is deliberately absent: the containers overlay retires it
+        # (host-network mode reaches the plane's published loopback port
+        # directly), and naming it would force a colliding socat bind.
+        run: docker compose up -d --wait --wait-timeout 300 plane of-host cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
       - name: Record matrix image identities
         run: |
           node --input-type=module <<'JS'

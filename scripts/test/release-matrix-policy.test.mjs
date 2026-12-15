@@ -223,6 +223,11 @@ function checkPolicy(workflows) {
     (containerMetrics.steps ?? []).some((s) => s.run?.includes('docker compose up -d --wait')),
     'container metrics lane must wait for the stack to become healthy before the metric run'
   )
+  assert.doesNotMatch(
+    commands(containerMetrics),
+    /docker compose up -d --wait[^\\n]*plane-loopback/,
+    'container metrics wait must not name plane-loopback, which the containers overlay retires in host-network mode'
+  )
   assert.ok(
     (containerMetrics.steps ?? []).some(
       (s) => s.if === 'always()' && s.run === 'docker compose down -v'
