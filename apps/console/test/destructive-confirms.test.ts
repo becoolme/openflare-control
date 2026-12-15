@@ -523,6 +523,7 @@ describe('destructive confirmations', () => {
     vi.stubGlobal('parseHyperdriveOrigin', () => null)
     vi.stubGlobal('buildHyperdriveOrigin', () => 'postgres://db.example.com/app')
     vi.stubGlobal('userinfoEncodingProblem', () => null)
+    vi.stubGlobal('userinfoEncodingProblemDetails', () => null)
     vi.stubGlobal('SSLMODE_OPTIONS', ['require', 'disable'])
     vi.stubGlobal('apiUpdateHyperdriveConnection', update)
     const wrapper = mount(HyperdriveConnectionDialog, {

@@ -55,19 +55,31 @@ export function splitWorkerId(id: string): { teamId: string; name: string } | nu
   return { teamId: id.slice(0, at), name: id.slice(at + 1) }
 }
 
-/** "in 5m", "in 2h", "3m ago" — relative to `nowMs`. */
-export function relativeTime(atMs: number, nowMs: number = Date.now()): string {
+export interface RelativeTimePart {
+  direction: 'future' | 'past'
+  count: number
+  unit: 's' | 'm' | 'h' | 'd'
+}
+
+export function relativeTimeParts(atMs: number, nowMs: number = Date.now()): RelativeTimePart {
   const diff = atMs - nowMs
   const abs = Math.abs(diff)
   const unit =
     abs < 45_000
-      ? `${Math.max(1, Math.round(abs / 1000))}s`
+      ? ({ count: Math.max(1, Math.round(abs / 1000)), unit: 's' } as const)
       : abs < 3_600_000
-        ? `${Math.round(abs / 60_000)}m`
+        ? ({ count: Math.round(abs / 60_000), unit: 'm' } as const)
         : abs < 86_400_000
-          ? `${Math.round(abs / 3_600_000)}h`
-          : `${Math.round(abs / 86_400_000)}d`
-  return diff >= 0 ? `in ${unit}` : `${unit} ago`
+          ? ({ count: Math.round(abs / 3_600_000), unit: 'h' } as const)
+          : ({ count: Math.round(abs / 86_400_000), unit: 'd' } as const)
+  return { direction: diff >= 0 ? 'future' : 'past', ...unit }
+}
+
+/** "in 5m", "in 2h", "3m ago" — relative to `nowMs`. */
+export function relativeTime(atMs: number, nowMs: number = Date.now()): string {
+  const part = relativeTimeParts(atMs, nowMs)
+  const unit = `${part.count}${part.unit}`
+  return part.direction === 'future' ? `in ${unit}` : `${unit} ago`
 }
 
 /** Middle-ellipsis for long ids: keeps the head and tail readable. */

@@ -7,6 +7,7 @@ import { nextTick } from 'vue'
  *  masked field). A pinned CA certificate is kept unless the user drops it.
  *  A full connection URL can be pasted to fill every field at once. */
 import { useI18n } from '~/composables/useI18n'
+import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
 
 const { t } = useI18n()
 const props = defineProps<{
@@ -63,15 +64,27 @@ function requestClose() {
   emit('close')
 }
 const sslmodeOptions = SSLMODE_OPTIONS
+function paramIssueText(issue: HyperdriveParamIssue) {
+  if (issue.kind === 'unsupportedParam')
+    return t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
+  if (issue.kind === 'duplicateParam')
+    return t('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
+  if (issue.kind === 'invalidSslmode')
+    return t('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
+  return t('hyperdriveConnection.paramIssue.invalidSslrootcert')
+}
 /** Fill the fields from a pasted connection URL, then clear the paste box so
  *  the password does not linger in a plain-text input. */
 function fillFromUrl() {
   pasteProblem.value = null
   const raw = pasteUrl.value.trim()
   if (!raw) return
-  const encoding = userinfoEncodingProblem(raw)
+  const encoding = userinfoEncodingProblemDetails(raw)
   if (encoding) {
-    pasteProblem.value = `${encoding}.`
+    pasteProblem.value = t('hyperdriveConnection.error.userinfoEncoding', {
+      chars: encoding.characters.join(' '),
+      fixes: encoding.fixes,
+    })
     return
   }
   const parsed = parseHyperdriveOrigin(raw)
@@ -82,7 +95,7 @@ function fillFromUrl() {
   }
   if (parsed.paramIssues.length > 0) {
     pasteProblem.value = t('hyperdrive.error.connectionParameters', {
-      issues: parsed.paramIssues.join('; '),
+      issues: parsed.paramIssueDetails.map(paramIssueText).join('; '),
     })
     return
   }
