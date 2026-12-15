@@ -34,6 +34,13 @@ const backupUploadReport = z
     name: z.string().min(1).max(80),
     status: z.enum(['done', 'failed']),
     key: z.string().max(500).optional(),
+    // The endpoint/bucket/region this copy was actually written to, as the
+    // runner used them. Retention compares them with the destination's
+    // current target so a re-pointed destination cannot silently redirect
+    // deletion of older copies.
+    endpoint: z.string().min(1).max(300).optional(),
+    bucket: z.string().min(1).max(120).optional(),
+    region: z.string().min(1).max(60).optional(),
     error: z.string().max(1000).optional(),
   })
   .strict()

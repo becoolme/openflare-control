@@ -81,6 +81,7 @@ const SENSITIVE_KEYS = new Set([
   'authorization',
   'auth',
   'apikey',
+  'accesskey',
   'clientsecret',
   'privatekey',
   'cookie',

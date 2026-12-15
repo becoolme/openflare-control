@@ -564,6 +564,9 @@ doctor_check_tls() {
     : >"$err"
     # The origin certificate is the one doctor can act on, so connect to the
     # local listener with the real SNI, independent of DNS and Cloudflare.
+    # edge_openssl bounds s_client with a wall-clock deadline, so a listener
+    # that accepts TCP but stalls the handshake reports FAIL here and the
+    # remaining checks still run instead of hanging doctor forever.
     if ! edge_openssl s_client -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
         -verify_hostname "$host" "${INSTALLER_ACME_OPENSSL_CA_ARGS[@]}" </dev/null >"$scan" 2>"$err"; then
       first=$(grep -m 1 -iE 'verify error|error|refused|unable' "$err" 2>/dev/null || head -n 1 "$err" 2>/dev/null || true)
