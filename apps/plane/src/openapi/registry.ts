@@ -1714,7 +1714,8 @@ export const GitCommitStatus = named(
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
-  'One durable commit-status outbox row: the desired forge status and its delivery state.'
+  'One durable commit-status outbox row: the desired forge status and its delivery state. ' +
+    '`deliveredAt` is null until the delivery succeeds.'
 )
 
 export const WorkerGitDeployment = named(
@@ -2268,6 +2269,25 @@ const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']
 const teamQuery = z.object({
   teamId: z.string().optional().describe('Only return resources owned by this team.'),
 })
+
+/** Lenient millisecond window read as a string: non-numeric or out-of-range
+ * values clamp into [1000, 30 days] instead of rejecting, default 24h. */
+const windowMsQuery = z
+  .string()
+  .max(32)
+  .optional()
+  .describe('Window length in milliseconds (clamped to 1s-30d, default 24h).')
+const workerIdQuery = z
+  .string()
+  .min(1)
+  .max(128)
+  .optional()
+  .describe('Restrict the read to one worker id.')
+const historyQuery = z
+  .enum(['1h', '24h', '7d'])
+  .optional()
+  .describe('Presence switches the response to the resource history series of this period.')
+const opStatusQuery = z.string().max(64).optional().describe('Filter to one operation status.')
 
 export interface OperationContract {
   summary?: string
@@ -4686,6 +4706,28 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/publications': {
     summary: 'List the signed publication history of a cell',
+    query: z.object({
+      limit: z
+        .string()
+        .max(16)
+        .optional()
+        .describe('Page size; non-numeric or out-of-range values clamp into 1-200, default 50.'),
+      workerId: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe('Filter to publications caused by one worker deploy.'),
+      before: z
+        .string()
+        .max(24)
+        .optional()
+        .describe('Only return revisions below this one (positive integer).'),
+      includeSystem: z
+        .enum(['true'])
+        .optional()
+        .describe('`true` includes system renewal re-signings hidden by default.'),
+    }),
     description:
       'Newest first. System renewal re-signings are hidden unless `includeSystem=true`; ' +
       '`workerId` filters to one Worker and `before` pages backwards by revision.',
@@ -4700,6 +4742,20 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/hostnames/external': {
     summary: 'List verified external custom hostnames routed at a cell',
+    query: z.object({
+      limit: z
+        .string()
+        .regex(/^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$/)
+        .optional()
+        .describe(
+          'Page size; must be an integer between 1 and 500. Omitting both `limit` and `cursor` returns the full list.'
+        ),
+      cursor: z
+        .string()
+        .max(253)
+        .optional()
+        .describe('Hostnames strictly after this one (must be a valid hostname).'),
+    }),
     description:
       'Single-label subdomains of the platform default Worker domain are wildcard-covered and ' +
       'omitted. Without `limit`/`cursor` the full list is returned; otherwise pages of up to 500 ' +
@@ -4723,11 +4779,13 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/d1-ops': {
     summary: 'List D1 channel operations of a cell',
+    query: z.object({ status: opStatusQuery }),
     description: '`status` filters to one operation status; at most 200 rows, oldest first.',
     response: z.looseObject({ ops: z.array(OperationRecord) }),
   },
   'GET /api/v1/cells/:cellId/cell-ops': {
     summary: 'List cell channel operations of a cell',
+    query: z.object({ status: opStatusQuery }),
     description: '`status` filters to one operation status; at most 200 rows, oldest first.',
     response: z.looseObject({ ops: z.array(OperationRecord) }),
   },
@@ -4749,6 +4807,13 @@ export const contracts: Record<string, OperationContract> = {
   // ------------------------------------------------- container instances
   'GET /api/v1/cells/:cellId/containers': {
     summary: 'List container declarations on a cell (Worker DO containers and standalone apps)',
+    query: z.object({
+      kind: z
+        .enum(['worker', 'standalone'])
+        .optional()
+        .describe('Restrict to worker-declared or standalone containers.'),
+      teamId: teamQuery.shape.teamId,
+    }),
     description:
       '`teamId` filters by owner and `kind` to `worker` or `standalone`. Worker-backed rows are ' +
       'container declarations of the ACTIVE version; live instance counts are not reported yet, ' +
@@ -4801,6 +4866,15 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/containers/:className': {
     summary: 'Get one Worker-declared container class with its declaration history',
+    query: z.object({
+      workerId: z
+        .string()
+        .max(256)
+        .optional()
+        .describe(
+          'Disambiguate to the containers of one worker (`team:name`) when several declare the class.'
+        ),
+    }),
     description:
       '`workerId` (team:name) disambiguates when several Workers on the cell declare the same ' +
       'class name; without it several matches are a 409.',
@@ -4840,6 +4914,7 @@ export const contracts: Record<string, OperationContract> = {
   // ---------------------------------------------------------- services
   'GET /api/v1/cells/:cellId/services': {
     summary: 'Catalog the resources a cell owns, each with its binding template',
+    query: teamQuery,
     description:
       'One catalog for "what does this cell own?" used by the console and CLI to assemble ' +
       'Worker bindings without knowing every resource table. `teamId` filters by owner.',
@@ -5075,6 +5150,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/pg': {
     summary: 'List PostgreSQL tenants of a cell',
+    query: teamQuery,
     response: z.looseObject({ pgTenants: z.array(PgTenant) }),
   },
   'GET /api/v1/cells/:cellId/pg/:pgId': {
@@ -5094,6 +5170,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/k2/streams': {
     summary: 'List K2 streams of a cell',
+    query: teamQuery,
     response: z.looseObject({ streams: z.array(K2Stream) }),
   },
   'GET /api/v1/cells/:cellId/k2/streams/:streamId': {
@@ -5113,6 +5190,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/vectorize/indexes': {
     summary: 'List Vectorize indexes of a cell',
+    query: teamQuery,
     response: z.looseObject({ indexes: z.array(VectorizeIndex) }),
   },
   'GET /api/v1/cells/:cellId/vectorize/indexes/:indexId/binding': {
@@ -5131,6 +5209,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/analytics/ops': {
     summary: 'List Analytics Engine query operations of a cell',
+    query: z.object({ teamId: teamQuery.shape.teamId }),
     description: '`teamId` filters to one team; at most 100 rows, newest first.',
     response: z.looseObject({ ops: z.array(OperationRecord) }),
   },
@@ -5140,6 +5219,13 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/teams/:teamId/cache/purges': {
     summary: 'List cache purge operations of a team',
+    query: z.object({
+      workerName: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+        .optional()
+        .describe('Filter to purges targeting one worker.'),
+    }),
     description:
       '`workerName` filters to purges targeting one Worker. `target` is the validated purge ' +
       'payload the operation was enqueued with.',
@@ -5254,6 +5340,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/durable-object-classes': {
     summary: 'List durable-object classes declared on a cell',
+    query: teamQuery,
     response: z.looseObject({
       classes: z.array(
         z.looseObject({
@@ -5282,6 +5369,13 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/durable-object-classes/migrations`]: {
     summary: 'List durable-object migrations of a Worker',
+    query: z.object({
+      before: z
+        .string()
+        .regex(/^[1-9][0-9]{0,17}$/)
+        .optional()
+        .describe('Only return migrations with an id below this cursor.'),
+    }),
     description:
       'Newest first, at most 50 per page; pass the cursor as `before` for the next page. ' +
       '`changes` is the migration plan object recorded at enqueue.',
@@ -5302,6 +5396,13 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/deployment-state`]: {
     summary: 'Read the deployment convergence state of a Worker',
+    query: z.object({
+      revision: z
+        .string()
+        .regex(/^[1-9][0-9]*$/)
+        .optional()
+        .describe('Report the publication row of exactly this revision (404 when unknown).'),
+    }),
     description:
       'With `revision`, the publication row of exactly that revision (404 when unknown); ' +
       'without it, `publication` is null and only the active version is reported.',
@@ -5363,6 +5464,13 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/usage/series`]: {
     summary: 'Read the metered usage time series of a Worker',
+    query: z.object({
+      metric: z
+        .enum(['traffic', 'latency'])
+        .optional()
+        .describe('`latency` returns the request-latency series instead of the traffic counters.'),
+      windowMs: windowMsQuery,
+    }),
     description:
       'Per-minute meter rollups folded into window steps. With `metric=latency` the response ' +
       'is the request-latency series instead of the traffic counters.',
@@ -5392,6 +5500,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/metrics': {
     summary: 'Read aggregated request metrics of a cell',
+    query: z.object({ workerId: workerIdQuery, windowMs: windowMsQuery }),
     description:
       'Counters come from the periodic cell report, falling back to ingested logs when no ' +
       'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read.',
@@ -5399,6 +5508,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/metrics`]: {
     summary: 'Read aggregated request metrics of a Worker',
+    query: z.object({ windowMs: windowMsQuery }),
     response: MetricsAggregate,
   },
   // ---------------------------------------------------- workflow reads
@@ -5428,6 +5538,9 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/workflows/:workflowName/instances`]: {
     summary: 'List observed instances of one workflow',
+    query: z.object({
+      status: z.string().max(64).optional().describe('Filter to one instance status.'),
+    }),
     description:
       'Logical instance ids observed in successful operations, newest first (at most 100); ' +
       '`status` filters to one instance status.',
@@ -5447,6 +5560,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/workflows/:name/instances': {
     summary: 'List workflow instances reported on a cell',
+    query: z.object({ workerId: workerIdQuery }),
     description:
       'Instance ids are the engine class-dir file stems the runtime reported; before the ' +
       'first snapshot the list is empty and the note says so.',
@@ -5466,6 +5580,13 @@ export const contracts: Record<string, OperationContract> = {
   // -------------------------------------------------------- stats reads
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/stats': {
     summary: 'Read statistics of one D1 database',
+    query: z.object({
+      history: historyQuery,
+      queryHistory: z
+        .enum(['1h', '24h', '7d'])
+        .optional()
+        .describe('Presence switches the response to the query-metrics series of this period.'),
+    }),
     description:
       'Size/table counts come from the data-plane snapshot (null with an explanatory note ' +
       'until the runtime reports), operation counts from the control-plane ledger. With ' +
@@ -5498,6 +5619,22 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/r2/buckets/:bucketName/stats': {
     summary: 'Read statistics of one R2 bucket',
+    query: z.object({
+      history: historyQuery,
+      refresh: z
+        .string()
+        .max(16)
+        .optional()
+        .describe(
+          '`refresh=1` re-scans the object counts through a cell op instead of reading the last scan.'
+        ),
+
+      waitMs: z
+        .string()
+        .max(16)
+        .optional()
+        .describe('With `refresh`, wait up to this many milliseconds for the scan to finish.'),
+    }),
     description:
       'Object/size counts come from a bounded on-demand scan (cached; `refresh=1` re-scans, ' +
       '`waitMs` waits for the scan operation). With `history` the response is the resource ' +
@@ -5525,6 +5662,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/queues/:queueId/stats': {
     summary: 'Read statistics of one queue',
+    query: z.object({ history: historyQuery }),
     description:
       'Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker ' +
       'lists from ACTIVE version bindings. With `history` the response is the resource history series.',
@@ -5575,6 +5713,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/workflows/:workflowName/stats`]: {
     summary: 'Read statistics of one workflow',
+    query: z.object({ history: historyQuery }),
     description:
       'Instance storage and engine states come from the class directory snapshot (null with ' +
       'an explanatory note until reported). With `history` the response is the resource history series.',
@@ -5600,6 +5739,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/durable-objects/:className/stats': {
     summary: 'Read statistics of one durable-object class',
+    query: z.object({ history: historyQuery, workerId: workerIdQuery }),
     description:
       'Instance/storage gauges come from the data-plane snapshot. `workerId` narrows to one ' +
       'declaring Worker; with `history` the response is the resource history series.',
@@ -5632,6 +5772,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/durable-objects/:className/instances': {
     summary: 'List instances of one durable-object class',
+    query: z.object({ workerId: workerIdQuery }),
     description:
       'Instance ids are the class-dir sqlite stems the runtime reported; before the first ' +
       'snapshot the list is empty and the note says so.',
@@ -5651,6 +5792,7 @@ export const contracts: Record<string, OperationContract> = {
   // --------------------------------------------------------- usage reads
   'GET /api/v1/cells/:cellId/usage': {
     summary: 'Read metered usage totals of a cell over a window',
+    query: z.object({ teamId: teamQuery.shape.teamId, windowMs: windowMsQuery }),
     description:
       'Per-minute meter rollups summed over `windowMs` (default 24h, capped at 30d); ' +
       '`teamId` filters to one team.',
@@ -5675,6 +5817,15 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/teams/:teamId/usage': {
     summary: 'Read metered usage and quota status of a team for one UTC month',
+    query: z.object({
+      month: z
+        .string()
+        .regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/)
+        .optional()
+        .describe(
+          'UTC month in YYYY-MM; must not be in the future. Defaults to the current month.'
+        ),
+    }),
     description:
       '`month` selects a current or past UTC month (YYYY-MM). Usage counts come from the ' +
       'per-minute meter rollups and tenant CPU samples; `status` compares the running total ' +

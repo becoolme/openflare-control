@@ -5,6 +5,30 @@
   "owner": "containers",
   "inputCoverage": [
     {
+      "operation": "GET /api/v1/cells/{cellId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers",
+      "io": "query",
+      "fields": ["kind", "teamId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/containers/{className}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/containers/{className}",
+      "io": "query",
+      "fields": ["workerId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/containers.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",

@@ -8130,7 +8130,15 @@
       "key": "GET /api/v1/cells/{cellId}/analytics/ops",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "ops[].createdAt",
@@ -8499,7 +8507,18 @@
       "key": "GET /api/v1/cells/{cellId}/cell-ops",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "ops[].createdAt",
@@ -8588,7 +8607,32 @@
       "key": "GET /api/v1/cells/{cellId}/containers",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "kind",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "standalone"
+            ]
+          },
+          "values": [
+            "worker",
+            "standalone"
+          ]
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "containers[].className",
@@ -8802,7 +8846,18 @@
       "key": "GET /api/v1/cells/{cellId}/containers/{className}",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "container.activatedVersionCreatedAt",
@@ -8957,7 +9012,18 @@
       "key": "GET /api/v1/cells/{cellId}/d1-ops",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "ops[].createdAt",
@@ -9889,7 +9955,46 @@
       "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "history",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        {
+          "path": "queryHistory",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        }
+      ],
       "responseFields": [
         {
           "path": "databaseId",
@@ -10130,7 +10235,15 @@
       "key": "GET /api/v1/cells/{cellId}/durable-object-classes",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "classes[].className",
@@ -10180,7 +10293,19 @@
       "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "className",
@@ -10258,7 +10383,38 @@
       "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "history",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "activeInstances",
@@ -10378,7 +10534,29 @@
       "key": "GET /api/v1/cells/{cellId}/hostnames/external",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "cursor",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "limit",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "hostnames[]",
@@ -10595,7 +10773,15 @@
       "key": "GET /api/v1/cells/{cellId}/k2/streams",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "streams[].cluster_id",
@@ -11093,7 +11279,29 @@
       "key": "GET /api/v1/cells/{cellId}/metrics",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "windowMs",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "coldStarts",
@@ -11366,7 +11574,15 @@
       "key": "GET /api/v1/cells/{cellId}/pg",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "pgTenants[].cluster_id",
@@ -11552,7 +11768,54 @@
       "key": "GET /api/v1/cells/{cellId}/publications",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 24
+          }
+        },
+        {
+          "path": "includeSystem",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "true"
+            ]
+          },
+          "values": [
+            "true"
+          ]
+        },
+        {
+          "path": "limit",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 16
+          }
+        },
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "nextCursor",
@@ -11916,7 +12179,27 @@
       "key": "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "history",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        }
+      ],
       "responseFields": [
         {
           "path": "backlog",
@@ -12260,7 +12543,47 @@
       "key": "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "history",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        {
+          "path": "refresh",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 16
+          }
+        },
+        {
+          "path": "waitMs",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 16
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "bucketName",
@@ -12387,7 +12710,15 @@
       "key": "GET /api/v1/cells/{cellId}/services",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "d1[].binding.permissionRead",
@@ -13834,7 +14165,19 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "workerName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "purges[].createdAt",
@@ -20249,7 +20592,19 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "activeVersionId",
@@ -20332,7 +20687,19 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[1-9][0-9]{0,17}$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "migrations[].ackReason",
@@ -22585,7 +22952,18 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "windowMs",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "coldStarts",
@@ -22818,7 +23196,35 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "metric",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "traffic",
+              "latency"
+            ]
+          },
+          "values": [
+            "traffic",
+            "latency"
+          ]
+        },
+        {
+          "path": "windowMs",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "<root>",
@@ -23180,7 +23586,18 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "instances[].id",
@@ -23298,7 +23715,27 @@
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "history",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        }
+      ],
       "responseFields": [
         {
           "path": "className",
@@ -23418,7 +23855,25 @@
       "key": "GET /api/v1/cells/{cellId}/usage",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "windowMs",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "batches",
@@ -23510,7 +23965,15 @@
       "key": "GET /api/v1/cells/{cellId}/vectorize/indexes",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "indexes[].cluster_id",
@@ -23739,7 +24202,19 @@
       "key": "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "instances[].bytes",
@@ -29068,7 +29543,19 @@
       "key": "GET /api/v1/teams/{teamId}/usage",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "month",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "asOf",

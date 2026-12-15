@@ -65,5 +65,31 @@
       },
       "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/usage",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/usage",
+      "io": "query",
+      "fields": ["teamId", "windowMs"],
+      "owner": "usage",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}/usage",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/usage",
+      "io": "query",
+      "fields": ["month"],
+      "owner": "usage",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
   ]
 }

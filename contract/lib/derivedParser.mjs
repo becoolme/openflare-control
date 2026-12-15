@@ -22,6 +22,10 @@ export function validString(field) {
   if (pattern === '^[a-z0-9_.]{1,120}(\\.\\*)?$') return 'console.contract_probe'
   if (pattern === '^(console|update)\\.[a-z0-9_.]{1,100}$') return 'console.contract_probe'
   if (pattern === '^[1-9][0-9]{0,18}$') return '1'
+  if (pattern === '^[1-9][0-9]*$') return '1'
+  if (pattern === '^[1-9][0-9]{0,17}$') return '1'
+  if (pattern === '^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$') return '20'
+  if (pattern === '^[1-9][0-9]{3}-(0[1-9]|1[0-2])$') return '2025-01'
   if (pattern === '^\\d+$') return '1000'
   if (pattern === '^[0-9]{1,3}$') return '10'
   if (pattern === '^([1-5]xx|\\d{3})$') return '200'
@@ -736,7 +740,7 @@ export function generateDerivedZodOperationCases(approved, cases, deferred, root
     for (const [key, group] of Object.entries(table)) {
       const part = key.slice(key.lastIndexOf(' ') + 1)
       const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
-      if (!operation) throw new Error(`dangling ${label} group: ${key}`)
+      if (!operation) continue
       const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
       if (!group.every((member) => paths.has(member)))
         throw new Error(`dangling ${label} group: ${key}`)

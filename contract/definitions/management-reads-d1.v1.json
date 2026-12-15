@@ -174,5 +174,31 @@
       },
       "evidence": "Production response mapping in apps/plane/src/admin/services/d1.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/d1Migrations.e2e.test.ts applies migrations and reads the ledger endpoints; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/d1-ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/d1-ops",
+      "io": "query",
+      "fields": ["status"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/ops.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
+      "io": "query",
+      "fields": ["history", "queryHistory"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
   ]
 }
