@@ -1098,7 +1098,7 @@ onBeforeUnmount(() => {
           </div>
     </UiDialog>
 
-      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert @close="confirmOpen = false">
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert :static="starting" @close="!starting && (confirmOpen = false)">
       <div class="dlg-h">
             {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
           </div>
@@ -1131,7 +1131,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="starting" @click="!starting && (confirmOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
               </UiButton>
@@ -1139,7 +1139,7 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert @close="channelSwitchOpen = false">
+      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert :static="channelSwitching" @close="!channelSwitching && (channelSwitchOpen = false)">
       <div class="dlg-h">
         {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
       </div>
@@ -1162,7 +1162,7 @@ onBeforeUnmount(() => {
         </label>
         <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="channelSwitching" @click="!channelSwitching && (channelSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
             {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
           </UiButton>
@@ -1170,7 +1170,7 @@ onBeforeUnmount(() => {
       </form>
     </UiDialog>
 
-      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert @close="scaleSwitchOpen = false">
+      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert :static="scaleSwitching" @close="!scaleSwitching && (scaleSwitchOpen = false)">
       <div class="dlg-h">
             {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
           </div>
@@ -1194,7 +1194,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="scaleSwitching" @click="!scaleSwitching && (scaleSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
                 {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
               </UiButton>
@@ -1202,7 +1202,7 @@ onBeforeUnmount(() => {
           </form>
     </UiDialog>
 
-      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert @close="edgeSwitchOpen = false">
+      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert :static="edgeSwitching" @close="!edgeSwitching && (edgeSwitchOpen = false)">
       <div class="dlg-h">
             {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
           </div>
@@ -1232,7 +1232,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="edgeSwitching" @click="!edgeSwitching && (edgeSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
                 {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
               </UiButton>

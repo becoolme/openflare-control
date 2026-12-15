@@ -140,6 +140,9 @@ async function retryTls(h: string) {
     tlsChecking.value = null
   }
 }
+function closeRemove() {
+  if (!action.pending.value) removing.value = null
+}
 async function remove() {
   const h = removing.value
   if (!h) return
@@ -230,12 +233,12 @@ async function remove() {
       </tbody>
     </table>
   </section>
-  <UiDialog :open="!!removing" label="Remove domain" width="400px" alert @close="removing = null">
+  <UiDialog :open="!!removing" label="Remove domain" width="400px" alert :static="action.pending.value" @close="closeRemove">
     <template #title>Remove {{ removing }}?</template>
     <div class="dlg-body">
       <p class="muted" style="font-size: 13px; margin: 0">Requests to this hostname stop reaching the app.</p>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="removing = null">Cancel</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemove">Cancel</UiButton>
         <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="remove">Remove</UiButton>
       </div>
     </div>

@@ -105,6 +105,9 @@ function askToggleDrain(cell: CellInfo) {
   drainTarget.value = cell
   drainDialog.value = true
 }
+function closeDrain() {
+  if (!action.pending.value) drainDialog.value = false
+}
 
 async function submitToggleDrain() {
   const cell = drainTarget.value
@@ -203,7 +206,7 @@ async function submitToggleDrain() {
       </table>
     </section>
 
-    <UiDialog :open="endpointDialog" width="460px" @close="closeEndpoints">
+    <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value" @close="closeEndpoints">
       <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
@@ -242,7 +245,7 @@ async function submitToggleDrain() {
             </div>
             <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="closeEndpoints">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeEndpoints">Cancel</UiButton>
               <UiButton
                 variant="primary"
                 :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
@@ -254,7 +257,7 @@ async function submitToggleDrain() {
           </form>
     </UiDialog>
 
-    <UiDialog :open="drainDialog" width="420px" alert @close="drainDialog = false">
+    <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">
       <div class="dlg-h">
             {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }} {{ drainTarget?.cellId }}?
           </div>
@@ -270,7 +273,7 @@ async function submitToggleDrain() {
               </template>
             </p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="drainDialog = false">Cancel</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">Cancel</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
                 {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }}
               </UiButton>
