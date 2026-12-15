@@ -6,6 +6,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSelect from '~/components/ui/Select.vue'
+import { ConsoleApiError } from '~/composables/useConsoleApi'
 import type { GitDetectionPreview } from '~/types/generated/plane-openapi.v1'
 
 const api = vi.fn()
@@ -314,6 +315,53 @@ describe('GitHub app import', () => {
     await flushPromises()
     expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('creates the catalog commit without a content preview when the installation is unclaimed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mockApi(() => {
+      throw new ConsoleApiError(
+        403,
+        'GitHub installation is not owned by this team',
+        'OF_GIT_INSTALLATION_NOT_OWNED'
+      )
+    })
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    const banner = w.get('[data-git-detection-error]')
+    expect(banner.text()).toContain(
+      'Build detection is unavailable before the installation is claimed.'
+    )
+    expect(banner.text()).toContain('creating the app claims the installation')
+    expect(banner.get('[data-git-detection-error-message]').text()).toBe(
+      'GitHub installation is not owned by this team'
+    )
+    expect(w.get('[data-git-review-commit]').text()).toContain(BRANCH_COMMIT.slice(0, 12))
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
+
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'site',
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+      instance: 'basic',
+      autoDomain: true,
+      source: {
+        github: {
+          installationId: '101',
+          repository: 'acme/site',
+          branch: 'main',
+          rootDirectory: '.',
+          commitSha: BRANCH_COMMIT,
+        },
+      },
+    })
+    expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
   })
 
   it('shows a preview error usably and keeps Create disabled until a retry succeeds', async () => {

@@ -526,10 +526,11 @@ with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
 inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
 is deliberately stricter because it reads repository content metadata and
-detector inputs: the team must already bind the installation. An unclaimed
-installation is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED` before any
-GitHub call, exactly like an installation another team has claimed; the
-preview otherwise runs the operator detection preview's no-clone logic (see
+detector inputs: the team must already bind the installation. An installation
+the team does not bind is therefore `403 OF_GIT_INSTALLATION_NOT_OWNED`
+before any GitHub call, whether it is unclaimed or claimed only by another
+team; the preview otherwise runs the operator detection preview's no-clone
+logic (see
 Git detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are

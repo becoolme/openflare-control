@@ -7,14 +7,16 @@
  * selected, the plane's no-clone detection preview (under the same discovery
  * scope and authorization) inspects the selected root when the team already
  * binds the installation; an unclaimed installation is deliberately not
- * readable before it is claimed. The exact commit a successful preview
- * reports is the commit passed to create, so the create builds the same tree
- * the operator reviewed.
+ * readable before it is claimed. In that case the form falls back to the
+ * catalog's branch-tip commit and manual port entry, and the create itself
+ * claims the installation. The exact commit a successful preview reports is
+ * the commit passed to create, so the create builds the same tree the
+ * operator reviewed.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
 import GitSourcePicker from '~/components/GitSourcePicker.vue'
-import type { GitSource } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type GitSource } from '~/composables/useConsoleApi'
 import type { GitDetectionPreview, GitSourceInstallation } from '~/types/generated/plane-openapi.v1'
 import type { AppBuildOverrides } from '~/utils/appBuildDetection'
 import { isValidGitRootDirectory } from '~/utils/gitDeploy'
@@ -134,6 +136,7 @@ const rootInvalid = computed(() => !isValidGitRootDirectory(normalizedRoot.value
 const detection = ref<GitDetectionPreview | null>(null)
 const detectionPending = ref(false)
 const detectionError = ref<string | null>(null)
+const detectionErrorCode = ref<string | null>(null)
 const overrides = ref<AppBuildOverrides>({})
 let detectionSeq = 0
 let detectionTimer: ReturnType<typeof setTimeout> | null = null
@@ -142,6 +145,9 @@ const outcome = computed(() => detection.value?.plan ?? null)
 const plan = computed(() => (outcome.value?.ok ? (outcome.value.plan ?? null) : null))
 const detectionFailure = computed(() =>
   outcome.value && !outcome.value.ok ? (outcome.value.error ?? null) : null
+)
+const detectionClaimRequired = computed(
+  () => detectionErrorCode.value === 'OF_GIT_INSTALLATION_NOT_OWNED'
 )
 const reviewCommit = computed(
   () => detection.value?.commitSha ?? selectedSource.value?.commitSha ?? ''
@@ -174,6 +180,7 @@ async function runDetection(source: GitSource, root: string, installation: strin
   } catch (error) {
     if (mine === detectionSeq) {
       detectionError.value = error instanceof Error ? error.message : String(error)
+      detectionErrorCode.value = error instanceof ConsoleApiError ? (error.code ?? null) : null
     }
   } finally {
     if (mine === detectionSeq) detectionPending.value = false
@@ -185,6 +192,7 @@ function scheduleDetection() {
   clearDetectionTimer()
   detection.value = null
   detectionError.value = null
+  detectionErrorCode.value = null
   detectionPending.value = false
   overrides.value = {}
   portEdited.value = false
@@ -258,7 +266,7 @@ const submitDisabled = computed(
     submitting.value ||
     detectionPending.value ||
     !selectedSource.value ||
-    !plan.value
+    (!plan.value && !detectionClaimRequired.value)
 )
 
 function appliedOverrides(): Record<string, unknown> {
@@ -280,7 +288,7 @@ async function submit() {
   }
   const source = selectedSource.value
   const currentPlan = plan.value
-  if (!source || !currentPlan) {
+  if (!source || (!currentPlan && !detectionClaimRequired.value)) {
     submitError.value =
       detectionFailure.value?.message ??
       detectionError.value ??
@@ -295,7 +303,7 @@ async function submit() {
     rootDirectory: normalizedRoot.value,
     commitSha: detection.value?.commitSha ?? source.commitSha,
   }
-  if (currentPlan.strategy === 'generated') {
+  if (currentPlan?.strategy === 'generated') {
     const applied = appliedOverrides()
     if (Object.keys(applied).length) github.overrides = applied
   }
@@ -430,13 +438,29 @@ async function submit() {
         :pending="detectionPending"
         v-model:overrides="overrides"
       />
-      <UiBanner v-if="detectionError" tone="err" icon="warn" role="alert" data-git-detection-error>
+      <UiBanner
+        v-if="detectionError"
+        :tone="detectionClaimRequired ? 'warn' : 'err'"
+        icon="warn"
+        role="alert"
+        data-git-detection-error
+      >
         <div class="agi-detection-error">
           <div>
-            <strong>Build detection failed.</strong>
+            <strong>{{
+              detectionClaimRequired
+                ? 'Build detection is unavailable before the installation is claimed.'
+                : 'Build detection failed.'
+            }}</strong>
             <span data-git-detection-error-message>{{ detectionError }}</span>
           </div>
-          <div class="agi-detection-error-hint">
+          <div v-if="detectionClaimRequired" class="agi-detection-error-hint">
+            This installation is not bound to the team yet, so its repository contents cannot be
+            previewed. If no other team has claimed it, creating the app claims the installation and
+            starts the first build at the selected commit; detection runs inside that build. Confirm
+            the container port before continuing.
+          </div>
+          <div v-else class="agi-detection-error-hint">
             The app can be created once detection succeeds. Retry, or choose another installation,
             branch or root directory.
           </div>
