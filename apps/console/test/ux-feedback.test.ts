@@ -296,7 +296,7 @@ describe('ux feedback: pages', () => {
     const detail = src('app/pages/d1/[db].vue')
     expect(detail).toContain('statsError')
     expect(detail).toContain('data-d1-stats-error')
-    expect(detail).toContain("'stats unavailable'")
+    expect(detail).toContain('d1db.statsUnavailable')
   })
 
   it('marks failed per-class stats as unavailable instead of waiting forever', () => {
