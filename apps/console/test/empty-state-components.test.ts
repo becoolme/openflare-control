@@ -147,7 +147,7 @@ describe('ResourceMetricHistory empty period', () => {
     vi.stubGlobal(
       'useLazyAsyncData',
       (
-        _key: unknown,
+        key: unknown,
         fn: () => Promise<unknown>,
         options?: {
           watch?: unknown[]
@@ -168,6 +168,8 @@ describe('ResourceMetricHistory empty period', () => {
           }
         }
         void refresh()
+        // Nuxt refetches when a reactive key changes; mirror that here.
+        if (typeof key === 'function') watch(key as () => unknown, () => void refresh())
         if (options?.watch) watch(options.watch, () => void refresh())
         return { data, error, status, refresh }
       }

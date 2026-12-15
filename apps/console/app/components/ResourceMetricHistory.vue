@@ -41,7 +41,7 @@ const { data, status, error, refresh } = useLazyAsyncData(
     consoleApi<{ points: Point[] }>(
       props.path + (props.path.includes('?') ? '&' : '?') + 'history=' + period.value
     ),
-  { server: false, watch: [() => props.refreshKey, () => period.value] }
+  { server: false, watch: [() => props.refreshKey] }
 )
 const points = computed(() => data.value?.points ?? [])
 const latest = computed(() =>

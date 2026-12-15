@@ -78,11 +78,6 @@ watch(data, (value)=>{
         A team owner or admin grants worker access by assigning your account a worker role.
         Contact them directly, then refresh this page.
       </p>
-      <div>
-        <UiButton size="sm" variant="secondary" :disabled="pending" @click="refresh()"
-          >Refresh workers</UiButton
-        >
-      </div>
     </section>
     <MemberWorker
       v-if="worker"
