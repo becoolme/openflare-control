@@ -124,6 +124,110 @@ maybe('api keys e2e', () => {
     ).toBe(401)
   })
 
+  it('requires vectorize scopes for vectorize indexes and their purge op, not cells scopes', async () => {
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const cell = `vxk-${suffix}`
+    const team = `vxt-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
+    await pool.query(
+      `update plane_cells
+          set capabilities = coalesce(capabilities, '{}'::jsonb) ||
+            '{"storagePurge":true,"vectorizePurge":true}'::jsonb
+        where cluster_id=$1`,
+      [cell]
+    )
+    const base = `/api/v1/cells/${cell}/vectorize/indexes`
+    const created = await call('POST', base, {
+      teamId: team,
+      name: 'docs-index',
+      dimensions: 8,
+      metric: 'cosine',
+    })
+    expect(created.status).toBe(201)
+    const indexId = created.body.data.index.index_id as string
+
+    const cellsRead = await mintKey('vx cells reader', ['cells:read'])
+    const cellsWrite = await mintKey('vx cells writer', ['cells:write'])
+    const vectorizeRead = await mintKey('vx reader', ['vectorize:read'])
+    const vectorizeWrite = await mintKey('vx writer', ['vectorize:write'])
+
+    // A cells-scoped key inherits nothing: reads, binding reads, creates and
+    // purges for a caller-chosen team are all refused before the handler.
+    const deniedList = await call('GET', base, undefined, cellsRead)
+    expect(deniedList.status).toBe(403)
+    expect(deniedList.body.error.code).toBe('OF_API_KEY_SCOPE')
+    expect(JSON.stringify(deniedList.body)).not.toContain(indexId)
+    expect((await call('GET', `${base}/${indexId}/binding`, undefined, cellsRead)).status).toBe(403)
+    expect(
+      (
+        await call(
+          'POST',
+          base,
+          { teamId: team, name: 'stolen-index', dimensions: 8, metric: 'cosine' },
+          cellsWrite
+        )
+      ).status
+    ).toBe(403)
+    expect((await call('DELETE', `${base}/${indexId}`, undefined, cellsWrite)).status).toBe(403)
+    const stolen = await pool.query(
+      'select 1 from plane_vectorize_indexes where cluster_id=$1 and name=$2',
+      [cell, 'stolen-index']
+    )
+    expect(stolen.rowCount).toBe(0)
+
+    // vectorize:read reads but cannot create or purge.
+    const listed = await call('GET', base, undefined, vectorizeRead)
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.indexes.map((index: any) => index.index_id)).toContain(indexId)
+    expect((await call('GET', `${base}/${indexId}/binding`, undefined, vectorizeRead)).status).toBe(
+      200
+    )
+    expect(
+      (
+        await call(
+          'POST',
+          base,
+          { teamId: team, name: 'read-only-index', dimensions: 8, metric: 'cosine' },
+          vectorizeRead
+        )
+      ).status
+    ).toBe(403)
+    expect((await call('DELETE', `${base}/${indexId}`, undefined, vectorizeRead)).status).toBe(403)
+
+    // vectorize:write creates and purges; the purge op is then pollable only
+    // with vectorize:write, not with the cells scope that used to own it.
+    const purgeIndex = await call(
+      'POST',
+      base,
+      { teamId: team, name: 'purge-me', dimensions: 8, metric: 'cosine' },
+      vectorizeWrite
+    )
+    expect(purgeIndex.status).toBe(201)
+    const purgeId = purgeIndex.body.data.index.index_id as string
+    expect((await call('DELETE', `${base}/${purgeId}`, undefined, cellsWrite)).status).toBe(403)
+    const forged = await pool.query(
+      "select 1 from plane_cell_ops where cell_id=$1 and kind='STORAGE_PURGE' and resource_key=$2",
+      [cell, purgeId]
+    )
+    expect(forged.rowCount).toBe(0)
+
+    const started = await call('DELETE', `${base}/${purgeId}`, undefined, vectorizeWrite)
+    expect(started.status).toBe(202)
+    const opId = started.body.data.opId as string
+    const pollPath = `/api/v1/cells/${cell}/ops/${opId}`
+    expect((await call('GET', pollPath, undefined, vectorizeWrite)).status).toBe(200)
+    expect((await call('GET', pollPath, undefined, vectorizeRead)).status).toBe(403)
+    expect((await call('GET', pollPath, undefined, cellsWrite)).status).toBe(403)
+
+    const ledger = await call('GET', `/api/v1/cells/${cell}/cell-ops`, undefined, vectorizeWrite)
+    expect(ledger.status).toBe(200)
+    expect(ledger.body.data.ops.map((op: any) => op.id)).toContain(opId)
+    const cellsLedger = await call('GET', `/api/v1/cells/${cell}/cell-ops`, undefined, cellsRead)
+    expect(cellsLedger.status).toBe(200)
+    expect(cellsLedger.body.data.ops.map((op: any) => op.id)).not.toContain(opId)
+  })
+
   describe('resource operation authorization', () => {
     let fixture: any
 

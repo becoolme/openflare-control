@@ -404,27 +404,31 @@ Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
 operation kind is the authorization boundary:
 
-| Operation kind                                                         | Required scope              |
-| ---------------------------------------------------------------------- | --------------------------- |
-| `KV_GET`, `KV_LIST`                                                    | `kv:read`                   |
-| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                 | `kv:write`                  |
-| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                             | `r2:read`                   |
-| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`             | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                | `d1:write`                  |
-| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`           | `queues:write`              |
-| `WF_GET`                                                               | `workflows:read`            |
-| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                      | `workflows:write`           |
-| `CRON_RUN`                                                             | `workers:write`             |
-| `CACHE_PURGE`                                                          | `teams:write`               |
-| `AE_QUERY`                                                             | `cells:read`                |
-| `DROP` with server-minted payload kind `d1` / `queue`                  | `d1:write` / `queues:write` |
-| `DROP` with server-minted payload kind `k2`; vectorize `STORAGE_PURGE` | `cells:write`               |
+| Operation kind                                                 | Required scope              |
+| -------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                            | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`         | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                     | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`     | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`        | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`   | `queues:write`              |
+| `WF_GET`                                                       | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`              | `workflows:write`           |
+| `CRON_RUN`                                                     | `workers:write`             |
+| `CACHE_PURGE`                                                  | `teams:write`               |
+| `AE_QUERY`                                                     | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`          | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`                    | `cells:write`               |
+| `STORAGE_PURGE` with server-minted payload storage `vectorize` | `vectorize:write`           |
 
 The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
 even for a SELECT because SQL parsing is not an authorization boundary.
 `QUEUE_PULL` leases messages and is therefore a mutation even though it returns
-them. K2 and Vectorize do not yet have first-class API-key resources, so their
-purge lifecycle remains under the existing broad cell-control scope.
+them. K2 does not yet have a first-class API-key resource, so its purge
+lifecycle remains under the existing broad cell-control scope. Vectorize has
+its own `vectorize` resource: reads need `vectorize:read` and writes —
+including index creation and the storage purge — need `vectorize:write`,
+not the containing `cells` scope.
 
 `GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
 API-key caller the plane reads the stored op row first and requires the exact
@@ -1108,7 +1112,8 @@ deletes first (version 400). The render-input credential payload is
 `ofpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
-ready binding. `index_id` includes a per-incarnation component, so deleting
+ready binding. For API keys, reads need `vectorize:read` and creation or
+deletion needs `vectorize:write`. `index_id` includes a per-incarnation component, so deleting
 and re-creating an index never reopens the previous physical index. DELETE
 requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 `STORAGE_PURGE {storage:"vectorize", storageId, tenantId}` cell op, and returns

@@ -19539,7 +19539,9 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           },
           "values": [
@@ -19585,7 +19587,9 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write"
           ]
         },
         {
@@ -19638,7 +19642,9 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           },
           "values": [
@@ -19684,7 +19690,9 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write"
           ]
         }
       ],
@@ -22864,7 +22872,9 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           },
           "values": [
@@ -22910,7 +22920,9 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write"
           ]
         }
       ],
@@ -23146,7 +23158,9 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           },
           "values": [
@@ -23192,7 +23206,9 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write"
           ]
         },
         {
@@ -23245,7 +23261,9 @@
               "notifications:read",
               "notifications:write",
               "observability:read",
-              "observability:write"
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           },
           "values": [
@@ -23291,7 +23309,9 @@
             "notifications:read",
             "notifications:write",
             "observability:read",
-            "observability:write"
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write"
           ]
         },
         {

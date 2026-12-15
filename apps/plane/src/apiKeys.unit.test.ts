@@ -3,6 +3,7 @@ import {
   API_KEY_RESOURCES,
   API_KEY_TOUCH_INTERVAL_MS,
   apiKeyScopeShape,
+  opScope,
   shouldTouchApiKeyLastUsed,
   staticScopeRequirement,
 } from './admin/apiKeys.js'
@@ -89,6 +90,45 @@ describe('PG tenant management scope', () => {
         scopes: ['pg:write'],
       })
     }
+  })
+})
+
+describe('vectorize scope', () => {
+  const VX = ['api', 'v1', 'cells', ':', 'vectorize', 'indexes']
+  const VX_ID = [...VX, ':']
+
+  it('is its own API-key resource, accepted by the scope schema', () => {
+    expect(API_KEY_RESOURCES).toContain('vectorize')
+    const parsed = apiKeyScopeShape.safeParse(['vectorize:read', 'vectorize:write'])
+    expect(parsed.success).toBe(true)
+  })
+
+  it('never inherits the broad cells scope', () => {
+    for (const shape of [VX, [...VX_ID, 'binding']]) {
+      expect(staticScopeRequirement('GET', shape), `GET ${shape.join('/')}`).toEqual({
+        type: 'anyOf',
+        scopes: ['vectorize:read'],
+      })
+    }
+    expect(staticScopeRequirement('POST', VX)).toEqual({
+      type: 'anyOf',
+      scopes: ['vectorize:write'],
+    })
+    expect(staticScopeRequirement('DELETE', VX_ID)).toEqual({
+      type: 'anyOf',
+      scopes: ['vectorize:write'],
+    })
+  })
+
+  it('scopes the vectorize storage-purge op to vectorize:write, not cells:write', () => {
+    expect(
+      opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'vectorize' } })
+    ).toBe('vectorize:write')
+    // Unknown/other storage discriminators stay unclassifiable (fail closed).
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'other' } })).toBe(
+      null
+    )
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE' })).toBe(null)
   })
 })
 

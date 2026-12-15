@@ -227,7 +227,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write"
                       ]
                     }
                   },
@@ -477,7 +479,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write"
                       ]
                     }
                   },
@@ -961,7 +965,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write"
                       ]
                     }
                   },
@@ -5889,7 +5895,9 @@
               "cells:read",
               "cells:write",
               "backups:read",
-              "backups:write"
+              "backups:write",
+              "vectorize:read",
+              "vectorize:write"
             ]
           }
         ],
@@ -5912,7 +5920,9 @@
           "cells:read",
           "cells:write",
           "backups:read",
-          "backups:write"
+          "backups:write",
+          "vectorize:read",
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27253,12 +27263,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "vectorize:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27294,12 +27304,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "vectorize:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27345,12 +27355,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "vectorize:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -27396,12 +27406,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "vectorize:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
