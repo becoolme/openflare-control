@@ -313,6 +313,42 @@ maybe('R2 public bucket domain ownership', () => {
     expect(await publishedHostnames()).not.toContain(reserved)
   })
 
+  it('marks the public worker version superseded while public access is off', async () => {
+    const bucket = `state-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    const versionStatuses = async () =>
+      (
+        await pool.query(
+          'select status from plane_versions where worker_id=$1 order by created_at, version_id',
+          [workerId]
+        )
+      ).rows.map((row) => row.status)
+    expect(await versionStatuses()).toEqual(['ACTIVE'])
+
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: false })).status
+    ).toBe(200)
+    const {
+      rows: [worker],
+    } = await pool.query('select active_version_id from plane_workers where id=$1', [workerId])
+    expect(worker.active_version_id).toBeNull()
+    expect(await versionStatuses()).toEqual(['SUPERSEDED'])
+
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    expect(await versionStatuses()).toEqual(['ACTIVE'])
+  })
+
   it('rolls back the public-access toggle when the sync fails, and the retry succeeds', async () => {
     const bucket = `toggle-${suffix}`
     expect((await createBucket(teamA, bucket)).status).toBe(201)
