@@ -99,6 +99,114 @@ command_exists() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# File size in bytes across the installer target matrix (GNU stat on Linux,
+# BSD stat on the macOS test hosts). The caller validates path policy; this
+# helper deliberately only reports numeric sizes.
+installer_file_size_bytes() {
+  local bytes
+  bytes=$(stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null) || return 1
+  [[ $bytes =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$bytes"
+}
+
+# timeout implementations do not share GNU's exit-status contract (BusyBox,
+# for example, kills the child with TERM instead of returning 124). Use the
+# external applet only when it identifies as GNU coreutils; the Perl/Python
+# fallbacks implement the contract directly. Preflight already requires one
+# of those interpreters on the Linux target matrix.
+installer_timeout_is_gnu_compatible() {
+  command_exists timeout || return 1
+  timeout --version 2>/dev/null | grep -q 'GNU coreutils'
+}
+
+# Execute one external command under a wall-clock deadline. In all supported
+# cases exit 124 means the deadline expired and 125 means no bounded executor
+# was available.
+installer_exec_with_timeout() {
+  local seconds=$1
+  shift
+  [[ $seconds =~ ^[1-9][0-9]*$ ]] || return 64
+  (($# > 0)) || return 64
+
+  if installer_timeout_is_gnu_compatible; then
+    timeout -k 5 "$seconds" "$@"
+    return $?
+  fi
+  if command_exists perl; then
+    perl -MPOSIX=setpgid,:sys_wait_h -e '
+use strict;
+use warnings;
+my ($seconds, @cmd) = @ARGV;
+my $pid = fork();
+exit 125 unless defined $pid;
+if ($pid == 0) {
+  setpgid(0, 0);
+  exec {$cmd[0]} @cmd;
+  exit 127;
+}
+setpgid($pid, $pid);
+local $SIG{ALRM} = sub {
+  kill q{TERM}, -$pid;
+  for (1..40) {
+    my $done = waitpid($pid, WNOHANG);
+    exit 124 if $done == $pid;
+    select(undef, undef, undef, 0.05);
+  }
+  kill q{KILL}, -$pid;
+  waitpid($pid, 0);
+  exit 124;
+};
+alarm($seconds);
+waitpid($pid, 0);
+my $status = $?;
+alarm(0);
+if ($status & 127) {
+  exit(128 + ($status & 127));
+}
+exit($status >> 8);
+' "$seconds" "$@"
+    return $?
+  fi
+  if command_exists python3; then
+    python3 -c '
+import os
+import signal
+import subprocess
+import sys
+
+try:
+    process = subprocess.Popen(sys.argv[2:], start_new_session=True)
+except FileNotFoundError:
+    sys.exit(127)
+except PermissionError:
+    sys.exit(126)
+except OSError:
+    sys.exit(125)
+try:
+    status = process.wait(timeout=int(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        process.wait()
+    sys.exit(124)
+if status < 0:
+    sys.exit(128 - status)
+sys.exit(status)
+' "$seconds" "$@"
+    return $?
+  fi
+  return 125
+}
+
 integration_gap() {
   local feature=$1
   local milestone=$2
@@ -446,15 +554,18 @@ atomic_write_text() {
   fi
 }
 
-atomic_copy_file() {
+atomic_copy_file_bounded() {
   local source=$1
   local path=$2
   local mode=$3
-  local dir base tmp
+  local max_bytes=$4
+  local dir base tmp copy_bytes source_bytes expected_copy_bytes
 
   require_absolute_path_for_write "$path"
   [[ -f $source && -r $source ]] || die_input 'E_INPUT_FILE' "file is not readable: $source"
   [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink target: $path"
+  [[ $max_bytes =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_CONFIG_WRITE' "internal error: invalid copy byte limit: $max_bytes"
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would copy $source to $path (mode $mode)"
@@ -468,7 +579,37 @@ atomic_copy_file() {
 
   tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
     die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
-  if ! cp -- "$source" "$tmp"; then
+  if ((max_bytes > 0)); then
+    # Copy at most limit+1 bytes. The extra byte is the oversize witness:
+    # even a source that grows after validation can never stream unbounded
+    # bytes into installer staging or the target filesystem. dd is the
+    # portable byte-limit primitive; verify the expected length afterwards so
+    # an unusual short read fails closed instead of publishing a truncated file.
+    source_bytes=$(installer_file_size_bytes "$source") || {
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to size input file for $source"
+    }
+    if ! dd if="$source" of="$tmp" bs=$((max_bytes + 1)) count=1 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
+    fi
+    copy_bytes=$(installer_file_size_bytes "$tmp") || {
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to size copied file for $path"
+    }
+    if ((copy_bytes > max_bytes)); then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_input 'E_INPUT_FILE' "file exceeds the ${max_bytes}-byte copy limit: $source"
+    fi
+    expected_copy_bytes=$source_bytes
+    if ((source_bytes > max_bytes)); then
+      expected_copy_bytes=$((max_bytes + 1))
+    fi
+    if ((copy_bytes != expected_copy_bytes)); then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to copy the complete bounded input file: $source"
+    fi
+  elif ! cp -- "$source" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
   fi
@@ -485,6 +626,10 @@ atomic_copy_file() {
     die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
   fi
   fsync_directory_or_die "$dir" "$path"
+}
+
+atomic_copy_file() {
+  atomic_copy_file_bounded "$1" "$2" "$3" 0
 }
 
 write_secret_atomically() {
