@@ -203,10 +203,12 @@ watch(
     confirmDisconnect.value = false
   }
 )
+/* Entering or leaving the edit form disarms too: a form Cancel/Save must
+ * not leave the confirmation armed behind it. */
 watch(
   () => props.editing,
-  (editing) => {
-    if (editing) confirmDisconnect.value = false
+  () => {
+    confirmDisconnect.value = false
   }
 )
 const installationLifecycleBlocked = computed(

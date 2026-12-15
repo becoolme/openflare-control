@@ -249,6 +249,15 @@ describe('validation interaction regressions', () => {
     expect(consoleApiMock.mock.calls.some(([, opts]) => opts?.method === 'PATCH')).toBe(false)
     expect(wrapper.find('form').exists()).toBe(true)
 
+    // An invalid value replaces that outcome with the field error instead
+    // of leaving the stale "No changes" note on screen.
+    await wrapper.get('#tmu-requestsMonth').setValue('abc')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Enter a valid whole number for Requests')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(consoleApiMock.mock.calls.some(([, opts]) => opts?.method === 'PATCH')).toBe(false)
+
     // A real change PATCHes; while it is in flight the button says so.
     patchGate = new Promise<void>((resolve) => {
       releasePatch = resolve

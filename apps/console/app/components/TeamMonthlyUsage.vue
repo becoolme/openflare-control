@@ -97,6 +97,7 @@ async function save() {
   if (!data.value || saving.value) return
   const quotas: Partial<Record<LimitKey, number>> = {}
   clearFieldIssues()
+  note.value = ''
   let firstInvalid: (typeof fields)[number] | null = null
   for (const f of fields) {
     const raw = form[f.setting]

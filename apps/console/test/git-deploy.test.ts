@@ -455,6 +455,15 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
   })
 
+  it('disarms an armed disconnect confirmation when editing ends', async () => {
+    const wrapper = mountManager({ binding, editing: true, repository: binding.repository })
+    await wrapper.get('[data-test="git-disconnect"]').trigger('click')
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(true)
+    await wrapper.setProps({ editing: false })
+    expect(wrapper.find('[data-test="git-disconnect-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-disconnect"]').exists()).toBe(true)
+  })
+
   it('shows per-field repository binding errors and does not emit an invalid save', async () => {
     const wrapper = mountManager({
       editing: true,
