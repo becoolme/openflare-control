@@ -102,6 +102,7 @@ maybe('step-up policy e2e', () => {
     expect(res.body.data).toEqual({
       preset: 'recommended',
       requireEnrollment: 'off',
+      requireEnrollmentMin: 'off',
       signInRequired: true,
       graceMinutes: 5,
       memberBearerAllowed: false,

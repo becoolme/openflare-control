@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
 import { accountCall, accountError, passwordIssue } from '~/utils/accountLinks'
+import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
 definePageMeta({ layout: false })
 
@@ -59,6 +60,7 @@ async function submit() {
           required
           maxlength="1024"
       /></label>
+      <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
       <label class="control-field"
         >{{ t('account.confirmPassword')
         }}<input

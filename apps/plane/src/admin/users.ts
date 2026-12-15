@@ -507,7 +507,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     requireOwnerFor(manager, body.role)
     if (RESERVED_LOGINS.has(body.login))
       throw new OfControlError(409, `The login \`${body.login}\` is reserved`, 'OF_USER_EXISTS')
-    const problem = passwordProblem(body.password, body.login)
+    const problem = passwordProblem(body.password, body.login, body.email ?? undefined)
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
     const passwordHash = await hashPassword(body.password)
     const actor = c.get('consoleSession')?.login ?? 'master'

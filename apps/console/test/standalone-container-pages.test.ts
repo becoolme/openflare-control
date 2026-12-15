@@ -264,6 +264,7 @@ describe('new app source chooser', () => {
 
 describe('new standalone container wizard', () => {
   it('lists validation errors instead of submitting an empty form', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
     const w = mountPage(NewContainerPage)
     await flushPromises()
     await w.get('form').trigger('submit')
@@ -271,6 +272,13 @@ describe('new standalone container wizard', () => {
     const alert = w.get('ul[role="alert"]').text()
     expect(alert).toContain('Name must be a lowercase DNS label')
     expect(alert).toContain('Image is required.')
+    const name = w.get('input[aria-label="Name"]')
+    const image = w.get('input[aria-label="Image reference"]')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(image.attributes('aria-invalid')).toBe('true')
+    expect(w.text()).toContain('Name must be a lowercase DNS label')
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
     expect(api).not.toHaveBeenCalledWith(expect.stringContaining('/containers'), expect.anything())
   })
 

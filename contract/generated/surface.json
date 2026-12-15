@@ -7062,6 +7062,23 @@
           ]
         },
         {
+          "path": "requireEnrollmentMin",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "off",
+              "admin"
+            ]
+          },
+          "values": [
+            "off",
+            "admin"
+          ]
+        },
+        {
           "path": "signInRequired",
           "type": "boolean",
           "optional": false,
@@ -52364,6 +52381,23 @@
             "off",
             "admin",
             "everyone"
+          ]
+        },
+        {
+          "path": "requireEnrollmentMin",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "off",
+              "admin"
+            ]
+          },
+          "values": [
+            "off",
+            "admin"
           ]
         },
         {

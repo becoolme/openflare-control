@@ -53,7 +53,9 @@ const buildLogTailLabel = computed(() =>
       <UiBadge :tone="gitDeploymentTone(job.status)" dot>{{ job.status }}</UiBadge>
       <UiBadge v-if="cancelRequested" tone="warn" dot>cancel requested</UiBadge>
       <span class="mono" :title="job.commitSha">{{ shortCommitSha(job.commitSha) }}</span>
-      <span class="mono dim">{{ job.repository }} · {{ job.branch }}</span>
+      <span class="mono dim" style="min-width: 0; overflow-wrap: anywhere"
+        >{{ job.repository }} · {{ job.branch }}</span
+      >
       <span class="muted sm">{{ formatGitTimestamp(gitDeploymentStatusTime(job)) }}</span>
       <div style="flex: 1"></div>
       <UiButton

@@ -166,14 +166,17 @@ async function save() {
             <label class="control-field"
               >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
             /></label>
-            <template v-if="!target">
-              <label class="control-field"
-                >Successful run retention <input v-model.trim="success" placeholder="7 days"
-              /></label>
-              <label class="control-field"
-                >Failed run retention <input v-model.trim="failure" placeholder="30 days"
-              /></label>
-            </template>
+            <label class="control-field"
+              >Successful run retention
+              <input v-model.trim="success" placeholder="7 days" :disabled="!!target"
+            /></label>
+            <label class="control-field"
+              >Failed run retention
+              <input v-model.trim="failure" placeholder="30 days" :disabled="!!target"
+            /></label>
+            <p v-if="target" class="wf-retention-note wf-wide" role="note">
+              Retention applies only when the class is exported by this Worker.
+            </p>
           </div>
         </details>
       </fieldset>
@@ -230,6 +233,11 @@ async function save() {
   border: 1px solid var(--b1);
   border-radius: 10px;
   background: var(--s2);
+}
+.wf-retention-note {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12.5px;
 }
 @media (max-width: 520px) {
   .wf-fields {

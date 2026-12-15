@@ -100,6 +100,7 @@ const failedWord = () => t('workflowDetail.failedWord')
 
 const eventType = ref('')
 const eventPayload = ref('{}')
+const eventPayloadError = ref('')
 const observedStatus = ref('')
 const { data: recent, refresh: refreshInstances } = useLazyAsyncData(
   () => `wf-instances:${wfBase.value}:${observedStatus.value}`,
@@ -111,7 +112,13 @@ async function sendEvent() {
   const id = inspecting.value?.id
   if (!id || !eventType.value.trim()) return
   let payload: unknown
-  try { payload = JSON.parse(eventPayload.value) } catch { useToasts().err(t('workflowDetail.error.invalidEventJson')); return }
+  try {
+    payload = JSON.parse(eventPayload.value)
+    eventPayloadError.value = ''
+  } catch {
+    eventPayloadError.value = t('workflowDetail.error.invalidEventJson')
+    return
+  }
   const result = await runOp('WF_EVENT', { instanceId: id, eventType: eventType.value, payload })
   if (result?.status !== 'DONE') { if (result) useToasts().err(result.error ?? result.status); return }
   useToasts().ok(t('workflowDetail.eventSent'))
@@ -123,15 +130,18 @@ function closeCreate() {
   if (!action.pending.value) createOpen.value = false
 }
 const instanceParams = ref('{}')
+const instanceParamsError = ref('')
 const lastCreated = ref<string | null>(null)
 async function submitCreate() {
   let params: unknown = {}
   try {
     params = instanceParams.value.trim() ? JSON.parse(instanceParams.value) : {}
   } catch {
-    useToasts().err(t('workflowDetail.error.paramsInvalidJson'))
+    instanceParamsError.value = t('workflowDetail.error.paramsInvalidJson')
     return
   }
+  instanceParamsError.value = ''
+
   const op = await runOp('WF_CREATE', { params })
   // Undefined means the pending guard blocked a duplicate submit (a real
   // failure already surfaced its own toast) — not an engine failure.
@@ -144,6 +154,7 @@ async function submitCreate() {
     if (lastCreated.value) inspectId.value = lastCreated.value
     await refreshInstances()
     instanceParams.value = '{}'
+    instanceParamsError.value = ''
   } else {
     useToasts().err(t('workflowDetail.createFailed', { status: op.status ?? failedWord(), error: op.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
   }
@@ -205,8 +216,8 @@ async function confirmTerminate() {
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">← Back to workflows</NuxtLink>
     </div>
     <template v-else-if="wf">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">
+      <div style="min-width: 0; overflow-wrap: anywhere">
         <div class="gl" style="margin-bottom: 6px">{{ t('workflowDetail.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ wf.name }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink></p>
@@ -249,7 +260,24 @@ async function confirmTerminate() {
         <pre class="dlg-pre mono">{{ inspecting.body }}</pre>
         <form class="pnl-form wf-event" @submit.prevent="sendEvent">
           <label class="control-field">{{ t('workflowDetail.eventType') }}<input v-model="eventType" :aria-label="t('workflowDetail.eventType')" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></label>
-          <label class="control-field">{{ t('workflowDetail.payload') }}<textarea v-model="eventPayload" :aria-label="t('workflowDetail.payloadAria')" class="mono" rows="2" required /></label>
+          <label class="control-field">{{ t('workflowDetail.payload') }}<textarea
+              v-model="eventPayload"
+              :aria-label="t('workflowDetail.payloadAria')"
+              class="mono"
+              rows="2"
+              required
+              :aria-invalid="!!eventPayloadError"
+              :aria-describedby="eventPayloadError ? 'workflow-event-payload-error' : undefined"
+              @input="eventPayloadError = ''"
+            />
+            <span
+              v-if="eventPayloadError"
+              id="workflow-event-payload-error"
+              class="wf-error"
+              role="alert"
+              >{{ eventPayloadError }}</span
+            >
+          </label>
           <UiButton type="submit" size="sm" :disabled="action.pending.value">{{ t('workflowDetail.sendEvent') }}</UiButton>
         </form>
       </div>
@@ -273,7 +301,22 @@ async function confirmTerminate() {
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
               <span class="muted">{{ t('workflowDetail.params') }}</span>
-              <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
+              <textarea
+                v-model="instanceParams"
+                rows="6"
+                class="mono"
+                spellcheck="false"
+                :aria-invalid="!!instanceParamsError"
+                :aria-describedby="instanceParamsError ? 'workflow-instance-params-error' : undefined"
+                @input="instanceParamsError = ''"
+              />
+              <span
+                v-if="instanceParamsError"
+                id="workflow-instance-params-error"
+                class="wf-error"
+                role="alert"
+                >{{ instanceParamsError }}</span
+              >
             </label>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
@@ -286,6 +329,12 @@ async function confirmTerminate() {
   </div></template>
 
 <style scoped>
+.wf-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--err);
+  font-size: 12px;
+}
 .wf-event { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; align-items: end; gap: 10px; }
 .wf-event textarea { width: 100%; }
 .wf-inst { padding: 0; border: 0; background: none; cursor: pointer; }

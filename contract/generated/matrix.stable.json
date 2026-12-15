@@ -15333,7 +15333,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes.",
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes; src/setup.e2e.test.ts pins requireEnrollmentMin before and after first-run setup.",
           "fields": [
             "categories[].actions[].alwaysProtected",
             "categories[].actions[].id",
@@ -15354,13 +15354,14 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes.",
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes; src/setup.e2e.test.ts pins requireEnrollmentMin before and after first-run setup.",
           "fields": [
             "actions.*",
             "graceMinutes",
             "memberBearerAllowed",
             "preset",
             "requireEnrollment",
+            "requireEnrollmentMin",
             "signInRequired",
             "updatedAt",
             "updatedBy"
@@ -15374,13 +15375,14 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes.",
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes; src/setup.e2e.test.ts pins requireEnrollmentMin before and after first-run setup.",
           "fields": [
             "actions.*",
             "graceMinutes",
             "memberBearerAllowed",
             "preset",
             "requireEnrollment",
+            "requireEnrollmentMin",
             "signInRequired",
             "updatedAt",
             "updatedBy"

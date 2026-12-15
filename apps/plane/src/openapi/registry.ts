@@ -405,6 +405,7 @@ export const StepUpPolicy = named(
   z.looseObject({
     preset: z.enum([...STEP_UP_PRESETS, 'custom']),
     requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    requireEnrollmentMin: z.enum(['off', 'admin']),
     signInRequired: z.boolean(),
     graceMinutes: z.number().int(),
     memberBearerAllowed: z.boolean(),
@@ -413,7 +414,8 @@ export const StepUpPolicy = named(
     updatedBy: z.string().nullable(),
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
-    'whose modes match exactly, otherwise `custom`.'
+    'whose modes match exactly, otherwise `custom`. `requireEnrollmentMin` is the lowest ' +
+    '`requireEnrollment` this installation accepts: `admin` once first-run setup has completed.'
 )
 
 export const AlertRule = named(
@@ -3841,7 +3843,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/users': {
     summary: 'Create a console user',
     description:
-      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters and not contain the login (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
+      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters, not a common or predictable password (keyboard runs, repeats, common words with digits added), and not contain the login or the mailbox of the email (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
     body: createUserInput,
     status: 201,
     response: User,
@@ -4039,7 +4041,9 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
       'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
-      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+      'are rejected with 400, and so is `requireEnrollment: off` once first-run setup has ' +
+      'completed (`OF_STEP_UP_ENROLLMENT_FLOOR`). Audited as `auth.policy.updated` with a ' +
+      'before/after diff.',
     body: stepUpPolicyUpdateInput,
     response: StepUpPolicy,
   },

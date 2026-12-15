@@ -24,15 +24,30 @@ import { STEP_UP_POLICY_COLUMNS as POLICY_COLUMNS } from '../stepUp/enforce.js'
  *   PUT /api/v1/auth/step-up/policy    partial update, audited; itself the
  *                                      always-protected `auth.policy.update`
  *
+ * An installation set up through first-run setup has owner accounts and
+ * always asks owners and admins for a second factor: `requireEnrollment`
+ * cannot go below `admin` there (`requireEnrollmentMin`).
+ *
  * Enforcement: stepUp/enforce.ts.
  */
 
 const PREFIX = '/api/v1/auth/step-up'
 
-function policyBody(policy: StepUpPolicy, row?: Record<string, unknown>) {
+type EnrollmentFloor = 'off' | 'admin'
+
+async function enrollmentFloor(db: Parameters<typeof rows>[0]): Promise<EnrollmentFloor> {
+  const [state] = await rows(
+    db,
+    'select 1 from plane_setup_state where id = 1 and completed_at is not null'
+  )
+  return state ? 'admin' : 'off'
+}
+
+function policyBody(policy: StepUpPolicy, floor: EnrollmentFloor, row?: Record<string, unknown>) {
   return {
     preset: presetOf(policy.actions),
     requireEnrollment: policy.requireEnrollment,
+    requireEnrollmentMin: floor,
     signInRequired: policy.signInRequired,
     graceMinutes: policy.graceMinutes,
     memberBearerAllowed: policy.memberBearerAllowed,
@@ -77,7 +92,7 @@ export function registerStepUp(app: Hono, deps: AdminDeps): void {
       deps,
       `select ${POLICY_COLUMNS} from plane_step_up_policy where id = 1`
     )
-    return c.json({ data: policyBody(effectivePolicy(row), row) })
+    return c.json({ data: policyBody(effectivePolicy(row), await enrollmentFloor(deps), row) })
   })
 
   app.put('/api/v1/auth/step-up/policy', async (c) => {
@@ -106,6 +121,13 @@ export function registerStepUp(app: Hono, deps: AdminDeps): void {
           throw new OfControlError(400, message, result.error.code)
         }
         const after = result.policy
+        const floor = await enrollmentFloor(client)
+        if (floor === 'admin' && after.requireEnrollment === 'off')
+          throw new OfControlError(
+            400,
+            'Owners and admins must always enroll a second factor on this installation',
+            'OF_STEP_UP_ENROLLMENT_FLOOR'
+          )
         const [saved] = await rows(
           client,
           `update plane_step_up_policy
@@ -139,7 +161,7 @@ export function registerStepUp(app: Hono, deps: AdminDeps): void {
           client
         )
         await client.query('commit')
-        return c.json({ data: policyBody(after, saved) })
+        return c.json({ data: policyBody(after, floor, saved) })
       } catch (e) {
         await client.query('rollback').catch(() => {})
         throw e

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import {
   apiConnectGitHubApp,
   apiRotateGitHubAppKey,
@@ -35,12 +35,20 @@ const connectForm = reactive({
   clientSecret: '',
 })
 const rotateForm = reactive({ appId: '', privateKeyPem: '' })
+const connectErrors = reactive({ appId: '', privateKeyPem: '', webhookSecret: '' })
 
 const activeApp = () => props.apps.find((app) => app.status === 'ACTIVE') ?? null
+
+function clearConnectErrors() {
+  connectErrors.appId = ''
+  connectErrors.privateKeyPem = ''
+  connectErrors.webhookSecret = ''
+}
 
 function close() {
   dialog.value = null
   formError.value = null
+  clearConnectErrors()
 }
 
 function openCreate() {
@@ -59,6 +67,7 @@ function openConnect() {
     clientSecret: '',
   })
   formError.value = null
+  clearConnectErrors()
   dialog.value = 'connect'
 }
 
@@ -75,9 +84,13 @@ async function readPem(event: Event, target: { privateKeyPem: string }) {
   const file = input.files?.[0]
   if (!file) return
   if (file.size > 32 * 1024) {
-    formError.value = 'Private key files must be at most 32 KiB.'
+    const message = 'Private key files must be at most 32 KiB.'
+    if (target === connectForm) connectErrors.privateKeyPem = message
+    else formError.value = message
+    target.privateKeyPem = ''
     return
   }
+  if (target === connectForm) connectErrors.privateKeyPem = ''
   target.privateKeyPem = await file.text()
 }
 
@@ -119,16 +132,19 @@ async function submitCreate() {
 
 async function submitConnect() {
   formError.value = null
-  if (!/^[0-9]{1,39}$/.test(connectForm.appId.trim())) {
-    formError.value = 'Enter the numeric GitHub App id.'
-    return
-  }
-  if (!connectForm.privateKeyPem.includes('PRIVATE KEY')) {
-    formError.value = 'Upload the GitHub App private key (.pem).'
-    return
-  }
-  if (connectForm.webhookSecret.trim().length < 16) {
-    formError.value = 'Enter the webhook secret (at least 16 characters).'
+  clearConnectErrors()
+  if (!/^[0-9]{1,39}$/.test(connectForm.appId.trim()))
+    connectErrors.appId = 'Enter the numeric GitHub App ID.'
+  if (!connectForm.privateKeyPem.includes('PRIVATE KEY'))
+    connectErrors.privateKeyPem = 'Upload the GitHub App private key (.pem).'
+  if (connectForm.webhookSecret.trim().length < 16)
+    connectErrors.webhookSecret = 'Enter the webhook secret (at least 16 characters).'
+  const firstInvalid = (['appId', 'privateKeyPem', 'webhookSecret'] as const).find(
+    (field) => connectErrors[field]
+  )
+  if (firstInvalid) {
+    await nextTick()
+    document.getElementById(`github-connect-${firstInvalid}`)?.focus()
     return
   }
   const saved = await action.run(
@@ -289,31 +305,71 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         @close="close"
       >
         <div class="dlg-h">Connect existing GitHub App</div>
-        <form class="dlg-body" @submit.prevent="submitConnect">
+        <form class="dlg-body" novalidate @submit.prevent="submitConnect">
           <label class="control-field">
             <span class="muted">App ID</span>
             <input
+              id="github-connect-appId"
               v-model="connectForm.appId"
               inputmode="numeric"
               autocomplete="off"
               class="mono"
+              required
+              :aria-invalid="!!connectErrors.appId"
+              :aria-describedby="connectErrors.appId ? 'github-connect-appid-error' : undefined"
+              @input="connectErrors.appId = ''"
             />
+            <span
+              v-if="connectErrors.appId"
+              id="github-connect-appid-error"
+              class="gha-error"
+              role="alert"
+              >{{ connectErrors.appId }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Private key (.pem)</span>
             <input
+              id="github-connect-privateKeyPem"
               type="file"
               accept=".pem,.key,application/x-pem-file"
+              required
+              :aria-invalid="!!connectErrors.privateKeyPem"
+              :aria-describedby="
+                connectErrors.privateKeyPem ? 'github-connect-privatekey-error' : undefined
+              "
               @change="readPem($event, connectForm)"
             />
+            <span
+              v-if="connectErrors.privateKeyPem"
+              id="github-connect-privatekey-error"
+              class="gha-error"
+              role="alert"
+              >{{ connectErrors.privateKeyPem }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Webhook secret</span>
             <input
+              id="github-connect-webhookSecret"
               v-model="connectForm.webhookSecret"
               type="password"
               autocomplete="new-password"
+              required
+              minlength="16"
+              :aria-invalid="!!connectErrors.webhookSecret"
+              :aria-describedby="
+                connectErrors.webhookSecret ? 'github-connect-webhook-error' : undefined
+              "
+              @input="connectErrors.webhookSecret = ''"
             />
+            <span
+              v-if="connectErrors.webhookSecret"
+              id="github-connect-webhook-error"
+              class="gha-error"
+              role="alert"
+              >{{ connectErrors.webhookSecret }}</span
+            >
           </label>
           <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
             <label class="control-field">
@@ -377,5 +433,9 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+.gha-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 </style>

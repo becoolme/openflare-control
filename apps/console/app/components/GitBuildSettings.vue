@@ -46,16 +46,8 @@ async function request(write = false) {
   }
 }
 function toggle(event: Event) {
-  if ((event.target as HTMLDetailsElement).open) {
-    void request()
-    return
-  }
-  ++generation
-  variables.value = []
-  revision.value = ''
-  error.value = ''
-  saved.value = false
-  pending.value = false
+  if (!(event.target as HTMLDetailsElement).open) return
+  if (!revision.value && !pending.value) void request()
 }
 </script>
 <template>
