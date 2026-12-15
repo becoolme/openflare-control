@@ -185,6 +185,13 @@ const proxy = createProxy({
   trustProxy,
 })
 const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true, trustProxy })
+// The public account-link routes are public either way, so the console's
+// admin token authorizes nothing extra there. The plane only trusts a
+// relayed client address when that token accompanies it; sending both keeps
+// redemption rate limits and audit rows per browser client instead of
+// collapsing them all onto the console's own address. This instance is used
+// for exactly those routes, never for the authenticated management API.
+const accountLinkProxy = createProxy({ planeUrl, adminToken, trustProxy, vouchClientIp: true })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged
@@ -198,6 +205,14 @@ const sendCsrfRequired = (res) => {
     })
   )
 }
+const sendInsecureOrigin = (res, action) =>
+  sendJson(res, 400, {
+    data: null,
+    error: {
+      code: 'OF_CONSOLE_INSECURE_ORIGIN',
+      message: `${action} needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.`,
+    },
+  })
 
 const updateProxy =
   updaterUrl && updaterToken
@@ -404,16 +419,7 @@ async function signIn(req, res) {
       '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
     )
   }
-  if (!mode) {
-    return sendJson(res, 400, {
-      data: null,
-      error: {
-        code: 'OF_CONSOLE_INSECURE_ORIGIN',
-        message:
-          'Console sign-in needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.',
-      },
-    })
-  }
+  if (!mode) return sendInsecureOrigin(res, 'Console sign-in')
   const body = await readSmallBody(req, 8 * 1024)
   if (!body) {
     return sendJson(res, 413, {
@@ -679,13 +685,18 @@ async function handleSessionRequest(req, res, url) {
   const target = update ? null : proxyTarget(url)
   if (update || target) {
     // The account-link redemption routes are public on the plane. Pass only
-    // those exact routes through without a session, and strip any caller-
-    // supplied credential rather than lending one to an unauthenticated call.
+    // those exact routes through without a session. Caller-supplied cookies
+    // and credentials never cross the hop; the dedicated proxy replaces the
+    // authorization with the console identity solely so the plane can trust
+    // the relayed client address for its redemption rate limits and audit.
     if (target && publicAccountApi(method, canonical)) {
       if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+      // These calls choose or reset passwords. Give them the same transport
+      // floor as sign-in instead of accepting credentials over cleartext HTTP.
+      if (!mode) return sendInsecureOrigin(res, 'Console account links')
       delete req.headers.authorization
       delete req.headers.cookie
-      return scopedProxy(req, res, target)
+      return accountLinkProxy(req, res, target)
     }
     if (!token) return sessionRequired(res)
     if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)

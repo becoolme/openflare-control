@@ -7,7 +7,8 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 
 ```text
 browser ──▶ console:8788
-              ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /sign-in, /invite/*,           sign-in/account-link pages and
+              │  /reset-password/*, /_nuxt/*    static bundle (public)
               ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
               ├─ /console-auth/state            which sign-in mode is active
@@ -22,8 +23,10 @@ browser ──▶ console:8788
 - `CONSOLE_AUTH_PASSWORD` (at least 16 characters) is the administrator's
   sign-in password. The **plane** verifies it, so both the plane and the
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
-  Every request except `/console-healthz`, `/console-auth/state`, the sign-in
-  page and the static bundle needs a session.
+  Every page except `/console-healthz`, `/console-auth/state`, the sign-in and
+  account-link pages and the static bundle needs a session. The only
+  unauthenticated account mutations the console proxies are the exact invite
+  and password-reset redemption posts described below.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -56,11 +59,13 @@ There is no generated operation client: the Console server proxies calls and
 
 Browsers sign in on `/sign-in`:
 
-- **Administrator:** login `admin` and `CONSOLE_AUTH_PASSWORD`. The session
-  has the installation administrator's permissions.
-- **Team member:** the member login and the `ofm_` credential issued in
-  Settings → Team members. The session has exactly that member's team roles;
-  member sessions only load `/workspace`.
+- **Console user:** the user's login and password. Owner and admin sessions
+  have the corresponding installation permissions; a member session has
+  exactly that member's team roles and only loads `/workspace`.
+- **Legacy credentials:** while the `admin` owner has no password yet, login
+  `admin` and `CONSOLE_AUTH_PASSWORD` still work. While a member has no
+  password yet, the member login and legacy `ofm_` credential still work.
+  Setting a password retires the legacy credential for that user.
 
 The console posts the credentials to the plane (`POST /api/v1/auth/sign-in`),
 which returns a one-time `ofs_` session token and stores only its SHA-256. The
@@ -116,6 +121,36 @@ the per-address second-factor limit). Only set it when the proxy overwrites
 those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
 edge.
+
+### Invitations and password resets
+
+Settings → **Users** lists console users and pending invitations. An owner can
+invite administrators; an owner or admin can invite members, optionally with a
+team grant. The console shows a new invitation link once so the operator can
+copy or send it, and can revoke invitations that are still pending. Invite
+links work once and expire after seven days.
+
+The public `/invite/<token>` page checks the link before offering a form. A
+new user chooses a login, display name and password and is signed in after
+accepting. When the invited email already belongs to a member, the link can
+instead add its team grant after that member signs in. Invalid, used, revoked
+and expired links all fail closed without saying which one they were.
+
+**Forgot password?** on `/sign-in` always returns the same accepted response,
+whether or not the address belongs to a user. When SMTP and
+`CONSOLE_PUBLIC_ORIGIN` are configured, the plane emails a one-hour reset
+link; otherwise the page tells the user to ask an administrator. Settings →
+**Users** can issue an administrator reset link, valid for 24 hours and shown
+once. The public `/reset-password/<token>` page checks the link, sets the new
+password and returns the user to sign-in. Completing a reset ends the user's
+sessions, rotates a member's legacy credential and revokes API keys that would
+otherwise outlive it; configured second factors remain active.
+
+The token pages do not require a session and are served with
+`Referrer-Policy: no-referrer`. Their tokens travel only in the page URL and
+the JSON body of the exact redemption request; the console does not write
+them to browser storage, toasts or logs. Like sign-in, redemption posts are
+refused on plain-HTTP non-loopback origins.
 
 ### Two-factor authentication
 

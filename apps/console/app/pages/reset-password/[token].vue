@@ -39,6 +39,7 @@ const INSPECTION_PROBE_PASSWORD = 'x'
 function inspectFailure(error: unknown) {
   if (error instanceof AccountLinkError) {
     if (error.status === 429) return rateLimited(error.retryAfter)
+    if (error.code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('accountLinks.error.insecureOrigin')
     if (error.status === 0) return t('accountLinks.error.consoleUnreachable')
   }
   return t('accountLinks.error.unavailable')
@@ -89,6 +90,7 @@ function validForm() {
 function completeError(error: unknown) {
   if (!(error instanceof AccountLinkError)) return t('accountLinks.error.consoleUnreachable')
   if (error.status === 429) return rateLimited(error.retryAfter)
+  if (error.code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('accountLinks.error.insecureOrigin')
   if (error.code === 'OF_PASSWORD_RESET_INVALID') return t('resetPassword.error.invalid')
   if (error.code === 'OF_PASSWORD_WEAK') return error.message
   if (error.status === 0) return t('accountLinks.error.consoleUnreachable')

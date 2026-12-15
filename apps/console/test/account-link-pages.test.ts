@@ -156,6 +156,18 @@ describe('invite acceptance page', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
+  it('explains when the console refuses invite redemption on insecure HTTP', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/invites/inspect') {
+        return json({ error: { code: 'OF_CONSOLE_INSECURE_ORIGIN', message: 'needs HTTPS' } }, 400)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountInvite()
+    expect(wrapper.text()).toContain('This account link needs HTTPS')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
   it('shows the plane password-policy error when acceptance rejects a weak password', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/v1/invites/inspect') return json({ data: inviteInspection() })
@@ -421,6 +433,18 @@ describe('password reset page', () => {
     const wrapper = await mountReset()
     expect(wrapper.text()).toContain('The link cannot be checked right now')
     expect(wrapper.text()).toContain('The control plane is unavailable')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('explains when the console refuses reset redemption on insecure HTTP', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/auth/password-reset/complete') {
+        return json({ error: { code: 'OF_CONSOLE_INSECURE_ORIGIN', message: 'needs HTTPS' } }, 400)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const wrapper = await mountReset()
+    expect(wrapper.text()).toContain('This account link needs HTTPS')
     expect(wrapper.find('form').exists()).toBe(false)
   })
 

@@ -100,4 +100,19 @@ describe('sign-in forgot-password flow', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Try again in 90 seconds')
   })
+
+  it('explains when the console refuses the reset request on insecure HTTP', async () => {
+    const wrapper = await mountPage()
+    await openReset(wrapper)
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/auth/password-reset') {
+        return json({ error: { code: 'OF_CONSOLE_INSECURE_ORIGIN', message: 'needs HTTPS' } }, 400)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    await wrapper.get('input[name="reset-email"]').setValue('member@example.com')
+    await wrapper.get('form.signin-reset-form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This account link needs HTTPS')
+  })
 })

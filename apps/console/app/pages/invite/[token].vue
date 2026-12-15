@@ -74,6 +74,7 @@ function inspectError(error: unknown) {
   if (error instanceof AccountLinkError) {
     if (error.status === 429) return rateLimited(error.retryAfter)
     if (error.code === 'OF_INVITE_INVALID') return null
+    if (error.code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('accountLinks.error.insecureOrigin')
     if (error.status === 0) return t('accountLinks.error.consoleUnreachable')
   }
   return t('accountLinks.error.unavailable')
@@ -103,6 +104,7 @@ async function inspect() {
 function classifyAcceptError(error: unknown): string {
   if (!(error instanceof AccountLinkError)) return t('accountLinks.error.consoleUnreachable')
   if (error.status === 429) return rateLimited(error.retryAfter)
+  if (error.code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('accountLinks.error.insecureOrigin')
   if (error.code === 'OF_INVITE_INVALID') return t('invite.error.invalid')
   if (error.code === 'OF_USER_EXISTS') return t('invite.error.loginTaken')
   if (error.code === 'OF_INVITE_EMAIL_MISMATCH') return t('invite.error.emailMismatch')

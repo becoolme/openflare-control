@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -22,7 +22,12 @@ let consoleProc: ChildProcess
 let plane: Server
 let publicDir = ''
 let consolePort = 0
-const planeRequests: Array<{ url?: string; authorization?: string; cookie?: string }> = []
+const planeRequests: Array<{
+  url?: string
+  authorization?: string
+  cookie?: string
+  clientIp?: string
+}> = []
 
 beforeAll(async () => {
   publicDir = await mkdtemp(join(tmpdir(), 'openflare-console-headers-'))
@@ -35,6 +40,7 @@ beforeAll(async () => {
       url: req.url,
       authorization: req.headers.authorization,
       cookie: req.headers.cookie,
+      clientIp: req.headers['x-openflare-client-ip'] as string | undefined,
     })
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
   })
@@ -83,6 +89,31 @@ function assertSecurityHeaders(response: Response) {
   }
   // Drain the body so the connection is reusable.
   return response.text()
+}
+
+function postInspectWithHost(host: string) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: consolePort,
+        path: '/api/v1/invites/inspect',
+        method: 'POST',
+        headers: {
+          host,
+          'content-type': 'application/json',
+          'x-openflare-console-request': '1',
+        },
+      },
+      (res) => {
+        let body = ''
+        res.on('data', (chunk) => (body += String(chunk)))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
+      }
+    )
+    req.on('error', reject)
+    req.end(JSON.stringify({ token: 'ofi_' + 'a'.repeat(64) }))
+  })
 }
 
 describe('console browser security headers', () => {
@@ -134,8 +165,11 @@ describe('console browser security headers', () => {
     await response.text()
     expect(planeRequests).toHaveLength(1)
     expect(planeRequests[0]?.url).toBe('/api/v1/invites/inspect')
-    expect(planeRequests[0]?.authorization).toBeUndefined()
+    // The caller's bearer is gone; the console's admin identity vouches for
+    // the browser address so redemption rate limits stay per client.
+    expect(planeRequests[0]?.authorization).toBe('Bearer console-headers-token')
     expect(planeRequests[0]?.cookie).toBeUndefined()
+    expect(planeRequests[0]?.clientIp).toBe('127.0.0.1')
   })
 
   it('does not proxy public account-link mutations without the console request header', async () => {
@@ -147,6 +181,14 @@ describe('console browser security headers', () => {
     })
     expect(response.status).toBe(403)
     await response.text()
+    expect(planeRequests).toHaveLength(0)
+  })
+
+  it('refuses public account-link mutations over cleartext non-loopback HTTP', async () => {
+    planeRequests.length = 0
+    const response = await postInspectWithHost('console.example.net')
+    expect(response.status).toBe(400)
+    expect(JSON.parse(response.body).error.code).toBe('OF_CONSOLE_INSECURE_ORIGIN')
     expect(planeRequests).toHaveLength(0)
   })
 

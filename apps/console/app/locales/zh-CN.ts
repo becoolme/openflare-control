@@ -136,7 +136,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.method.passkey': '使用通行密钥',
   'signIn.method.totp': '使用身份验证器应用',
   'signIn.method.recovery': '使用恢复码',
-  'signIn.adminHint': '管理员使用控制台密码以 admin 登录。团队成员使用成员登录名和凭据。',
+  'signIn.adminHint':
+    '请使用控制台登录名和密码。设置密码前，旧凭据仍然有效：admin 使用控制台密码，成员使用成员凭据。',
   'signIn.error.tooManySeconds': '尝试次数过多，请在 {seconds} 秒后重试。',
   'signIn.error.tooMany': '尝试次数过多，请稍后重试。',
   'signIn.error.passkeyRejected': '该通行密钥未被接受。',
@@ -182,6 +183,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'accountLinks.error.tooManySeconds': '尝试次数过多，请在 {seconds} 秒后重试。',
   'accountLinks.error.tooMany': '尝试次数过多，请稍后重试。',
   'accountLinks.error.consoleUnreachable': '无法连接控制台，请检查网络连接后重试。',
+  'accountLinks.error.insecureOrigin':
+    '此账户链接需要 HTTPS。请通过 https:// 打开控制台，或在开发环境使用 localhost。',
   'accountLinks.error.unavailable': '控制面不可用，请稍后重试。',
   'accountLinks.error.passwordLength': '请使用至少 12 个字符。',
   'accountLinks.error.passwordMismatch': '两次输入的密码不一致。',

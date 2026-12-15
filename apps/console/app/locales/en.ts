@@ -140,7 +140,7 @@ export const en = {
   'signIn.method.totp': 'Use an authenticator app',
   'signIn.method.recovery': 'Use a recovery code',
   'signIn.adminHint':
-    'Administrators sign in as admin with the console password. Team members use their member login and credential.',
+    'Use your console login and password. Until a password is set, legacy credentials still work: admin uses the console password and members use their member credential.',
   'signIn.error.tooManySeconds': 'Too many attempts. Try again in {seconds} seconds.',
   'signIn.error.tooMany': 'Too many attempts. Try again later.',
   'signIn.error.passkeyRejected': 'That passkey was not accepted.',
@@ -188,6 +188,8 @@ export const en = {
   'accountLinks.error.tooMany': 'Too many attempts. Try again later.',
   'accountLinks.error.consoleUnreachable':
     'The console is unreachable. Check your connection and try again.',
+  'accountLinks.error.insecureOrigin':
+    'This account link needs HTTPS. Open the console over https://, or on localhost for development.',
   'accountLinks.error.unavailable': 'The control plane is unavailable. Try again shortly.',
   'accountLinks.error.passwordLength': 'Use at least 12 characters.',
   'accountLinks.error.passwordMismatch': 'The passwords do not match.',

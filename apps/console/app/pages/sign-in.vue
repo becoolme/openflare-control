@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** Console sign-in. The console server forwards the credentials to the plane
  *  and keeps the returned session token in an HttpOnly cookie; this page never
- *  sees the token. The admin signs in as `admin` with the console password;
- *  team members use their login and member credential. A login with a second
+ *  sees the token. Users normally sign in with the password they chose; until
+ *  a user has one, the legacy admin console password or member credential still
+ *  works. A login with a second
  *  factor then proves it: a passkey first when it has one and this browser can
  *  use it, otherwise (or on request) an authenticator or recovery code; the
  *  console swaps the password-only session for the verified one. */
@@ -109,6 +110,8 @@ function resetFailure(error: unknown) {
       ? t('signIn.error.tooManySeconds', { seconds: error.retryAfter })
       : t('signIn.error.tooMany')
   }
+  if (error instanceof AccountLinkError && error.code === 'OF_CONSOLE_INSECURE_ORIGIN')
+    return t('accountLinks.error.insecureOrigin')
   if (error instanceof AccountLinkError && error.status === 0)
     return t('signIn.error.consoleUnreachable')
   return t('signIn.reset.error')
