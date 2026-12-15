@@ -30029,6 +30029,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -30076,6 +30079,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -30118,7 +30124,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
         "summary": "Deploy raw module sources",
-        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
         "tags": [
           "cells",
           "teams",
@@ -30841,6 +30847,9 @@
                             }
                           ]
                         },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        },
                         "bundleDigest": {
                           "type": "string"
                         }
@@ -30907,6 +30916,9 @@
                             }
                           ]
                         },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        },
                         "bundleDigest": {
                           "type": "string"
                         }
@@ -30952,7 +30964,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_deployment_state",
         "summary": "Read the deployment convergence state of a Worker",
-        "description": "With `revision`, the publication row of exactly that revision (404 when unknown); without it, `publication` is null and only the active version is reported.",
+        "description": "With `revision`, the publication row of exactly that revision (404 when unknown); without it, `publication` is null. `readiness` always describes the newest applied cell publication, independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains this Worker with at least one enabled verified route and reports no failure targeting it. `hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.",
         "tags": [
           "cells",
           "teams",
@@ -31043,12 +31055,50 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "readiness": {
+                          "type": "object",
+                          "properties": {
+                            "publicationRevision": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "versionId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "routeCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "hostnameReady": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "publicationRevision",
+                            "versionId",
+                            "routeCount",
+                            "hostnameReady"
+                          ]
                         }
                       },
                       "required": [
                         "workerId",
                         "activeVersionId",
-                        "publication"
+                        "publication",
+                        "readiness"
                       ]
                     }
                   },
@@ -35546,7 +35596,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_template_deployment",
         "summary": "Deploy a Worker created from a template",
-        "description": "Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored receipt (`versionId` and `revision`) with 200 instead of deploying twice.",
+        "description": "Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.",
         "tags": [
           "cells",
           "teams",
@@ -35614,21 +35664,18 @@
                           "type": "string"
                         },
                         "revision": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
                         "versionId",
-                        "revision"
+                        "revision",
+                        "deploymentState"
                       ]
                     }
                   },
@@ -35653,21 +35700,18 @@
                           "type": "string"
                         },
                         "revision": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
                         "versionId",
-                        "revision"
+                        "revision",
+                        "deploymentState"
                       ]
                     }
                   },
@@ -37082,6 +37126,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
                         }
                       },
                       "required": [
@@ -38928,7 +38975,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_workers",
         "summary": "Create a worker",
-        "description": "With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.",
+        "description": "Unlike other Worker operations, the team is supplied in the request body as `teamId`. With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. When `template` is used, the returned Worker has status `PENDING_TEMPLATE` and `pendingTemplate.deploy` is the exact template-deployment call required to finish creation. The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.",
         "tags": [
           "cells",
           "workers"
@@ -58285,6 +58332,24 @@
         ],
         "description": "One normalized query shape aggregated over the requested window."
       },
+      "DeploymentStatePointer": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "path"
+        ],
+        "description": "Pointer to the publication/readiness poll for a deployment mutation."
+      },
       "Environment": {
         "type": "object",
         "properties": {
@@ -62148,7 +62213,13 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PENDING_TEMPLATE",
+              "SUSPENDED",
+              "DELETED"
+            ]
           },
           "activeVersionId": {
             "type": [
@@ -62175,19 +62246,7 @@
             ]
           },
           "pendingTemplate": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "attemptId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "attemptId"
-            ]
+            "$ref": "#/components/schemas/WorkerPendingTemplate"
           }
         },
         "required": [
@@ -63397,6 +63456,51 @@
           "updatedAt"
         ],
         "description": "One Worker git deployment job as mapped by `mapGitDeployment`."
+      },
+      "WorkerPendingTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "attemptId": {
+            "type": "string"
+          },
+          "deploy": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "POST"
+              },
+              "path": {
+                "type": "string"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "attemptId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "attemptId"
+                ]
+              }
+            },
+            "required": [
+              "method",
+              "path",
+              "body"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "attemptId",
+          "deploy"
+        ],
+        "description": "Stored template creation attempt and the exact call required to finish it."
       },
       "WorkerVersion": {
         "type": "object",

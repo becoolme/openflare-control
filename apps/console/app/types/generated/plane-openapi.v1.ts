@@ -1293,6 +1293,11 @@ export type D1Insight = {
   lastSeenMs: number
 }
 
+export type DeploymentStatePointer = {
+  revision: number
+  path: string
+}
+
 export type Environment = {
   environmentId: string
   name: string
@@ -2086,16 +2091,13 @@ export type Worker = {
   clusterId: string
   name: string
   runtime: string
-  status: string
+  status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
-  pendingTemplate?: {
-    name: string
-    attemptId: string
-  }
+  pendingTemplate?: WorkerPendingTemplate
 }
 
 export type WorkerApiToken = {
@@ -2348,6 +2350,18 @@ export type WorkerGitDeployment = {
   claimedAt: string | null
   finishedAt: string | null
   updatedAt: string | null
+}
+
+export type WorkerPendingTemplate = {
+  name: string
+  attemptId: string
+  deploy: {
+    method: 'POST'
+    path: string
+    body: {
+      attemptId: string
+    }
+  }
 }
 
 export type WorkerVersion = {

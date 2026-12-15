@@ -700,6 +700,33 @@ export const Project = named(
   })
 )
 
+export const DeploymentStatePointer = named(
+  'DeploymentStatePointer',
+  z.looseObject({
+    revision: z.number().int(),
+    path: z
+      .string()
+      .describe(
+        'Worker deployment-state URL carrying the exact `?revision=` query; poll it until `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed version, or until the publication reaches a failed state.'
+      ),
+  }),
+  'Pointer to the publication/readiness poll for a deployment mutation.'
+)
+
+export const WorkerPendingTemplate = named(
+  'WorkerPendingTemplate',
+  z.looseObject({
+    name: z.string(),
+    attemptId: z.string(),
+    deploy: z.looseObject({
+      method: z.literal('POST'),
+      path: z.string().describe('Concrete template-deployment URL for this Worker.'),
+      body: z.looseObject({ attemptId: z.string() }),
+    }),
+  }),
+  'Stored template creation attempt and the exact call required to finish it.'
+)
+
 export const Worker = named(
   'Worker',
   z.looseObject({
@@ -708,13 +735,13 @@ export const Worker = named(
     clusterId: z.string(),
     name: z.string(),
     runtime: z.string(),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
     activeVersionId: z.string().nullable(),
     entrypoint: z.string(),
     compatibilityDate: z.string(),
     statusReason: z.string().nullable(),
     deployedAt: timestamp,
-    pendingTemplate: z.looseObject({ name: z.string(), attemptId: z.string() }).optional(),
+    pendingTemplate: WorkerPendingTemplate.optional(),
   })
 )
 
@@ -2925,7 +2952,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'Unlike other Worker operations, the team is supplied in the request body as `teamId`. With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'When `template` is used, the returned Worker has status `PENDING_TEMPLATE` and `pendingTemplate.deploy` is the exact template-deployment call required to finish creation. ' +
       'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
@@ -3039,6 +3067,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
     }),
   },
   [`POST ${W}/deploy-source`]: {
@@ -3049,7 +3080,8 @@ export const contracts: Record<string, OperationContract> = {
       'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
-      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+      '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
+      'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',
     body: deploySourceInput,
     status: 201,
     alsoStatus: [200],
@@ -3058,6 +3090,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
       bundleDigest: z.string(),
     }),
   },
@@ -3065,11 +3100,16 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Deploy a Worker created from a template',
     description:
       'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
-      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` ' +
+      'until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.',
     body: templateDeploymentBody,
     status: 201,
     alsoStatus: [200],
-    response: z.looseObject({ versionId: z.string(), revision }),
+    response: z.looseObject({
+      versionId: z.string(),
+      revision: z.number().int(),
+      deploymentState: DeploymentStatePointer,
+    }),
   },
   [`POST ${W}/assets/objects`]: {
     summary: 'Upload one static-asset object for a Worker',
@@ -3126,6 +3166,9 @@ export const contracts: Record<string, OperationContract> = {
       versionId: z.string(),
       activated: z.literal(true),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when activation published that cell revision.'
+      ),
     }),
   },
   // -------------------------------------------------------- vars/secrets
@@ -6038,7 +6081,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
     description:
       'With `revision`, the publication row of exactly that revision (404 when unknown); ' +
-      'without it, `publication` is null and only the active version is reported.',
+      'without it, `publication` is null. `readiness` always describes the newest applied cell publication, ' +
+      'independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains ' +
+      'this Worker with at least one enabled verified route and reports no failure targeting it. ' +
+      '`hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.',
     response: z.looseObject({
       workerId: z.string(),
       activeVersionId: z.string().nullable(),
@@ -6049,6 +6095,12 @@ export const contracts: Record<string, OperationContract> = {
           publishedById: z.string().nullable(),
         })
         .nullable(),
+      readiness: z.looseObject({
+        publicationRevision: z.number().int().nullable(),
+        versionId: z.string().nullable(),
+        routeCount: z.number().int().nonnegative(),
+        hostnameReady: z.boolean(),
+      }),
     }),
   },
   [`GET ${W}/api-tokens`]: {

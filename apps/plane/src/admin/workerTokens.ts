@@ -4,6 +4,7 @@ import { auditHint } from '../audit.js'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, workerId } from './context.js'
+import { ackFailureTargetsWorker, workerDeploymentInEnvelope } from '../deploymentState.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -92,18 +93,43 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
   }
   app.get(base + '/deployment-state', async (c) => {
     const { id, cell, activeVersionId } = await target(c)
+    const team = c.req.param('teamId')!
     const rev = parse(z.coerce.number().int().positive().safe().optional(), c.req.query('revision'))
+    const publicationColumns =
+      'revision, ack_status as "ackStatus", published_by_id as "publishedById"'
     let publication = null
     if (rev !== undefined) {
       const [row] = await rows(
         deps,
-        'select ack_status as "ackStatus", published_by_id as "publishedById" from plane_publications where cell_id=$1 and worker_id=$2 and revision=$3',
+        `select ${publicationColumns} from plane_publications where cell_id=$1 and worker_id=$2 and revision=$3`,
         [cell, id, rev]
       )
       if (!row) throw new OfControlError(404, 'Worker publication not found')
-      publication = { revision: rev, ...row }
+      publication = { ...row, revision: Number(row.revision) }
     }
-    return c.json({ data: { workerId: id, activeVersionId, publication } })
+    const [applied] = await rows(
+      deps,
+      `select revision, envelope, ack_tenant_failures as failures
+         from plane_publications
+        where cell_id=$1 and ack_status='APPLIED'
+        order by revision desc limit 1`,
+      [cell]
+    )
+    const appliedWorker = applied ? workerDeploymentInEnvelope(applied.envelope, id) : null
+    const applyFailed = applied ? ackFailureTargetsWorker(applied.failures, team, id) : false
+    return c.json({
+      data: {
+        workerId: id,
+        activeVersionId,
+        publication,
+        readiness: {
+          publicationRevision: applied ? Number(applied.revision) : null,
+          versionId: appliedWorker?.versionId ?? null,
+          routeCount: appliedWorker?.routeCount ?? 0,
+          hostnameReady: appliedWorker !== null && appliedWorker.routeCount > 0 && !applyFailed,
+        },
+      },
+    })
   })
   app.get(base + '/api-tokens', async (c) => {
     requireMasterToken(c, deps)

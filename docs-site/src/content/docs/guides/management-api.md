@@ -130,7 +130,7 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"teamId":"'$TEAM'","name":"hello","compatibilityDate":"2025-01-01"}'
 ```
 
-The body is strict (unknown fields are rejected). Optional fields include `entrypoint`, `template` (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow`, `queue` — every template requires a `creationKey` UUID) and `git`. A worker id that already exists in another cell returns `409`.
+The body is strict (unknown fields are rejected). Unlike worker-scoped routes, the team is in the body as `teamId`. Optional fields include `entrypoint`, `template` (`hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow`, `queue` — every template requires a client-generated `creationKey` UUID used for create idempotency) and `git`. A worker id that already exists in another cell returns `409`. A template create leaves the worker at status `PENDING_TEMPLATE`; its `pendingTemplate.deploy` object is the exact template-deployment call required to finish it.
 
 ### 4. Deploy module source
 
@@ -140,14 +140,14 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"mainModule":"index.js","modules":[{"name":"index.js","type":"esModule","text":"export default { fetch: () => new Response(\"hi\") }"}],"activate":true,"publish":true}'
 ```
 
-Returns `{version, created, activated, revision, bundleDigest}` with status `201` if a version was created.
+Returns `{version, created, activated, revision, bundleDigest, deploymentState}` with status `201` if a version was created. When `deploymentState` is present, poll its `path`; `readiness.hostnameReady` becomes true after the cell applies a publication containing the Worker and an enabled verified route. `readiness.versionId` identifies the served version and `readiness.routeCount` distinguishes a Worker with no ingress route from one still converging. On a redeploy, wait for both `hostnameReady` and a `versionId` match with the new version: the old version can already be ready.
 
 ### 5. Activate (roll back to) a version
 
 ```sh
 curl -sS -X POST -H "$AUTH" \
   $PLANE/api/v1/cells/$CELL/teams/$TEAM/workers/hello/versions/$VERSION/activate
-# {"data":{"workerId":"acme:hello","versionId":"...","activated":true,"revision":13}}
+# {"data":{"workerId":"acme:hello","versionId":"...","activated":true,"revision":13,"deploymentState":{"revision":13,"path":"/api/v1/cells/<cell>/teams/<team>/workers/hello/deployment-state?revision=13"}}}
 ```
 
 ### 6. Claim a hostname
