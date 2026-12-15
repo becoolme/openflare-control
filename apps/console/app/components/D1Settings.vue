@@ -42,19 +42,37 @@ const base = computed(
 const writer = ref<WriterState | null>(null)
 const lastPromotion = ref<PromotionRow | null>(null)
 const writerError = ref('')
+const writerLoading = ref(true)
+let writerSeq = 0
 async function loadWriter() {
+  const mine = ++writerSeq
+  const forBase = base.value
+  writerLoading.value = true
   writerError.value = ''
   try {
     const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(
-      `${base.value}/promotions`
+      `${forBase}/promotions`
     )
+    if (mine !== writerSeq || forBase !== base.value) return
     writer.value = d.writer
     lastPromotion.value = d.promotions[0] ?? null
   } catch (e) {
-    writerError.value = e instanceof Error ? e.message : String(e)
+    if (mine === writerSeq && forBase === base.value)
+      writerError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (mine === writerSeq) writerLoading.value = false
   }
 }
-watch(base, () => void loadWriter(), { immediate: true })
+watch(
+  base,
+  () => {
+    // A different database must not keep showing the previous writer.
+    writer.value = null
+    lastPromotion.value = null
+    void loadWriter()
+  },
+  { immediate: true }
+)
 
 const promoteOpen = ref(false)
 const promoteReason = ref('')
@@ -185,7 +203,11 @@ const fmtTime = (iso: string | null | undefined) =>
       <div v-if="writerError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
         writerError
       }}</div>
-      <div v-else-if="writer" class="d1s-kv">
+      <UiSkeletonRows v-else-if="writerLoading && !writer" :rows="2" :cols="2" />
+      <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status"
+        >Writer state unavailable.</div
+      >
+      <div v-else class="d1s-kv">
         <UiKeyValueRow label="Epoch" value-class="mono">{{ writer.epoch }}</UiKeyValueRow>
         <UiKeyValueRow
           label="Address"
