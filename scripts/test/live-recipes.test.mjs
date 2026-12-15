@@ -143,6 +143,26 @@ test('metric sum assertions run end to end through a live recipe metric step', a
   await assert.rejects(() => run([]))
 })
 
+test('container cgroup scenario creates the container with a complete create body', async () => {
+  // Regression guard for the defect that kept this scenario from ever
+  // passing: the create body omitted the required `instance` field, so
+  // the plane rejected the create before any cgroup sample existed.
+  // The strict release lane proved the full body live; this keeps the
+  // declared shape honest in fast local checks.
+  const { readFileSync } = await import('node:fs')
+  const scenarios = JSON.parse(
+    readFileSync(new URL('../../contract/metric-scenarios.v1.json', import.meta.url), 'utf8')
+  ).scenarios
+  const scenario = scenarios.find((s) => s.id === 'metrics.container.real-cgroup-sample')
+  assert.ok(scenario, 'container cgroup scenario must be declared')
+  const create = scenario.recipe.find((s) => s.id === 'create-container')
+  assert.equal(create.op, 'api')
+  assert.equal(typeof create.body.instance, 'string')
+  assert.ok(create.body.instance.length > 0, 'create body must name an instance preset')
+  assert.equal(create.body.image, '{{containerImage}}')
+  assert.deepEqual(create.body.ports, [{ name: 'http', containerPort: 80 }])
+})
+
 test('sumEqual is a metric-only assertion with a finite expected total', () => {
   const metric = (assertions) => ({ recipe: [{ id: 'm', op: 'metric', assertions }] })
   validateLiveRecipe(metric([{ path: 'points[].n', op: 'sumEqual', value: 3, proof: 'event' }]))
