@@ -975,8 +975,14 @@ The route streams the stored gzip tar through a bounded parser and captures only
 the detector's allowlisted root files plus the root `Dockerfile`; it never
 extracts the archive to disk. Malformed input is `400 OF_BUILD_CONTEXT_INVALID`
 and an archive that exceeds the expanded-byte or entry caps is
-`413 OF_BUILD_CONTEXT_TOO_LARGE`. Pinned by `containerUploads.e2e.test.ts`,
-`containerUploadDetection.test.ts` and `authz.e2e.test.ts`.
+`413 OF_BUILD_CONTEXT_TOO_LARGE`. The inflation work itself is bounded: previews
+run under process-wide, per-principal and per-team concurrency caps (excess
+previews refuse `429 OF_BUILD_CONTEXT_DETECTION_BUSY`), one preview has an
+overall deadline (`504 OF_BUILD_CONTEXT_TIMEOUT`), and a client disconnect
+cancels the inspection (`499 OF_BUILD_CONTEXT_CANCELLED`) — the bounds are
+deployment configuration (`PLANE_CONTAINER_UPLOAD_DETECTION_*`), not caller
+input. Pinned by `containerUploads.e2e.test.ts`, `containerUploadDetection.test.ts`,
+`admin/containerUploads.test.ts` and `authz.e2e.test.ts`.
 
 ## Container exec
 
