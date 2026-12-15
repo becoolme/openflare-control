@@ -11,7 +11,16 @@ import { Readable } from 'node:stream'
 import { OfControlError } from 'openflare-control'
 import type { Pool, PoolClient } from 'pg'
 import { containerName } from '../containerSpec.js'
-import { ContainerUploadArchiveError, detectUploadedAppBuild } from '../containerUploadDetection.js'
+import {
+  ContainerUploadArchiveError,
+  ContainerUploadDetectionAbortedError,
+  detectUploadedAppBuild,
+} from '../containerUploadDetection.js'
+import {
+  assertContainerUploadDetectionTimeoutMs,
+  createContainerUploadDetectionLimiter,
+  DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS,
+} from '../containerUploadDetectionLimiter.js'
 import {
   CONTAINER_UPLOAD_ID_SHAPE,
   ContainerUploadTooLargeError,
@@ -21,7 +30,15 @@ import {
 } from '../containerUploadStore.js'
 import type { Context } from 'hono'
 import type { AuditActor } from '../audit.js'
-import { type AdminDeps, iso, parse, requireTeam, s, withAdvisoryLocks } from './context.js'
+import {
+  type AdminDeps,
+  iso,
+  opSubmitter,
+  parse,
+  requireTeam,
+  s,
+  withAdvisoryLocks,
+} from './context.js'
 import { writeAudit } from './standaloneContainers.js'
 import {
   emitImageBuildMetrics,
@@ -355,6 +372,19 @@ export async function storeContainerUpload(
 }
 
 export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
+  // One limiter per registration: the plane registers these routes once, so
+  // the bound is process-wide there, while tests wiring a fresh app get a
+  // fresh bound instead of leaking slots between apps.
+  const detectionLimiter =
+    deps.imageBuilds?.detectionPreviewLimiter ??
+    createContainerUploadDetectionLimiter({
+      maxConcurrent: deps.imageBuilds?.detectionPreviewMaxConcurrent,
+      maxPerPrincipal: deps.imageBuilds?.detectionPreviewMaxPerPrincipal,
+      maxPerTeam: deps.imageBuilds?.detectionPreviewMaxPerTeam,
+    })
+  const detectionTimeoutMs =
+    deps.imageBuilds?.detectionPreviewTimeoutMs ?? DEFAULT_CONTAINER_UPLOAD_DETECTION_TIMEOUT_MS
+  assertContainerUploadDetectionTimeoutMs(detectionTimeoutMs)
   // Read-only build availability. The console uses it to explain the upload
   // CLI command on New app, and a client can read the limits before it packs
   // a context. `enabled` is the plane-wide flag that gates uploads and
@@ -459,22 +489,86 @@ export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
         )
       }
 
-      const source = await store.open(s(String(row.storage_key)))
-      if (!source) {
+      // Bound the inflation work before opening the stored object: a preview
+      // streams up to the detector's decompressed cap through gunzip on this
+      // process, and the same object can be re-previewed for its whole TTL.
+      // Excess previews refuse immediately (429) instead of queueing behind
+      // CPU-bound work; the per-principal and per-team caps keep one
+      // credential from taking every process-wide slot.
+      const submitter = opSubmitter(c)
+      const principal = submitter.id ? `${submitter.kind}:${submitter.id}` : `team:${team}`
+      const lease = detectionLimiter.tryAcquire({ principal, team })
+      if (!lease) {
+        c.header('Retry-After', '1')
         throw new OfControlError(
-          410,
-          'Build context upload has expired',
-          'OF_BUILD_CONTEXT_EXPIRED'
+          429,
+          'Too many concurrent detection previews; retry shortly',
+          'OF_BUILD_CONTEXT_DETECTION_BUSY'
         )
       }
+
+      // One controller carries both cancellation sources into the detector:
+      // the overall deadline and the HTTP client disconnecting. `timedOut`
+      // is the only thing that tells them apart when the detector reports
+      // the cancellation, so a client that simply goes away is not reported
+      // as a server-side timeout (or as a malformed archive).
+      const controller = new AbortController()
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, detectionTimeoutMs)
+      timer.unref?.()
+      const clientSignal = c.req.raw.signal
+      const forwardClientAbort = () => controller.abort(clientSignal.reason)
+      const abortedPreviewError = (): OfControlError =>
+        timedOut
+          ? new OfControlError(
+              504,
+              'Build context detection preview did not complete in time',
+              'OF_BUILD_CONTEXT_TIMEOUT'
+            )
+          : new OfControlError(
+              499,
+              'Build context detection preview was cancelled',
+              'OF_BUILD_CONTEXT_CANCELLED'
+            )
       try {
-        return c.json({ data: await detectUploadedAppBuild(source) })
-      } catch (error) {
-        if (!(error instanceof ContainerUploadArchiveError)) throw error
-        if (error.failure === 'too-large') {
-          throw new OfControlError(413, error.message, 'OF_BUILD_CONTEXT_TOO_LARGE')
+        if (clientSignal.aborted) forwardClientAbort()
+        else clientSignal.addEventListener('abort', forwardClientAbort, { once: true })
+        if (controller.signal.aborted) throw abortedPreviewError()
+
+        const source = await store.open(s(String(row.storage_key)))
+        if (!source) {
+          throw new OfControlError(
+            410,
+            'Build context upload has expired',
+            'OF_BUILD_CONTEXT_EXPIRED'
+          )
         }
-        throw new OfControlError(400, error.message, 'OF_BUILD_CONTEXT_INVALID')
+        if (controller.signal.aborted) {
+          source.destroy()
+          throw abortedPreviewError()
+        }
+        try {
+          return c.json({
+            data: await detectUploadedAppBuild(source, { signal: controller.signal }),
+          })
+        } catch (error) {
+          if (error instanceof ContainerUploadDetectionAbortedError) {
+            throw abortedPreviewError()
+          }
+          if (controller.signal.aborted) throw abortedPreviewError()
+          if (!(error instanceof ContainerUploadArchiveError)) throw error
+          if (error.failure === 'too-large') {
+            throw new OfControlError(413, error.message, 'OF_BUILD_CONTEXT_TOO_LARGE')
+          }
+          throw new OfControlError(400, error.message, 'OF_BUILD_CONTEXT_INVALID')
+        }
+      } finally {
+        clearTimeout(timer)
+        clientSignal.removeEventListener('abort', forwardClientAbort)
+        lease.release()
       }
     }
   )
