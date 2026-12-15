@@ -959,15 +959,6 @@
       "runtimeSchemas": []
     },
     {
-      "id": "websockets",
-      "owner": "websockets",
-      "api": [],
-      "bindings": [],
-      "runtime": [],
-      "inventory": ["websockets"],
-      "runtimeSchemas": []
-    },
-    {
       "id": "worker-loader",
       "owner": "worker-loader",
       "api": [],
@@ -1015,7 +1006,7 @@
       ],
       "bindings": [],
       "runtime": ["Json"],
-      "inventory": [],
+      "inventory": ["websockets"],
       "runtimeSchemas": [
         "WorkerDesired",
         "PreviewDesired",
@@ -1064,8 +1055,8 @@
         "tail-workers",
         "unsafe-eval",
         "vectorize",
-        "websockets",
         "worker-loader",
+        "workers",
         "workflows"
       ],
       "integrated-metrics": ["r2", "usage"],

@@ -490,7 +490,20 @@ The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The p
 For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and read `GET /metrics` over loopback or a private network. `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) bounds the lookback and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000) bounds the response. The endpoint is disabled when the token is unset. Naming, label handling and a scrape example are in [observability/prometheus.md](observability/prometheus.md).
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
-run. Publication pruning deletes terminal rows beyond the newest N per cell and
+run. It is intentionally API-only operator automation for an exceptional manual
+sweep; the normal operator entry points are the in-process sweep and the
+`src/maintain.ts` cron command above, and the console does not duplicate that
+destructive action. An operator with the master token invokes it explicitly:
+
+```sh
+curl -fsS -X POST \
+  -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"keepPerCell":20,"logRetentionDays":7,"opsRetentionDays":30}' \
+  "$PLANE_URL/api/v1/maintenance/prune"
+```
+
+Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
