@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono'
 import { randomUUID } from 'node:crypto'
+import { OfControlError } from 'openflare-control'
 import { withAdvisoryLocks } from '../admin/context.js'
 import {
   DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
@@ -81,6 +82,220 @@ function volumeAckError(error: unknown, result: unknown): string | null {
   return code || message ? `${code}${code && message ? ': ' : ''}${message}` : null
 }
 
+/**
+ * Cell pull page contract shared with the cell controller (which asks for
+ * 64 ops per tick): `?limit=` is optional, defaults to 64, accepts 1..100,
+ * and values above 100 clamp to the hard cap of 100. Anything that is not a
+ * plain positive integer (`0`, negatives, floats, non-numeric text) is a
+ * 400 — a silently ignored limit is what let a page of deferred ops starve
+ * unrelated new work behind the plane's old fixed first-100 window.
+ */
+export const CELL_OPS_PULL_DEFAULT_LIMIT = 64
+export const CELL_OPS_PULL_MAX_LIMIT = 100
+
+export function parseCellOpsPullLimit(raw: string | null | undefined): number {
+  if (raw === null || raw === undefined) return CELL_OPS_PULL_DEFAULT_LIMIT
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new OfControlError(
+      400,
+      `Invalid limit: expected an integer between 1 and ${CELL_OPS_PULL_MAX_LIMIT}`
+    )
+  }
+  const parsed = Number(raw)
+  if (parsed < 1) {
+    throw new OfControlError(
+      400,
+      `Invalid limit: expected an integer between 1 and ${CELL_OPS_PULL_MAX_LIMIT}`
+    )
+  }
+  return Math.min(parsed, CELL_OPS_PULL_MAX_LIMIT)
+}
+
+/**
+ * How many pending ops (metadata only, never payloads) one pull scans per
+ * bucket before selecting a page. The scan bounds the work a pull does over
+ * a large backlog and is the agreed visibility window: an undelivered op
+ * inside a scan window is picked fairly on the next pull (below), and an op
+ * beyond the window enters it after at most
+ * `ceil(scan / first-claim quota)` pulls, because every pull claims a full
+ * first-claim quota out of the window (claimed ops leave the
+ * never-delivered bucket even when the cell defers them).
+ */
+function cellOpsPullScanLimit(limit: number): number {
+  return Math.min(1024, Math.max(256, limit * 8))
+}
+
+/**
+ * Ordering group for per-resource write order: ops that share a group must
+ * reach the cell in seq order (see the prefix rule in
+ * `selectCellOpsPullPage`). The worker scopes the resource — the same
+ * workflow/schedule name on two workers is two resources — and an op with
+ * neither worker nor resource carries no plane-known ordering coupling, so
+ * it forms a group of one rather than serialising against every other
+ * unscoped op.
+ */
+export function cellOpsResourceGroupKey(
+  workerId: string | null | undefined,
+  resourceKey: string | null | undefined,
+  opId: string
+): string {
+  const worker = workerId ?? ''
+  const resource = resourceKey ?? ''
+  if (resource) return `${worker}\u0000${resource}`
+  if (worker) return `${worker}\u0000`
+  return `\u0000op:${opId}`
+}
+
+/** One pending op as the pull selector sees it (metadata only). */
+export interface CellOpsPullCandidate {
+  id: string
+  seq: number
+  kind: string
+  groupKey: string
+  /** Delivery state: `delivered_at` set means the cell was offered this op
+   * at least once and has not acked it (running in the background, deferred
+   * by its executor, spawned, or executed with a failed ack POST). */
+  delivered: boolean
+  lastDeliveredAtMs: number | null
+}
+
+/**
+ * Select one pull page from candidate metadata.
+ *
+ * First claims (never delivered) and re-checks (delivered at least once,
+ * still PENDING) are separate buckets. Re-checks are how the cell polls
+ * long-running ops and replays outcomes whose ack POST failed, so they must
+ * keep flowing — but a page full of deferred volume backups must not crowd
+ * out new work, so first claims reserve three quarters of the page
+ * (`ceil(3/4 * limit)`; re-checks get the rest, plus any slots the other
+ * bucket cannot fill). Within each bucket, picks round-robin by op kind
+ * first and by resource group second (earliest seq wins ties), so one busy
+ * kind or one busy resource cannot take the whole bucket either. Re-checks
+ * additionally rotate by least-recently delivered, so every waiting op is
+ * re-offered regularly instead of the same front of the queue every tick.
+ *
+ * Per-resource write order is a hard constraint over the candidate union:
+ * an op is pickable only when the next-earlier candidate for its group has
+ * already been picked into this page (transitively, every earlier candidate
+ * for the group is in the page ahead of it). A later write for a resource
+ * therefore never reaches the cell in a page that skips its still-pending
+ * predecessor, while unrelated resources are unaffected. The returned page
+ * is sorted by seq, which is the order the cell executes within a tick.
+ */
+export function selectCellOpsPullPage(
+  candidates: readonly CellOpsPullCandidate[],
+  limit: number
+): CellOpsPullCandidate[] {
+  const pageSize = Math.min(
+    Math.max(Math.trunc(limit) || CELL_OPS_PULL_DEFAULT_LIMIT, 1),
+    CELL_OPS_PULL_MAX_LIMIT
+  )
+  // The candidate union may repeat an op (several scans feed it); keep one.
+  const unique: CellOpsPullCandidate[] = []
+  const seenIds = new Set<string>()
+  for (const candidate of candidates) {
+    if (seenIds.has(candidate.id)) continue
+    seenIds.add(candidate.id)
+    unique.push(candidate)
+  }
+  // Immediate predecessor per group (next-lower seq candidate). An op is
+  // pickable iff its predecessor is none or already picked — picking is
+  // only ever done through that gate, so the whole earlier prefix of the
+  // group is in the page before any later op joins it.
+  const predecessor = new Map<string, string | null>()
+  const byGroup = new Map<string, CellOpsPullCandidate[]>()
+  for (const candidate of unique) {
+    const group = byGroup.get(candidate.groupKey)
+    if (group) group.push(candidate)
+    else byGroup.set(candidate.groupKey, [candidate])
+  }
+  for (const group of byGroup.values()) {
+    group.sort((a, b) => a.seq - b.seq)
+    group.forEach((candidate, index) => {
+      predecessor.set(candidate.id, index === 0 ? null : (group[index - 1]?.id ?? null))
+    })
+  }
+
+  const picked = new Set<string>()
+  const page: CellOpsPullCandidate[] = []
+  const isPickable = (candidate: CellOpsPullCandidate): boolean => {
+    const pred = predecessor.get(candidate.id)
+    return pred === null || pred === undefined || picked.has(pred)
+  }
+  const take = (candidate: CellOpsPullCandidate): void => {
+    picked.add(candidate.id)
+    page.push(candidate)
+  }
+
+  const compareKeys = (a: readonly number[], b: readonly number[]): number => {
+    for (let i = 0; i < a.length; i++) {
+      const av = a[i] ?? 0
+      const bv = b[i] ?? 0
+      if (av !== bv) return av - bv
+    }
+    return 0
+  }
+
+  // Fair pick loop for one bucket. `keyOf` ranks candidates with the counts
+  // of already-picked ops of the same kind/group in this bucket, so each
+  // pick evens the counts out before seq order decides anything.
+  const pickBucket = (
+    delivered: boolean,
+    quota: number,
+    kindCounts: Map<string, number>,
+    keyOf: (candidate: CellOpsPullCandidate, kindCount: number, groupCount: number) => number[]
+  ): void => {
+    const groupCounts = new Map<string, number>()
+    let taken = 0
+    while (taken < quota && page.length < pageSize) {
+      let best: CellOpsPullCandidate | null = null
+      let bestKey: readonly number[] | null = null
+      for (const candidate of unique) {
+        if (candidate.delivered !== delivered || picked.has(candidate.id)) continue
+        if (!isPickable(candidate)) continue
+        const key = keyOf(
+          candidate,
+          kindCounts.get(candidate.kind) ?? 0,
+          groupCounts.get(candidate.groupKey) ?? 0
+        )
+        if (bestKey === null || compareKeys(key, bestKey) < 0) {
+          best = candidate
+          bestKey = key
+        }
+      }
+      if (!best) return
+      take(best)
+      kindCounts.set(best.kind, (kindCounts.get(best.kind) ?? 0) + 1)
+      groupCounts.set(best.groupKey, (groupCounts.get(best.groupKey) ?? 0) + 1)
+      taken++
+    }
+  }
+
+  const firstKindCounts = new Map<string, number>()
+  const recheckKindCounts = new Map<string, number>()
+  const firstKey = (
+    candidate: CellOpsPullCandidate,
+    kindCount: number,
+    groupCount: number
+  ): number[] => [kindCount, groupCount, candidate.seq]
+  const recheckKey = (candidate: CellOpsPullCandidate, kindCount: number): number[] => [
+    kindCount,
+    candidate.lastDeliveredAtMs ?? -1,
+    candidate.seq,
+  ]
+
+  const firstClaimQuota = Math.ceil((pageSize * 3) / 4)
+  pickBucket(false, firstClaimQuota, firstKindCounts, firstKey)
+  pickBucket(true, pageSize - firstClaimQuota, recheckKindCounts, recheckKey)
+  // Fill unused slots from whichever bucket still has pickable candidates
+  // (a blocked first claim may also have been unblocked by the re-check
+  // phase picking its group's predecessor).
+  pickBucket(false, pageSize, firstKindCounts, firstKey)
+  pickBucket(true, pageSize, recheckKindCounts, recheckKey)
+
+  return page.sort((a, b) => a.seq - b.seq)
+}
+
 export function registerCellOpsReadRoutes(
   app: Hono,
   deps: AppDeps,
@@ -90,17 +305,83 @@ export function registerCellOpsReadRoutes(
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      const limit = parseCellOpsPullLimit(c.req.query('limit'))
       await expireContainerExecs(deps.pool)
-      const { rows } = await deps.pool.query(
-        `select id, seq, worker_id, resource_key, kind, payload, expires_at
-           from plane_cell_ops
-          where cell_id=$1 and status='PENDING'
+      // Selection runs over bounded metadata scans (no payloads): first
+      // claims by seq, re-checks least-recently delivered first (rotation),
+      // plus re-checks by seq so a group's earliest waiting op is always a
+      // known predecessor for the per-resource prefix rule. The marking
+      // UPDATE below returns the full rows for exactly the picked page, so
+      // payloads are only read for ops the cell is actually offered.
+      const scanLimit = cellOpsPullScanLimit(limit)
+      const candidateColumns =
+        'id, seq, kind, worker_id, resource_key, delivered_at, last_delivered_at'
+      const eligible = `cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
             and (not_before is null or not_before <= now())
-            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')
-          order by seq limit 100`,
-        [cellId]
-      )
+            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')`
+      const [firstClaims, rechecksByAge, rechecksBySeq] = await Promise.all([
+        deps.pool.query(
+          `select ${candidateColumns} from plane_cell_ops
+            where ${eligible} and delivered_at is null
+            order by seq limit $2`,
+          [cellId, scanLimit]
+        ),
+        deps.pool.query(
+          `select ${candidateColumns} from plane_cell_ops
+            where ${eligible} and delivered_at is not null
+            order by last_delivered_at asc nulls first, seq limit $2`,
+          [cellId, scanLimit]
+        ),
+        deps.pool.query(
+          `select ${candidateColumns} from plane_cell_ops
+            where ${eligible} and delivered_at is not null
+            order by seq limit $2`,
+          [cellId, scanLimit]
+        ),
+      ])
+      const candidates: CellOpsPullCandidate[] = [
+        ...firstClaims.rows,
+        ...rechecksByAge.rows,
+        ...rechecksBySeq.rows,
+      ].map((r) => ({
+        id: String(r.id),
+        seq: Number(r.seq),
+        kind: String(r.kind),
+        groupKey: cellOpsResourceGroupKey(
+          (r.worker_id as string | null) ?? null,
+          (r.resource_key as string | null) ?? null,
+          String(r.id)
+        ),
+        delivered: r.delivered_at !== null && r.delivered_at !== undefined,
+        lastDeliveredAtMs: r.last_delivered_at ? new Date(r.last_delivered_at).getTime() : null,
+      }))
+      const page = selectCellOpsPullPage(candidates, limit)
+      // Delivery is the claim: stamp first/last delivery and return the
+      // full rows in the same statement (the status guard drops any op a
+      // concurrent ack finished between the scan and this update). Ops in
+      // the page leave the never-delivered bucket here, which is what
+      // keeps the first-claim window moving past deferred ops.
+      const rows: {
+        id: string
+        seq: number | string
+        worker_id: string | null
+        resource_key: string | null
+        kind: string
+        payload: unknown
+        expires_at: string | Date | null
+      }[] = []
+      if (page.length) {
+        const marked = await deps.pool.query(
+          `update plane_cell_ops
+              set delivered_at = coalesce(delivered_at, now()), last_delivered_at = now()
+            where cell_id=$1 and status='PENDING' and id = any($2::text[])
+            returning id, seq, worker_id, resource_key, kind, payload, expires_at`,
+          [cellId, page.map((candidate) => candidate.id)]
+        )
+        rows.push(...(marked.rows as typeof rows))
+        rows.sort((a, b) => Number(a.seq) - Number(b.seq))
+      }
       const volumeOps = rows.filter((r) => r.kind === VOLUME_BACKUP_OP_KIND).map((r) => r.id)
       if (volumeOps.length) {
         // Delivered to the cell: the backup is now in its hands.

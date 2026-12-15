@@ -1122,6 +1122,22 @@ create index if not exists plane_cell_ops_status_created on plane_cell_ops (stat
 -- own gate; NULL means deliverable as soon as it is PENDING.
 alter table plane_cell_ops add column if not exists not_before timestamptz;
 
+-- Cell pull delivery tracking: `delivered_at` is the first time the plane
+-- offered the op to its cell, `last_delivered_at` the most recent offer.
+-- A PENDING op with `delivered_at` set is a re-check (the cell started it
+-- and has not acked: running in the background, deferred, spawned, or its
+-- ack POST failed); a NULL one is a first claim. The cell-ops pull keeps
+-- the two buckets separate so a page of deferred ops cannot starve new
+-- work. Both stay NULL for ops never offered (including rows predating
+-- these columns, which read as first claims on their next pull).
+alter table plane_cell_ops add column if not exists delivered_at timestamptz;
+alter table plane_cell_ops add column if not exists last_delivered_at timestamptz;
+create index if not exists plane_cell_ops_pending_seq
+  on plane_cell_ops (cell_id, seq) where status='PENDING';
+create index if not exists plane_cell_ops_pending_redelivery
+  on plane_cell_ops (cell_id, last_delivered_at, seq)
+  where status='PENDING' and delivered_at is not null;
+
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
 -- trustworthy historical principal or completion timestamp.
