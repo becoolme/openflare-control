@@ -1093,6 +1093,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitBuild.settingsTitle': 'Git 构建变量和密钥',
   'gitBuild.settingsSubtitle': '仅注入新构建',
   'gitBuild.savedForNewBuilds': '已保存，用于新构建',
+  'gitBuild.conflictKeptEdits':
+    '已加载最新修订并保留了你的编辑——请检查后再次保存，以在最新版本之上应用这些编辑。',
+  'gitBuild.conflictRefreshFailed': '无法加载最新修订。重新加载后再保存。',
   'gitBuild.saveSettings': '保存构建设置',
   'gitBuild.variableNameAria': '构建变量名称',
   'gitBuild.variableValueAria': '构建变量值',
@@ -2288,6 +2291,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workflows.deleted': '工作流 {name} 已删除',
   'workflows.deleteTitle': '删除 {name}？',
   'workflows.deleteBody': '这会删除工作流声明及其管理操作。',
+  'workflows.deleteConflictRefreshed': '已加载最新版本——请检查后，仅当仍要删除时再次删除。',
+  'workflows.deleteConflictRefreshFailed':
+    '无法加载最新列表。再次删除将重试加载，或取消并重新打开对话框。',
+  'workflows.deleteGoneNotice': '该工作流已不在列表中，无需删除。',
 
   'workflowDetail.notFoundTitle': '未找到工作流',
   'workflowDetail.back': '← 返回工作流',

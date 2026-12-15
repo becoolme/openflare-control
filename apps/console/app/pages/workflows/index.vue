@@ -95,7 +95,9 @@ function showForm(workflow:ServiceCatalog['workflows'][number]|null){
   dialogOpen.value=true
 }
 const publication=ref<{cell:string;revision:number|null}|null>(null)
-watch(activeCell,()=>{publication.value=null;dialogOpen.value=false;rowMenu.open=false;confirmDelete.value=false})
+const deleteConflict=ref('')
+const deleteNotice=ref('')
+watch(activeCell,()=>{publication.value=null;dialogOpen.value=false;rowMenu.open=false;confirmDelete.value=false;deleteConflict.value='';deleteNotice.value=''})
 async function saved(revision:number|null){
   publication.value={cell:activeCell.value,revision}
   dialogOpen.value=false
@@ -125,7 +127,7 @@ function pickRowAction(key: string) {
   if (!it) return
   if (key === 'open') void router.push(`/workflows/${encodeURIComponent(it.name)}?workerId=${encodeURIComponent(it.workerId)}`)
   if (key === 'edit') showForm(it)
-  if (key === 'delete') confirmDelete.value = true
+  if (key === 'delete') { deleteConflict.value = ''; deleteNotice.value = ''; confirmDelete.value = true }
 }
 async function submitDelete() {
   const it = rowMenu.item
@@ -143,8 +145,34 @@ async function submitDelete() {
   )
   if (done !== undefined && cell===activeCell.value) {
     publication.value={cell,revision:done.revision}
+    deleteConflict.value = ''
     confirmDelete.value = false
     await refresh()
+    return
+  }
+  if (done === undefined && cell===activeCell.value && action.errorDetail.value?.status === 412) {
+    // The list row's etag was stale (someone else saved first). Reload the
+    // list and re-point the confirm dialog at the fresh row so a reviewed
+    // re-delete uses the current token instead of looping on the stale one.
+    const message = action.errorDetail.value.message
+    let refreshed = false
+    try {
+      await refresh()
+      refreshed = true
+    } catch {
+      refreshed = false
+    }
+    if (cell!==activeCell.value) return
+    const fresh = refreshed ? (data.value?.workflows ?? []).find((w) => w.workflowId === it.workflowId) : undefined
+    if (fresh) {
+      rowMenu.item = fresh
+      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshed')
+    } else if (refreshed) {
+      confirmDelete.value = false
+      deleteNotice.value = t('workflows.deleteGoneNotice')
+    } else {
+      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshFailed')
+    }
   }
 }
 </script>
@@ -168,6 +196,7 @@ async function submitDelete() {
     </div>
 
     <ConfigPublication v-if="publication" v-bind="publication" />
+    <p v-if="deleteNotice" role="status" data-test="workflow-delete-notice">{{ deleteNotice }}</p>
     <section class="card" style="padding: 0">
       <UiTabs style="padding: 0 10px">
         <UiTab to="/workers">{{ t('nav.Workers') }}</UiTab>
@@ -213,6 +242,7 @@ async function submitDelete() {
       <template #title>{{ t('workflows.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
       <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ t('workflows.deleteBody') }}</p>
+            <p v-if="deleteConflict" role="alert" style="color: var(--err); font-size: 13px; margin: 0" data-test="workflow-delete-conflict">{{ deleteConflict }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>

@@ -142,11 +142,17 @@ interface D1Stats {
 const errorTotal = (q: D1Stats['queries24h']) =>
   q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
+let statsSeq = 0
 async function loadStats() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++statsSeq
   try {
-    stats.value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
+    const result = await consoleApi<D1Stats>(`${path}/stats`)
+    if (seq !== statsSeq || dbPath.value !== path) return
+    stats.value = result
   } catch {
-    stats.value = null
+    if (seq === statsSeq && dbPath.value === path) stats.value = null
   }
 }
 const ago = (iso: string | null) => {
@@ -167,12 +173,19 @@ const ago = (iso: string | null) => {
 /* ---------- bound workers ---------- */
 const workers = ref<D1BoundWorker[] | null>(null)
 const workersError = ref('')
+let workersSeq = 0
 async function loadWorkers() {
+  const path = dbPath.value
+  if (!path) return
+  const seq = ++workersSeq
   workersError.value = ''
   try {
-    workers.value = (await consoleApi<{ workers: D1BoundWorker[] }>(`${dbPath.value}/workers`)).workers
+    const result = await consoleApi<{ workers: D1BoundWorker[] }>(`${path}/workers`)
+    if (seq !== workersSeq || dbPath.value !== path) return
+    workers.value = result.workers
   } catch (e) {
-    workersError.value = e instanceof Error ? e.message : String(e)
+    if (seq === workersSeq && dbPath.value === path)
+      workersError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -207,7 +220,17 @@ async function loadSchema() {
 }
 
 watch(db, () => {
-  if (!db.value) return
+  if (!db.value) {
+    // The database (or cell) changed underneath loads already in flight:
+    // invalidate them and drop the previous database's stats/workers so
+    // they are never shown as the new database's.
+    statsSeq++
+    workersSeq++
+    stats.value = null
+    workers.value = null
+    workersError.value = ''
+    return
+  }
   void loadSchema()
   void loadStats()
   void loadWorkers()

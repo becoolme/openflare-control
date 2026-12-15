@@ -89,7 +89,9 @@ const rollbackPlan = ref<ContainerRollbackPlan | null>(null)
 const rollbackEnvDiff = ref<ContainerRollbackEnvDiff | null>(null)
 const rollbackPlanError = ref<string | null>(null)
 const rollbackPlanLoading = ref(false)
+let rollbackSeq = 0
 async function openRollback(d: StandaloneDeployment) {
+  const seq = ++rollbackSeq
   target.value = d
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
@@ -99,22 +101,25 @@ async function openRollback(d: StandaloneDeployment) {
     const res = await consoleApi<{ plan: ContainerRollbackPlan; envDiff: ContainerRollbackEnvDiff }>(
       `${apiPath.value}/rollback/${encodeURIComponent(d.deploymentId)}/plan`
     )
+    if (seq !== rollbackSeq) return
     rollbackPlan.value = res.plan
     rollbackEnvDiff.value = res.envDiff
   } catch (e) {
-    rollbackPlanError.value = e instanceof Error ? e.message : String(e)
+    if (seq === rollbackSeq) rollbackPlanError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    rollbackPlanLoading.value = false
+    if (seq === rollbackSeq) rollbackPlanLoading.value = false
   }
 }
 function retryRollback() {
   if (target.value) void openRollback(target.value)
 }
 function closeRollback() {
+  rollbackSeq++
   target.value = null
   rollbackPlan.value = null
   rollbackEnvDiff.value = null
   rollbackPlanError.value = null
+  rollbackPlanLoading.value = false
 }
 async function rollback() {
   const d = target.value

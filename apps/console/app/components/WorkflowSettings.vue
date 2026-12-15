@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ServiceCatalog, WorkerInfo } from '~/composables/useConsoleApi'
+import { ConsoleApiError, type ServiceCatalog, type WorkerInfo } from '~/composables/useConsoleApi'
 const props = defineProps<{ cell: string; workflow: ServiceCatalog['workflows'][number] | null }>()
 const emit = defineEmits<{ close: []; saved: [number | null] }>()
 const existing = props.workflow
@@ -28,6 +28,14 @@ const failure = ref(duration(existing?.errorRetentionMs))
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
+const conflict = ref('')
+/** Mutable copy of the workflow's config etag: refreshed in place after a
+ *  412 so the typed edits survive for a reviewed re-save. `editingExisting`
+ *  starts as "editing a workflow from props" and flips if a create collides
+ *  with a workflow that appeared in the meantime. */
+const configEtag = ref(existing?.configEtag ?? '')
+const editingExisting = ref(!!existing)
+const workflowGone = ref(false)
 const workersError = ref('')
 const workers = ref<WorkerInfo[]>([])
 const selected = computed(() => workers.value.find((w) => w.workerId === owner.value))
@@ -60,6 +68,47 @@ async function loadWorkers() {
   }
 }
 onMounted(() => void loadWorkers())
+/** After a 412, reload the workflow's current etag from the service catalog
+ *  (matched by workflow id when editing, by worker + name when creating)
+ *  without touching the typed fields, so a reviewed re-save uses the fresh
+ *  token instead of dead-looping on the stale one. */
+async function refreshWorkflowEtag(message: string) {
+  try {
+    const catalog = await consoleApi<ServiceCatalog>(
+      '/api/v1/cells/' + encodeURIComponent(props.cell) + '/services'
+    )
+    const latest = (catalog.workflows ?? []).find((w) =>
+      existing
+        ? w.workflowId === existing.workflowId
+        : w.workerId === owner.value && w.name === name.value
+    )
+    if (!latest) {
+      if (existing) {
+        workflowGone.value = true
+        conflict.value =
+          message +
+          ' That workflow no longer exists on the server. Your edits are kept here — close this dialog and create the workflow again if you still need it.'
+      } else {
+        conflict.value =
+          message +
+          ' The matching workflow could not be found on the server. Your edits are kept here — saving again retries loading it.'
+      }
+      return
+    }
+    configEtag.value = latest.configEtag
+    const wasCreating = !existing
+    editingExisting.value = true
+    conflict.value =
+      message +
+      (wasCreating
+        ? ' A workflow with this name already exists for this worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.'
+        : ' The latest version has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.')
+  } catch {
+    conflict.value =
+      message +
+      ' The latest version could not be loaded. Your edits are kept here — saving again retries loading it.'
+  }
+}
 async function save() {
   const worker = selected.value
   if (!worker || busy.value) return
@@ -68,6 +117,7 @@ async function save() {
     return
   }
   error.value = ''
+  conflict.value = ''
   busy.value = true
   try {
     const retention =
@@ -87,8 +137,8 @@ async function save() {
         '/workflows',
       {
         method: 'POST',
-        headers: existing
-          ? { 'if-match': '"' + existing.configEtag + '"' }
+        headers: editingExisting.value
+          ? { 'if-match': '"' + configEtag.value + '"' }
           : { 'if-none-match': '*' },
         body: {
           name: name.value,
@@ -103,7 +153,13 @@ async function save() {
     )
     emit('saved', saved.revision)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    const message =
+      e instanceof ConsoleApiError ? e.serverMessage : e instanceof Error ? e.message : String(e)
+    if (e instanceof ConsoleApiError && e.status === 412) {
+      await refreshWorkflowEtag(message)
+    } else {
+      error.value = message
+    }
   } finally {
     busy.value = false
   }
@@ -186,14 +242,20 @@ async function save() {
           >Retry</UiButton
         ></p
       >
+      <p v-else-if="conflict" role="alert" class="wf-err" data-test="workflow-conflict">{{
+        conflict
+      }}</p>
       <p v-else-if="error" role="alert" class="wf-err">{{ error }}</p>
       <div class="dlg-acts"
         ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
           >Cancel</UiButton
         >
-        <UiButton type="submit" variant="primary" :disabled="loading || busy || !selected">{{
-          existing ? 'Save' : 'Create'
-        }}</UiButton></div
+        <UiButton
+          type="submit"
+          variant="primary"
+          :disabled="loading || busy || !selected || workflowGone"
+          >{{ editingExisting ? 'Save' : 'Create' }}</UiButton
+        ></div
       >
     </form>
   </UiDialog>
