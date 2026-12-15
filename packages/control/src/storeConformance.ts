@@ -119,6 +119,43 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
     },
   },
   {
+    name: 'activation supersedes the previously serving version',
+    async run(h) {
+      const worker = await h.seedWorker({ teamId: h.teamId, name: `act-${uniq()}` })
+      const first = (await h.store.createVersionWithBindings(versionInput(worker, h.createdById)))
+        .version
+      const second = (await h.store.createVersionWithBindings(versionInput(worker, h.createdById)))
+        .version
+
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersion(worker.id, first.versionId)
+      )
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersion(worker.id, second.versionId)
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, first.versionId))?.status === 'SUPERSEDED',
+        'moving activation must supersede the first version'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, second.versionId))?.status === 'ACTIVE',
+        'the selected version must be active'
+      )
+
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersion(worker.id, first.versionId)
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, first.versionId))?.status === 'ACTIVE',
+        'rollback must reactivate the first version'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, second.versionId))?.status === 'SUPERSEDED',
+        'rollback must supersede the second version'
+      )
+    },
+  },
+  {
     name: 'publications allocate monotonic revisions and latestPublication mirrors the write',
     async run(h) {
       const now = new Date()
