@@ -6,6 +6,7 @@ import type {
   GitPreviewSettingsInfo,
 } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /* Pull request previews for one project (a Worker with a git binding):
  * opt-in settings, the per-PR list, approval of fork heads, share links and
  * teardown. Everything is operator-only on the plane (`git-deploy` scope). */
@@ -60,6 +61,24 @@ const saveRisk = computed(() => {
   return ''
 })
 
+const baseline = ref('')
+function formTtlSeconds() {
+  return Math.min(90, Math.max(1, Math.round(form.ttlDays))) * 86400
+}
+function formSnapshot() {
+  return JSON.stringify({
+    enabled: form.enabled,
+    ttlSeconds: formTtlSeconds(),
+    approvalLabel: form.approvalLabel,
+    accessMode: form.accessMode,
+    allowResourceBindings: form.allowResourceBindings,
+    environment: buildVariablesSnapshot(environment.value),
+  })
+}
+const dirty = computed(
+  () => settings.value !== null && baseline.value !== '' && formSnapshot() !== baseline.value
+)
+
 function fill(next: GitPreviewSettingsInfo) {
   settings.value = next
   form.enabled = next.enabled
@@ -68,6 +87,11 @@ function fill(next: GitPreviewSettingsInfo) {
   form.accessMode = next.accessMode
   form.allowResourceBindings = next.allowResourceBindings
   environment.value = next.environment.map((v) => ({ ...v }))
+  baseline.value = formSnapshot()
+}
+
+function discardEdits() {
+  if (settings.value) fill(settings.value)
 }
 
 async function load() {
@@ -111,13 +135,31 @@ async function run(fn: () => Promise<void>, ttlValidation = false) {
 }
 
 async function toggle(event: Event) {
-  if ((event.target as HTMLDetailsElement).open) await run(load)
-  else {
+  const details = event.target as HTMLDetailsElement
+  if (details.open) {
+    if (dirty.value) {
+      if (!window.confirm(t('gitPreviews.confirmReloadDiscard'))) {
+        details.open = false
+        return
+      }
+      discardEdits()
+    }
+    await run(load)
+  } else {
     confirm.value = ''
     confirmSave.value = false
     saved.value = false
     tornDownCount.value = 0
   }
+}
+
+function closeDetails(event: MouseEvent) {
+  const details = (event.currentTarget as HTMLElement).closest('details')
+  if (!details?.open || !dirty.value) return
+  event.preventDefault()
+  if (!window.confirm(t('gitPreviews.confirmCloseDiscard'))) return
+  discardEdits()
+  details.open = false
 }
 
 function invalidateSave() {
@@ -126,6 +168,7 @@ function invalidateSave() {
   tornDownCount.value = 0
 }
 async function reloadPreviews() {
+  if (dirty.value && !window.confirm(t('gitPreviews.confirmReloadDiscard'))) return
   invalidateSave()
   await run(load)
 }
@@ -219,7 +262,7 @@ const label = (status: string) => {
 </script>
 <template>
   <details class="card pnl previews" @toggle="toggle"
-    ><summary
+    ><summary @click="closeDetails"
       ><span>{{ t('gitPreviews.title') }}</span
       ><span class="pnl-sub">{{ t('gitPreviews.subtitle') }}</span></summary
     >

@@ -786,18 +786,34 @@ maybe('api keys e2e', () => {
     expect((await call('DELETE', `/api/v1/api-keys/${id}`)).status).toBe(200)
     expect((await call('GET', '/api/v1/backups', undefined, auth)).status).toBe(401)
 
+    // A key cannot be created already expired; an existing key is expired
+    // by moving its expiry into the past, after which it stops authenticating.
+    const pastExpiry = new Date(Date.now() - 1000).toISOString()
+    expect(
+      (
+        await call('POST', '/api/v1/api-keys', {
+          label: 'expired',
+          scopes: ['*'],
+          expiresAt: pastExpiry,
+        })
+      ).status
+    ).toBe(400)
     const expiring = await call('POST', '/api/v1/api-keys', {
       label: 'expired',
       scopes: ['*'],
-      expiresAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     })
+    expect(expiring.status).toBe(201)
+    const expiringAuth = { authorization: `Bearer ${expiring.body.data.key.token}` }
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(200)
     expect(
       (
-        await call('GET', '/api/v1/backups', undefined, {
-          authorization: `Bearer ${expiring.body.data.key.token}`,
+        await call('PATCH', `/api/v1/api-keys/${expiring.body.data.key.id}`, {
+          expiresAt: pastExpiry,
         })
       ).status
-    ).toBe(401)
+    ).toBe(200)
+    expect((await call('GET', '/api/v1/backups', undefined, expiringAuth)).status).toBe(401)
   })
 
   describe('identity introspection', () => {
@@ -942,8 +958,16 @@ maybe('api keys e2e', () => {
       const expired = await call('POST', '/api/v1/api-keys', {
         label: 'expired introspectee',
         scopes: ['*'],
-        expiresAt: new Date(Date.now() - 1000).toISOString(),
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       })
+      expect(expired.status).toBe(201)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${expired.body.data.key.id}`, {
+            expiresAt: new Date(Date.now() - 1000).toISOString(),
+          })
+        ).status
+      ).toBe(200)
       expect(
         (
           await call('GET', '/api/v1/identity', undefined, {

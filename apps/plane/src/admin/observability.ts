@@ -180,6 +180,14 @@ function validateOperationsQuery(q: z.infer<typeof operationsQuery>): void {
     throw new OfControlError(400, 'since must be <= until')
   if (q.before !== undefined && !OPERATIONS_CURSOR.test(q.before))
     throw new OfControlError(400, 'Invalid operation cursor')
+  if (q.before !== undefined) {
+    // The micros prefix is compared against a Postgres bigint. A 20-digit
+    // value above the i64 maximum loses precision through `Number()` and
+    // overflows the cast — reject it as BigInt so it is a 400, not a 500.
+    const micros = q.before.slice(0, q.before.indexOf(':'))
+    if (BigInt(micros) > 9223372036854775807n)
+      throw new OfControlError(400, 'Invalid operation cursor')
+  }
 }
 
 function timestampMs(value: unknown): number | null {
@@ -291,7 +299,9 @@ function operationsSql(
   }
   if (q.before) {
     const [createdMicros, id] = q.before.split(':') as [string, string]
-    where.push(`(created_micros, id) < (${param(Number(createdMicros))}::bigint, ${param(id)})`)
+    // Pass the micros as the digit string it arrived as: routing it through
+    // `Number()` drops precision above 2^53 before the bigint cast ever runs.
+    where.push(`(created_micros, id) < (${param(createdMicros)}::bigint, ${param(id)})`)
   }
   const limit = param(q.limit + 1)
   const filterSql = where.length ? `where ${where.join(' and ')}` : ''
@@ -871,7 +881,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
         hasMore: list.length > q.limit,
         nextCursor:
           list.length > q.limit && last
-            ? `${Number(last.created_micros)}:${String(last.id)}`
+            ? `${String(last.created_micros)}:${String(last.id)}`
             : null,
       },
     })

@@ -14,11 +14,17 @@ const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
 const name = ref('')
 const source = ref('')
+const nameTouched = ref(false)
+const valueTouched = ref(false)
+const submitAttempted = ref(false)
 function edit(key: string | null) {
   confirmRemove.value = null
   original.value = key
   name.value = key ?? ''
   source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
+  nameTouched.value = false
+  valueTouched.value = false
+  submitAttempted.value = false
   editing.value = true
   emit('editing', true)
 }
@@ -51,7 +57,14 @@ const keyError = computed(() => {
     return t('jsonEditor.error.nameExists')
   return ''
 })
+const shownKeyError = computed(() =>
+  nameTouched.value || submitAttempted.value ? keyError.value : ''
+)
+const shownValueError = computed(() =>
+  valueTouched.value || submitAttempted.value ? (parsed.value.error ?? '') : ''
+)
 function apply() {
+  submitAttempted.value = true
   if (keyError.value || parsed.value.error) return
   emit('change', { ...props.values, [name.value]: parsed.value.value })
   close()
@@ -116,12 +129,13 @@ function remove(key: string) {
           class="inp mono"
           :aria-label="t('jsonEditor.nameAria')"
           :readonly="original !== null"
-          :aria-invalid="!!keyError"
-          :aria-describedby="keyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
+          :aria-invalid="!!shownKeyError"
+          :aria-describedby="shownKeyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
+          @input="nameTouched = true"
         />
         <span :id="nameHintId" class="csf-hint">{{ t('jsonEditor.nameHint') }}</span>
-        <span v-if="keyError" :id="nameErrorId" class="json-error" role="alert">{{
-          keyError
+        <span v-if="shownKeyError" :id="nameErrorId" class="json-error" role="alert">{{
+          shownKeyError
         }}</span>
       </label>
       <label class="control-field"
@@ -132,11 +146,12 @@ function remove(key: string) {
           :aria-label="t('jsonEditor.value')"
           rows="4"
           spellcheck="false"
-          :aria-invalid="!!parsed.error"
-          :aria-describedby="parsed.error ? valueErrorId : undefined"
+          :aria-invalid="!!shownValueError"
+          :aria-describedby="shownValueError ? valueErrorId : undefined"
+          @input="valueTouched = true"
         />
-        <span v-if="parsed.error" :id="valueErrorId" class="json-error" role="alert">{{
-          parsed.error
+        <span v-if="shownValueError" :id="valueErrorId" class="json-error" role="alert">{{
+          shownValueError
         }}</span>
       </label>
       <output v-if="!parsed.error" class="json-preview" :aria-label="t('jsonEditor.preview')"
@@ -147,14 +162,9 @@ function remove(key: string) {
         ><UiButton type="button" size="sm" @click="close">{{
           t('jsonEditor.cancelEdit')
         }}</UiButton>
-        <UiButton
-          type="button"
-          size="sm"
-          variant="primary"
-          :disabled="!!keyError || !!parsed.error"
-          @click="apply"
-          >{{ t('jsonEditor.apply') }}</UiButton
-        ></div
+        <UiButton type="button" size="sm" variant="primary" @click="apply">{{
+          t('jsonEditor.apply')
+        }}</UiButton></div
       >
     </div>
     <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty">{{

@@ -63,6 +63,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   created: [name: string, teamId: string]
   deployed: [deploymentId: string]
+  'busy-change': [busy: boolean]
+  'packed-context-change': [packed: boolean]
 }>()
 
 const cliCommand = computed(() =>
@@ -175,18 +177,21 @@ async function pack(input: UploadSource) {
       ...(props.maxUploadBytes !== undefined ? { maxUploadBytes: props.maxUploadBytes } : {}),
       excludeSecrets: !includeSecrets.value,
     }
+    let nextPacked: PackedBuildContext
     if ('items' in input) {
-      packed.value = await packDroppedBuildContext(input.items, options)
+      nextPacked = await packDroppedBuildContext(input.items, options)
     } else if (
       input.files.length === 1 &&
       isBuildContextArchive(input.files[0]!.path ?? input.files[0]!.name ?? '')
     ) {
-      packed.value = await packBuildContextArchive(input.files[0]!, options)
+      nextPacked = await packBuildContextArchive(input.files[0]!, options)
     } else {
-      packed.value = await packBuildContextFiles(input.files, options)
+      nextPacked = await packBuildContextFiles(input.files, options)
     }
+    if (disposed) return
+    packed.value = nextPacked
     packing.value = false
-    await analyze(packed.value)
+    await analyze(nextPacked)
   } catch (error) {
     packError.value = packingErrorMessage(error)
   } finally {
@@ -398,6 +403,8 @@ onBeforeUnmount(() => {
   stopPolling()
   if (typeof document !== 'undefined')
     document.removeEventListener('visibilitychange', onUploadVisibilityChange)
+  if (uploadBusy.value) emit('busy-change', false)
+  if (packedContextActive.value) emit('packed-context-change', false)
 })
 
 function uploadErrorMessage(error: unknown): string {
@@ -477,6 +484,7 @@ async function submit() {
         uploadProgress.value = Math.round(fraction * 100)
       }
     )
+    if (disposed) return
     const source = buildSource(upload.uploadId)
     const body =
       props.mode === 'create'
@@ -492,6 +500,7 @@ async function submit() {
       props.mode === 'create' ? containerPath : `${appPath}/deployments`,
       { method: 'POST', body }
     )
+    if (disposed) return
     const deployment = started.deployment
     if (!deployment) throw new Error('the plane did not return a deployment')
     const containerName = started.container?.name ?? name
@@ -536,6 +545,14 @@ async function submit() {
     submitting.value = false
   }
 }
+
+const uploadBusy = computed(() => packing.value || submitting.value)
+watch(uploadBusy, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
+const packedContextActive = computed(() => packed.value !== null && result.value === null)
+watch(packedContextActive, (active) => emit('packed-context-change', active), {
+  immediate: true,
+  flush: 'sync',
+})
 
 const secretLabel = computed(
   () => packed.value?.secretFiles.map((file) => file.path).join(', ') ?? ''

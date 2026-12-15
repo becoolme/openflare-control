@@ -42,6 +42,11 @@ import {
 } from '../publish.js'
 
 const workerEnvValue = z.string().superRefine((value, ctx) => {
+  // Postgres `text` cannot store NUL; without this check the value passes
+  // validation and fails as a 500 at insert instead of a field-level 400.
+  if (value.includes('\u0000')) {
+    ctx.addIssue({ code: 'custom', message: 'NUL characters are not allowed' })
+  }
   if (Buffer.byteLength(value, 'utf8') > OF_MAX_WORKER_ENV_VALUE_BYTES) {
     ctx.addIssue({
       code: 'custom',

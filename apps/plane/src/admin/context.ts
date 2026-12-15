@@ -214,7 +214,18 @@ export const MAX_JSON = 1024 * 1024
 
 export const cellId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
 export const teamId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
-export const workerName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+/**
+ * Canonical worker name (mirrors `validOfWorkerName` in openflare-control and
+ * the runtime's `valid_worker_name`): lowercase alphanumerics joined by single
+ * hyphens, at most 63 characters. The looser DNS-label shape admitted `--`
+ * (the `<worker>--<team>` hostname separator) and trailing hyphens, and such
+ * workers were silently excluded from every snapshot.
+ */
+export const workerName = z
+  .string()
+  .min(1)
+  .max(63)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 export const key = z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/)
 export const digest = z.string().regex(/^[0-9a-f]{64}$/)
 export const databaseId = z.string().regex(/^[a-z0-9]{26}$/)

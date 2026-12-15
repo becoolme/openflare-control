@@ -374,16 +374,29 @@ export const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
 
-/** Returns an error message, or null when `path` is an acceptable mount point. */
+/** Returns an error message, or null when `path` is an acceptable mount point.
+ *  Mirrors the plane's `validContainerMountPath`: 2–256 characters of ASCII
+ *  letters, digits and `._-/`, normalized, and not under a pseudo-filesystem. */
 export function mountPathError(path: string): string | null {
   if (!path.startsWith('/')) return 'Mount path must be absolute.'
   if (path === '/') return 'Mount path cannot be the root directory.'
+  if (path.length > 256) return 'Mount path must be at most 256 characters.'
+  if (!/^[A-Za-z0-9._\-/]+$/.test(path))
+    return 'Mount path may only contain ASCII letters, digits, ".", "_", "-" and "/".'
   const segments = path.slice(1).split('/')
   if (path.endsWith('/') || segments.some((s) => s === '' || s === '.' || s === '..'))
     return 'Mount path must be normalized (no trailing slash, "." or "..").'
   for (const root of FORBIDDEN_MOUNT_ROOTS)
     if (path === root || path.startsWith(`${root}/`)) return `Mount path cannot be under ${root}.`
   return null
+}
+
+/** Volume size rule shared by the create form and its validators: the plane
+ *  accepts whole gigabytes from 1 to 100. */
+export function volumeSizeError(sizeGb: number | null | undefined): string | null {
+  return !Number.isInteger(sizeGb) || sizeGb! < 1 || sizeGb! > 100
+    ? 'Enter a whole number from 1 to 100 GB.'
+    : null
 }
 
 export interface ContainerEnvEntry {
@@ -692,8 +705,8 @@ export function createErrors(d: CreateDraft): string[] {
     if (mountErr) errors.push(`${v.name || 'Volume'}: ${mountErr}`)
     if (mounts.has(v.mountPath)) errors.push(`Two volumes mount at ${v.mountPath}.`)
     mounts.add(v.mountPath)
-    if (!Number.isInteger(v.sizeGb) || v.sizeGb < 1)
-      errors.push(`Volume ${v.name} needs a size of at least 1 GB.`)
+    const sizeErr = volumeSizeError(v.sizeGb)
+    if (sizeErr) errors.push(`Volume ${v.name}: ${sizeErr}`)
   }
   return errors
 }

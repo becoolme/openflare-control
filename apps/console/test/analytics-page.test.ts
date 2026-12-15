@@ -229,7 +229,7 @@ describe('analytics engine page', () => {
     expect(api.mock.calls.length).toBe(callsAtUnmount)
   })
 
-  it('renders returned rows in a table', async () => {
+  it('renders returned rows in a labelled table and marks them stale after query edits', async () => {
     api.mockResolvedValueOnce({ opId: 'op-2' }).mockResolvedValueOnce({
       op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/a","double1":3}]' } },
     })
@@ -237,5 +237,17 @@ describe('analytics engine page', () => {
     await runQuery(page)
     expect(page.find('table').text()).toContain('/a')
     expect(page.find('[data-testid="ae-empty-result"]').exists()).toBe(false)
+    const context = page.find('[data-testid="ae-result-context"]')
+    expect(context.exists()).toBe(true)
+    expect(context.text()).toContain('my_dataset')
+    expect(context.text()).toContain('SELECT blob1, double1')
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+
+    await page.find('textarea').setValue('SELECT * FROM my_dataset LIMIT 1')
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain(
+      'dataset or SQL was edited'
+    )
+    expect(page.find('table').text()).toContain('/a')
   })
 })

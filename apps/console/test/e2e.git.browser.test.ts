@@ -306,10 +306,20 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
         { name: 'BETA', secret: false, value: 'two' },
       ])
 
-      // server-side change + an unsaved local row: Reload shows server truth
+      // server-side change + an unsaved local row: cancelling Reload keeps the
+      // draft; confirming it discards the draft and shows server truth
       await putBuildEnv(worker, [{ name: 'BETA', secret: false, value: 'three' }])
       await settings.getByRole('button', { name: 'Add build variable' }).click()
       await expect.poll(() => names.count()).toBe(2)
+      let confirmSeen = false
+      page.once('dialog', (dialog) => {
+        confirmSeen = true
+        void dialog.dismiss()
+      })
+      await settings.getByRole('button', { name: 'Reload', exact: true }).click()
+      await expect.poll(() => confirmSeen).toBe(true)
+      expect(await names.count()).toBe(2)
+      page.once('dialog', (dialog) => void dialog.accept())
       await settings.getByRole('button', { name: 'Reload', exact: true }).click()
       await expect.poll(() => names.count()).toBe(1)
       await expect

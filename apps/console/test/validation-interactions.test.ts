@@ -8,7 +8,9 @@ import TeamMonthlyUsage from '~/components/TeamMonthlyUsage.vue'
 import InputBox from '~/components/ui/InputBox.vue'
 import UiButton from '~/components/ui/Button.vue'
 import WorkerJsonVariables from '~/components/WorkerJsonVariables.vue'
+import JsonVariableEditor from '~/components/JsonVariableEditor.vue'
 import HyperdriveConnectionDialog from '~/components/HyperdriveConnectionDialog.vue'
+import BindingResourcesPage from '~/pages/binding-resources.vue'
 import { useAction } from '~/composables/useAction'
 import {
   buildHyperdriveOrigin,
@@ -116,6 +118,24 @@ describe('validation interaction regressions', () => {
       'JSON object'
     )
   })
+  it('keeps a pristine JSON variable form quiet until it is touched or submitted', async () => {
+    const wrapper = mount(JsonVariableEditor, {
+      props: { values: {} },
+      global: { components: { UiButton }, stubs: { UiBadge: true } },
+    })
+    const add = wrapper.findAll('button').find((button) => button.text() === 'Add JSON variable')!
+    await add.trigger('click')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Enter a JSON value')
+    expect(wrapper.text()).not.toContain('Use 1–64 letters')
+
+    const apply = wrapper.findAll('button').find((button) => button.text() === 'Apply variable')!
+    await apply.trigger('click')
+    expect(wrapper.text()).toContain('Enter a JSON value')
+    expect(wrapper.text()).toContain('Use 1–64 letters')
+    expect(wrapper.emitted('change')).toBeUndefined()
+  })
+
   it('confirms before reloading unsaved JSON variable edits', async () => {
     const confirm = vi.fn().mockReturnValue(false)
     Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
@@ -308,6 +328,54 @@ describe('validation interaction regressions', () => {
     focusSpy.mockRestore()
     wrapper.unmount()
     document.body.innerHTML = ''
+  })
+
+  it('keeps a pristine Secrets Store value field quiet until submit', async () => {
+    const api = vi.fn()
+    vi.stubGlobal('consoleApi', api)
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+    vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data: ref([]),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    vi.stubGlobal('waitForOp', vi.fn())
+    const wrapper = mount(BindingResourcesPage, {
+      global: {
+        components: { UiButton },
+        stubs: {
+          CachePurges: true,
+          UiSkeleton: true,
+          UiDialog: { template: '<div><slot name="title" /><slot /></div>' },
+        },
+      },
+    })
+
+    await wrapper
+      .findAll('nav button')
+      .find((button) => button.text() === 'Secrets Store')!
+      .trigger('click')
+    await nextTick()
+    await wrapper
+      .findAll('header button')
+      .find((button) => button.text() === 'Add')!
+      .trigger('click')
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Enter a non-empty secret value')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+
+    const inputs = wrapper.findAll('form input')
+    await inputs[0]!.setValue('store-1')
+    await inputs[1]!.setValue('API_KEY')
+    await wrapper.get('form').trigger('submit')
+    await nextTick()
+    expect(wrapper.text()).toContain('Enter a non-empty secret value')
+    expect(wrapper.find('[role="alert"]')!.exists()).toBe(true)
+    expect(api).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('binding resources Cancel keeps the dirty-form confirm', () => {

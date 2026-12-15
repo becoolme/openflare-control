@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick } from 'vue'
+import { teamQuotaPatch, type TeamQuotaLimitKey } from '~/utils/teamQuotas'
 
 interface Quota {
   used: string | null
@@ -9,7 +10,7 @@ interface Quota {
   lastSample?: string | null
 }
 type Metric = 'requests' | 'cpuMs' | 'currentWorkers'
-type LimitKey = 'requestsMonth' | 'cpuMsMonth' | 'workersMax'
+type LimitKey = TeamQuotaLimitKey
 interface Usage {
   teamId: string
   month: string
@@ -43,6 +44,8 @@ const fields: {
   label: string
   heading: string
   kind: 'count' | 'duration'
+  /** Clearing this field back to blank means "unlimited" (explicit null). */
+  nullable?: boolean
 }[] = [
   {
     key: 'requests',
@@ -58,6 +61,7 @@ const fields: {
     label: 'Workers now',
     heading: 'Workers now',
     kind: 'count',
+    nullable: true,
   },
 ]
 const flags = { near: 'Near limit', at_limit: 'At limit', over: 'Over limit', below: '' }
@@ -95,28 +99,21 @@ function cancelEdit() {
 }
 async function save() {
   if (!data.value || saving.value) return
-  const quotas: Partial<Record<LimitKey, number>> = {}
   clearFieldIssues()
   note.value = ''
+  const stored = Object.fromEntries(
+    fields.map((f) => [f.setting, data.value![f.key].limit ?? ''])
+  ) as Record<LimitKey, string>
+  const { quotas, invalid } = teamQuotaPatch(form, stored, fields)
   let firstInvalid: (typeof fields)[number] | null = null
   for (const f of fields) {
-    const raw = form[f.setting]
-    if (raw === (data.value[f.key].limit ?? '')) continue
-    const n = Number(raw)
-    if (
-      !/^\d+$/.test(raw) ||
-      !Number.isSafeInteger(n) ||
-      (f.setting === 'workersMax' && n > 2147483647)
-    ) {
-      fieldIssues[f.setting] =
-        'Enter a valid whole number for ' +
-        f.label +
-        (f.setting === 'workersMax' ? ' (at most 2147483647)' : '') +
-        '.'
-      firstInvalid ??= f
-      continue
-    }
-    quotas[f.setting] = n
+    if (!invalid.includes(f.setting)) continue
+    fieldIssues[f.setting] =
+      'Enter a valid whole number for ' +
+      f.label +
+      (f.setting === 'workersMax' ? ' (at most 2147483647)' : '') +
+      '.'
+    firstInvalid ??= f
   }
   if (firstInvalid) {
     issue.value = ''
@@ -236,8 +233,8 @@ async function save() {
       >
       <form v-if="canEdit && editing" class="pnl-form control-row" @submit.prevent="save">
         <label v-for="f in fields" :key="f.key" class="control-field"
-          >{{ f.label
-          }}<input
+          >{{ f.label }}<template v-if="f.nullable"> (blank = unlimited)</template
+          ><input
             :id="`tmu-${f.setting}`"
             v-model="form[f.setting]"
             inputmode="numeric"

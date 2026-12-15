@@ -99,6 +99,13 @@ describe('parseHyperdriveOrigin', () => {
     ).toEqual([])
   })
 
+  it('rejects port 0, which is never a connectable port', () => {
+    expect(parseHyperdriveOrigin('postgres://db.example.com:0/app')).toBeNull()
+    expect(parseHyperdriveOrigin('postgres://u:p@db.example.com:0/app')).toBeNull()
+    expect(parseHyperdriveOrigin('postgres://db.example.com:1/app')).not.toBeNull()
+    expect(parseHyperdriveOrigin('postgres://db.example.com:65535/app')).not.toBeNull()
+  })
+
   it('rejects non-postgres input instead of guessing', () => {
     expect(parseHyperdriveOrigin('not a url')).toBeNull()
     expect(parseHyperdriveOrigin('https://u:p@host/db')).toBeNull()

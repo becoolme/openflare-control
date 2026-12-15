@@ -180,6 +180,69 @@ describe('Pull request previews panel', () => {
     expect(panel.text()).toContain('Saved')
   })
 
+  it('confirms before reloading or closing dirty preview settings', async () => {
+    respond([])
+    const panel = await open()
+    const confirmDialog = vi.fn().mockReturnValue(false)
+    Object.defineProperty(window, 'confirm', {
+      configurable: true,
+      writable: true,
+      value: confirmDialog,
+    })
+    const settingsGets = () =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === base + '/preview-settings' &&
+          !(options as { method?: string } | undefined)?.method
+      ).length
+
+    await panel.get('input[name="ttl"]').setValue(3)
+    const getsBefore = settingsGets()
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect(settingsGets()).toBe(getsBefore)
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
+
+    const details = panel.get('details')
+    const summary = details.get('summary')
+    const declinedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
+    summary.element.dispatchEvent(declinedClose)
+    expect(declinedClose.defaultPrevented).toBe(true)
+    expect(confirmDialog).toHaveBeenCalled()
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
+    confirmDialog.mockReturnValue(true)
+    const acceptedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
+    summary.element.dispatchEvent(acceptedClose)
+    expect(acceptedClose.defaultPrevented).toBe(true)
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
+
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    confirmDialog.mockReturnValue(false)
+    await panel.get('input[name="ttl"]').setValue(3)
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
+    confirmDialog.mockReturnValue(true)
+    await panel
+      .findAll('button')
+      .find((button) => button.text() === 'Reload')!
+      .trigger('click')
+    await flushPromises()
+    expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
+    confirmDialog.mockReset()
+  })
+
   it('rejects an out-of-range lifetime on its field without saving', async () => {
     respond([])
     const panel = await open()

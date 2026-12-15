@@ -89,6 +89,17 @@ describe('parseTcpOrigin', () => {
     }
   })
 
+  it('rejects port 0 but accepts the boundary ports 1 and 65535', () => {
+    const zero = parseTcpOrigin('postgres://db.example.com:0/app')
+    expect(zero.ok).toBe(false)
+    if (!zero.ok) expect(zero.error).toContain('port')
+    for (const port of [1, 65535]) {
+      const parsed = parseTcpOrigin(`postgres://db.example.com:${port}/app`)
+      expect(parsed.ok).toBe(true)
+      if (parsed.ok) expect(parsed.parts.port).toBe(port)
+    }
+  })
+
   it('rejects a database path that is not valid percent-encoding', () => {
     expect(parseTcpOrigin('postgres://db.internal/%zz').ok).toBe(false)
   })
