@@ -102,15 +102,16 @@ validate_release_base_or_die "$RELEASE_BASE"
 # curl and wget are pinned to the scheme the base URL itself uses; a redirect
 # can never move an https download to plain http (or a loopback exception to
 # another host).
-# Per-asset download ceilings and total-transfer deadlines: every asset is
-# verified only after the transfer completes, so an unbounded stream can fill
-# the bootstrap tempdir (or hang the operator host) before sha256/sigstore
-# ever rejects it. The body therefore streams through a byte-capped sink that
-# accepts at most max_bytes + 1 bytes and then closes the pipe, cutting the
-# downloader off while the transfer is still in flight. curl's --max-filesize
-# remains only as cheap early evidence for responses honest enough to declare
-# a length; it does not apply to chunked bodies. --max-time bounds the
-# transfer duration for curl, and wget gets the same streaming byte cap.
+# Per-asset download ceilings and transfer timeouts: every asset is verified
+# only after the transfer completes, so an unbounded stream can fill the
+# bootstrap tempdir before sha256/sigstore ever rejects it. The body therefore
+# streams through a byte-capped sink that accepts at most max_bytes + 1 bytes
+# and then closes the pipe, cutting the downloader off while the transfer is
+# still in flight. curl's --max-filesize remains only as cheap early evidence
+# for responses honest enough to declare a length; it does not apply to
+# chunked bodies. --max-time bounds the transfer duration for curl. wget has
+# no total-transfer deadline, so its idle timeout and the same streaming byte
+# cap are the available transfer bounds.
 FETCH_LATEST_MAX_BYTES=1048576
 FETCH_SHA256_MAX_BYTES=65536
 FETCH_BUNDLE_MAX_BYTES=1048576

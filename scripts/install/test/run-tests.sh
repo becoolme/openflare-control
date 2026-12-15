@@ -4927,7 +4927,10 @@ test_cloudflare_api_rate_limit_retry() {
         fi
       done
       [[ -n $output ]] || return 2
-      printf '1' >"$INSTALLER_TMPDIR/oversize-count"
+      local count=0
+      [[ -f $INSTALLER_TMPDIR/oversize-count ]] && count=$(cat "$INSTALLER_TMPDIR/oversize-count")
+      count=$((count + 1))
+      printf '%s' "$count" >"$INSTALLER_TMPDIR/oversize-count"
       head -c 1100000 /dev/zero | tr '\0' 'x' >"$output"
       printf '200'
     }
