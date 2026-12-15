@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import WorkerHostnames from '~/components/WorkerHostnames.vue'
 import Badge from '~/components/ui/Badge.vue'
@@ -36,6 +36,13 @@ const global = {
     UiIconButton: IconButton,
   },
 }
+
+beforeEach(() => {
+  useI18n().setLocale('en')
+})
+afterEach(() => {
+  useI18n().setLocale('en')
+})
 
 const rows = [
   { hostname: 'demo.example.com', status: 'VERIFIED', kind: 'MANAGED' },
@@ -549,6 +556,26 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     const check = w.findAll('button').find((b) => b.text() === 'Check TLS')!
     await check.trigger('click')
     expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
+  })
+
+  it('localizes TLS relative times without parsing English helper output', () => {
+    useI18n().setLocale('zh-CN')
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'dns',
+          tlsError: 'the hostname does not resolve',
+          tlsCheckedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+        },
+      ],
+    })
+    expect(w.text()).toContain('5\u5206\u949f\u524d')
+    expect(w.text()).toContain('8\u5206\u949f\u540e\u91cd\u8bd5')
+    expect(w.text()).not.toContain('5m ago')
+    expect(w.text()).not.toContain('retry in 8m')
   })
 
   it('renders the TLS hint and check age in zh-CN when that locale is selected', () => {

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import Num from '../app/components/ui/Num.vue'
 import {
+  durationParts,
   exactBytes,
   exactCount,
   exactDuration,
@@ -70,6 +71,8 @@ describe('formatDuration', () => {
   })
 
   it('renders missing values as a dash', () => {
+    expect(durationParts(5 * 60_000)).toEqual({ value: '5.0', unit: 'min' })
+    expect(durationParts(3 * 86_400_000)).toEqual({ value: '3.0', unit: 'd' })
     expect(formatDuration(null)).toBe('—')
     expect(exactDuration(undefined)).toBe('—')
   })

@@ -1,11 +1,18 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
-import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
+import {
+  CRUMB_LABEL_KEYS,
+  NAV_FOOTER,
+  NAV_GROUPS,
+  NAV_SETTINGS,
+  crumbDisplayLabel,
+  crumbLabelKey,
+} from '~/utils/nav'
 import {
   LOCALE_STORAGE_KEY,
   detectLocale,
@@ -36,6 +43,43 @@ describe('console locale catalogs', () => {
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
     }
+  })
+
+  it('resolves every literal catalog key used in app source', () => {
+    const appRoot = join(process.cwd(), 'app')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (/\.(vue|ts)$/.test(entry.name) && !path.includes(join('app', 'locales')))
+          files.push(path)
+      }
+    }
+    walk(appRoot)
+    const missing = new Set<string>()
+    for (const file of files) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)) {
+        const key = match[1]!
+        // Dynamic keys are concatenated from a literal prefix ending in a dot.
+        if (!key.endsWith('.') && !(key in en)) missing.add(`${key} (${file})`)
+      }
+    }
+    expect([...missing]).toEqual([])
+  })
+
+  it('resolves every static breadcrumb label while dynamic names pass through', () => {
+    for (const [label, key] of Object.entries(CRUMB_LABEL_KEYS)) {
+      const catalogKey = key as keyof typeof en
+      expect(en[catalogKey], key).toBe(label)
+      expect(zhCN[catalogKey], key).toBeTruthy()
+    }
+    expect(crumbLabelKey('alpha-main')).toBeNull()
+    expect(translate('zh-CN', crumbLabelKey('durable objects')!)).toBe('Durable Objects')
+    expect(translate('zh-CN', crumbLabelKey('audit log')!)).toBe('\u5ba1\u8ba1\u65e5\u5fd7')
+    const zh = (key: string) => translate('zh-CN', key)
+    expect(crumbDisplayLabel({ label: 'logs' }, zh)).toBe('\u65e5\u5fd7')
+    expect(crumbDisplayLabel({ label: 'logs', dynamic: true }, zh)).toBe('logs')
   })
 
   it('resolves every navigation label and group heading', () => {

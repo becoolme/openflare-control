@@ -3,13 +3,14 @@ import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Crumb } from '../../utils/nav'
+import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
 const { t } = useI18n()
+const crumbLabel = (crumb: Crumb) => crumbDisplayLabel(crumb, t)
 const { cells, cellId, refresh } = useCellSelection()
 const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
 const auth = useConsoleAuth()
@@ -19,9 +20,7 @@ async function signOut() {
   signingOut.value = true
   try {
     if (!(await auth.signOut())) {
-      toasts.err(
-        'Sign-out failed: the session is still active. Check the connection and try again.'
-      )
+      toasts.err(t('topbar.signOutFailed'))
     }
   } finally {
     signingOut.value = false
@@ -199,14 +198,18 @@ function onPaletteKeydown(event: KeyboardEvent) {
         v-if="index === crumbs.length - 1"
         class="crumb crumb-data"
         style="color: var(--t1)"
-        :title="crumb.label"
-        ><span>{{ crumb.label }}</span></span
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
       >
-      <NuxtLink v-else-if="crumb.to" :to="crumb.to" class="crumb crumb-data" :title="crumb.label"
-        ><span>{{ crumb.label }}</span></NuxtLink
+      <NuxtLink
+        v-else-if="crumb.to"
+        :to="crumb.to"
+        class="crumb crumb-data"
+        :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></NuxtLink
       >
-      <span v-else class="crumb crumb-data" :title="crumb.label"
-        ><span>{{ crumb.label }}</span></span
+      <span v-else class="crumb crumb-data" :title="crumbLabel(crumb)"
+        ><span>{{ crumbLabel(crumb) }}</span></span
       >
     </template>
     <div style="flex: 1; min-width: 12px"></div>

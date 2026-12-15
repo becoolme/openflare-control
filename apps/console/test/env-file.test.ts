@@ -18,6 +18,11 @@ describe('console .env', () => {
   it('reports every malformed assignment without including secret values', () => {
     const { errors } = parseEnvFile('ok=v\nok=secret\n3bad=secret\nBAD="secret')
     expect(errors).toHaveLength(3)
-    expect(errors.join(' ')).not.toContain('secret')
+    expect(errors.map((error) => error.kind)).toEqual([
+      'duplicateKey',
+      'invalidAssignment',
+      'invalidQuotedValue',
+    ])
+    expect(JSON.stringify(errors)).not.toContain('secret')
   })
 })

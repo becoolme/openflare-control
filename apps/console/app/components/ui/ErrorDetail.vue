@@ -3,9 +3,11 @@
 // must not flood the settings page: collapse anything beyond a few lines
 // behind an explicit expander, with the line count visible up front.
 import { computed, ref } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import UiIcon from './Icon.vue'
 
 const props = defineProps<{ error: string }>()
+const { t } = useI18n()
 
 const COLLAPSE_LINES = 6
 const expanded = ref(false)
@@ -29,7 +31,7 @@ const visible = computed(() =>
         class="error-detail-toggle"
         @click="expanded = !expanded"
       >
-        {{ expanded ? 'Collapse' : `Show all ${lines} lines` }}
+        {{ expanded ? t('errorDetail.collapse') : t('errorDetail.showAllLines', { lines }) }}
       </button>
     </div>
   </div>
