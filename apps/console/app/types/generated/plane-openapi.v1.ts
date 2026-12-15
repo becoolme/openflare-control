@@ -1588,6 +1588,7 @@ export type StepUpAction = {
 export type StepUpPolicy = {
   preset: 'recommended' | 'strict' | 'off' | 'custom'
   requireEnrollment: 'off' | 'admin' | 'everyone'
+  requireEnrollmentMin: 'off' | 'admin'
   signInRequired: boolean
   graceMinutes: number
   memberBearerAllowed: boolean

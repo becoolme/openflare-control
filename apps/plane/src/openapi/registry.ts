@@ -385,6 +385,7 @@ export const StepUpPolicy = named(
   z.looseObject({
     preset: z.enum([...STEP_UP_PRESETS, 'custom']),
     requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    requireEnrollmentMin: z.enum(['off', 'admin']),
     signInRequired: z.boolean(),
     graceMinutes: z.number().int(),
     memberBearerAllowed: z.boolean(),
@@ -393,7 +394,8 @@ export const StepUpPolicy = named(
     updatedBy: z.string().nullable(),
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
-    'whose modes match exactly, otherwise `custom`.'
+    'whose modes match exactly, otherwise `custom`. `requireEnrollmentMin` is the lowest ' +
+    '`requireEnrollment` this installation accepts: `admin` once first-run setup has completed.'
 )
 
 export const AlertRule = named(
@@ -3520,7 +3522,9 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
       'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
-      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+      'are rejected with 400, and so is `requireEnrollment: off` once first-run setup has ' +
+      'completed (`OF_STEP_UP_ENROLLMENT_FLOOR`). Audited as `auth.policy.updated` with a ' +
+      'before/after diff.',
     body: stepUpPolicyUpdateInput,
     response: StepUpPolicy,
   },
