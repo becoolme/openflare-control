@@ -1557,6 +1557,70 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(await jobsFor(fixture.workerId)).toHaveLength(1)
   })
 
+  it('never rolls production back to a delayed ancestor push or a replayed payload', async () => {
+    const fixture = await createFixture()
+    const beforeA = commitSha()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const shaMid = commitSha()
+    const shaC = commitSha()
+    const shaD = commitSha()
+    const byCommit = async (sha: string) =>
+      (await jobsFor(fixture.workerId)).find((job) => job.commit_sha === sha)
+
+    // Push B is delivered and deployed first; its payload records A as the
+    // previous tip even though A's own delivery was held by the provider.
+    const pushB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(pushB.status).toBe(202)
+    expect(pushB.body.data.outcome).toBe('ENQUEUED')
+    await pool.query(
+      "update plane_git_deployments set status='SUCCEEDED', finished_at=now() where deployment_id=$1",
+      [pushB.body.data.deploymentId]
+    )
+
+    // A's first delivery arrives late: it is recorded stale and never queued,
+    // so the deployed B cannot be rolled back to A.
+    const delayedA = await webhook(payloadFor(fixture, shaA, { before: beforeA }))
+    expect(delayedA.status).toBe(202)
+    expect(delayedA.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaA)).toMatchObject({ status: 'SUPERSEDED', error_code: 'STALE_PUSH' })
+    expect(await byCommit(shaB)).toMatchObject({ status: 'SUCCEEDED' })
+    expect((await jobsFor(fixture.workerId)).some((job) => job.status === 'QUEUED')).toBe(false)
+
+    // Replaying B's signed payload under a fresh delivery id creates no
+    // second deployment for the already-deployed commit.
+    const replayB = await webhook(payloadFor(fixture, shaB, { before: shaA }))
+    expect(replayB.status).toBe(202)
+    expect(replayB.body.data).toMatchObject({
+      outcome: 'DEDUPLICATED',
+      deploymentId: pushB.body.data.deploymentId,
+    })
+    expect((await jobsFor(fixture.workerId)).filter((job) => job.commit_sha === shaB)).toHaveLength(
+      1
+    )
+
+    // The in-order next push C (before=B) still enqueues normally.
+    const pushC = await webhook(payloadFor(fixture, shaC, { before: shaB }))
+    expect(pushC.body.data.outcome).toBe('ENQUEUED')
+    expect(await byCommit(shaC)).toMatchObject({ status: 'QUEUED' })
+
+    // An intermediate push generated before C but delivered after it is
+    // stale even though its own commit never became a processed tip.
+    const delayedMid = await webhook(payloadFor(fixture, shaMid, { before: shaB }))
+    expect(delayedMid.body.data.outcome).toBe('DEDUPLICATED')
+    expect(await byCommit(shaMid)).toMatchObject({
+      status: 'SUPERSEDED',
+      error_code: 'STALE_PUSH',
+    })
+    expect(await byCommit(shaC)).toMatchObject({ status: 'QUEUED' })
+
+    // A push from the current head supersedes C as before.
+    const pushD = await webhook(payloadFor(fixture, shaD, { before: shaC }))
+    expect(pushD.body.data.outcome).toBe('ENQUEUED')
+    expect(pushD.body.data.supersededDeploymentIds).toEqual([pushC.body.data.deploymentId])
+    expect(await byCommit(shaD)).toMatchObject({ status: 'QUEUED' })
+  })
+
   it('pages and filters commit history without skipping deployments sharing a timestamp', async () => {
     const fixture = await createFixture()
     const ids = []
