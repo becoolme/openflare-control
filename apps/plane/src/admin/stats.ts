@@ -443,6 +443,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           }
         )
         pending = true
+        // Any outcome of the wait path (completed, failed or still
+        // pending) is re-authorized below before it is returned.
+        waited = true
         const deadline = Date.now() + waitMs
         while (Date.now() < deadline) {
           const [op] = await rows(
@@ -462,7 +465,6 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             opError = String(op.error ?? op.status)
             break
           }
-          waited = true
           await new Promise((r) => setTimeout(r, 100))
         }
       } else if (!stats) {

@@ -172,6 +172,7 @@ import {
   validateContainerExecCommand,
 } from '../containerExec.js'
 import { assertSpecCredentialScope, loadRegistryCredential } from './registryCredentials.js'
+import { admittedByScopes, routeShape, scopeRequirement } from './apiKeys.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
   DEFAULT_ROLLBACK_RETENTION,
@@ -1414,8 +1415,9 @@ async function insertContainerForBuild(
  * transaction, mirroring the worker deploy-source recheck: the member is
  * still credentialed and not revoked, still a deployer on this team, the
  * team still allows member container deploys, and a member API key behind
- * the request is still live, in policy, scoped for container writes and
- * still includes this team. Admission checked all of this at request
+ * the request is still live, in policy, still admitted by the current
+ * scope requirement for this route and still includes this team.
+ * Admission checked all of this at request
  * start, but image resolution, GitHub lookups and pre-deploy backups run
  * before the transaction — a downgrade, removal, flag flip or key
  * narrowing in that window must fail the mutation, not ride the stale
@@ -1428,7 +1430,8 @@ async function insertContainerForBuild(
 export async function assertMemberContainerDeployGrant(
   db: Db,
   c: Context,
-  team: string
+  team: string,
+  deps: AdminDeps
 ): Promise<void> {
   const member = c.get('member') as { login?: unknown; credentialHash?: unknown } | undefined
   if (!member || typeof member.login !== 'string') return
@@ -1463,7 +1466,16 @@ export async function assertMemberContainerDeployGrant(
   )
   if (policy && policy.enabled === false) throw denied()
   const scopes = Array.isArray(keyRow.scopes) ? (keyRow.scopes as string[]) : []
-  if (!scopes.includes('*') && !scopes.includes('containers:write')) throw denied()
+  // The exact admission requirement for this route (containers:write for
+  // container writes, cells:write for compose deploy, …), evaluated
+  // against the key's current scopes — not the snapshot from admission.
+  const requirement = await scopeRequirement(
+    c.req.method,
+    new URL(c.req.url).pathname,
+    routeShape(c),
+    deps
+  )
+  if (!admittedByScopes(scopes, requirement, false)) throw denied()
   if (keyRow.team_ids != null) {
     const teams = Array.isArray(keyRow.team_ids) ? (keyRow.team_ids as unknown[]) : []
     if (!teams.includes(team)) throw denied()
@@ -1515,7 +1527,7 @@ export async function enqueueContainerBuildWithClient(
   }
   await containerLock(team, cell, name)(client)
   await assertCapability(client, cell)
-  await assertMemberContainerDeployGrant(client, c, team)
+  await assertMemberContainerDeployGrant(client, c, team, deps)
   if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
   const row = await loadContainer(client, team, cell, name, true)
   const containerId = s(row.container_id)
@@ -1945,7 +1957,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         },
         async (client, _tx, revision) => {
           await assertCapability(client, cell)
-          await assertMemberContainerDeployGrant(client, c, team)
+          await assertMemberContainerDeployGrant(client, c, team, deps)
           const row = await loadContainer(client, team, cell, name, true)
           await assertNoActiveContainerMigration(client, s(row.container_id))
           return fn(client, row, revision)
@@ -2221,7 +2233,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           // leaving an orphaned container behind.
           const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
           if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
-          await assertMemberContainerDeployGrant(client, c, team)
+          await assertMemberContainerDeployGrant(client, c, team, deps)
           await assertCapability(client, cell)
           await assertTcpPortsSupported(client, cell, spec)
           await assertCanCreateCustomDomains(
@@ -2591,7 +2603,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // (insertContainerForBuild repeats the team check).
       const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
       if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
-      await assertMemberContainerDeployGrant(client, c, team)
+      await assertMemberContainerDeployGrant(client, c, team, deps)
 
       await insertContainerForBuild(client, deps, team, cell, body.name, {
         containerId,
@@ -3199,7 +3211,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await client.query('begin')
       inTransaction = true
       await containerLock(team, cell, name)(client)
-      await assertMemberContainerDeployGrant(client, c, team)
+      await assertMemberContainerDeployGrant(client, c, team, deps)
       const container = await loadContainer(client, team, cell, name, true)
       const deploymentRows = await client.query(
         `select * from plane_container_deployments
@@ -3545,7 +3557,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         `plane-container:${team}:${cell}:${name}`,
       ])
       const row = await loadContainer(client, team, cell, name, true)
-      await assertMemberContainerDeployGrant(client, c, team)
+      await assertMemberContainerDeployGrant(client, c, team, deps)
       await client.query(
         'update plane_containers set rollback_retention=$2, updated_at=now() where container_id=$1',
         [row.container_id, body.retention]
@@ -3729,7 +3741,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       await containerLock(team, cell, name)(client)
-      await assertMemberContainerDeployGrant(client, c, team)
+      await assertMemberContainerDeployGrant(client, c, team, deps)
       // The cell-wide count is only meaningful serialized against every
       // other admission on the cell: without this lock two concurrent execs
       // on different containers both count 31/32 and both admit (#891).
@@ -3939,6 +3951,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mappedPorts = (ports.get(id) ?? []).map((port) =>
       mapPublicPort(port, pool, runtime.get(id) ?? null)
     )
+    // Reveal hands the plaintext to the caller: re-prove the deploy grant
+    // immediately before decrypting instead of trusting admission alone.
+    await assertMemberContainerDeployGrant(deps, c, team, deps)
     const value = deps.secrets.decrypt(s(secret.value))
     await recordAudit(
       c,

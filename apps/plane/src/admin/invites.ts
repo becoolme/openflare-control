@@ -181,6 +181,10 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
     // as unlocked reads after the admission snapshot above.
     const [row] = await withTransaction(deps, async (db) => {
       requireOwnerFor(await lockedManagerRole(c, db), platformRole)
+      if (body.teamId) {
+        const [team] = await rows(db, 'select 1 from plane_teams where team_id=$1', [body.teamId])
+        if (!team) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      }
       const [currentExisting] = await rows(
         db,
         'select platform_role from plane_users where lower(email)=$1',
