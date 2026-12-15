@@ -42,33 +42,7 @@ Enabling either feature is a host-level trade-off: of-host, cell-controller and 
 
 ### Manual Compose overlay on a Linux development host
 
-The installer remains the supported path. For control-plane development on a dedicated Linux Docker host only, the overlay can be layered manually. Put these settings in `.env`:
-
-```bash
-OPENFLARE_ENABLE_CONTAINERS=1
-OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
-OF_DOCKER_SOCKET_GID=<linux-docker-socket-gid>
-OF_CONTAINER_RUNTIME=runsc
-```
-
-The interceptor coordinate above is the exact digest-pinned default the installer writes. A mutable tag-only reference is rejected. `runsc` must already be registered with dockerd; derive the socket group id on the Linux host with `stat -c '%g' /var/run/docker.sock`. On a single-owner development host without gVisor, set `OF_CONTAINER_RUNTIME=runc` and `OF_CONTAINER_ALLOW_RUNC_DEV=1` instead. That explicit dev opt-in removes the sandbox between tenant images and the host kernel; never use it on a shared host.
-
-Start the full layered Compose project, not only `of-container-agent` or `of-ingress-loopback`. `cell-init` in the base file renders the cell configuration, of-host and its sidecars must be recreated in the host network namespace, and service dependencies span both files:
-
-```bash
-docker compose -f docker-compose.all-in-one.yml \
-  -f docker-compose.all-in-one.containers.yml \
-  --profile containers up -d
-```
-
-For standalone containers, also set `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` in `.env` and layer the standalone overlay after the containers overlay. Standalone containers have their own runtime setting, `OF_STANDALONE_RUNTIME`, which also defaults to `runsc`. On a single-owner development host without gVisor, set `OF_STANDALONE_RUNTIME=runc` as well and leave `OPENFLARE_TRUST_MODE=single-owner` (the default); shared trust mode forbids `runc` and requires enforced disk quotas.
-
-```bash
-docker compose -f docker-compose.all-in-one.yml \
-  -f docker-compose.all-in-one.containers.yml \
-  -f docker-compose.all-in-one.standalone-containers.yml \
-  --profile containers up -d
-```
+The installer remains the supported path. For control-plane development on a dedicated Linux Docker host only, follow the complete [Manual Compose contract](#manual-compose-containers-apps-and-image-builds) below. It covers the exact overlay order, both enable switches and their raw-Compose limits, the exact interceptor image coordinate, host-network ports/firewall, gVisor registration, trust/runtime/quota choices, image-build secrets and private-registry trust. Do not infer those values from installer scripts or stop after adding `--profile containers`/`--profile builds`.
 
 ## Why it is off by default
 
@@ -132,6 +106,237 @@ This is the reference list of what "enabled" means. The all-in-one installer set
 3. **gVisor (`runsc`)** installed as a Docker runtime on the host. `--policy-runtime runc --allow-runc-dev` is for development only.
 4. **of-host on the host network.** The bridge-network topology used by the all-in-one stack cannot run containers.
 5. **The capability bit.** `containers = true` in `cell-controller.toml`, so the cell reports `containers` to the control plane. Set it last, after everything above works. The control plane trusts this bit.
+
+## Manual Compose: containers, Apps, and image builds
+
+:::caution[Linux only]
+The control-plane all-in-one Containers and Standalone Containers overlays are supported on a Linux host running a rootful Docker daemon. They are not supported on the macOS/Docker Desktop loopback path, OrbStack, or another VM-backed Docker service: the overlays move the cell into the host network namespace, expect host loopback semantics, grant `NET_ADMIN` to the container supervisors, use the host Docker socket group, and normally use a gVisor runtime registered with host networking (or the explicit unsandboxed `runc` development opt-in). The base loopback quickstart still works on macOS, but Container workers and Apps are effectively unavailable there. Use a Linux host for these features; the installer is the supported production path.
+:::
+
+The installer normally assembles these pieces. This section is the complete manual contract for a single Linux host, including the parts that otherwise fail one container at a time. Run its commands from the control-repository checkout root. The examples use the compose files in that checkout because this is the control-plane development path. When running published release images instead, first follow the [verified compose bundle steps](/docker/manual-compose/#get-the-verified-compose-bundle) and use the matching stamped base and overlay copies from that bundle in place of the release-owned `-f` arguments (with `--project-directory .` as that page shows); do not mix a checkout base file with overlay files from another release. The Containers overlay requires Docker Compose v2.24.4 or newer because it uses `!reset`/`!override` merge semantics, even though the base manual stack accepts Compose v2.20. The image-build example uses the test registry name `registry.openflare.test:5000` and the manual-setup config root `<checkout>/.aio-config`; replace `<checkout>` with the absolute path of that checkout.
+
+Start from a checkout whose base manual Compose configuration has been generated but not necessarily started yet. If `.env` does not exist yet, generate it:
+
+```bash
+node scripts/all-in-one-setup.mjs
+```
+
+That writes the base `.env`, generates the base secrets under `.aio-config/secrets` and pins `OPENFLARE_CONFIG_ROOT` to the absolute config-root path. Do not start the base stack yet; add the feature settings below first. If `.env` already exists, do not rerun the generator over it: keep its existing secrets and merge these keys rather than rotating them. If the base stack is already running, stop it before the combined start with `docker compose --env-file .env -f docker-compose.all-in-one.yml down` (do not pass `-v`; the volumes hold the deployment's data). The Containers overlay changes network namespaces and retires `plane-loopback`, so hot-adding it to the old bridge topology is not a supported migration. When merging into an older `.env`, also keep or add `OPENFLARE_CONFIG_ROOT=<checkout>/.aio-config`; the secret source paths below must agree with that root.
+
+### 1. Prepare the Linux host
+
+Install gVisor following the [gVisor install guide](https://gvisor.dev/docs/user_guide/install/), then register `runsc` with Docker before touching Compose. For the combined containers+builds host, include `--allow-suid`: the build runner detects `runsc` and runs its rootless BuildKit daemon under it, and rootlesskit needs the setuid `newuidmap`/`newgidmap` helpers inside the sandbox. For containers without image builds, `--network=host` alone is sufficient.
+
+```bash
+sudo runsc install -- --network=host --allow-suid
+sudo systemctl reload docker
+docker info --format '{{json .Runtimes}}'
+```
+
+The output must contain `runsc`, `--network=host`, and (for image builds) `--allow-suid`.
+
+Read the Docker socket's numeric group; you put it in `.env` below:
+
+```bash
+stat -c %g /var/run/docker.sock
+```
+
+Because the cell services move to the host network, tcp/9090, 9091, 9493, 9494, 9495, 19543 and 18080 must be free on the host. The forwarder also keeps the base ingress on host loopback at `OF_PORT` (default tcp/8080), and the builds profile publishes the registry at `127.0.0.1:5000` by default; keep those ports free or set their documented overrides before starting. If `ufw` is active, allow the Compose bridge to reach the cell ingress before starting:
+
+```bash
+sudo ufw allow from 172.31.42.0/24 to any port 18080 proto tcp
+```
+
+Adjust the source CIDR and target port when `OF_NET_SUBNET`, `OF_CONTAINERS_HOST_ADDR` or `OF_CONTAINERS_HOST_PORT` are overridden.
+
+### 2. Write the feature settings in `.env`
+
+Standalone containers reuse the `containers` profile; there is no separate `standalone` profile. The example below enables the complete containers+Apps+builds combination. If `COMPOSE_PROFILES` is already set, edit that line to add `containers` and `builds` to the profiles you already use (such as `tls` or `update`) rather than adding a duplicate key.
+
+```ini
+COMPOSE_PROFILES=containers,builds
+
+# Two separate feature switches. Raw Compose does not read these user
+# values: the overlays hard-code them into cell-init. Record them here for
+# installer/updater/reconcile parity. The switches do not select the
+# overlays by themselves, and setting them to 0 does not disable an overlay
+# that is still passed.
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+
+# Durable Object containers. Use the printed gid from step 1, not this example.
+OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+OF_DOCKER_SOCKET_GID=998
+OF_CONTAINER_RUNTIME=runsc
+
+# Standalone containers (Apps). shared mode requires runsc and quota=1.
+OPENFLARE_TRUST_MODE=single-owner
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=0
+
+# First-party image builds.
+PLANE_IMAGE_BUILDS=1
+PLANE_BUILD_REGISTRY_HOST=registry.openflare.test:5000
+PLANE_BUILD_REGISTRY_HOSTNAME=registry.openflare.test
+PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret
+OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=<checkout>/.aio-config/secrets/build_runner_token
+OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=<checkout>/.aio-config/secrets/build_registry_credential_secret
+OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=<checkout>/.aio-config/secrets/build_registry_tls_cert
+OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=<checkout>/.aio-config/secrets/build_registry_tls_key
+OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=<checkout>/.aio-config/build-runner-workspace
+OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=<checkout>/.aio-config/build-runner-cache
+```
+
+The interceptor coordinate is the exact installer default. It is not `ghcr.io/becoolme/openflare-container-interceptor`; no such first-party release image exists. Do not replace the digest with a tag.
+
+`OPENFLARE_TRUST_MODE` is a security boundary, not a label:
+
+- `single-owner` is for a host controlled by one operator. `runsc` remains the default. `OF_STANDALONE_RUNTIME=runc` is an explicit no-sandbox choice for that kind of host only.
+- `shared` is for untrusted or multi-tenant deployers. It requires `OF_STANDALONE_RUNTIME=runsc` and `OF_STANDALONE_ENFORCE_DISK_QUOTA=1`.
+- Write `OF_STANDALONE_ENFORCE_DISK_QUOTA=1` only when the Docker data root really is XFS mounted with project quotas (`pquota` or `prjquota`). The runner treats the value as proof and passes `--enforce-disk-quota`; `shared` fails closed without it. Check the fact rather than guessing:
+
+  ```bash
+  root=$(docker info --format '{{.DockerRootDir}}')
+  findmnt -T "$root" -o TARGET,FSTYPE,OPTIONS
+  ```
+
+  The output must be `xfs` and contain `pquota` or `prjquota` on the mount covering that root.
+
+- For Durable Object containers, `OF_CONTAINER_RUNTIME=runc` is accepted only together with `OF_CONTAINER_ALLOW_RUNC_DEV=1`. That is a development acknowledgment that tenant containers have no sandbox from the host kernel; do not use it in production or shared mode. Standalone containers use `OF_STANDALONE_RUNTIME` instead and do not honor that Durable Object escape hatch.
+
+If tenants need direct public TCP ports, also set `OF_STANDALONE_PUBLIC_TCP_ADDRESS` to the address they dial and optionally narrow `OF_STANDALONE_PUBLIC_TCP_PORTS` (default `20000-20999`), then keep that pool free and open it in the host firewall. Leave the address unset/`off` when Apps are HTTP-only; do not advertise an address that is not routed to this host.
+
+`OF_DOCKER_SOCKET_GID` grants the unprivileged container-agent, standalone runner and build-runner access to the host Docker socket through its group. Do not work around a wrong gid by running those services as root.
+
+### 3. Create the build secret files and runner directories
+
+The four secret `OPENFLARE_*_SOURCE` variables are host file paths Compose mounts as named secrets; the two runner workspace/cache `OPENFLARE_*_SOURCE` variables are same-path bind mounts, not secrets. The two `PLANE_*_FILE` variables tell the plane where the token and credential-secret mounts appear inside its container. For the token and credential secret, the `_SOURCE` and `PLANE_*_FILE` wires are separate and both are required. The registry shim's three file paths (`/run/secrets/build_registry_credential_secret`, `/run/secrets/build_registry_tls_cert` and `/run/secrets/build_registry_tls_key`) are fixed in the compose file, so TLS needs only the two `_SOURCE` variables.
+
+Create non-empty files (the token and credential secret must both be at least 32 characters) and the runner directories:
+
+```bash
+install -d -m 0700 .aio-config/secrets
+openssl rand -hex 32 | tr -d '\n' > .aio-config/secrets/build_runner_token
+openssl rand -hex 32 | tr -d '\n' > .aio-config/secrets/build_registry_credential_secret
+chmod 0600 .aio-config/secrets/build_runner_token .aio-config/secrets/build_registry_credential_secret
+
+install -d -m 0700 .aio-config/build-runner-workspace .aio-config/build-runner-cache
+```
+
+The workspace and cache roots must be distinct and must not contain one another. The runner also rejects commas in the workspace, cache and registry-CA paths; keep the checkout path comma-free.
+
+The plane, registry shim and build-runner run as uid 1000. On Linux, make the `0600` secret files readable by that uid and the runner directories writable by it, without widening either one; ownership is the simplest arrangement. Run this when they are root-owned or owned by any other uid that is not 1000 (skip it only when they already belong to uid 1000):
+
+```bash
+sudo chown 1000:1000 .aio-config/secrets/build_runner_token .aio-config/secrets/build_registry_credential_secret
+sudo chown -R 1000:1000 .aio-config/build-runner-workspace .aio-config/build-runner-cache
+```
+
+Never substitute the token or credential secret as plain environment values. Even where a consumer has a plaintext fallback for non-Compose embedding, this compose model intentionally wires file mounts; setting only the plain variable, or only the `_SOURCE` variable, leaves one of the plane, shim or runner failing closed. Generate fresh independent values for the two files; do not reuse any existing plane token (`PLANE_ADMIN_TOKEN`, `PLANE_GIT_RUNNER_TOKEN` or `PLANE_BACKUP_TOKEN`), and do not use the same value for both files.
+
+### 4. Give the build registry a trusted certificate
+
+`PLANE_BUILD_REGISTRY_HOST` is a bare `host[:port]` with no scheme. The certificate's SAN covers the bare host (`registry.openflare.test` here; certificates do not contain ports). `PLANE_BUILD_REGISTRY_HOSTNAME` must be that bare host whenever `PLANE_BUILD_REGISTRY_HOST` carries a port, because a DNS name never contains the port.
+
+For a production-style setup with a certificate already trusted by the host and container system roots, place the certificate and key in the two TLS source files, make the registry name resolve to the Docker host, and skip the private-CA override below. The shim publishes `127.0.0.1:5000` by default. If the registry name resolves to a non-loopback interface — including the host's public address, even when the only cell is local — set `BUILD_REGISTRY_BIND` to that interface address and firewall the port; remote cells require the same treatment.
+
+For a loopback single-host test, use a private test name and CA. Generate the CA and server certificate:
+
+```bash
+work=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout "$work/ca.key" -out .aio-config/build-registry-ca.crt \
+  -days 365 -subj "/CN=openflare-local-build-registry-ca" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes \
+  -keyout .aio-config/secrets/build_registry_tls_key \
+  -out "$work/server.csr" -subj "/CN=registry.openflare.test"
+printf '%s\n' 'subjectAltName=DNS:registry.openflare.test' 'extendedKeyUsage=serverAuth' 'keyUsage=digitalSignature,keyEncipherment' > "$work/san.ext"
+openssl x509 -req -in "$work/server.csr" \
+  -CA .aio-config/build-registry-ca.crt -CAkey "$work/ca.key" \
+  -CAserial "$work/ca.srl" -CAcreateserial \
+  -out .aio-config/secrets/build_registry_tls_cert \
+  -days 365 -extfile "$work/san.ext"
+rm -rf "$work"
+chmod 0644 .aio-config/build-registry-ca.crt
+chmod 0600 .aio-config/secrets/build_registry_tls_key \
+  .aio-config/secrets/build_registry_tls_cert
+sudo chown 1000:1000 .aio-config/secrets/build_registry_tls_key \
+  .aio-config/secrets/build_registry_tls_cert
+```
+
+The host Docker daemon pulls the built images, so it must both resolve the test name and trust the CA. This example keeps the shim on its loopback default and resolves the name there:
+
+```bash
+grep -qxF '127.0.0.1 registry.openflare.test' /etc/hosts || echo '127.0.0.1 registry.openflare.test' | sudo tee -a /etc/hosts
+sudo install -d -m 0755 /etc/docker/certs.d/registry.openflare.test:5000
+sudo cp .aio-config/build-registry-ca.crt \
+  /etc/docker/certs.d/registry.openflare.test:5000/ca.crt
+sudo systemctl restart docker
+```
+
+The plane and build-runner containers also need the private CA. The stock compose file has no CA mount, so create a small local override named for example `docker-compose.build-ca.local.yml` (do not commit it):
+
+```yaml
+services:
+  plane:
+    environment:
+      NODE_EXTRA_CA_CERTS: ${BUILD_RUNNER_REGISTRY_CA_FILE}
+    volumes:
+      - ${BUILD_RUNNER_REGISTRY_CA_FILE}:${BUILD_RUNNER_REGISTRY_CA_FILE}:ro
+  build-runner:
+    volumes:
+      - ${BUILD_RUNNER_REGISTRY_CA_FILE}:${BUILD_RUNNER_REGISTRY_CA_FILE}:ro
+```
+
+Add the absolute CA path to `.env`. The stock compose file already passes this variable into the runner; the local override supplies the matching file mounts and reuses it as the plane's extra Node CA file:
+
+```ini
+BUILD_RUNNER_REGISTRY_CA_FILE=<checkout>/.aio-config/build-registry-ca.crt
+```
+
+The same absolute path is deliberately used inside the containers: the runner hands that path to the host Docker daemon when it starts a BuildKit daemon, so a container-only `/run/secrets` path would not exist on the host. This override is needed only for a private/untrusted CA. Do not use `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` for the complete build path; the plane's registry verification uses HTTPS.
+
+### 5. Start the exact overlay stack
+
+With `COMPOSE_PROFILES=containers,builds` in `.env`, the manual invocation is:
+
+```bash
+docker compose --env-file .env \
+  -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.containers.yml \
+  -f docker-compose.all-in-one.standalone-containers.yml \
+  -f docker-compose.build-ca.local.yml \
+  up -d
+```
+
+Omit `docker-compose.build-ca.local.yml` when the registry certificate is already publicly trusted. If you do not set `COMPOSE_PROFILES` in `.env`, pass `--profile containers --profile builds` instead. The overlay order matters: base, Containers, Standalone Containers, then any local override. If you use the source-build overlay too, layer `docker-compose.all-in-one.dev.yml` after the standalone overlay and set `OPENFLARE_CONTAINER_AGENT_IMAGE=openflare-container-agent:local` so the standalone runner, gateway and TCP ingress use the locally built agent image.
+
+For Durable Object containers without Apps, omit the standalone overlay and the `OPENFLARE_ENABLE_STANDALONE_CONTAINERS`, `OPENFLARE_TRUST_MODE` and `OF_STANDALONE_*` lines. For Apps without image builds, omit the `builds` profile, every `PLANE_IMAGE_BUILDS`/`PLANE_BUILD_*`/`OPENFLARE_BUILD_*` line, the private-CA override and `BUILD_RUNNER_REGISTRY_CA_FILE`.
+
+### 6. Verify the result
+
+```bash
+docker compose --env-file .env \
+  -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.containers.yml \
+  -f docker-compose.all-in-one.standalone-containers.yml \
+  -f docker-compose.build-ca.local.yml \
+  ps --all
+```
+
+`cell-init` should have exited with status 0; long-running services should be up or healthy. Then [check the cell capabilities](#check-whether-a-cell-can-run-containers): the combined stack should report both `containers` and `standaloneContainers`. If a service exits immediately, inspect that service's logs rather than widening permissions or disabling the TLS/secret checks:
+
+```bash
+docker compose --env-file .env \
+  -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.containers.yml \
+  -f docker-compose.all-in-one.standalone-containers.yml \
+  -f docker-compose.build-ca.local.yml \
+  logs --tail=100 plane build-registry build-runner of-container-agent of-container-runner
+```
 
 ## Enable containers on an all-in-one install
 

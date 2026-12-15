@@ -490,10 +490,12 @@ services:
       BUILD_CACHE_ROOT: ${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}
       BUILD_CACHE_MODE: ${BUILD_CACHE_MODE:-off}
       BUILD_RUNNER_SHUTDOWN_GRACE_MS: ${BUILD_RUNNER_SHUTDOWN_GRACE_MS:-30000}
-      # Optional PEM CA bundle (same absolute host path bind-mounted read-only
-      # below) for a first-party registry served with a private-CA
-      # certificate: the runner pins it into the BuildKit daemon so pushes
-      # verify. Empty keeps the daemon on the system CA bundle.
+      # Optional PEM CA bundle for a first-party registry served with a
+      # private-CA certificate: the runner pins it into the BuildKit daemon
+      # so pushes verify. When set, bind-mount the same absolute host path
+      # read-only into this service with a small local overlay; the host
+      # daemon resolves that path for the BuildKit container too. Empty
+      # keeps the daemon on the system CA bundle.
       BUILD_RUNNER_REGISTRY_CA_FILE: ${BUILD_RUNNER_REGISTRY_CA_FILE:-}
     secrets:
       - build_runner_token
