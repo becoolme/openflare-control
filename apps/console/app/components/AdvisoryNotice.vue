@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="error && !feedErrorDismissed" class="advisories" data-advisory-feed-error>
-    <UiBanner tone="warn" icon="warn" role="alert">
+    <UiBanner tone="warn" icon="warn" role="status">
       <span
         >Advisory feed could not be loaded{{ ': ' + error }}. Active advisories may be
         missing.</span

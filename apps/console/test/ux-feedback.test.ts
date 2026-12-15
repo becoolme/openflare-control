@@ -18,6 +18,15 @@ describe('ux feedback: components', () => {
     expect(s).toContain('{ active, error, refresh, dismiss }')
     expect(s).toContain('data-advisory-feed-error')
     expect(s).toContain('retryFeed')
+    // a feed-load failure is not an urgent alert: it must not compete with the
+    // page's own role="alert" errors
+    expect(s).toContain('role="status"')
+  })
+
+  it('does not report an install without an advisory feed as a feed failure', () => {
+    const s = src('app/composables/useAdvisories.ts')
+    expect(s).toContain("const FEED_NOT_CONFIGURED = 'Advisory feed is not configured'")
+    expect(s).toContain('e.status === 503 && e.serverMessage === FEED_NOT_CONFIGURED')
   })
 
   it('blocks backup-settings save until the stored settings loaded', () => {

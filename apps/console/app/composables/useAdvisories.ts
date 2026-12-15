@@ -1,5 +1,17 @@
 import type { SystemAdvisories } from './useConsoleApi'
-import { apiDismissAdvisory, apiSystemAdvisories } from './useConsoleApi'
+import { ConsoleApiError, apiDismissAdvisory, apiSystemAdvisories } from './useConsoleApi'
+
+/**
+ * The plane answers 503 with this message when it runs without an advisory
+ * service. That is a deliberate configuration, not a feed failure, so it is
+ * not surfaced as an error banner; any other failure (including a 503 from an
+ * unreachable plane) still is.
+ */
+const FEED_NOT_CONFIGURED = 'Advisory feed is not configured'
+
+function feedNotConfigured(e: unknown): boolean {
+  return e instanceof ConsoleApiError && e.status === 503 && e.serverMessage === FEED_NOT_CONFIGURED
+}
 
 /**
  * Shared release-advisory state. The plane owns evaluation and per-actor
@@ -17,6 +29,11 @@ export function useAdvisories() {
       data.value = await apiSystemAdvisories()
       error.value = null
     } catch (e) {
+      if (feedNotConfigured(e)) {
+        data.value = null
+        error.value = null
+        return
+      }
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
       pending.value = false
