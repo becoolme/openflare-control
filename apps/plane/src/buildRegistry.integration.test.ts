@@ -185,6 +185,7 @@ maybe('build registry against a real Distribution registry', () => {
       teamStorageQuotaBytes: 150,
       tokenTtlSeconds: 600,
       tls: null,
+      currentRevisionForTeam: async () => 1,
     }
     server = createBuildRegistryServer(config)
     await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve))
@@ -243,6 +244,7 @@ maybe('build registry against a real Distribution registry', () => {
       teamStorageQuotaBytes: 0,
       tokenTtlSeconds: 600,
       tls: null,
+      currentRevisionForTeam: async () => 1,
     })
     await new Promise<void>((resolve) => gcServer.listen(0, '127.0.0.1', resolve))
     const gcBase = `http://127.0.0.1:${(gcServer.address() as AddressInfo).port}`

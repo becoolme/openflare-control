@@ -23,6 +23,7 @@ import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
+import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
 import {
   registerGitConnectionWebhook,
@@ -341,6 +342,13 @@ export function createApp(deps: AppDeps): Hono {
       ETag: routeIndexEtag(snapshot.stateVersion),
     })
   })
+
+  if (deps.imageBuilds?.buildRegistry) {
+    registerInternalBuildRegistryRevisionRoutes(app, {
+      pool: deps.pool,
+      credentialSecret: deps.imageBuilds.buildRegistry.credentialSecret,
+    })
+  }
 
   app.get('/healthz', (c) => c.json({ ok: true }))
 

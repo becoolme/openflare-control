@@ -50,6 +50,10 @@ import {
   type BuildRegistryTokenClaims,
   type BuildRegistryTokenSigner,
 } from './buildRegistryToken.js'
+import {
+  createHttpBuildRegistryCurrentRevisionLookup,
+  type BuildRegistryCurrentRevisionLookup,
+} from './buildRegistryRevisionLookup.js'
 
 /** Largest manifest body the quota pre-check buffers; pushes stream blobs past it. */
 export const BUILD_REGISTRY_MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -72,9 +76,17 @@ export interface BuildRegistryProxyConfig {
   tokenTtlSeconds: number
   /** TLS material contents; null serves plain HTTP. */
   tls: { cert: string; key: string } | null
+  /**
+   * Plane-published per-team current credential revision. The lookup reads
+   * the hidden credential row on every verification so a rotation retires
+   * older revisions immediately; a team with no row yet is at revision 1.
+   */
+  currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
 }
 
-export interface BuildRegistryLoadedConfig extends BuildRegistryProxyConfig {
+export type BuildRegistryLoadedConfig = Omit<BuildRegistryProxyConfig, 'currentRevisionForTeam'> & {
+  /** Plane base URL for the narrow current-revision endpoint. */
+  planeUrl: string
   listenHost: string
   listenPort: number
 }
@@ -145,7 +157,6 @@ export function loadBuildRegistryConfig(
   if (credentialSecret.length < 32) {
     throw new Error('BUILD_REGISTRY_CREDENTIAL_SECRET must be at least 32 characters')
   }
-
   const upstreamUrl = env.BUILD_REGISTRY_UPSTREAM_URL ?? 'http://build-registry-upstream:5000'
   let parsedUpstream: URL
   try {
@@ -155,6 +166,28 @@ export function loadBuildRegistryConfig(
   }
   if (parsedUpstream.protocol !== 'http:' && parsedUpstream.protocol !== 'https:') {
     throw new Error('BUILD_REGISTRY_UPSTREAM_URL must use http or https')
+  }
+
+  const planeUrl = env.BUILD_REGISTRY_PLANE_URL ?? 'http://plane:8787'
+  let parsedPlane: URL
+  try {
+    parsedPlane = new URL(planeUrl)
+  } catch {
+    throw new Error('BUILD_REGISTRY_PLANE_URL must be a valid http URL')
+  }
+  if (parsedPlane.protocol !== 'http:' && parsedPlane.protocol !== 'https:') {
+    throw new Error('BUILD_REGISTRY_PLANE_URL must use http or https')
+  }
+  if (
+    parsedPlane.username !== '' ||
+    parsedPlane.password !== '' ||
+    parsedPlane.pathname !== '/' ||
+    parsedPlane.search !== '' ||
+    parsedPlane.hash !== ''
+  ) {
+    throw new Error(
+      'BUILD_REGISTRY_PLANE_URL must be a bare plane origin without credentials or path'
+    )
   }
 
   const certPath = env.BUILD_REGISTRY_TLS_CERT_FILE || undefined
@@ -184,6 +217,7 @@ export function loadBuildRegistryConfig(
   return {
     upstreamUrl: upstreamUrl.replace(/\/+$/, ''),
     credentialSecret,
+    planeUrl: parsedPlane.origin,
     serviceName: env.BUILD_REGISTRY_SERVICE_NAME?.trim() || BUILD_REGISTRY_DEFAULT_SERVICE,
     hostname: hostname.includes(':') ? hostname.slice(0, hostname.lastIndexOf(':')) : hostname,
     storageDir: env.BUILD_REGISTRY_STORAGE_DIR ?? '/var/lib/registry',
@@ -318,7 +352,30 @@ function requestHostname(req: IncomingMessage): string {
   return host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : (host.split(':')[0] ?? '')
 }
 
-function parseBasicAuth(req: IncomingMessage, secret: string): BuildRegistryPrincipal | null {
+async function revisionAllowed(
+  principal: BuildRegistryPrincipal,
+  currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
+): Promise<boolean> {
+  const currentRevision = await currentRevisionForTeam(principal.teamId)
+  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) {
+    throw new Error('build registry current revision lookup returned an invalid revision')
+  }
+  return principal.revision === currentRevision
+}
+
+async function verifyCredentialRevision(
+  principal: BuildRegistryPrincipal | null,
+  currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
+): Promise<BuildRegistryPrincipal | null> {
+  if (!principal) return null
+  return (await revisionAllowed(principal, currentRevisionForTeam)) ? principal : null
+}
+
+async function parseBasicAuth(
+  req: IncomingMessage,
+  secret: string,
+  currentRevisionForTeam: BuildRegistryCurrentRevisionLookup
+): Promise<BuildRegistryPrincipal | null> {
   const header = req.headers.authorization
   if (!header || !header.startsWith('Basic ')) return null
   let decoded: string
@@ -330,7 +387,10 @@ function parseBasicAuth(req: IncomingMessage, secret: string): BuildRegistryPrin
   }
   const colon = decoded.indexOf(':')
   if (colon <= 0) return null
-  return verifyBuildRegistryPassword(secret, decoded.slice(0, colon), decoded.slice(colon + 1))
+  return verifyCredentialRevision(
+    verifyBuildRegistryPassword(secret, decoded.slice(0, colon), decoded.slice(colon + 1)),
+    currentRevisionForTeam
+  )
 }
 
 export function createBuildRegistryServer(
@@ -349,18 +409,28 @@ export function createBuildRegistryServer(
     return { 'www-authenticate': value }
   }
 
-  const authenticate = (req: IncomingMessage): Authenticated | null => {
+  const authenticate = async (req: IncomingMessage): Promise<Authenticated | null> => {
     const header = req.headers.authorization
     if (header?.startsWith('Bearer ')) {
       const claims = signer.verify(header.slice('Bearer '.length).trim())
       if (!claims) return null
       // A verified signature names the principal in `sub`; re-parse it so a
-      // token minted for a malformed username can never authenticate.
-      const principal = parseBuildRegistryUsername(claims.sub)
+      // token minted for a malformed username can never authenticate. The
+      // current revision is checked on every use as well as at issuance, so a
+      // token minted before a rotation cannot outlive the credential it
+      // represents.
+      const principal = await verifyCredentialRevision(
+        parseBuildRegistryUsername(claims.sub),
+        config.currentRevisionForTeam
+      )
       if (!principal) return null
       return { principal, claims }
     }
-    const principal = parseBasicAuth(req, config.credentialSecret)
+    const principal = await parseBasicAuth(
+      req,
+      config.credentialSecret,
+      config.currentRevisionForTeam
+    )
     return principal ? { principal, claims: null } : null
   }
 
@@ -384,7 +454,11 @@ export function createBuildRegistryServer(
   ): Promise<void> => {
     let service: string | null = url.searchParams.get('service')
     let scopeParams = url.searchParams.getAll('scope')
-    let principal = parseBasicAuth(req, config.credentialSecret)
+    let principal = await parseBasicAuth(
+      req,
+      config.credentialSecret,
+      config.currentRevisionForTeam
+    )
     if (req.method === 'POST') {
       const rawContentType = req.headers['content-type']
       const mediaType =
@@ -413,7 +487,10 @@ export function createBuildRegistryServer(
         const username = form.get('username')
         const password = form.get('password')
         if (username && password && username.length <= 512 && password.length <= 4096) {
-          principal = verifyBuildRegistryPassword(config.credentialSecret, username, password)
+          principal = await verifyCredentialRevision(
+            verifyBuildRegistryPassword(config.credentialSecret, username, password),
+            config.currentRevisionForTeam
+          )
         }
       }
     } else if (req.method !== 'GET') {
@@ -657,7 +734,7 @@ export function createBuildRegistryServer(
     const repository = route?.repository ?? null
     const resource = route?.resource ?? null
 
-    const auth = authenticate(req)
+    const auth = await authenticate(req)
     if (!auth) {
       const scope =
         repository && resource
@@ -820,11 +897,19 @@ function isDirectRun(): boolean {
 }
 
 function start(): void {
-  const config = loadBuildRegistryConfig()
+  const loaded = loadBuildRegistryConfig()
+  const { planeUrl, listenHost, listenPort, ...proxySettings } = loaded
+  const config: BuildRegistryProxyConfig = {
+    ...proxySettings,
+    currentRevisionForTeam: createHttpBuildRegistryCurrentRevisionLookup({
+      planeUrl,
+      credentialSecret: loaded.credentialSecret,
+    }),
+  }
   const server = createBuildRegistryServer(config)
-  server.listen(config.listenPort, config.listenHost, () => {
+  server.listen(listenPort, listenHost, () => {
     console.log(
-      `build-registry auth shim listening on ${config.listenHost}:${config.listenPort} ` +
+      `build-registry auth shim listening on ${listenHost}:${listenPort} ` +
         `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
         `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
     )
