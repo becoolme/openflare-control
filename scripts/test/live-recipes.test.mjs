@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertRecipe, resolveRecipe, websocketExchange } from '../lib/live-recipes.mjs'
+import {
+  assertMetricSum,
+  assertRecipe,
+  resolveRecipe,
+  runLiveRecipe,
+  validateLiveRecipe,
+  websocketExchange,
+} from '../lib/live-recipes.mjs'
 test('live recipe assertions reject wrong observations, missing rows and malformed numbers', () => {
   assertRecipe({ rows: [{ n: 42 }] }, [{ path: 'rows.0.n', value: 42 }])
   for (const body of [{ rows: [{ n: 41 }] }, { rows: [] }, {}])
@@ -69,6 +76,111 @@ test('all checked-in binding and metric recipes use registered operations and as
   ])
     for (const scenario of JSON.parse(readFileSync(new URL(file, import.meta.url))).scenarios)
       if (scenario.recipe) validateLiveRecipe(scenario)
+})
+
+test('metric sum assertions require the exact total over observed bucket values', async () => {
+  const a = { path: 'points[].subrequests.kv', op: 'sumEqual', value: 3 }
+  assertMetricSum([1, 2], a)
+  // A bucket without the key contributes zero; the total must still be exact.
+  assertMetricSum([undefined, 3], a)
+  for (const values of [[], [undefined], [1, 1], [4], [1, '2'], [1, null], [1, NaN], [1, Infinity]])
+    assert.throws(() => assertMetricSum(values, a))
+  assert.throws(() => assertMetricSum([3], { ...a, value: '3' }))
+  assert.throws(() => assertMetricSum([3], { ...a, op: 'gte' }))
+})
+
+test('metric sum assertions run end to end through a live recipe metric step', async () => {
+  const scenario = () => ({
+    id: 'metrics.binding.subrequest-accounting',
+    recipe: [
+      {
+        id: 'series-ledger',
+        op: 'metric',
+        endpoint: 'usageSeries',
+        path: '/series',
+        assertions: [
+          {
+            path: 'points[].subrequests.kv',
+            op: 'sumEqual',
+            value: 3,
+            proof: 'event',
+            inventoryPath: 'points[].subrequests',
+          },
+        ],
+      },
+    ],
+  })
+  const run = (points) =>
+    runLiveRecipe({
+      scenario: scenario(),
+      api: async () => ({ status: 200, body: { data: { points } } }),
+      waitFor: async (fn) => fn(),
+      ingress: async () => {
+        throw new Error('ingress unused')
+      },
+      cell: 'local',
+      team: 'team-a',
+      name: 'app',
+      ingressUrl: 'http://127.0.0.1:8080',
+    })
+  const ok = await run([{ subrequests: { kv: 1 } }, { subrequests: { kv: 2 } }])
+  assert.deepEqual(ok.metricChecks, [
+    {
+      endpoint: 'usageSeries',
+      path: 'points[].subrequests.kv',
+      proof: 'event',
+      status: 'passed',
+      sampledAt: null,
+      observedValues: [1, 2],
+    },
+  ])
+  const withEmptyBucket = await run([{ subrequests: {} }, { subrequests: { kv: 3 } }])
+  assert.deepEqual(withEmptyBucket.metricChecks[0].observedValues, [3])
+  // A series that only proves some traffic (>= 1) must not satisfy an exact
+  // total, and a missing key must not be read as a passing zero-only series.
+  await assert.rejects(() => run([{ subrequests: { kv: 1 } }]))
+  await assert.rejects(() => run([{ subrequests: {} }]))
+  await assert.rejects(() => run([]))
+})
+
+test('container cgroup scenario creates the container with a complete create body', async () => {
+  // Regression guard for the defect that kept this scenario from ever
+  // passing: the create body omitted the required `instance` field, so
+  // the plane rejected the create before any cgroup sample existed.
+  // The strict release lane proved the full body live; this keeps the
+  // declared shape honest in fast local checks.
+  const { readFileSync } = await import('node:fs')
+  const scenarios = JSON.parse(
+    readFileSync(new URL('../../contract/metric-scenarios.v1.json', import.meta.url), 'utf8')
+  ).scenarios
+  const scenario = scenarios.find((s) => s.id === 'metrics.container.real-cgroup-sample')
+  assert.ok(scenario, 'container cgroup scenario must be declared')
+  const create = scenario.recipe.find((s) => s.id === 'create-container')
+  assert.equal(create.op, 'api')
+  assert.equal(typeof create.body.instance, 'string')
+  assert.ok(create.body.instance.length > 0, 'create body must name an instance preset')
+  assert.equal(create.body.image, '{{containerImage}}')
+  assert.deepEqual(create.body.ports, [{ name: 'http', containerPort: 80 }])
+})
+
+test('sumEqual is a metric-only assertion with a finite expected total', () => {
+  const metric = (assertions) => ({ recipe: [{ id: 'm', op: 'metric', assertions }] })
+  validateLiveRecipe(metric([{ path: 'points[].n', op: 'sumEqual', value: 3, proof: 'event' }]))
+  assert.throws(() =>
+    validateLiveRecipe({
+      recipe: [
+        {
+          id: 'r',
+          op: 'request',
+          assertions: [{ path: 'n', op: 'sumEqual', value: 3 }],
+        },
+      ],
+    })
+  )
+  for (const value of [undefined, '3', NaN, Infinity])
+    assert.throws(() =>
+      validateLiveRecipe(metric([{ path: 'points[].n', op: 'sumEqual', value, proof: 'event' }]))
+    )
 })
 
 test('sample assertions require real finite values and never count chart null padding', async () => {

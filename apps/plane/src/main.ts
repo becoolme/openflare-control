@@ -1027,7 +1027,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing })
+        const report = await sweepPreviews({ pool, signing, metrics })
         if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {

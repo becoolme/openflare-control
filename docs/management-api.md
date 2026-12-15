@@ -122,7 +122,7 @@ Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cell
 
 Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow scoped team readers.
 
-- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Omitting `metric` retains the traffic response.
+- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Samples from before the team's creation are never returned, so a recycled team id cannot read a previous incarnation's latency; the per-worker `metrics` aggregate clamps its window the same way. Omitting `metric` retains the traffic response.
 - `GET …/limits` returns `activeVersionId`, `workerStatus`, four dimension records and the latest publication targeting that exact Worker/version pair, when available. Each record has its accepted range, platform default, recorded value, source, required capabilities and last reported capability support. A configured zero on the two count dimensions declares no workerd budget. A value matching the platform default emits no explicit runtime limit. No active version or missing historical data yields an unrecorded value. Upload or activate a version to change limits. A cell with reported capabilities must advertise `quotas` for positive overrides and `quotasOutboundConnections` for any non-default outbound value. Cells that have never reported capabilities retain legacy admission. The Worker endpoint does not measure individual limit trips.
 
 ### Monthly team usage
@@ -358,7 +358,8 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability` and `vectorize`, or `*`
+`containers`, `browser-run`, `notifications`, `observability`, `vectorize` and `flagship`,
+or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 
@@ -774,7 +775,10 @@ Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or 
 
 `GET /api/v1/cells/{cell}/teams/{team}/flagship/apps` lists apps;
 `PUT .../apps/{appId}` accepts `{config}` (validated by the portable Flagship
-model and stored canonically); `DELETE .../apps/{appId}` removes it. Apps for
+model and stored canonically); `DELETE .../apps/{appId}` removes it. The
+resource has its own API-key scope: reads need `flagship:read` and mutations
+need `flagship:write`, while `teams:*` does not reach flagship configuration.
+Apps for
 teams with workers on the cell ride `compute.desired` as
 `tenants[].flagshipApps`, and `FLAGSHIP` bindings must name a declared app.
 

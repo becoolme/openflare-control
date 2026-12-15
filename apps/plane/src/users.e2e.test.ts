@@ -362,6 +362,33 @@ maybe('console users e2e', () => {
     expect(rows[0]?.details).toMatchObject({ disabled: true, revokedApiKeyCount: 2 })
   })
 
+  it('changing an admin password revokes the API keys its sessions minted', async () => {
+    const login = `admg-${suffix}`
+    const created = await call('POST', '/api/v1/users', master, {
+      login,
+      role: 'admin',
+      password: 'pass phrase for admin g',
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const adminToken = await token(login, 'pass phrase for admin g')
+    const minted = await call('POST', '/api/v1/api-keys', session(adminToken), {
+      label: `by ${login}`,
+      scopes: ['*'],
+    })
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201)
+    const keyHeaders = { authorization: `Bearer ${minted.body.data.key.token as string}` }
+    expect((await call('GET', '/api/v1/teams', keyHeaders)).status).toBe(200)
+
+    const changed = await call('POST', '/api/v1/auth/password', session(adminToken), {
+      currentPassword: 'pass phrase for admin g',
+      newPassword: 'a fresh pass phrase for admin g',
+    })
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+    expect((await call('GET', '/api/v1/teams', keyHeaders)).status).toBe(401)
+    // The session that changed the password carries on.
+    expect((await call('GET', '/api/v1/teams', session(adminToken))).status).toBe(200)
+  })
+
   it('limits wrong current passwords on a password change', async () => {
     const created = await call('POST', '/api/v1/users', master, {
       login: memberF,

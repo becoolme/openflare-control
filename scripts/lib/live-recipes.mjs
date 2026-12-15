@@ -46,6 +46,33 @@ export function assertFreshMetric(body, afterMs) {
     'metric sample predates completed action'
   )
 }
+/**
+ * Exact total over a per-bucket series (e.g. points[].subrequests.kv). A
+ * bucket without the key contributes zero, but at least one observed finite
+ * value is required and every observed value must be a finite number, so a
+ * missing or malformed series can never sum to the expected total by
+ * accident. The caller polls (wait) until the preceding exact ledger
+ * assertions have landed in the same rollups this series reads.
+ */
+export function assertMetricSum(values, assertion) {
+  assert.equal(assertion.op, 'sumEqual', 'metric sum requires the sumEqual op')
+  assert.ok(
+    typeof assertion.value === 'number' && Number.isFinite(assertion.value),
+    `metric sum ${assertion.path} requires a finite expected total`
+  )
+  const observed = values.filter((value) => value !== undefined)
+  assert.ok(observed.length > 0, `metric sum ${assertion.path} has no observed values`)
+  for (const value of observed)
+    assert.ok(
+      typeof value === 'number' && Number.isFinite(value),
+      `metric sum ${assertion.path} observed a non-numeric value`
+    )
+  assert.equal(
+    observed.reduce((sum, value) => sum + value, 0),
+    assertion.value,
+    `metric sum ${assertion.path}`
+  )
+}
 export function observedMetricValues(values, assertion) {
   if (assertion.samples === undefined) return values
   assert.equal(assertion.samples, 'observed', 'unknown metric sample selection')
@@ -198,13 +225,33 @@ export function validateLiveRecipe(scenario) {
       assert.equal(step.method ?? 'GET', 'GET', 'cannot poll a mutating API')
     if (['request', 'websocket', 'analyticsQuery', 'metric'].includes(step.op))
       assert.ok(step.assertions?.length, 'live observation requires assertions')
-    for (const a of step.assertions ?? [])
+    for (const a of step.assertions ?? []) {
       assert.ok(
-        ['equal', 'type', 'iso', 'gte', 'match', 'includes', 'absentText', 'mimeText'].includes(
-          a.op ?? 'equal'
-        ),
+        [
+          'equal',
+          'type',
+          'iso',
+          'gte',
+          'match',
+          'includes',
+          'absentText',
+          'mimeText',
+          'sumEqual',
+        ].includes(a.op ?? 'equal'),
         'unknown recipe assertion'
       )
+      // A sum is only defined over the expanded values of a metric step;
+      // anywhere else it would silently read a single raw field.
+      assert.ok(
+        (a.op ?? 'equal') !== 'sumEqual' || step.op === 'metric',
+        'sumEqual assertion requires a metric step'
+      )
+      if ((a.op ?? 'equal') === 'sumEqual')
+        assert.ok(
+          typeof a.value === 'number' && Number.isFinite(a.value),
+          'sumEqual requires a finite expected total'
+        )
+    }
     if (step.op === 'metric')
       for (const a of step.assertions)
         assert.ok(['event', 'observation'].includes(a.proof), 'metric proof must be declared')
@@ -329,6 +376,10 @@ export async function runLiveRecipe({
             ? [metricField(body, assertion.path, `${team}:${name}`)]
             : recipeValues(body, assertion.path)
           assert.ok(values.length > 0, `missing metric rows ${assertion.path}`)
+          if (assertion.op === 'sumEqual') {
+            assertMetricSum(values, assertion)
+            continue
+          }
           for (const value of observedMetricValues(values, assertion))
             assertRecipe({ value }, [{ ...assertion, path: 'value' }])
         }
@@ -425,7 +476,7 @@ export async function runLiveRecipe({
             ? [metricField(value, a.path, `${team}:${name}`)]
             : recipeValues(value, a.path)
           )
-            .filter((v) => a.samples !== 'observed' || v !== null)
+            .filter((v) => v !== undefined && (a.samples !== 'observed' || v !== null))
             .slice(0, 8),
         })
     checks.push({
