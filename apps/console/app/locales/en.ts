@@ -1652,6 +1652,37 @@ export const en = {
   'workerGitDeploy.title': '{provider} deployments',
   'workerGitDeploy.notConnected': 'NOT CONNECTED',
   'workerGitDeploy.redeploy': 'Redeploy',
+  'deployHook.title': 'Deploy hook',
+  'deployHook.description':
+    'Trigger a redeploy with one request — useful from CI or chatops. The parameters below apply to this request only.',
+  'deployHook.environment': 'Environment',
+  'deployHook.environmentHint':
+    'Optional when only one resource uses this name; required when several environments share it.',
+  'deployHook.environmentInvalid': 'Use a lowercase slug (letters, digits, hyphens).',
+  'deployHook.buildLatest': 'Latest',
+  'deployHook.buildCurrent': 'Current',
+  'deployHook.buildHintLatest':
+    'Newest available source: latest known git commit, rebuild of the last build context, or a fresh image resolution.',
+  'deployHook.buildHintCurrent':
+    'Redeploys exactly what is active now; nothing is fetched or built.',
+  'deployHook.useCache': 'Use build cache',
+  'deployHook.cacheHint':
+    'Uncheck to bypass the image-build cache for builds this request enqueues.',
+  'deployHook.hookUrl': 'Hook URL',
+  'deployHook.copyUrl': 'Copy URL',
+  'deployHook.copyCurl': 'Copy curl',
+  'deployHook.trigger': 'Trigger deploy',
+  'deployHook.triggering': 'Triggering…',
+  'deployHook.authHint':
+    'External callers authenticate with a scoped API key ({scope}) or a Worker token with the code:deploy scope — create one under API keys.',
+  'deployHook.success': 'Deploy hook accepted: {action}.',
+  'deployHook.successBuilt': 'Deploy hook accepted: {action} (build queued).',
+  'deployHook.action.git-redeploy': 'git redeploy queued',
+  'deployHook.action.rebuild': 'rebuild queued',
+  'deployHook.action.image-redeploy': 'image redeployed',
+  'deployHook.action.redeploy-current': 'current deployment redeployed',
+  'deployHook.action.reactivate': 'active version reactivated',
+  'deployHook.viewDeployments': 'View deployments',
   'workerGitDeploy.connectRepository': 'Connect repository',
   'workerGitDeploy.disconnect': 'Disconnect',
   'workerGitDeploy.disconnectConfirm': 'Confirm disconnect',

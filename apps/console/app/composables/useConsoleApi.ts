@@ -17,6 +17,7 @@ import {
   requestStepUp,
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
+import { deployHookPath, type DeployHookParams, type DeployHookResult } from '~/utils/deployHook'
 import type {
   AppGitBindingInfo,
   AppGitBindingPayload,
@@ -1249,6 +1250,32 @@ export function apiAppGitRedeploy(cell: string, teamId: string, name: string) {
     `${appGitDeployPath(cell, teamId, name)}/redeploy`,
     { method: 'POST', body: {} }
   )
+}
+
+/** Per-request deploy hook for a Worker (see utils/deployHook). */
+export function apiWorkerDeployHook(
+  cell: string,
+  teamId: string,
+  name: string,
+  params: DeployHookParams
+) {
+  return consoleApi<DeployHookResult>(deployHookPath('worker', cell, teamId, name, params), {
+    method: 'POST',
+    body: {},
+  })
+}
+
+/** Per-request deploy hook for a standalone container app. */
+export function apiAppDeployHook(
+  cell: string,
+  teamId: string,
+  name: string,
+  params: DeployHookParams
+) {
+  return consoleApi<DeployHookResult>(deployHookPath('container', cell, teamId, name, params), {
+    method: 'POST',
+    body: {},
+  })
 }
 
 export interface DeploySourceInput {

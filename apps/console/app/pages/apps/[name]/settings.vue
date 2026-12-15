@@ -177,6 +177,18 @@ async function submitDelete() {
       :name="container.name"
     />
 
+    <DeployHookCard
+      v-if="activeCell"
+      kind="container"
+      :key="`${apiPath}:hook`"
+      :cell="activeCell"
+      :team-id="container.teamId"
+      :name="container.name"
+      :environment="container.environmentName"
+      :deployments-to="`/apps/${encodeURIComponent(container.name)}/deployments?team=${encodeURIComponent(container.teamId)}`"
+      @triggered="refresh"
+    />
+
     <AppGitPreviews
       :key="`${apiPath}:previews`"
       :api-path="apiPath"
