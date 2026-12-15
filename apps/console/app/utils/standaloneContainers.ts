@@ -1261,6 +1261,11 @@ export function catalogDraftErrors(
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
+  else if (catalogIsStack(detail)) {
+    for (const container of catalogContainerNames(d.name, detail))
+      if (container.length > 63)
+        errors.push(`Service container name ${container} is longer than 63 characters.`)
+  }
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))

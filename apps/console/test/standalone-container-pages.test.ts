@@ -842,6 +842,10 @@ describe('new app from a multi-service catalog stack', () => {
       generatedSecrets: [],
     })
     await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    // A non-blank draft value for a locked setting must still never be sent.
+    const lockedInput = w.get('input[aria-label="Setting BASE_URL"]').element as HTMLInputElement
+    lockedInput.value = 'https://forced.example.com'
+    lockedInput.dispatchEvent(new Event('input'))
     await w.get('[data-catalog-service="db"] input[aria-label="Volume data size"]').setValue(7)
     await w
       .get('[data-catalog-service="web"] input[aria-label="Setting MAILER_EMAIL"]')
@@ -863,6 +867,23 @@ describe('new app from a multi-service catalog stack', () => {
       },
     })
     expect(JSON.stringify(post[1].body)).not.toContain('BASE_URL')
+    expect(JSON.stringify(post[1].body)).not.toContain('forced.example.com')
+  })
+
+  it('rejects names whose derived service container names exceed 63 characters', async () => {
+    const w = await openPlausible()
+    // 55 chars: valid on its own, but `${name}-events-db` is 65.
+    const long = 'a'.repeat(55)
+    await w.get('input[aria-label="Catalog app name"]').setValue(long)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.get('ul[role="alert"]').text()).toContain(`${long}-events-db`)
+    expect(api.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
+
+    await w.get('input[aria-label="Catalog app name"]').setValue('myplausible')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.find('ul[role="alert"]').exists()).toBe(false)
   })
 
   it('lists every created app and shows each generated secret once, grouped by service', async () => {

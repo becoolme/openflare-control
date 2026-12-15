@@ -886,7 +886,7 @@ const activeErrors = computed(() =>
                 </span>
                 <span class="muted" style="font-size: 12.5px">{{ t.description || t.id }}</span>
                 <span class="dim mono" style="font-size: 11.5px">
-                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template> <template v-if="!t.multiService"> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }}</template> · verification {{ t.verification }}
+                  {{ t.id }}<template v-if="t.version"> · {{ t.version }}</template><template v-if="!t.multiService"> · {{ t.serviceCount }} service{{ t.serviceCount === 1 ? '' : 's' }}</template> · verification {{ t.verification }}
                 </span>
                 <span v-if="!t.available && t.reasons[0]" class="dim" style="font-size: 12px">{{ t.reasons[0].message }}</span>
               </button>
