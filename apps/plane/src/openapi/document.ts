@@ -29,9 +29,10 @@ export const OPENAPI_EXCLUSIONS: ReadonlyArray<{
   reason: string
 }> = [
   {
-    method: '*',
-    path: '/api/v1/cli-auth/*',
-    reason: 'Interactive browser-login handshake for `of login`, not an operator API.',
+    method: 'DELETE',
+    path: '/api/v1/cli-auth/pending',
+    reason:
+      'Incident-response bulk revocation for interactive `of login` handshakes; approve and exchange are documented separately.',
   },
   {
     method: 'GET',

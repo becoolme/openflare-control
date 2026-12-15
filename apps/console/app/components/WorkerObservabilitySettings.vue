@@ -47,7 +47,7 @@ const retentionText = computed(() => {
 const pendingEnable = ref(false)
 
 function payload(): Record<string, unknown> {
-  const maxBytes = draft.requestBodyMaxBytes.trim()
+  const maxBytes = String(draft.requestBodyMaxBytes).trim()
   return {
     enabled: draft.enabled,
     logsEnabled: draft.logsEnabled,
@@ -59,16 +59,26 @@ function payload(): Record<string, unknown> {
   }
 }
 
-function validity(): boolean {
+const headSamplingError = computed(() => {
   const ppm = Number(draft.headSamplingRatePpm)
-  if (!draft.headSamplingRatePpm.trim() || !Number.isInteger(ppm) || ppm < 0 || ppm > 1_000_000)
-    return false
-  const maxBytes = draft.requestBodyMaxBytes.trim()
-  if (maxBytes) {
-    const n = Number(maxBytes)
-    if (!Number.isInteger(n) || n < 1 || n > 16_384) return false
-  }
-  return true
+  return !String(draft.headSamplingRatePpm).trim() ||
+    !Number.isInteger(ppm) ||
+    ppm < 0 ||
+    ppm > 1_000_000
+    ? 'Head sampling rate must be a whole number from 0 to 1000000.'
+    : ''
+})
+const maxBytesError = computed(() => {
+  const maxBytes = String(draft.requestBodyMaxBytes).trim()
+  if (!maxBytes) return ''
+  const n = Number(maxBytes)
+  return !Number.isInteger(n) || n < 1 || n > 16_384
+    ? 'Maximum captured body bytes must be a whole number from 1 to 16384, or blank for 8192.'
+    : ''
+})
+
+function validity(): boolean {
+  return !headSamplingError.value && !maxBytesError.value
 }
 
 function commit() {
@@ -120,8 +130,13 @@ function cancelEnable() {
         max="1000000"
         step="1000"
         aria-label="Head sampling rate ppm"
+        :aria-invalid="!!headSamplingError"
+        :aria-describedby="headSamplingError ? 'obs-head-sampling-error' : undefined"
         @input="commit"
       />
+      <span v-if="headSamplingError" id="obs-head-sampling-error" class="obs-error" role="alert">{{
+        headSamplingError
+      }}</span>
     </label>
 
     <div class="obs-body">
@@ -171,8 +186,13 @@ function cancelEnable() {
             placeholder="8192"
             aria-label="Request body max bytes"
             :disabled="!draft.requestBodyCapture"
+            :aria-invalid="!!maxBytesError"
+            :aria-describedby="maxBytesError ? 'obs-body-max-error' : undefined"
             @input="commit"
           />
+          <span v-if="maxBytesError" id="obs-body-max-error" class="obs-error" role="alert">{{
+            maxBytesError
+          }}</span>
         </label>
         <label class="obs-body-toggle">
           <input
@@ -201,6 +221,10 @@ function cancelEnable() {
 }
 .obs-field input {
   width: 180px;
+}
+.obs-error {
+  color: var(--err);
+  font-size: 12.5px;
 }
 .obs-body {
   border: 1px solid var(--b1);

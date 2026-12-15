@@ -158,9 +158,11 @@ const LOCALIZED_SOURCES = [
   'app/pages/setup.vue',
   'app/pages/forgot-password.vue',
   'app/pages/invite/[token].vue',
+  'app/pages/users.vue',
   'app/pages/reset-password/[token].vue',
   'app/components/account/AccountCard.vue',
   'app/utils/accountLinks.ts',
+  'app/composables/useCopy.ts',
   'app/pages/workers/[name].vue',
   'app/pages/workers/[name]/analytics.vue',
   'app/pages/workers/[name]/bindings.vue',
@@ -254,6 +256,8 @@ describe('localized page sources', () => {
         ],
       ],
       ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['users.roles', ['owner', 'admin', 'member']],
+      ['users.teamRoles', ['viewer', 'deployer']],
       [
         'worker.hostnames.tls.hint',
         [

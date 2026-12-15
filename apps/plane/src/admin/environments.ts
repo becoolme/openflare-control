@@ -10,6 +10,10 @@ import {
   projectName,
 } from './projects.js'
 
+export const workerEnvironmentInput = z
+  .object({ project: projectName, environment: environmentName })
+  .strict()
+
 /**
  * Compatibility view over projects/environments for a single worker. It
  * predates `plane_projects`: the worker's (project, environment) pair is now a
@@ -54,10 +58,7 @@ export function registerEnvironments(app: Hono, deps: AdminDeps) {
   })
   app.put(base, async (c) => {
     const { cellId, teamId, name } = c.req.param()
-    const { project, environment } = parse(
-      z.object({ project: projectName, environment: environmentName }).strict(),
-      await readJson(c)
-    )
+    const { project, environment } = parse(workerEnvironmentInput, await readJson(c))
     const id = workerId(teamId, name)
     await withAdvisoryLocks(deps, [projectLockKey(teamId)], async (client) => {
       const [worker] = await rows(

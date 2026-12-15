@@ -15,6 +15,11 @@
  *                 or a dialog scrolls sideways.
  *  - no-gap       two stacked "boxy" elements (controls, bordered cards,
  *                 filled boxes) touch or overlap vertically.
+ *  - table-cell   a <td>/<th> whose display was overridden (a flex utility
+ *                 class on the cell): it no longer stretches to the row, so
+ *                 its border and baseline drift from its neighbours.
+ *  - label-gap    the label (or heading) of the next field sits flush under a
+ *                 field or button, so stacked form rows read as one block.
  *  - theme        a control paints a color that is not one of the page's
  *                 theme tokens (custom properties on :root), or a field's
  *                 background is far from the surface it sits on (a dark
@@ -27,7 +32,15 @@
  */
 
 export type UiLintRule =
-  'overflow' | 'page-hscroll' | 'text-clip' | 'scrollbar' | 'no-gap' | 'theme' | 'contrast'
+  | 'overflow'
+  | 'page-hscroll'
+  | 'text-clip'
+  | 'scrollbar'
+  | 'no-gap'
+  | 'label-gap'
+  | 'table-cell'
+  | 'theme'
+  | 'contrast'
 
 export interface UiLintConfig {
   /** Only lint inside this element (e.g. an open dialog); default: document. */
@@ -42,6 +55,10 @@ export interface UiLintConfig {
   nuisancePx: number
   /** Stacked boxes closer than this (px) count as "no gap". */
   gapPx: number
+  /** A label/heading closer than this (px) under a field counts as cramped. */
+  labelGapPx: number
+  /** Text that introduces the next control (labels, headings, legends). */
+  labels: string
   /** Ancestors whose children are meant to touch (tables, segmented groups…). */
   touchGroups: string
   /** Controls whose colors must come from the theme palette. */
@@ -68,6 +85,8 @@ export const DEFAULT_CONFIG: UiLintConfig = {
     'button, a.btn, [role="button"], [role="tab"], [role="menuitem"], [role="option"], .badge, .chip, .pill, .tag, th, label',
   nuisancePx: 6,
   gapPx: 2,
+  labelGapPx: 6,
+  labels: 'label, legend, h1, h2, h3, h4, h5, h6, .csf-l, .ch-h, [role="heading"]',
   touchGroups:
     'table, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="group"], [role="toolbar"], .seg, .btn-group, .input-group',
   themed:
@@ -288,6 +307,45 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
           : `touches ${sel(best.el)} below it (gap ${Math.round(best.gap)}px)`
       push('no-gap', a.el, what)
     }
+  }
+
+  // ---- table-cell ------------------------------------------------------------
+  for (const el of all('td, th')) {
+    if (!visible(el)) continue
+    const tbl = el.closest('table')
+    if (!tbl || getComputedStyle(tbl).display !== 'table') continue
+    const d = getComputedStyle(el).display
+    if (d !== 'table-cell')
+      push(
+        'table-cell',
+        el,
+        `display: ${d} on a table cell; put layout classes on an inner element`
+      )
+  }
+
+  // ---- label-gap -------------------------------------------------------------
+  // The text that names the next row must not sit flush under the previous
+  // control: rows of label + input stacked with no gap read as one block.
+  // The control's own field (its <label>/.csf-f wrapper and hints) is exempt.
+  const labelEls = all(cfg.labels).filter(visible)
+  for (const a of boxes) {
+    const own = a.el.closest('label, .csf-f, fieldset')
+    let best: { el: Element; gap: number } | null = null
+    for (const el of labelEls) {
+      if (el.contains(a.el) || (own && own.contains(el)) || layer(el) !== a.layer) continue
+      // Use the first text line, not a label box that wraps its own input.
+      const r = el.getBoundingClientRect()
+      const overlapX = Math.min(a.r.right, r.right) - Math.max(a.r.left, r.left)
+      if (overlapX < 8 || r.top < a.r.bottom - Math.min(a.r.height / 2, 8)) continue
+      const gap = r.top - a.r.bottom
+      if (!best || gap < best.gap) best = { el, gap }
+    }
+    if (best && best.gap < cfg.labelGapPx && !ignored(best.el, 'label-gap'))
+      push(
+        'label-gap',
+        a.el,
+        `${sel(best.el)} "${label(best.el)}" starts ${Math.round(best.gap)}px below it (want ≥ ${cfg.labelGapPx}px)`
+      )
   }
 
   // ---- theme -----------------------------------------------------------------

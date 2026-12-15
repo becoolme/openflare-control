@@ -13,6 +13,8 @@ import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
 const jobId = z.string().regex(/^[0-9a-z]+$/)
+
+export const createBackupJobInput = z.object({ kind: backupKind.optional() }).strict()
 // Artifact filenames are plane/runner-generated inside the shared backup
 // directory — the shape check makes path traversal structurally impossible
 // instead of relying on the writer's honesty.
@@ -90,10 +92,7 @@ export function mapBackupJob(r: Record<string, unknown>) {
  */
 export function registerBackups(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/backups', async (c) => {
-    const body = parse(
-      z.object({ kind: backupKind.optional() }).strict(),
-      await readJson(c).catch(() => ({}))
-    )
+    const body = parse(createBackupJobInput, await readJson(c).catch(() => ({})))
     // The insert is the single-flight check: concurrent triggers are decided
     // by the one-active unique index, not by a separate read.
     const job = await enqueueBackupJob(deps.pool, {

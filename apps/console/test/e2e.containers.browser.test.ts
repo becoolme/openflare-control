@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { formatViolations, lintPage } from './ui-lint/index.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -490,6 +491,15 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.getByLabel('Search app catalog').fill('notes')
     await expect.poll(() => page.locator('[data-catalog-template="acme-notes"]').count(), T).toBe(1)
     await page.locator('[data-catalog-template="acme-notes"]').click()
+    // Layout lint on the filled-in detail: the Settings rows once stacked
+    // with no gap between one input and the next row's label.
+    await expect.poll(() => page.locator('[data-catalog-setting]').count(), T).toBeGreaterThan(1)
+    const layout = await lintPage(page, {
+      where: 'catalog detail',
+      root: '[data-catalog-detail]',
+      contrast: false,
+    })
+    expect(layout, formatViolations(layout)).toEqual([])
     await page.getByLabel('Catalog app name').fill(appName)
     await page.getByRole('button', { name: 'Create app' }).click()
     const created = page.locator('[data-template-created]')

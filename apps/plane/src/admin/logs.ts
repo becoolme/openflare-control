@@ -154,6 +154,15 @@ export async function listLogs(
   }
 }
 
+export const maintenancePruneInput = z
+  .object({
+    keepPerCell: z.number().int().min(0).max(10_000).optional(),
+    logRetentionDays: z.number().int().min(0).max(365).optional(),
+    opsRetentionDays: z.number().int().min(0).max(3650).optional(),
+    metricsRetentionDays: z.number().int().min(0).max(365).optional(),
+  })
+  .strict()
+
 export function registerLogs(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/logs', async (c) => {
     const q = parse(logQuery, numericLogQuery(c.req.query()))
@@ -162,17 +171,7 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/maintenance/prune', async (c) => {
-    const body = parse(
-      z
-        .object({
-          keepPerCell: z.number().int().min(0).max(10_000).optional(),
-          logRetentionDays: z.number().int().min(0).max(365).optional(),
-          opsRetentionDays: z.number().int().min(0).max(3650).optional(),
-          metricsRetentionDays: z.number().int().min(0).max(365).optional(),
-        })
-        .strict(),
-      await readJsonOrEmpty(c)
-    )
+    const body = parse(maintenancePruneInput, await readJsonOrEmpty(c))
     const base = deps.retention ?? retentionFromEnv()
     const result = await pruneRetention(
       deps.pool,

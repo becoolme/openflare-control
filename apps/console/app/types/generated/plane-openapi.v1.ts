@@ -237,6 +237,8 @@ export type BackupableVolume = {
   containerName: string
   name: string
   sizeGb: number
+  usedBytes: number | null
+  usedBytesAt: string | null
   mountPath: string | null
   templateId: string | null
   deleted: boolean
@@ -1771,6 +1773,42 @@ export type R2Bucket = {
   created_at: string
 }
 
+export type RetentionReport = {
+  gitStageLogsDeleted: number
+  logsDeleted: number
+  d1OpsDeleted: number
+  cellOpsDeleted: number
+  expiredD1OpsDeleted: number
+  expiredCellOpsDeleted: number
+  browserRunTokensScrubbed: number
+  resourceHistoryDeleted: number
+  metricsDeleted: number
+  assetManifestsDeleted: number
+  assetObjectsDeleted: number
+  browserArtifactsDeleted: number
+  d1TransferArtifactsDeleted: number
+  containerUploadsDeleted: number
+  containerUploadObjectsDeleted: number
+  publicationsDeleted: number
+  publicationsTruncated: boolean
+  versionsDeleted: number
+  bundleObjectsDeleted: number
+  gitDeploymentsDeleted: number
+  gitWebhookDeliveriesDeleted: number
+  d1QueryBucketsDeleted: number
+  d1QueryShapesDeleted: number
+  truncated: boolean
+  truncatedTables: Array<string>
+  auditEventsDeleted: number
+  trafficMinuteDeleted: number
+  trafficDayDeleted: number
+  buildImagesDeleted: number
+  buildImagesAlreadyGone: number
+  buildImageDeleteFailures: number
+  imageBuildsDeleted: number
+  buildStageLogsDeleted: number
+}
+
 export type StepUpAction = {
   id: string
   label: string
@@ -1904,7 +1942,7 @@ export type VectorizeIndex = {
   cluster_id: string
   name: string
   dimensions: number
-  metric: string
+  metric: 'cosine' | 'euclidean' | 'dot-product'
   created_at: string
 }
 
@@ -2013,6 +2051,15 @@ export type Worker = {
     name: string
     attemptId: string
   }
+}
+
+export type WorkerApiToken = {
+  id: string
+  label: string
+  scopes: Array<'logs:read' | 'metrics:read' | 'code:deploy'>
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
 }
 
 export type WorkerBinding =

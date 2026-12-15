@@ -44,13 +44,16 @@ const { data, error, pending, refresh } = useAsyncData(
 )
 const draft = reactive<Record<string, string>>({})
 const config = (l: Limit) => draft[l.key] ?? String(props.configured?.[l.key] ?? l.defaultValue)
+function limitError(l: Limit): string {
+  const text = config(l)
+  const n = Number(text)
+  return text.trim() === '' || !Number.isInteger(n) || n < l.min || n > l.max
+    ? `${labels[l.key]} must be a whole number from ${l.min} to ${l.max}.`
+    : ''
+}
 function edit(l: Limit, e: Event) {
   draft[l.key] = (e.target as HTMLInputElement).value
-  const valid = data.value!.limits.every((dim) => {
-    const text = config(dim)
-    const n = Number(text)
-    return text.trim() !== '' && Number.isInteger(n) && n >= dim.min && n <= dim.max
-  })
+  const valid = data.value!.limits.every((dim) => !limitError(dim))
   emit('validity', valid)
   if (valid)
     emit(
@@ -97,8 +100,13 @@ const support = {
             :min="l.min"
             :max="l.max"
             :value="config(l)"
+            :aria-invalid="!!limitError(l)"
+            :aria-describedby="limitError(l) ? `limit-${l.key}-error` : undefined"
             @input="edit(l, $event)"
           />
+          <span v-if="limitError(l)" :id="`limit-${l.key}-error`" class="lim-error" role="alert">{{
+            limitError(l)
+          }}</span>
         </label>
       </div>
       <div class="lim-foot"
@@ -148,6 +156,11 @@ const support = {
 }
 .lim-fields input {
   width: 140px;
+}
+.lim-error {
+  max-width: 220px;
+  color: var(--err);
+  font-size: 12px;
 }
 .lim-foot {
   display: flex;

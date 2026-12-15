@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
@@ -293,6 +294,11 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
+onBeforeRouteLeave(() => {
+  if ((dirty.value || anyDirty.value) && !window.confirm(t('worker.files.discardConfirm')))
+    return false
+})
+
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
     return t('worker.files.deploying')

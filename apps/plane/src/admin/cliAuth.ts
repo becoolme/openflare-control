@@ -46,13 +46,13 @@ function approverTokenFingerprint(deps: AdminDeps): string {
     .digest('hex')
 }
 
-const approveInput = z
+export const cliAuthApproveInput = z
   .object({
     challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     label: z.string().min(1).max(80),
   })
   .strict()
-const exchangeInput = z
+export const cliAuthExchangeInput = z
   .object({
     code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     verifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
@@ -67,7 +67,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       'OF_CLI_AUTH_MASTER_ONLY',
       'CLI login approval requires the master admin token'
     )
-    const body = parse(approveInput, await readJson(c))
+    const body = parse(cliAuthApproveInput, await readJson(c))
     const code = b64url(randomBytes(32))
     // Rows outlive their code so a reopened approval link stays refused.
     await deps.pool.query(
@@ -128,7 +128,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   })
 
   app.post(CLI_AUTH_EXCHANGE_PATH, async (c) => {
-    const body = parse(exchangeInput, await readJson(c))
+    const body = parse(cliAuthExchangeInput, await readJson(c))
     const fail = () =>
       new OfControlError(400, 'Invalid or expired login code', 'OF_CLI_AUTH_INVALID')
     const id = randomBytes(8).toString('hex')

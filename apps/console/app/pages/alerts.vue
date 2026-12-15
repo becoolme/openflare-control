@@ -110,6 +110,20 @@ watch(
   }
 )
 
+const matchError = computed(() => {
+  const text = draft.value.match.trim()
+  if (!text) return ''
+  // An untouched match in edit mode is never re-parsed or re-sent (see
+  // initialMatchText), so its lossy text rendering must not block a save.
+  if (editingRule.value && draft.value.match === initialMatchText.value) return ''
+  for (const pair of text.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const separator = pair.indexOf('=')
+    if (separator < 1 || !pair.slice(separator + 1).trim())
+      return 'Match filters must use key=value with a non-empty key and value.'
+  }
+  return ''
+})
+
 const formErrors = computed(() => {
   const d = draft.value
   const errors: string[] = []
@@ -124,6 +138,7 @@ const formErrors = computed(() => {
   // through the API with a forMs that is not a whole number of minutes.
   if (!Number.isFinite(d.forMinutes) || d.forMinutes < 1 || d.forMinutes > 24 * 60)
     errors.push('Duration must be between 1 minute and 24 hours.')
+  if (matchError.value) errors.push(matchError.value)
   return errors
 })
 
@@ -394,7 +409,18 @@ const matchText = (rule: AlertRule) =>
           <span class="csf-hint">One alert per distinct label set.</span>
         </label>
         <label class="control-field">Match (optional)
-          <input v-model="draft.match" class="inp mono" aria-label="Match" spellcheck="false" placeholder="k=v, k2=v2">
+          <input
+            v-model="draft.match"
+            class="inp mono"
+            aria-label="Match"
+            spellcheck="false"
+            placeholder="k=v, k2=v2"
+            :aria-invalid="submitted && !!matchError"
+            :aria-describedby="submitted && matchError ? 'alert-match-error' : undefined"
+          >
+          <span v-if="submitted && matchError" id="alert-match-error" class="alert-error" role="alert">
+            {{ matchError }}
+          </span>
         </label>
         <label class="chk-inline span-all">
           <input v-model="draft.rate" type="checkbox" aria-label="Rate">
@@ -473,6 +499,10 @@ const matchText = (rule: AlertRule) =>
   max-width: 360px;
   white-space: normal;
   word-break: break-all;
+}
+.alert-error {
+  color: var(--err);
+  font-size: 12px;
 }
 .err-list {
   color: var(--err);

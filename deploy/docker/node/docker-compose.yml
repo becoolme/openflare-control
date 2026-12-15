@@ -75,6 +75,10 @@ services:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/cc-data:/data
+      # of-host's data dir, read-only: the [objstore] fs root
+      # /host-data/objstore is of-host's /data/objstore (AE_QUERY reads the
+      # parquet back). Without it the controller disables AE_QUERY.
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/data:/host-data:ro
       # Shared with of-provider for scoped Vectorize index-file purges.
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/vectorize-data:/vectorize-data
     depends_on:
