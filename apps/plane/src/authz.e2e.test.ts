@@ -35,7 +35,16 @@ const maybe = url ? describe : describe.skip
 const ADMIN = 'authz-admin-token-0123456789abcdef000'
 const PASSWORD = 'authz-console-password-0123456789abc'
 const CELL = 'authz-cell'
-const RESOURCE_NAMES = ['kv', 'edge', 'assets', 'domains', 'projects', 'backups', 'workers']
+const RESOURCE_NAMES = [
+  'kv',
+  'edge',
+  'assets',
+  'domains',
+  'projects',
+  'backups',
+  'workers',
+  'flagship',
+]
 
 class NoBundles implements BundleStore {
   async put() {
