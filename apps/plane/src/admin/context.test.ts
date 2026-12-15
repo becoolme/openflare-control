@@ -285,12 +285,22 @@ describe('parse validation errors', () => {
   it('falls back to body for empty-path issues that are not unrecognized keys', () => {
     expect(parseFailure(memberInput, 'not-an-object').message).toBe('Invalid request: body')
     expect(parseFailure(memberInput, null).message).toBe('Invalid request: body')
+    expect(validationIssueDetail(undefined)).toBe('body')
+  })
+
+  it('uses the authored message for a root refinement, which has no path', () => {
     const refined = z
       .object({ a: z.string() })
       .strict()
       .refine(() => false, { message: 'root refinement failed' })
-    expect(parseFailure(refined, { a: 'x' }).message).toBe('Invalid request: body')
-    expect(validationIssueDetail(undefined)).toBe('body')
+    expect(parseFailure(refined, { a: 'x' }).message).toBe(
+      'Invalid request: root refinement failed'
+    )
+    const blank = z
+      .object({ a: z.string() })
+      .strict()
+      .refine(() => false, { message: '   ' })
+    expect(parseFailure(blank, { a: 'x' }).message).toBe('Invalid request: body')
   })
 
   it('returns the parsed value on success', () => {
