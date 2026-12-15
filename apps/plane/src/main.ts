@@ -24,6 +24,7 @@ import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
+import { reconcileInterruptedComposeDeploys } from './admin/standaloneContainers.js'
 import {
   createBuildRegistryPushCredentialProvider,
   normalizeBuildRegistrySettings,
@@ -1298,6 +1299,7 @@ const jobSweeper = startJobSweeper({
   pool,
   imageBuildsEnabled: imageBuilds.enabled,
   metrics,
+  composeDeployRecovery: () => reconcileInterruptedComposeDeploys({ pool, signing, metrics }),
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   runGuard: (name, work, opts) => runPlaneJob(name, work, opts),
   log: (msg) => logPlaneEvent('info', msg),

@@ -1438,6 +1438,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret",
       "scopes": [
         "teamId"

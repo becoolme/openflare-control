@@ -517,6 +517,8 @@ maybe('MCP OAuth and meta-tools', () => {
       ['PUT', '/api/v1/auth/step-up/policy'],
       ['POST', '/api/v1/cli-auth/exchange'],
       ['POST', '/api/v1/notifications/channels'],
+      ['POST', '/api/v1/notifications/channels/0123456789abcdef/reveal-secret'],
+      ['POST', '/api/v1/teams/team/notifications/channels/0123456789abcdef/reveal-secret'],
       ['POST', '/api/v1/git-deploy/connections'],
       ['POST', '/api/v1/cells/cell/teams/team/containers'],
       [

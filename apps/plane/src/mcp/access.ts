@@ -152,6 +152,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/teams/:teamId/notifications/channels': secretUnavailable,
   'POST /api/v1/notifications/channels/:channelId/rotate-secret': secretUnavailable,
   'POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret': secretUnavailable,
+  'POST /api/v1/notifications/channels/:channelId/reveal-secret': secretUnavailable,
+  'POST /api/v1/teams/:teamId/notifications/channels/:channelId/reveal-secret': secretUnavailable,
   'POST /api/v1/git-deploy/connections': secretUnavailable,
   'PATCH /api/v1/git-deploy/connections/:connectionId': secretUnavailable,
   'POST /api/v1/git-deploy/github-app/connect': writeOnlySecretAllowed,

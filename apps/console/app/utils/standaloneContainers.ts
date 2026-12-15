@@ -1001,7 +1001,7 @@ export interface ComposeFieldDiff {
 export interface ComposePreviewService {
   name: string
   composeName: string
-  action: 'create' | 'conflict'
+  action: 'create' | 'resume' | 'conflict'
   changes: ComposeFieldDiff[]
   service: ComposeServicePreview
 }

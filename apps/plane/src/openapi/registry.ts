@@ -4439,7 +4439,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}`]: {
     summary: 'Create a global notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -4459,7 +4460,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a global webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${GN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a global webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${GN}/:channelId/test`]: {
@@ -4482,7 +4490,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}`]: {
     summary: 'Create a team notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -4502,7 +4511,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a team webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${TN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a team webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${TN}/:channelId/test`]: {
@@ -4802,7 +4818,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
     summary: 'Deploy a reviewed compose file',
     description:
-      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.',
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. A durable deploy intent records the planned names before the first create. If a plane restart interrupts the loop, retrying the same revision adopts the services tagged with that intent instead of reporting `OF_COMPOSE_NAME_CONFLICT`, and creates only the missing ones. A same-name container from another deployment still conflicts. Within one live request, when a later service fails, services this request created are deleted newest first and the original error is returned. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed; an abandoned intent is marked interrupted and rolled back after a grace period by the job sweeper.',
     body: composeDeployInput,
     status: 201,
     response: z.looseObject({

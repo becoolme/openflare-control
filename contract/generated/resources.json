@@ -6648,6 +6648,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/notifications/channels/{channelId}/reveal-secret",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/notifications/channels/{channelId}/rotate-secret",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6659,6 +6664,11 @@
         },
         {
           "key": "POST /api/v1/teams/{teamId}/notifications/channels",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -6679,7 +6689,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "notifications-secret-reveal",
+          "source": "contract/definitions/notifications-secret-reveal.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_notifications_channels_channelId.body.enabled.null",

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -135,7 +136,7 @@ maybe('notifications e2e', () => {
   const teamChannels = (team: string) => `/api/v1/teams/${team}/notifications/channels`
   const globalChannels = '/api/v1/notifications/channels'
 
-  it('manages channels: one-time secret, masked URL, scope-checked events', async () => {
+  it('manages channels: recoverable secret, masked URL, scope-checked events', async () => {
     const types = await api('GET', '/api/v1/notifications/event-types')
     expect(types.body.data.smtpConfigured).toBe(true)
     expect(types.body.data.eventTypes.map((e: any) => e.type)).toContain('upgrade.failed')
@@ -187,8 +188,15 @@ maybe('notifications e2e', () => {
       events: ['deploy.failed'],
     })
     expect(patched.body.data).toMatchObject({ enabled: false, events: ['deploy.failed'] })
+    const revealed = await api('POST', `${teamChannels(TEAM_A)}/${id}/reveal-secret`)
+    expect(revealed.status).toBe(200)
+    expect(revealed.body.data).toEqual({ id, secret: created.body.data.secret })
+    // Simulate a dropped rotate response: the new sealed secret is committed,
+    // but the caller only learns it through the authorized recovery read.
     const rotated = await api('POST', `${teamChannels(TEAM_A)}/${id}/rotate-secret`)
     expect(rotated.body.data.secret).not.toBe(created.body.data.secret)
+    const revealedAgain = await api('POST', `${teamChannels(TEAM_A)}/${id}/reveal-secret`)
+    expect(revealedAgain.body.data.secret).toBe(rotated.body.data.secret)
     expect((await api('GET', `${teamChannels(TEAM_B)}/${id}`)).status).toBe(404)
     expect((await api('GET', `${globalChannels}/${id}`)).status).toBe(404)
     expect((await api('DELETE', `${teamChannels(TEAM_A)}/${id}`)).status).toBe(200)
@@ -207,7 +215,9 @@ maybe('notifications e2e', () => {
     expect(audit.rows.map((r) => r.action)).toEqual([
       'notification.channel.create',
       'notification.channel.update',
+      'notification.channel.reveal_secret',
       'notification.channel.rotate_secret',
+      'notification.channel.reveal_secret',
       'notification.channel.delete',
     ])
     expect(audit.rows.every((r) => r.team_id === TEAM_A && r.outcome === 'success')).toBe(true)
@@ -219,6 +229,30 @@ maybe('notifications e2e', () => {
     expect(auditText).not.toContain('whsec_')
     expect(auditText).not.toContain('token=abc')
     expect(auditText).not.toContain(created.body.data.secret)
+    expect(auditText).not.toContain(rotated.body.data.secret)
+  })
+
+  it('reports an unreadable webhook secret and lets rotation recover the channel', async () => {
+    const channelId = randomBytes(13).toString('hex').slice(0, 26)
+    await pool.query(
+      `insert into plane_notification_channels
+         (channel_id, team_id, kind, name, url_sealed, secret_sealed)
+       values ($1,$2,'webhook','unreadable secret',$3,'enc:v1:not-a-valid-envelope')`,
+      [channelId, TEAM_A, secrets.encrypt('https://1.1.1.1/unreadable-secret')]
+    )
+    try {
+      const reveal = await api('POST', `${teamChannels(TEAM_A)}/${channelId}/reveal-secret`)
+      expect(reveal.status).toBe(409)
+      expect(reveal.body.error.code).toBe('OF_NOTIFICATION_SECRET_UNAVAILABLE')
+      expect(JSON.stringify(reveal.body)).not.toContain('not-a-valid-envelope')
+
+      const rotated = await api('POST', `${teamChannels(TEAM_A)}/${channelId}/rotate-secret`)
+      expect(rotated.status).toBe(200)
+      const recovered = await api('POST', `${teamChannels(TEAM_A)}/${channelId}/reveal-secret`)
+      expect(recovered.body.data.secret).toBe(rotated.body.data.secret)
+    } finally {
+      await pool.query('delete from plane_notification_channels where channel_id=$1', [channelId])
+    }
   })
 
   it('production policy rejects private webhook targets and email without SMTP', async () => {
@@ -325,6 +359,7 @@ maybe('notifications e2e', () => {
     expect(patched.body.data.url).toBe(`${base}/…`)
     expect(JSON.stringify(patched.body)).not.toContain('new-slack-secret')
     expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+    expect((await api('POST', `${globalChannels}/${id}/reveal-secret`)).status).toBe(400)
 
     const test = await api('POST', `${globalChannels}/${id}/test`)
     expect(test.body.data).toMatchObject({ ok: true, statusCode: 204 })

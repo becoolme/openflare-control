@@ -2486,8 +2486,7 @@ export const en = {
   'notifications.installationWide': 'Installation-wide',
   'notifications.teamOption': 'Team: {name}',
   'notifications.useActiveTeam': 'Use active team',
-  'notifications.secretTitle':
-    'Signing secret for {name} — copy it now, it will not be shown again',
+  'notifications.secretTitle': 'Signing secret for {name} — copy it and store it securely',
   'notifications.done': 'Done',
   'notifications.newChannel': 'New channel',
   'notifications.type': 'Type',
@@ -2520,6 +2519,7 @@ export const en = {
   'notifications.sendTest': 'Send test',
   'notifications.history': 'History',
   'notifications.rotateSecret': 'Rotate secret',
+  'notifications.revealSecret': 'Reveal secret',
   'notifications.delivery.event': 'Event',
   'notifications.delivery.attempts': 'Attempts',
   'notifications.delivery.result': 'Result',

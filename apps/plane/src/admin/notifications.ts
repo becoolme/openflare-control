@@ -477,6 +477,28 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       return c.json({ data: { id: String(current.channel_id), secret } })
     })
 
+    app.post(`${base}/:channelId/reveal-secret`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      if (current.kind !== 'webhook') {
+        throw new OfControlError(400, 'only generic webhook channels have a signing secret')
+      }
+      let secret: string
+      try {
+        secret = deps.secrets.decrypt(String(current.secret_sealed ?? ''))
+      } catch {
+        throw new OfControlError(
+          409,
+          'The stored signing secret cannot be decrypted; rotate it to recover the channel',
+          'OF_NOTIFICATION_SECRET_UNAVAILABLE'
+        )
+      }
+      // The response deliberately carries secret material, but audit details
+      // never do: the middleware records this secret-bearing read by route.
+      auditHint(c, { details: { kind: 'webhook' } })
+      return c.json({ data: { id: String(current.channel_id), secret } })
+    })
+
     app.post(`${base}/:channelId/test`, async (c) => {
       const team = await resolveTeam(c)
       const current = await loadChannel(deps, team, c.req.param('channelId'))

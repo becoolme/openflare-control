@@ -2209,6 +2209,39 @@ create unique index if not exists plane_containers_environment_name
 create unique index if not exists plane_containers_team_cell_name
   on plane_containers(team_id, cluster_id, name) where deleted_at is null;
 create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+
+-- Compose deploy intent (issue #1775). Compose services still commit one by
+-- one, but the natural intent key (cell/team/revision), the planned service
+-- names and per-service completion survive a plane restart. Containers carry
+-- the intent id so a retry can distinguish its own partial stack from an
+-- unrelated name collision, and the startup/job reconciler can visibly
+-- interrupt and eventually roll back an abandoned attempt.
+create table if not exists plane_compose_deploy_intents (
+  intent_id text primary key,
+  team_id text not null,
+  cell_id text not null,
+  project_name text not null,
+  environment_name text not null,
+  revision text not null,
+  status text not null
+    check (status in ('deploying','deployed','interrupted','failed','rolled_back')),
+  planned_names jsonb not null,
+  completed_names jsonb not null default '[]'::jsonb,
+  error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  interrupted_at timestamptz,
+  completed_at timestamptz
+);
+create index if not exists plane_compose_deploy_intents_scope
+  on plane_compose_deploy_intents(team_id, cell_id, revision);
+create index if not exists plane_compose_deploy_intents_recovery
+  on plane_compose_deploy_intents(status, updated_at)
+  where status in ('deploying','interrupted','failed');
+alter table plane_containers add column if not exists compose_intent_id text
+  references plane_compose_deploy_intents(intent_id) on delete set null;
+create index if not exists plane_containers_compose_intent
+  on plane_containers(compose_intent_id) where compose_intent_id is not null;
 -- A soft-deleted container is retention/backup state and can outlive the
 -- project environment it belonged to (notably the volume-backup policy that
 -- must keep pruning archives after the volume itself is purged). Environment
