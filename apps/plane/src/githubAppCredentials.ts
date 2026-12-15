@@ -159,7 +159,14 @@ export async function resolveAppWebhookSecret(
   options: GitHubCredentialOptions
 ): Promise<string | null> {
   const app = await loadGitHubApp(pool, appId)
-  return decryptSealedCredential(app?.webhook_secret_enc, options)
+  if (app?.status !== 'ACTIVE') return null
+  return decryptSealedCredential(app.webhook_secret_enc, options)
+}
+
+/** Webhook secret plus the GitHub App identity it authenticates. */
+export interface GitHubWebhookSecretResolution {
+  secret: string
+  appId: string
 }
 
 /**
@@ -167,20 +174,28 @@ export async function resolveAppWebhookSecret(
  *
  * GitHub sends `X-GitHub-Hook-Installation-Target-ID` on App webhook
  * deliveries. Prefer that App's sealed secret, then the installer-provided
- * secret (an upgrade fallback), then the only active App when the header is
- * absent (older GitHub deliveries or tests).
+ * secret (an upgrade fallback, bound to the configured legacy App id), then
+ * the only active App when the header is absent (older GitHub deliveries or
+ * tests). The returned App id is part of authentication: ingress compares it
+ * with the payload installation before the event may match a binding.
  */
 export async function resolveGitHubWebhookSecret(
   pool: Pick<Pool, 'query'>,
   targetAppId: string | undefined,
   legacySecret: string | undefined,
-  options: GitHubCredentialOptions
-): Promise<string | undefined> {
+  options: GitHubCredentialOptions,
+  legacyAppId?: string
+): Promise<GitHubWebhookSecretResolution | undefined> {
   if (targetAppId && /^[0-9]{1,39}$/.test(targetAppId)) {
     const secret = await resolveAppWebhookSecret(pool, targetAppId, options)
-    if (secret) return secret
+    if (secret) return { secret, appId: targetAppId }
   }
-  if (legacySecret) return legacySecret
+  if (legacySecret && legacyAppId && /^[0-9]{1,39}$/.test(legacyAppId)) {
+    // The unauthenticated target header only selects a secret; it is not the
+    // scope proof. When the fallback is selected, the legacy App id below is
+    // the identity the payload installation must match.
+    return { secret: legacySecret, appId: legacyAppId }
+  }
   if (!targetAppId) {
     const result = await pool.query(
       `select app_id from plane_github_apps
@@ -188,10 +203,9 @@ export async function resolveGitHubWebhookSecret(
         order by created_at asc limit 2`
     )
     if (result.rowCount === 1) {
-      return (
-        (await resolveAppWebhookSecret(pool, text((result.rows[0] as SqlRow).app_id), options)) ??
-        undefined
-      )
+      const appId = text((result.rows[0] as SqlRow).app_id)
+      const secret = await resolveAppWebhookSecret(pool, appId, options)
+      if (secret) return { secret, appId }
     }
   }
   return undefined
