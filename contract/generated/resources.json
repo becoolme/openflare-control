@@ -55,13 +55,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/analytics/ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/analytics/ops/{opId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/analytics/query",
@@ -105,6 +105,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-analytics-engine",
+          "source": "contract/definitions/management-reads-analytics-engine.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -197,8 +202,8 @@
       "api": [
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
@@ -261,6 +266,11 @@
       ],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-assets",
+          "source": "contract/definitions/management-reads-assets.v1.json"
+        },
         {
           "repo": "control",
           "id": "worker-deploy-assets",
@@ -479,8 +489,8 @@
         },
         {
           "key": "GET /api/v1/backups",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/backups/settings",
@@ -509,13 +519,13 @@
         },
         {
           "key": "GET /api/v1/backups/{id}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/backups/{id}/download",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/backup-destinations/{id}",
@@ -570,6 +580,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-backups",
+          "source": "contract/definitions/management-reads-backups.v1.json"
+        },
         {
           "repo": "control",
           "id": "volume-backups",
@@ -696,18 +711,18 @@
       "api": [
         {
           "key": "GET /api/v1/cells/{cellId}/browser-run",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs/{opId}/artifact",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
@@ -759,6 +774,11 @@
       ],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-browser",
+          "source": "contract/definitions/management-reads-browser.v1.json"
+        },
         {
           "repo": "control",
           "id": "manual-actions",
@@ -825,8 +845,8 @@
       "api": [
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
@@ -861,6 +881,11 @@
       ],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-cache",
+          "source": "contract/definitions/management-reads-cache.v1.json"
+        },
         {
           "repo": "control",
           "id": "manual-actions",
@@ -905,33 +930,33 @@
         },
         {
           "key": "GET /api/v1/cells",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/bundles/{digest}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/cell-ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/hostnames/external",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/logs",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/ops/{id}",
@@ -940,13 +965,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/publications",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/publications/{revision}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/render-inputs",
@@ -955,8 +980,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/services",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells",
@@ -1004,6 +1029,11 @@
       "metrics": [],
       "testDefinitions": [
         {
+          "repo": "control",
+          "id": "management-reads-cells",
+          "source": "contract/definitions/management-reads-cells.v1.json"
+        },
+        {
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
@@ -1026,6 +1056,62 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.afterId.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.afterId.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.afterId.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.afterId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.afterId.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.before.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.before.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.before.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.before.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.before.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.kind.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.level.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.limit.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.limit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.outcome.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.q.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.q.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.q.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.q.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.q.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.since.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.since.min",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.since.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.since.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.since.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.until.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.until.min",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.until.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.until.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.until.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.null",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_logs.query.workerId.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_ops_id.query.waitMs.null",
         "derived.operation.GET_api_v1_cells_cellId_ops_id.query.waitMs.omit",
         "derived.operation.GET_api_v1_cells_cellId_ops_id.query.waitMs.pattern-negative",
@@ -1114,13 +1200,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/containers",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/containers/{className}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/container-templates",
@@ -1174,8 +1260,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
@@ -1189,8 +1275,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
@@ -1234,13 +1320,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -1655,6 +1741,11 @@
         },
         {
           "repo": "control",
+          "id": "management-reads-containers",
+          "source": "contract/definitions/management-reads-containers.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "tls-verification",
           "source": "contract/definitions/tls-verification.v1.json"
         }
@@ -1712,6 +1803,84 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.afterId.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.afterId.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.afterId.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.afterId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.afterId.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.before.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.before.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.before.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.before.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.before.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.kind.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.level.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.limit.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.limit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.outcome.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.q.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.q.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.q.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.q.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.q.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.since.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.since.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.since.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.since.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.since.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.until.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.until.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.until.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.until.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.until.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_logs.query.workerId.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.from.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.from.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.from.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.from.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.from.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.instance.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.step.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.step.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.step.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.step.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.step.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.to.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.to.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.to.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.to.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_metrics.query.to.wrong-type",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].above-max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].null",
@@ -2936,8 +3105,8 @@
       "api": [
         {
           "key": "GET /api/v1/cron/preview",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
@@ -2973,12 +3142,20 @@
       "testDefinitions": [
         {
           "repo": "control",
+          "id": "management-reads-cron",
+          "source": "contract/definitions/management-reads-cron.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "manual-actions",
           "source": "contract/definitions/manual-actions.v1.json"
         }
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_cron_preview.query.expression.null",
+        "derived.operation.GET_api_v1_cron_preview.query.expression.omit",
+        "derived.operation.GET_api_v1_cron_preview.query.expression.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_cron_run.body.expiresAt.above-max",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_cron_run.body.expiresAt.below-min",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_cron_run.body.expiresAt.max",
@@ -3014,8 +3191,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1-ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases",
@@ -3034,33 +3211,33 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations/status",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/workers",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
@@ -3281,6 +3458,11 @@
         },
         {
           "repo": "control",
+          "id": "management-reads-d1",
+          "source": "contract/definitions/management-reads-d1.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "resource-rename",
           "source": "contract/definitions/resource-rename.v1.json"
         }
@@ -3429,38 +3611,38 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/do-alarms",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/durable-object-classes",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
@@ -3612,6 +3794,11 @@
       ],
       "testDefinitions": [
         {
+          "repo": "control",
+          "id": "management-reads-durable-objects",
+          "source": "contract/definitions/management-reads-durable-objects.v1.json"
+        },
+        {
           "repo": "runtime",
           "id": "runtime.metrics.live-state",
           "source": "contract/definitions/runtime-live-metrics.v1.json"
@@ -3653,8 +3840,8 @@
         },
         {
           "key": "GET /api/v1/edge/tokens",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/edge/tokens",
@@ -3668,7 +3855,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-edge-tokens",
+          "source": "contract/definitions/management-reads-edge-tokens.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },
@@ -3678,8 +3871,8 @@
       "api": [
         {
           "key": "GET /api/v1/enrollment-info",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -3688,7 +3881,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-enrollment",
+          "source": "contract/definitions/management-reads-enrollment.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },
@@ -3703,8 +3902,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
@@ -3745,6 +3944,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-flagship",
+          "source": "contract/definitions/management-reads-flagship.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -3797,23 +4001,23 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
@@ -3837,8 +4041,8 @@
         },
         {
           "key": "GET /api/v1/git-deploy/available-installations",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/connections",
@@ -3852,33 +4056,33 @@
         },
         {
           "key": "GET /api/v1/git-deploy/github-app",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/github-app/install/callback",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/github-app/manifest/callback",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/installations",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/installations/{installationId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/git-deploy/installations/{installationId}/catalog",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/git-deploy/connections/{connectionId}",
@@ -3970,6 +4174,11 @@
         },
         {
           "repo": "control",
+          "id": "management-reads-git-deploy",
+          "source": "contract/definitions/management-reads-git-deploy.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "manual-actions",
           "source": "contract/definitions/manual-actions.v1.json"
         }
@@ -4004,6 +4213,22 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.before.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.before.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.before.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.before.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.commit.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.commit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.commit.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.commit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.limit.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.limit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.limit.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.status.invalid-choice",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.status.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.status.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_jobs.query.status.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.pattern-negative",
@@ -4012,6 +4237,50 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.state.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.state.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.state.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_available_installations.query.page.below-min",
+        "derived.operation.GET_api_v1_git_deploy_available_installations.query.page.min",
+        "derived.operation.GET_api_v1_git_deploy_available_installations.query.page.null",
+        "derived.operation.GET_api_v1_git_deploy_available_installations.query.page.omit",
+        "derived.operation.GET_api_v1_git_deploy_available_installations.query.page.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.installation_id.null",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.installation_id.omit",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.installation_id.pattern-negative",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.installation_id.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.setup_action.invalid-choice",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.setup_action.null",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.setup_action.omit",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.setup_action.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.above-max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.below-min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.null",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.omit",
+        "derived.operation.GET_api_v1_git_deploy_github_app_install_callback.query.state.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.above-max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.below-min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.null",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.omit",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.code.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.above-max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.below-min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.max-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.min-length",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.null",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.omit",
+        "derived.operation.GET_api_v1_git_deploy_github_app_manifest_callback.query.state.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.page.below-min",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.page.min",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.page.null",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.page.omit",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.page.wrong-type",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.below-min",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.min",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.null",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.omit",
+        "derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.wrong-type",
         "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.accessToken.null",
         "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.accessToken.omit",
         "derived.operation.PATCH_api_v1_git_deploy_connections_connectionId.body.accessToken.pattern-negative",
@@ -4206,13 +4475,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/hyperdrive",
@@ -4257,7 +4526,13 @@
       ],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-hyperdrive",
+          "source": "contract/definitions/management-reads-hyperdrive.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.binding.HYPERDRIVE.name.null",
@@ -4447,18 +4722,18 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/k2/streams",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
@@ -4502,6 +4777,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-k2",
+          "source": "contract/definitions/management-reads-k2.v1.json"
         },
         {
           "repo": "control",
@@ -4553,8 +4833,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/kv/namespaces",
@@ -4611,6 +4891,11 @@
           "repo": "control",
           "id": "cell-resource-ops",
           "source": "contract/definitions/cell-resource-ops.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-kv",
+          "source": "contract/definitions/management-reads-kv.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -4799,8 +5084,8 @@
         },
         {
           "key": "GET /api/v1/members",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/members",
@@ -4824,7 +5109,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-members",
+          "source": "contract/definitions/management-reads-members.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },
@@ -4839,8 +5130,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/metrics",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/metrics/alert-rules",
@@ -4849,13 +5140,13 @@
         },
         {
           "key": "GET /api/v1/metrics/alerts",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/metrics/host",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/metrics/alert-rules/{ruleId}",
@@ -5126,12 +5417,43 @@
       "testDefinitions": [
         {
           "repo": "control",
+          "id": "management-reads-metrics",
+          "source": "contract/definitions/management-reads-metrics.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "metrics-alert-rules",
           "source": "contract/definitions/metrics-alert-rules.v1.json"
         }
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_metrics_alerts.query.state.invalid-choice",
+        "derived.operation.GET_api_v1_metrics_alerts.query.state.null",
+        "derived.operation.GET_api_v1_metrics_alerts.query.state.omit",
+        "derived.operation.GET_api_v1_metrics_alerts.query.state.wrong-type",
+        "derived.operation.GET_api_v1_metrics_host.query.from.below-min",
+        "derived.operation.GET_api_v1_metrics_host.query.from.min",
+        "derived.operation.GET_api_v1_metrics_host.query.from.null",
+        "derived.operation.GET_api_v1_metrics_host.query.from.omit",
+        "derived.operation.GET_api_v1_metrics_host.query.from.wrong-type",
+        "derived.operation.GET_api_v1_metrics_host.query.node.above-max-length",
+        "derived.operation.GET_api_v1_metrics_host.query.node.below-min-length",
+        "derived.operation.GET_api_v1_metrics_host.query.node.max-length",
+        "derived.operation.GET_api_v1_metrics_host.query.node.min-length",
+        "derived.operation.GET_api_v1_metrics_host.query.node.null",
+        "derived.operation.GET_api_v1_metrics_host.query.node.omit",
+        "derived.operation.GET_api_v1_metrics_host.query.node.wrong-type",
+        "derived.operation.GET_api_v1_metrics_host.query.step.below-min",
+        "derived.operation.GET_api_v1_metrics_host.query.step.min",
+        "derived.operation.GET_api_v1_metrics_host.query.step.null",
+        "derived.operation.GET_api_v1_metrics_host.query.step.omit",
+        "derived.operation.GET_api_v1_metrics_host.query.step.wrong-type",
+        "derived.operation.GET_api_v1_metrics_host.query.to.below-min",
+        "derived.operation.GET_api_v1_metrics_host.query.to.min",
+        "derived.operation.GET_api_v1_metrics_host.query.to.null",
+        "derived.operation.GET_api_v1_metrics_host.query.to.omit",
+        "derived.operation.GET_api_v1_metrics_host.query.to.wrong-type",
         "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.invalid-choice",
         "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.null",
         "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.omit",
@@ -6368,8 +6690,8 @@
       "api": [
         {
           "key": "GET /api/v1/openapi.json",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -6393,18 +6715,18 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/pg",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/pg/{pgId}",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/pg/{pgId}/binding",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/cells/{cellId}/pg/{pgId}",
@@ -6453,6 +6775,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-pg",
+          "source": "contract/definitions/management-reads-pg.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -6515,8 +6842,8 @@
         },
         {
           "key": "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}/graph",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/teams/{teamId}/projects/{project}",
@@ -6545,7 +6872,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-projects",
+          "source": "contract/definitions/management-reads-projects.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_teams_teamId_projects_project.body.name.null",
@@ -6598,8 +6931,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
@@ -6782,6 +7115,11 @@
           "repo": "control",
           "id": "cell-resource-ops",
           "source": "contract/definitions/cell-resource-ops.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-queues",
+          "source": "contract/definitions/management-reads-queues.v1.json"
         },
         {
           "repo": "control",
@@ -6970,13 +7308,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/r2/backend-tests",
@@ -7148,6 +7486,11 @@
           "repo": "control",
           "id": "integrated-metrics",
           "source": "contract/definitions/integrated-metrics.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-r2",
+          "source": "contract/definitions/management-reads-r2.v1.json"
         },
         {
           "repo": "control",
@@ -7437,13 +7780,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
@@ -7482,6 +7825,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-secrets-store",
+          "source": "contract/definitions/management-reads-secrets-store.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -7739,8 +8087,8 @@
         },
         {
           "key": "GET /api/v1/system/advisories",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/system/advisories/{id}/dismiss",
@@ -7755,6 +8103,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-system-advisories",
+          "source": "contract/definitions/management-reads-system-advisories.v1.json"
+        },
         {
           "repo": "control",
           "id": "system-advisories",
@@ -8114,13 +8467,13 @@
       "api": [
         {
           "key": "GET /api/v1/cells/{cellId}/usage",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/teams/{teamId}/usage",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -8357,6 +8710,11 @@
           "repo": "control",
           "id": "integrated-metrics",
           "source": "contract/definitions/integrated-metrics.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-usage",
+          "source": "contract/definitions/management-reads-usage.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -8778,13 +9136,13 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/vectorize/indexes",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/vectorize/indexes",
@@ -8828,6 +9186,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-vectorize",
+          "source": "contract/definitions/management-reads-vectorize.v1.json"
         }
       ],
       "bindingScenarios": [
@@ -8988,8 +9351,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
@@ -8998,18 +9361,18 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
@@ -9018,18 +9381,18 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
@@ -9038,8 +9401,8 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/workers",
@@ -9048,13 +9411,13 @@
         },
         {
           "key": "GET /api/v1/identity/workers",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/worker-compatibility",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
@@ -9341,6 +9704,11 @@
           "repo": "control",
           "id": "hostname-preemption",
           "source": "contract/definitions/hostname-preemption.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-workers",
+          "source": "contract/definitions/management-reads-workers.v1.json"
         },
         {
           "repo": "control",
@@ -10339,28 +10707,28 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
@@ -10531,6 +10899,11 @@
           "repo": "control",
           "id": "extended-binding-smokes",
           "source": "contract/definitions/extended-binding-smokes.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "management-reads-workflows",
+          "source": "contract/definitions/management-reads-workflows.v1.json"
         },
         {
           "repo": "runtime",

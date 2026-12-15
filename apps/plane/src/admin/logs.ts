@@ -39,14 +39,9 @@ const legacyCompatibleAfterId = z
 export const logQuery = z
   .object({
     workerId: z.string().min(1).max(128).optional(),
-    limit: z.coerce
-      .number()
-      .int()
-      .safe()
-      .default(100)
-      .transform((n) => Math.max(1, Math.min(n, 1000))),
-    since: logTime.optional(),
-    until: logTime.optional(),
+    limit: z.number().int().safe().default(100),
+    since: z.number().int().nonnegative().safe().optional(),
+    until: z.number().int().nonnegative().safe().optional(),
     before: legacyCompatibleCursor.optional(),
     afterId: legacyCompatibleAfterId.optional(),
     level: z.string().min(1).max(32).optional(),
@@ -59,6 +54,17 @@ export const logQuery = z
 
 export type LogQuery = z.infer<typeof logQuery>
 
+/** HTTP query values arrive as strings; convert the numeric members before
+ * the zod schema so bounds (and `null` rejection) stay authoritative. The
+ * conversion is wire-equivalent to coercion for every string input. */
+export function numericLogQuery(raw: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  for (const key of ['limit', 'since', 'until'] as const) {
+    if (raw[key] !== undefined) out[key] = Number(raw[key])
+  }
+  return out
+}
+
 /** One page of plane_logs rows for a cell, optionally scoped to one worker id
  * (workers use their own id; standalone containers use `ctr:<containerId>`). */
 export async function listLogs(
@@ -67,6 +73,9 @@ export async function listLogs(
   owner: string | undefined,
   q: LogQuery
 ) {
+  // The clamp lived in the query schema transform while numeric members were
+  // coerced there; with plain-number validation it applies at the use site.
+  const limit = Math.max(1, Math.min(q.limit, 1000))
   if (deps.logstore) {
     let page: LogPage
     try {
@@ -81,7 +90,7 @@ export async function listLogs(
         until: q.until,
         before: q.before ? storeCursor(q.before) : undefined,
         after: q.afterId && LOG_CURSOR_PATTERN.test(q.afterId) ? q.afterId : undefined,
-        limit: q.limit,
+        limit,
       })
     } catch (error) {
       // A caller-supplied window wider than the store allows is a bad
@@ -130,10 +139,10 @@ export async function listLogs(
   const list = await rows(
     deps,
     `select id, worker_id, boot_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated
-       from plane_logs where ${where.join(' and ')} order by ${sort} limit ${param(q.limit + 1)}`,
+       from plane_logs where ${where.join(' and ')} order by ${sort} limit ${param(limit + 1)}`,
     values
   )
-  const page = list.slice(0, q.limit)
+  const page = list.slice(0, limit)
   const last = page.at(-1)
   return {
     logs: page.map((r) => ({ ...mapLog(r), id: String(r.id) })),
@@ -147,7 +156,7 @@ export async function listLogs(
 
 export function registerLogs(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/logs', async (c) => {
-    const q = parse(logQuery, c.req.query())
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
     const owner = c.get('workerToken')?.workerId ?? c.get('member')?.workerId ?? q.workerId
     return c.json({ data: await listLogs(deps, c.req.param('cellId'), owner, q) })
   })

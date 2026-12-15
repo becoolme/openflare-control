@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-queues",
+  "version": 1,
+  "owner": "queues",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/stats",
+      "fields": [
+        "backlog",
+        "backlogBytes",
+        "consumerWorkers[].deadLetterQueueId",
+        "consumerWorkers[].maxBatchSize",
+        "consumerWorkers[].maxBatchTimeoutMs",
+        "consumerWorkers[].maxConcurrency",
+        "consumerWorkers[].maxRetries",
+        "consumerWorkers[].name",
+        "consumerWorkers[].retryDelaySeconds",
+        "consumerWorkers[].teamId",
+        "consumerWorkers[].workerId",
+        "consumers",
+        "deadLetterDepth",
+        "delayed",
+        "delivered",
+        "deliveryDelaySeconds",
+        "inFlight",
+        "note",
+        "oldestMessageAgeMs",
+        "producerWorkers[].bindings[]",
+        "producerWorkers[].name",
+        "producerWorkers[].teamId",
+        "producerWorkers[].workerId",
+        "producers",
+        "queueId",
+        "sampledAt",
+        "stepMs",
+        "visible",
+        "windowMs"
+      ],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/queues.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

@@ -1,0 +1,295 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-cells",
+  "version": 1,
+  "owner": "cells",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/logs",
+      "fields": [
+        "afterId",
+        "before",
+        "kind",
+        "level",
+        "limit",
+        "outcome",
+        "q",
+        "since",
+        "until",
+        "workerId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/logs.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+      "io": "query"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells",
+      "method": "GET",
+      "path": "/api/v1/cells",
+      "fields": [
+        "cells[].cellId",
+        "cells[].cellOps",
+        "cells[].clusterId",
+        "cells[].d1Ops",
+        "cells[].endpointsUpdatedAt",
+        "cells[].endpoints[]",
+        "cells[].latestRevision",
+        "cells[].publicationCount",
+        "cells[].revision",
+        "cells[].status",
+        "cells[].workerCount"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}",
+      "fields": [
+        "cellId",
+        "cellOps",
+        "clusterId",
+        "d1Ops",
+        "endpointsUpdatedAt",
+        "endpoints[]",
+        "latestPublication.ack_status",
+        "latestPublication.expires_at",
+        "latestPublication.issued_at",
+        "latestPublication.revision",
+        "latestRevision",
+        "publicationCount",
+        "revision",
+        "status",
+        "workerCount"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/cell-ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/cell-ops",
+      "fields": [
+        "ops[].createdAt",
+        "ops[].databaseId",
+        "ops[].error",
+        "ops[].expiresAt",
+        "ops[].id",
+        "ops[].kind",
+        "ops[].resourceKey",
+        "ops[].result",
+        "ops[].seq",
+        "ops[].status",
+        "ops[].workerId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/ops.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/hostnames/external",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/hostnames/external",
+      "fields": ["hostnames[]", "nextCursor"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/logs",
+      "fields": [
+        "hasMore",
+        "logs[].bootId",
+        "logs[].code",
+        "logs[].id",
+        "logs[].kind",
+        "logs[].level",
+        "logs[].message",
+        "logs[].outcome",
+        "logs[].seq",
+        "logs[].status",
+        "logs[].truncated",
+        "logs[].tsMs",
+        "logs[].workerId",
+        "nextCursor"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/logs.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/publications",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/publications",
+      "fields": [
+        "nextCursor",
+        "publications[].ackReason",
+        "publications[].ackStatus",
+        "publications[].ackTenantFailures[].code",
+        "publications[].ackTenantFailures[].detail",
+        "publications[].ackTenantFailures[].tenant",
+        "publications[].cause",
+        "publications[].expiresAt",
+        "publications[].issuedAt",
+        "publications[].payloadDigest",
+        "publications[].publishedById",
+        "publications[].publishedBySource",
+        "publications[].revision",
+        "publications[].versionId",
+        "publications[].workerId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/cells.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/publications/{revision}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/publications/{revision}",
+      "fields": [
+        "publication.ackEnvelopeDigest",
+        "publication.ackReason",
+        "publication.ackRevision",
+        "publication.ackStatus",
+        "publication.ackedAt",
+        "publication.cause",
+        "publication.cellId",
+        "publication.clusterId",
+        "publication.envelope",
+        "publication.envelopeDigest",
+        "publication.expiresAt",
+        "publication.id",
+        "publication.issuedAt",
+        "publication.payloadDigest",
+        "publication.publishedById",
+        "publication.publishedBySource",
+        "publication.revision",
+        "publication.versionId",
+        "publication.workerId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/cells.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/services",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/services",
+      "fields": [
+        "d1[].binding.permissionRead",
+        "d1[].binding.permissionWrite",
+        "d1[].binding.resourceId",
+        "d1[].binding.type",
+        "d1[].databaseId",
+        "d1[].name",
+        "d1[].teamId",
+        "hyperdrive[].binding.permissionRead",
+        "hyperdrive[].binding.permissionWrite",
+        "hyperdrive[].binding.resourceId",
+        "hyperdrive[].binding.type",
+        "hyperdrive[].caching",
+        "hyperdrive[].credentialConfigured",
+        "hyperdrive[].hyperdriveId",
+        "hyperdrive[].name",
+        "hyperdrive[].origin",
+        "hyperdrive[].teamId",
+        "k2[].binding.permissionRead",
+        "k2[].binding.permissionWrite",
+        "k2[].binding.resourceId",
+        "k2[].binding.type",
+        "k2[].name",
+        "k2[].streamId",
+        "k2[].teamId",
+        "kv[].binding.permissionRead",
+        "kv[].binding.permissionWrite",
+        "kv[].binding.resourceId",
+        "kv[].binding.type",
+        "kv[].namespaceId",
+        "kv[].teamId",
+        "kv[].title",
+        "pg[].binding.permissionRead",
+        "pg[].binding.permissionWrite",
+        "pg[].binding.resourceId",
+        "pg[].binding.type",
+        "pg[].credentialConfigured",
+        "pg[].endpoint",
+        "pg[].name",
+        "pg[].pgId",
+        "pg[].readOnly",
+        "pg[].teamId",
+        "pg[].tenantSlug",
+        "queues[].binding.deliveryDelaySeconds",
+        "queues[].binding.permissionRead",
+        "queues[].binding.permissionWrite",
+        "queues[].binding.resourceId",
+        "queues[].binding.type",
+        "queues[].deliveryDelaySeconds",
+        "queues[].name",
+        "queues[].queueId",
+        "queues[].teamId",
+        "r2[].binding.permissionRead",
+        "r2[].binding.permissionWrite",
+        "r2[].binding.resourceId",
+        "r2[].binding.type",
+        "r2[].bucketId",
+        "r2[].bucketName",
+        "r2[].teamId",
+        "vectorize[].binding.dimensions",
+        "vectorize[].binding.indexName",
+        "vectorize[].binding.metric",
+        "vectorize[].binding.permissionRead",
+        "vectorize[].binding.permissionWrite",
+        "vectorize[].binding.resourceId",
+        "vectorize[].binding.type",
+        "vectorize[].dimensions",
+        "vectorize[].indexId",
+        "vectorize[].metric",
+        "vectorize[].name",
+        "vectorize[].teamId",
+        "workflows[].bindingName",
+        "workflows[].className",
+        "workflows[].concurrencyLimit",
+        "workflows[].configEtag",
+        "workflows[].errorRetentionMs",
+        "workflows[].limitsSteps",
+        "workflows[].name",
+        "workflows[].serviceWorkerId",
+        "workflows[].successRetentionMs",
+        "workflows[].teamId",
+        "workflows[].workerId",
+        "workflows[].workflowId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/index.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

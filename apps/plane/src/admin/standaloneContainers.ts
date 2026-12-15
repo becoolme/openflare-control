@@ -37,7 +37,7 @@ import {
   type OfCellCapabilities,
   type OfPublicTcpCapability,
 } from 'openflare-control'
-import { listLogs, logQuery } from './logs.js'
+import { listLogs, logQuery, numericLogQuery } from './logs.js'
 import {
   type AdminDeps,
   type Row,
@@ -221,12 +221,23 @@ type Db = AdminDeps | PoolClient
 const DAY_MS = 86_400_000
 const MAX_METRICS_SPAN_MS = 365 * DAY_MS
 
-const metricsQuery = z.object({
+export const metricsQuery = z.object({
   instance: z.string().min(1).max(128).optional(),
-  from: z.coerce.number().int().nonnegative().safe().optional(),
-  to: z.coerce.number().int().nonnegative().safe().optional(),
-  step: z.coerce.number().int().min(1000).safe().optional(),
+  from: z.number().int().nonnegative().safe().optional(),
+  to: z.number().int().nonnegative().safe().optional(),
+  step: z.number().int().min(1000).safe().optional(),
 })
+
+/** HTTP query values arrive as strings; convert the numeric members before
+ * the zod schema so bounds (and `null` rejection) stay authoritative. The
+ * conversion is wire-equivalent to coercion for every string input. */
+export function numericMetricsQuery(raw: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  for (const key of ['from', 'to', 'step'] as const) {
+    if (raw[key] !== undefined) out[key] = Number(raw[key])
+  }
+  return out
+}
 
 const CONTAINER_METRICS = [
   'memory_bytes',
@@ -3597,7 +3608,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   app.get(`${base}/:name/logs`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     // The owner is pinned to this container; a workerId query param is ignored.
-    const q = parse(logQuery, c.req.query())
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
     const row = await loadContainer(deps, team, cell, name)
     return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
   })
@@ -4296,7 +4307,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   app.get(`${base}/:name/metrics`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const row = await loadContainer(deps, team, cell, name)
-    const q = parse(metricsQuery, c.req.query())
+    const q = parse(metricsQuery, numericMetricsQuery(c.req.query()))
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
     if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')

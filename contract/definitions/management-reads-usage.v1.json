@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-usage",
+  "version": 1,
+  "owner": "usage",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/usage",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/usage",
+      "fields": [
+        "batches",
+        "entries",
+        "newestWindow",
+        "oldestWindow",
+        "windowMs",
+        "workers[].cronInvocations",
+        "workers[].errors",
+        "workers[].requestBytes",
+        "workers[].requests",
+        "workers[].responseBytes",
+        "workers[].subrequests.*",
+        "workers[].workerId"
+      ],
+      "owner": "usage",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}/usage",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/usage",
+      "fields": [
+        "asOf",
+        "cpuMs.firstSample",
+        "cpuMs.lastSample",
+        "cpuMs.limit",
+        "cpuMs.status",
+        "cpuMs.used",
+        "currentWorkers.limit",
+        "currentWorkers.status",
+        "currentWorkers.used",
+        "end",
+        "month",
+        "requests.firstSample",
+        "requests.lastSample",
+        "requests.limit",
+        "requests.status",
+        "requests.used",
+        "start",
+        "subrequests.*",
+        "teamId",
+        "workers[].cellId",
+        "workers[].cronInvocations",
+        "workers[].errors",
+        "workers[].requests",
+        "workers[].responseBytes",
+        "workers[].workerId"
+      ],
+      "owner": "usage",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

@@ -34,6 +34,8 @@ export function validString(field) {
   if (pattern === '^[!-~]{16,256}$') return 'a'.repeat(32)
   if (pattern === '^[0-9]{1,39}$') return '1'
   if (pattern === '^[0-9a-f]{40}$' || pattern === '^(?!0{40}$)[0-9a-f]{40}$') return 'a'.repeat(40)
+  if (pattern === '^[a-fA-F0-9]{4,40}$') return 'aaaa'
+  if (pattern === '^([1-9][0-9]?|100)$') return '20'
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^\\/[\\x21-\\x7e]*$') return '/valid'
   if (pattern === '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$') return 'ab-c-1'
@@ -79,6 +81,18 @@ function semanticValidValue(field) {
   if (field.path === 'input.url') return 'https://example.test/'
   if (field.path === 'templateInput.autoDomain') return false
   if (field.path === 'instance') return 'lite'
+  if (
+    field.path === 'before' &&
+    field.constraints?.['check:custom'] === true &&
+    field.constraints?.maxLength === 48
+  )
+    return '1:1'
+  if (
+    field.path === 'afterId' &&
+    field.constraints?.['check:custom'] === true &&
+    field.constraints?.maxLength === 38
+  )
+    return '1'
   if (field.path === 'params[]') return 'contract-param'
   if (field.path === 'backend')
     return {
@@ -135,6 +149,11 @@ function boundedLengthValue(field, length) {
   }
   const pattern = String(field.constraints?.pattern ?? '')
   if (pattern.startsWith('^\\/')) return length === 0 ? '' : `/${'a'.repeat(length - 1)}`
+  if (
+    (field.path === 'before' || field.path === 'afterId') &&
+    field.constraints?.['check:custom'] === true
+  )
+    return length < 11 ? null : `2025-01-01:${'1'.repeat(length - 11)}`
   return 'a'.repeat(length)
 }
 
@@ -344,8 +363,22 @@ export const EXACTLY_ONE_OF = {
   ],
 }
 
+/** Mutually exclusive optional members: at most one may be set, but unlike
+ * EXACTLY_ONE_OF neither is required. The base fixture keeps the first member
+ * so every other field exercises a valid object; setting one member drops the
+ * others; omitting one never forces a rejection. */
+export const AT_MOST_ONE_OF = {
+  'GET /api/v1/cells/{cellId}/logs query': ['before', 'afterId'],
+  'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs query': ['before', 'afterId'],
+}
+
 function exactlyOneGroup(operation, source) {
-  return EXACTLY_ONE_OF[`${operation.key} ${source}`] ?? null
+  const key = `${operation.key} ${source}`
+  const required = EXACTLY_ONE_OF[key]
+  if (required) return { members: required, required: true }
+  const atMost = AT_MOST_ONE_OF[key]
+  if (atMost) return { members: atMost, required: false }
+  return null
 }
 
 function getDeepValue(target, fieldPath) {
@@ -371,21 +404,22 @@ function applyExactlyOneOfBase(operation, source, base) {
   const group = exactlyOneGroup(operation, source)
   if (!group) return base
   const kept = structuredClone(base)
-  for (const member of group.slice(1)) deleteDeepValue(kept, member)
+  for (const member of group.members.slice(1)) deleteDeepValue(kept, member)
   return kept
 }
 
 function addOperationCase(cases, operation, source, field, base, input) {
   const group = exactlyOneGroup(operation, source)
   let expect = expectationForDerived(field, input)
-  if (group?.includes(field.path)) {
+  if (group?.members.includes(field.path)) {
     const setsValue = input.kind !== 'omit' && input.kind !== 'null'
     if (setsValue) {
       base = structuredClone(base)
-      for (const member of group) if (member !== field.path) deleteDeepValue(base, member)
+      for (const member of group.members) if (member !== field.path) deleteDeepValue(base, member)
     } else if (
+      group.required &&
       getDeepValue(base, field.path) != null &&
-      !group.some((m) => m !== field.path && getDeepValue(base, m) != null)
+      !group.members.some((m) => m !== field.path && getDeepValue(base, m) != null)
     ) {
       expect = { outcome: 'reject', reason: 'exactly-one-of' }
     }

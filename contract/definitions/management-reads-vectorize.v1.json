@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-vectorize",
+  "version": 1,
+  "owner": "vectorize",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/vectorize/indexes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/vectorize/indexes",
+      "fields": [
+        "indexes[].cluster_id",
+        "indexes[].created_at",
+        "indexes[].dimensions",
+        "indexes[].index_id",
+        "indexes[].metric",
+        "indexes[].name",
+        "indexes[].team_id"
+      ],
+      "owner": "vectorize",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/vectorize.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding",
+      "fields": [
+        "binding.dimensions",
+        "binding.indexName",
+        "binding.metric",
+        "binding.permissionRead",
+        "binding.permissionWrite",
+        "binding.resourceId",
+        "binding.type"
+      ],
+      "owner": "vectorize",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/vectorize.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

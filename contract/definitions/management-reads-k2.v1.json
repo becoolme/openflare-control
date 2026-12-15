@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-k2",
+  "version": 1,
+  "owner": "k2",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams",
+      "fields": [
+        "streams[].cluster_id",
+        "streams[].created_at",
+        "streams[].name",
+        "streams[].stream_id",
+        "streams[].team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "fields": [
+        "stream.cluster_id",
+        "stream.created_at",
+        "stream.name",
+        "stream.stream_id",
+        "stream.team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+      "fields": [
+        "binding.permissionRead",
+        "binding.permissionWrite",
+        "binding.resourceId",
+        "binding.type"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

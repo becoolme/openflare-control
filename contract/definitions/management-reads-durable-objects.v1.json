@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-durable-objects",
+  "version": 1,
+  "owner": "durable-objects",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/do-alarms",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/do-alarms",
+      "fields": [
+        "snapshot.entries[]",
+        "snapshot.observed[]",
+        "snapshot.truncated[]",
+        "snapshot.unknown[]",
+        "updatedAt"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/cells.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/durable-object-classes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/durable-object-classes",
+      "fields": [
+        "classes[].className",
+        "classes[].enableSql",
+        "classes[].teamId",
+        "classes[].workerActive",
+        "classes[].workerId",
+        "classes[].workerName"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/durable-objects/{className}/instances",
+      "fields": [
+        "className",
+        "instances[].bytes",
+        "instances[].id",
+        "instances[].workerId",
+        "note",
+        "sampledAt",
+        "storageBytes",
+        "total",
+        "truncated",
+        "waiting"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/durable-objects/{className}/stats",
+      "fields": [
+        "activeInstances",
+        "bindingRefs[].classWorkerId",
+        "bindingRefs[].name",
+        "bindingRefs[].workerId",
+        "bindings",
+        "className",
+        "declarations[].active",
+        "declarations[].workerId",
+        "instances",
+        "note",
+        "sampledAt",
+        "stepMs",
+        "storageBytes",
+        "truncated",
+        "windowMs",
+        "workers"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "fields": [
+        "classes[].className",
+        "classes[].enableSql",
+        "classes[].transferFromWorkerId",
+        "classes[].uniqueKey"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "fields": [
+        "migrations[].ackReason",
+        "migrations[].ackStatus",
+        "migrations[].createdAt",
+        "migrations[].id",
+        "migrations[].revision",
+        "migrations[].workerId",
+        "nextCursor"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
+      "fields": [
+        "bindings[]",
+        "classes[].className",
+        "classes[].enableSql",
+        "classes[].transferFromWorkerId",
+        "classes[].uniqueKey",
+        "versionId"
+      ],
+      "owner": "durable-objects",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/durableObjects.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

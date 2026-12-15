@@ -291,7 +291,7 @@ const failBody = z
   })
   .strict()
 
-const listJobsQuery = z
+export const listJobsQuery = z
   .object({
     commit: z
       .string()
