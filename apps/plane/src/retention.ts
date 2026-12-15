@@ -572,12 +572,19 @@ async function pruneRetentionPass(
     await deleteBatched(
       pool,
       (limit) => ({
-        text: `delete from plane_oauth_clients where client_id in (
-           select c.client_id from plane_oauth_clients c
-            where c.expires_at is not null and c.expires_at <= now()
-              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
-              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)
-            order by c.expires_at limit $1)`,
+        // Predicates repeated as direct quals (see the registration path):
+        // a row locked by a concurrent approval is rechecked after the wait
+        // and skipped once its expiry has been cleared.
+        text: `delete from plane_oauth_clients c
+         where c.client_id in (
+           select c2.client_id from plane_oauth_clients c2
+            where c2.expires_at is not null and c2.expires_at <= now()
+              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+            order by c2.expires_at limit $1)
+            and c.expires_at is not null and c.expires_at <= now()
+            and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+            and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`,
         values: [limit],
       }),
       batched

@@ -1077,13 +1077,22 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       await connection.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         'plane-oauth-register',
       ])
+      // The expiry/used predicates are repeated as direct quals on the
+      // target row (not only inside the id subquery) so that a row locked
+      // by a concurrent approval -- which clears expires_at under the lock
+      // -- is rechecked against its new version and skipped after the wait
+      // instead of being deleted from the stale subquery snapshot.
       await connection.query(
-        `delete from plane_oauth_clients where client_id in (
-           select c.client_id from plane_oauth_clients c
-            where c.expires_at is not null and c.expires_at <= now()
-              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
-              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)
-            order by c.expires_at limit 1000)`
+        `delete from plane_oauth_clients c
+          where c.client_id in (
+           select c2.client_id from plane_oauth_clients c2
+            where c2.expires_at is not null and c2.expires_at <= now()
+              and not exists (select 1 from plane_oauth_tokens t where t.client_id = c2.client_id)
+              and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c2.client_id)
+            order by c2.expires_at limit 1000)
+            and c.expires_at is not null and c.expires_at <= now()
+            and not exists (select 1 from plane_oauth_tokens t where t.client_id = c.client_id)
+            and not exists (select 1 from plane_oauth_authorization_codes a where a.client_id = c.client_id)`
       )
       const windowCount = await connection.query(
         `select count(*)::int as n from plane_oauth_clients
