@@ -237,6 +237,25 @@ const updateProxy =
           'updater service is unavailable; enable the update compose profile and recreate the deployment',
       })
     : null
+// Whether the update profile was opted into, not merely whether a URL and
+// token exist: the all-in-one compose file defaults both for every install
+// (so enabling the profile needs no second edit), which would otherwise
+// report "configured" on loopback installs where the sidecar never runs.
+// Compose passes the installer's `OPENFLARE_ENABLE_UPDATER` switch and the
+// manual `COMPOSE_PROFILES` opt-in through; either one naming the updater
+// counts. A deployment that sets neither (a direct `node server/main.mjs`
+// run) keeps the old meaning: URL plus token present is the opt-in. The
+// shell and the Settings page's first load skip `/api/update/*` when this
+// is false; explicit API calls still get the honest 503/502 below.
+const updaterEnableFlag = (process.env.OPENFLARE_ENABLE_UPDATER ?? '').trim()
+const updaterProfiles = (process.env.COMPOSE_PROFILES ?? '')
+  .split(',')
+  .map((profile) => profile.trim().toLowerCase())
+const updaterOptedIn =
+  updaterEnableFlag === '' && updaterProfiles.every((profile) => profile === '')
+    ? true
+    : /^(1|true|yes|on)$/i.test(updaterEnableFlag) || updaterProfiles.includes('update')
+const updaterConfigured = Boolean(updateProxy) && updaterOptedIn
 
 /**
  * Pre-upgrade backup orchestration. The official update path snapshots the
@@ -836,7 +855,7 @@ const server = createServer(async (req, res) => {
       return
     }
     if (url.split('?')[0] === AUTH_STATE_PATH) {
-      sendJson(res, 200, { data: { legacyBasicAuth } })
+      sendJson(res, 200, { data: { legacyBasicAuth, updaterConfigured } })
       return
     }
     // `of login --browser --url <console>` reaches the plane through this

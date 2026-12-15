@@ -6,7 +6,9 @@ const POLL_MS = 30 * 60 * 1000
 /**
  * Shared "a platform update is available" state. The shell starts polling once
  * (registry check via the updater sidecar every 30 min); a missing/unsupported
- * updater just means no hint is shown.
+ * updater just means no hint is shown. Installs without the updater profile
+ * never start: the auth state says so up front, so no failed request lands
+ * in the browser console on every page load.
  */
 export function useUpdateAvailable() {
   const latest = useState<string | null>('update-available', () => null)
@@ -15,10 +17,18 @@ export function useUpdateAvailable() {
 
 export function useUpdatePolling() {
   const { latest } = useUpdateAvailable()
-  const pollingActive = ref(true)
+  const { updaterConfigured, refresh: refreshAuth } = useConsoleAuth()
+  const pollingActive = computed(() => updaterConfigured.value !== false)
   const isHidden = () => typeof document !== 'undefined' && document.hidden
 
   async function tick() {
+    // The first tick races the shell's own auth load; settle the flag first
+    // so a not-configured install makes no `/api/update/*` request at all.
+    if (updaterConfigured.value === null) await refreshAuth()
+    if (updaterConfigured.value === false) {
+      latest.value = null
+      return
+    }
     try {
       const status = await apiUpdateStatus()
       if (isHidden()) return

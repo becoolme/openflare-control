@@ -49,6 +49,7 @@ Other containment decisions:
 The plane and console speak plain HTTP internally. The render-inputs channel carries worker secrets in cleartext by design, because cells must inject them as bindings. So:
 
 - Loopback and Compose-internal hops are fine without TLS.
+- In the default loopback Compose install the published ports bind `127.0.0.1`, but a host request still reaches the console container from the Docker bridge gateway (`172.31.42.1` with the default `OF_NET_SUBNET` of `172.31.42.0/24`), so session and audit records show that bridge address rather than `127.0.0.1` — read it as loopback-published traffic, and expect the per-address sign-in and second-factor limits to key on that one shared address (the per-login and account-wide ceilings still apply).
 - Any hop that leaves the host must be TLS-terminated: a reverse proxy, ingress or service mesh in front of it. Never expose a bearer-, session- or Basic-authenticated endpoint over plain HTTP to a shared network.
 
 ### Edge containment of the API surface

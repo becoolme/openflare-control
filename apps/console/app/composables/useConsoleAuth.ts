@@ -5,7 +5,9 @@ import { safeNext } from '../../server/safeNext.mjs'
  * Console sign-in state. The console server keeps the session token in an
  * HttpOnly cookie; the page only learns who is signed in (`/api/v1/auth/session`)
  * and whether the operator still runs the deprecated Basic-auth mode
- * (`/console-auth/state`).
+ * (`/console-auth/state`). That same payload reports whether the in-panel
+ * updater profile is configured, so the shell can skip its update polling
+ * on installs that never opted in.
  */
 export interface ConsolePrincipal {
   kind: 'admin' | 'member'
@@ -32,6 +34,11 @@ export const SECOND_FACTOR_REQUIRED_CODE = 'OF_SECOND_FACTOR_REQUIRED'
 
 const principal = ref<ConsolePrincipal | null>(null)
 const legacyBasicAuth = ref(false)
+/** Whether the updater profile is configured (`null` until the auth state
+ *  has loaded, or when the response did not say). Consumers skip passive
+ *  `/api/update/*` polling only on an explicit `false`, so an older console
+ *  server or a failed load keeps the previous poll-and-catch behaviour. */
+const updaterConfigured = ref<boolean | null>(null)
 /** The step-up policy requires this principal to set up a second factor
  *  first; until then only the security settings work. */
 const enrollmentRequired = ref(false)
@@ -89,8 +96,12 @@ async function readJson<T>(response: Response): Promise<T | null> {
 async function load() {
   try {
     const state = await fetch('/console-auth/state', { credentials: 'same-origin' })
-    const body = await readJson<{ data?: { legacyBasicAuth?: boolean } }>(state)
+    const body = await readJson<{
+      data?: { legacyBasicAuth?: boolean; updaterConfigured?: boolean }
+    }>(state)
     legacyBasicAuth.value = body?.data?.legacyBasicAuth === true
+    updaterConfigured.value =
+      typeof body?.data?.updaterConfigured === 'boolean' ? body.data.updaterConfigured : null
     if (!legacyBasicAuth.value) {
       const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
       const session = await readJson<{
@@ -146,5 +157,13 @@ export function useConsoleAuth() {
     return true
   }
 
-  return { principal, legacyBasicAuth, enrollmentRequired, loaded, refresh, signOut }
+  return {
+    principal,
+    legacyBasicAuth,
+    updaterConfigured,
+    enrollmentRequired,
+    loaded,
+    refresh,
+    signOut,
+  }
 }
