@@ -983,6 +983,8 @@ maybe('container volume backups e2e', () => {
     )
     expect(res.status).toBe(502)
     expect(res.body.error.code).toBe('OF_VOLUME_BACKUP_SIZE')
+    // The size verdict short-circuits: the object is not read back.
+    expect(s3Calls.filter((c) => c.method === 'GET')).toHaveLength(0)
     // Nothing was recorded, and the bad object is gone rather than awaiting
     // a retry that completes over it.
     const { rows } = await pool.query(

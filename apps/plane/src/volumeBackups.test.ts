@@ -321,6 +321,7 @@ describe('verifyCompletedObject', () => {
         verifyCompletedObject(dest, 'k', { bytes: 16, sha256: BODY_SHA, parts: md5Parts }, fake)
       )
       expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_S3' })
+      expect(fake.getObjectSha256).not.toHaveBeenCalled()
       expect(fake.deleteObject).not.toHaveBeenCalled()
     }
   })
