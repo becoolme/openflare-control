@@ -26,6 +26,10 @@ const wpath = () => {
 const { copy } = useCopy()
 const newHostname = ref('')
 const hostError = ref<string | null>(null)
+const hostErrors = ref<Record<string, string | null>>({})
+function setHostError(hostname: string, message: string | null) {
+  hostErrors.value = { ...hostErrors.value, [hostname]: message }
+}
 async function addHostname() {
   hostError.value = null
   const host = newHostname.value.trim().toLowerCase()
@@ -86,8 +90,9 @@ const lastPublication = computed(() => {
 })
 async function setRouting(hostname:string,enabled:boolean) {
   const cell = activeCell.value
+  setHostError(hostname, null)
   const result = await action.run(() => consoleApi<{revision:number|null}>(wpath()+'/default-hostname',{method:'PUT',body:{hostname,enabled}}))
-  hostError.value = action.error.value
+  setHostError(hostname, action.error.value)
   if (result) {
     verificationPublication.value = {cell,revision:result.revision}
     await refresh()
@@ -95,32 +100,39 @@ async function setRouting(hostname:string,enabled:boolean) {
 }
 async function verifyHostname(host: string) {
   const cell = activeCell.value
+  setHostError(host, null)
   const done = await action.run(() => consoleApi<{ revision: number | null }>(`${wpath()}/hostnames/${encodeURIComponent(host)}/verify`, { method: 'POST' }))
-  hostError.value = action.error.value
+  setHostError(host, action.error.value)
   if (done) {
     verificationPublication.value = { cell, revision: done.revision }
     await refresh()
   }
 }
 async function checkTls(host: string) {
+  setHostError(host, null)
   const done = await action.run(() =>
     consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}/tls-check`, { method: 'POST' })
   )
-  hostError.value = action.error.value
+  setHostError(host, action.error.value)
   if (done !== undefined) await refresh()
 }
 async function renew(host: string) {
+  setHostError(host, null)
   newHostname.value = host
   await addHostname()
+  if (hostError.value) {
+    setHostError(host, hostError.value)
+    hostError.value = null
+  }
 }
 async function removeHostname(host: string) {
-  hostError.value = null
+  setHostError(host, null)
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
     { success: `hostname ${host} detached` }
   )
   if (done !== undefined) await refresh()
-  else hostError.value = action.error.value
+  else setHostError(host, action.error.value)
 }
 async function copyHostname(host: string) {
   await copy(workerUrl(host))
@@ -138,6 +150,7 @@ async function copyHostname(host: string) {
       :domain-connect="domainConnect"
       @routing="setRouting"
       :error="hostError"
+      :errors="hostErrors"
       :pending="action.pending.value"
       @verify="verifyHostname"
       @tls-check="checkTls"

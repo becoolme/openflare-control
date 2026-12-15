@@ -350,6 +350,34 @@ describe('GitHub app import', () => {
     expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
   })
 
+  it('offers a retry when loading GitHub installations fails', async () => {
+    let failInstallations = true
+    mockApi(dockerfilePreview())
+    const working = api.getMockImplementation()!
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      const url = new URL(path, 'http://console.test')
+      if (url.pathname === INSTALLATIONS && failInstallations) {
+        throw new Error('installations endpoint unavailable')
+      }
+      return working(path, options)
+    })
+    const w = mountImport()
+    await flushPromises()
+
+    const banner = w.get('[data-git-installations-error]')
+    expect(banner.text()).toContain('Could not load GitHub installations.')
+    expect(banner.text()).toContain('installations endpoint unavailable')
+    expect(w.findAll('button').some((b) => b.text() === 'Retry')).toBe(true)
+
+    failInstallations = false
+    await w.get('[data-git-installations-retry]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-git-installations-error]').exists()).toBe(false)
+    expect(
+      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
+    ).toBe('101')
+  })
+
   it('keeps the detection result when more branches load for the same selection', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     mockApi(dockerfilePreview(), [

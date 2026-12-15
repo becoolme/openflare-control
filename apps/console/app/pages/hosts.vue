@@ -80,10 +80,21 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       </div>
     </div>
 
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{
-      error
-    }}</section>
-    <UiSkeletonPage v-else-if="pending && !data" label="Loading host metrics…" />
+    <section
+      v-if="error"
+      class="card"
+      style="padding: 16px 18px; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center"
+      role="alert"
+    >
+      <span>{{
+        data
+          ? 'Could not refresh host metrics — showing last known data. Check the cell or plane is reachable, then retry.'
+          : 'Could not load host metrics. Check the cell or plane is reachable, then retry.'
+      }}</span>
+      <span class="dim">{{ error }}</span>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">Retry</UiButton>
+    </section>
+    <UiSkeletonPage v-if="pending && !data" label="Loading host metrics…" />
     <p
       v-else-if="data && !nodes.length"
       class="card pnl-empty"
@@ -93,7 +104,11 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       No host samples yet. Cells report host metrics every minute; the plane host only when
       <span class="mono">PLANE_HOST_METRICS=on</span>.
     </p>
-    <div v-else-if="data" class="mc-grid-wrap">
+    <template v-else-if="data">
+      <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" role="status" data-last-known>
+        Showing last known data.
+      </p>
+      <div class="mc-grid-wrap">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :max="1" :format="percent" />
       <MetricChart data-chart="memory" title="Memory" :series="memory" :max="1" :format="percent" />
       <MetricChart
@@ -103,6 +118,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
         :max="1"
         :format="percent"
       />
-    </div>
+      </div>
+    </template>
   </div>
 </template>

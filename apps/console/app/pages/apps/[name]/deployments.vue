@@ -107,6 +107,9 @@ async function openRollback(d: StandaloneDeployment) {
     rollbackPlanLoading.value = false
   }
 }
+function retryRollback() {
+  if (target.value) void openRollback(target.value)
+}
 function closeRollback() {
   target.value = null
   rollbackPlan.value = null
@@ -413,6 +416,13 @@ onBeforeUnmount(() => {
         <p class="muted" style="font-size: 12px; margin: 0">Only key names are shown. Rolling back restores the frozen values for reverted and restored keys.</p>
       </template>
       <div class="dlg-acts">
+        <UiButton
+          v-if="rollbackPlanError"
+          variant="secondary"
+          :disabled="rollbackPlanLoading"
+          @click="retryRollback"
+          >Retry</UiButton
+        >
         <UiButton variant="secondary" @click="closeRollback">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? 'Rolling back…' : 'Roll back' }}</UiButton>
       </div>

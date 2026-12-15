@@ -163,6 +163,16 @@ describe('WorkerHostnames', () => {
     expect(alert.text()).toBe('Hostname already claimed')
     expect(setup().find('[role="alert"]').exists()).toBe(false)
   })
+
+  it('renders a per-hostname error inside that hostname row only', () => {
+    const w = setup({ errors: { 'api.example.com': 'DNS TXT record not found yet' } })
+    const starred = w.get('[data-host-error="api.example.com"]')
+    expect(starred.text()).toContain('DNS TXT record not found yet')
+    const groups = w.findAll('tbody.tbl-grp')
+    expect(groups[0]!.text()).not.toContain('DNS TXT record not found yet')
+    expect(groups[1]!.text()).toContain('DNS TXT record not found yet')
+    expect(w.find('[data-host-error="demo.example.com"]').exists()).toBe(false)
+  })
 })
 
 describe('custom hostname DNS table', () => {
