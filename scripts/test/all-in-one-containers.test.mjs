@@ -236,8 +236,10 @@ test('Containers platform requirements are written where developers look', () =>
     join(root, 'docs-site', 'src', 'content', 'docs', 'getting-started', 'quickstart.md'),
     'utf8'
   )
-  assert.match(quickstart, /Containers are not part of this loopback path/)
+  assert.match(quickstart, /Containers are not part of the macOS loopback path/)
   assert.match(quickstart, /macOS loopback\/dev path/)
+  assert.match(quickstart, /NET_ADMIN/)
+  assert.match(quickstart, /\/var\/run\/docker\.sock/)
   assert.match(quickstart, /--enable-standalone-containers/)
 
   const manualCompose = readFileSync(
