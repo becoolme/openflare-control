@@ -136,10 +136,17 @@ sigstore_acquire_cosign_or_die() {
   # Smoke-check the exact binary before trusting it with evidence: a binary
   # that cannot execute on this platform must fail here rather than inside
   # verification, where a spawn failure could masquerade as a rejection.
-  local smoke_err
+  local smoke_err smoke_rc=0
   smoke_err="$INSTALLER_TMPDIR/cosign-smoke.err"
-  if ! "$target" version >"$INSTALLER_TMPDIR/cosign-smoke.out" 2>"$smoke_err"; then
+  installer_exec_with_timeout 30 "$target" version >"$INSTALLER_TMPDIR/cosign-smoke.out" 2>"$smoke_err" || smoke_rc=$?
+  if ((smoke_rc != 0)); then
     print_file_tail_sanitized "$smoke_err" 20 >&2
+    if ((smoke_rc == 124)); then
+      die_unavailable 'E_COSIGN_UNAVAILABLE' "the pin-verified cosign binary did not answer its smoke check within 30 seconds ($target version); refusing to verify release evidence with it"
+    fi
+    if ((smoke_rc == 125)); then
+      die_unavailable 'E_COSIGN_UNAVAILABLE' 'unable to bound the cosign smoke check because no bounded executor is available; refusing to execute an unbounded verifier'
+    fi
     die_unavailable 'E_COSIGN_UNAVAILABLE' "the pin-verified cosign binary does not execute on this host ($target version failed); refusing to verify release evidence with it"
   fi
   SIGSTORE_COSIGN_BIN_RESOLVED=$target
@@ -186,7 +193,7 @@ sigstore_verify_blob_or_die() {
   out="$INSTALLER_TMPDIR/cosign-verify.out"
   err="$INSTALLER_TMPDIR/cosign-verify.err"
   rc=0
-  "$SIGSTORE_COSIGN_BIN_RESOLVED" "${argv[@]}" >"$out" 2>"$err" || rc=$?
+  installer_exec_with_timeout 120 "$SIGSTORE_COSIGN_BIN_RESOLVED" "${argv[@]}" >"$out" 2>"$err" || rc=$?
   if [[ $rc == 0 ]]; then
     log_verbose "$label signature verified: $(sigstore_release_certificate_identity "$tag")"
     return 0
@@ -195,6 +202,14 @@ sigstore_verify_blob_or_die() {
   local stderr_text
   stderr_text=$(cat "$err" 2>/dev/null || true)
   print_file_tail_sanitized "$err" 30 >&2
+  if ((rc == 124)); then
+    die_unavailable 'E_RELEASE_SIGNATURE_VERIFY' \
+      "$label sigstore verification timed out after 120 seconds; refusing unsigned/unverifiable release evidence"
+  fi
+  if ((rc == 125)); then
+    die_unavailable 'E_RELEASE_SIGNATURE_VERIFY' \
+      'unable to bound sigstore verification because no bounded executor is available; refusing unsigned/unverifiable release evidence'
+  fi
   case $stderr_text in
     *'failed to verify certificate identity'*|*'no matching CertificateIdentity'*)
       die_unavailable 'E_RELEASE_SIGNATURE_IDENTITY' \

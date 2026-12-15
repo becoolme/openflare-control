@@ -26,6 +26,8 @@ export interface GitWebhookPreviewDeps {
 export interface GitHubWebhookDeps {
   pool: Pool
   webhookSecret?: string
+  /** Installer-configured App id paired with the legacy webhook secret. */
+  legacyAppId?: string
   /** Sealed console-managed App webhook secrets. */
   secrets?: SecretsCipher
   previews?: GitWebhookPreviewDeps
@@ -38,15 +40,39 @@ export interface GitHubWebhookDeps {
   authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
 }
 
+/** A verified webhook secret plus the application identity it authenticates. */
+export interface GitWebhookSecretResolution {
+  secret: string
+  /** GitHub App id when the secret belongs to one App; absent for connection secrets. */
+  appId?: string
+}
+
 export interface GitProviderWebhookDeps {
   pool: Pool
   /**
    * Resolve the shared secret for one delivery. Undefined means the provider
    * is not configured and the delivery is refused with 503 before any parsing.
    */
-  resolveSecret: (c: Context) => Promise<string | undefined> | string | undefined
+  resolveSecret: (
+    c: Context
+  ) =>
+    | Promise<string | GitWebhookSecretResolution | undefined>
+    | string
+    | GitWebhookSecretResolution
+    | undefined
   /** Optional route path override (providers with per-connection paths). */
   path?: string
+  /**
+   * Provider-specific authorization of a verified, parsed event against the
+   * authenticated secret resolution. Runs before any repository lookup,
+   * compare-API call, preview handling or receipt write; implementations fail
+   * closed by throwing.
+   */
+  validateEvent?: (
+    c: Context,
+    event: GitWebhookEvent,
+    resolution: GitWebhookSecretResolution
+  ) => void | Promise<void>
   /**
    * Bind a verified, parsed event to the scope the route resolved (for
    * example the connection id). Runs after verification, before processing.
@@ -81,14 +107,16 @@ export function registerGitProviderWebhook(
   deps: GitProviderWebhookDeps
 ): void {
   app.post(deps.path ?? provider.webhookPath, async (c) => {
-    const secret = await deps.resolveSecret(c)
-    if (!secret) {
+    const resolved = await deps.resolveSecret(c)
+    const resolution = typeof resolved === 'string' ? { secret: resolved } : resolved
+    if (!resolution?.secret) {
       throw new OfControlError(
         503,
         `${provider.displayName} webhook secret is not configured`,
         `${codePrefix(provider)}_WEBHOOK_NOT_CONFIGURED`
       )
     }
+    const secret = resolution.secret
     const rawBody = await readBody(c, MAX_WEBHOOK_BODY)
     const delivery = { rawBody, header: (name: string) => c.req.header(name) }
     if (!provider.verifyWebhookSignature(secret, delivery)) {
@@ -99,6 +127,9 @@ export function registerGitProviderWebhook(
       )
     }
     const parsed = { ...provider.parseWebhookEvent(delivery), provider: provider.id }
+    if (deps.validateEvent) {
+      await deps.validateEvent(c, parsed, resolution)
+    }
     const scoped = deps.scopeEvent ? deps.scopeEvent(c, parsed) : parsed
     // Compare-API fallback happens before the receipt transaction: an outbound
     // HTTP call must not hold database row locks. A failure clears the set, so
@@ -152,6 +183,9 @@ export function registerGitProviderWebhook(
   })
 }
 
+const invalidGitHubWebhookSignature = () =>
+  new OfControlError(401, 'Invalid GitHub webhook signature', 'OF_GITHUB_SIGNATURE_INVALID')
+
 export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void {
   registerGitProviderWebhook(app, getGitProvider('github'), {
     pool: deps.pool,
@@ -160,8 +194,23 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
         deps.pool,
         c.req.header('x-github-hook-installation-target-id'),
         deps.webhookSecret,
-        { secrets: deps.secrets }
+        { secrets: deps.secrets },
+        deps.legacyAppId
       ),
+    validateEvent: async (_c, event, resolution) => {
+      // Events without an installation cannot match a GitHub binding and are
+      // still only recorded or ignored. When an installation is present it
+      // must belong to the same App whose secret verified the raw body; the
+      // installation id itself is attacker-controlled JSON and is not proof.
+      if (!event.installationId) return
+      if (!resolution.appId) throw invalidGitHubWebhookSignature()
+      const installation = await deps.pool.query(
+        'select app_id from plane_github_installations where installation_id=$1',
+        [event.installationId]
+      )
+      const row = installation.rows[0] as { app_id: string } | undefined
+      if (row?.app_id !== resolution.appId) throw invalidGitHubWebhookSignature()
+    },
     ...(deps.previews ? { previews: deps.previews } : {}),
     ...(deps.compare ? { compare: deps.compare } : {}),
     ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),

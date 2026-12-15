@@ -162,13 +162,22 @@ but because it sits in the same trust domain as the archive it is never
 restore authorization; `restore.sh --verify-only` may use it only with the
 explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
 before extraction uses the host `python3` tar parser. It also bounds the
-inventory before anything is written as root: 100,000 archive or extracted
-filesystem entries, 64 GiB per member and 256 GiB of expanded files by default, with at least 1 GiB left
-free on the extraction filesystem after the member payload and per-member
-filesystem-entry overhead estimate. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
+inventory before anything is written as root: 100,000 raw archive
+member-table or extracted filesystem entries, 64 GiB per member and 256 GiB
+of expanded files by default, with at least 1 GiB left free on the
+extraction filesystem after the member payload and per-member filesystem-entry
+overhead estimate. Validation itself is limited to 1 GiB of memory and,
+by default, 1,800 seconds of wall clock (it decompresses the whole archive;
+raise `OPENFLARE_RESTORE_VALIDATION_TIMEOUT_SECONDS`, up to 86,400, for a
+larger backup or a slow disk), member names and normalized paths to 1,024
+characters, normalized paths to 64 components, and each pax/GNU long-name
+metadata header to 1 MiB. Sparse member representations are rejected before
+their variable-length maps are parsed. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
 `OPENFLARE_RESTORE_MAX_MEMBER_BYTES` or `OPENFLARE_RESTORE_MAX_TOTAL_BYTES`
-when restoring a legitimately larger control-plane backup;
-`OPENFLARE_RESTORE_MIN_FREE_BYTES` adjusts the filesystem headroom check.
+when restoring a legitimately larger control-plane backup; hard ceilings of
+1,000,000 members, 1 TiB per member and 4 TiB total fail closed rather than
+disabling the resource bound. `OPENFLARE_RESTORE_MIN_FREE_BYTES` adjusts the
+filesystem headroom check and is capped at the signed 64-bit integer range.
 Apply needs the release checkout's `scripts/restore.sh` (found under
 `OPENFLARE_INSTALL_DIR`, default `/opt/openflare`, or override it with
 `OPENFLARE_RESTORE_SCRIPT`). It is never resolved from the current working

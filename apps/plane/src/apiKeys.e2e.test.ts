@@ -124,6 +124,28 @@ maybe('api keys e2e', () => {
     ).toBe(401)
   })
 
+  it('requires observability read rather than cell read for legacy cell logs', async () => {
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const cell = `akl-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    await pool.query(
+      `insert into plane_logs (cell_id,worker_id,seq,ts_ms,level,message)
+       values ($1,'tenant-a:worker',1,100,'info','tenant log contents')`,
+      [cell]
+    )
+
+    const cellsRead = await mintKey('cell metadata reader', ['cells:read'])
+    const observabilityRead = await mintKey('observability reader', ['observability:read'])
+    const path = `/api/v1/cells/${cell}/logs?workerId=tenant-a:worker`
+
+    const denied = await call('GET', path, undefined, cellsRead)
+    expect(denied.status).toBe(403)
+    expect(denied.body.error.code).toBe('OF_API_KEY_SCOPE')
+    const allowed = await call('GET', path, undefined, observabilityRead)
+    expect(allowed.status).toBe(200)
+    expect(allowed.body.data.logs.map((log: any) => log.message)).toEqual(['tenant log contents'])
+  })
+
   describe('resource operation authorization', () => {
     let fixture: any
 

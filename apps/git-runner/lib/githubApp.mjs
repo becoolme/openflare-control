@@ -61,18 +61,49 @@ export function createGitHubAppJwt(options) {
   return `${unsigned}.${base64url(signature)}`
 }
 
-/** GitHub App installation-token and commit-status client. Tokens remain memory-only. */
+/**
+ * GitHub App installation-token and commit-status client. Tokens remain
+ * memory-only. The client may be constructed without App credentials
+ * (`appId`/`privateKey` both null) for token-authenticated requests only:
+ * `createCommitStatus` sends a caller-supplied installation token and never
+ * signs, while every App-JWT path fails closed until credentials are set.
+ */
 export class GitHubAppClient {
   /**
-   * @param {{ appId: string, privateKey: string, apiBaseUrl?: string, timeoutMs?: number, fetchImpl?: typeof fetch, now?: () => number }} options
+   * @param {{ appId: string | null, privateKey: string | null, apiBaseUrl?: string, timeoutMs?: number, fetchImpl?: typeof fetch, now?: () => number }} options
    */
   constructor(options) {
-    this.appId = assertAppId(options.appId)
-    this.privateKey = normalizePrivateKey(options.privateKey)
+    if ((options.appId === null) !== (options.privateKey === null)) {
+      throw new Error('GitHub App id and private key must be set together')
+    }
+    this.appId = options.appId === null ? null : assertAppId(options.appId)
+    this.privateKey = options.privateKey === null ? null : normalizePrivateKey(options.privateKey)
     this.apiBaseUrl = (options.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '')
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? (() => Date.now())
+  }
+
+  /**
+   * Mint an App JWT, or fail closed when this is a token-only client.
+   *
+   * @param {string} step runner step for error context
+   * @returns {string}
+   */
+  appJwt(step) {
+    if (this.appId === null || this.privateKey === null) {
+      throw new GitHubApiError(
+        'GITHUB_APP_CREDENTIALS_UNAVAILABLE',
+        0,
+        'GitHub App credentials are not configured for signing requests',
+        { step }
+      )
+    }
+    return createGitHubAppJwt({
+      appId: this.appId,
+      privateKey: this.privateKey,
+      now: this.now,
+    })
   }
 
   /**
@@ -191,11 +222,7 @@ export class GitHubAppClient {
         { step: 'github-token' }
       )
     }
-    const jwt = createGitHubAppJwt({
-      appId: this.appId,
-      privateKey: this.privateKey,
-      now: this.now,
-    })
+    const jwt = this.appJwt('github-token')
     const payload = await this.requestJson(
       `/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
       {
@@ -229,11 +256,7 @@ export class GitHubAppClient {
 
   /** @param {number} page @param {AbortSignal} [signal] */
   async listInstallations(page, signal) {
-    const jwt = createGitHubAppJwt({
-      appId: this.appId,
-      privateKey: this.privateKey,
-      now: this.now,
-    })
+    const jwt = this.appJwt('github-catalog')
     const { payload, hasNext } = await this.requestPage(
       '/app/installations?per_page=100&page=' + page,
       {

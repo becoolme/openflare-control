@@ -91,12 +91,62 @@ export const HOLD_DISABLED = createUpstreamHold({ holdMs: 0, maxHeld: 0 })
 export function startHoldSession(hold, now = Date.now) {
   const startedAt = now()
   const deadline = startedAt + hold.holdMs
+  const bounded = hold.holdMs > 0
   let backoffMs = HOLD_BACKOFF_INITIAL_MS
   /** @type {(() => void) | null} */
   let release = null
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let expiryTimer = null
+  /** @type {((verdict: { reason: 'expired', heldMs: number }) => void) | null} */
+  let expiryCallback = null
+  let expired = false
   let ended = false
+
+  const remainingMs = () => (bounded ? Math.max(0, deadline - now()) : Number.POSITIVE_INFINITY)
+  const expiryVerdict = () => ({ reason: 'expired', heldMs: now() - startedAt })
+  const releaseSlot = () => {
+    release?.()
+    release = null
+  }
+  const clearRetryTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = null
+  }
+  const clearExpiryTimer = () => {
+    if (expiryTimer) clearTimeout(expiryTimer)
+    expiryTimer = null
+  }
+  const expire = () => {
+    if (!bounded || ended || expired) return
+    expired = true
+    clearRetryTimer()
+    clearExpiryTimer()
+    releaseSlot()
+    const callback = expiryCallback
+    expiryCallback = null
+    callback?.(expiryVerdict())
+  }
+  const expireIfDue = () => {
+    if (expired) return true
+    if (!bounded || ended) return false
+    if (deadline - now() > 0) return false
+    expire()
+    return true
+  }
+  const armExpiryTimer = () => {
+    if (!bounded || ended || expired || expiryTimer) return
+    const left = deadline - now()
+    if (left <= 0) {
+      expire()
+      return
+    }
+    expiryTimer = setTimeout(() => {
+      expiryTimer = null
+      expire()
+    }, left)
+  }
 
   return {
     /**
@@ -109,22 +159,41 @@ export function startHoldSession(hold, now = Date.now) {
     wait(retry) {
       const heldMs = now() - startedAt
       if (ended) return { reason: 'ended', heldMs }
-      if (hold.holdMs <= 0) return { reason: 'disabled', heldMs }
-      const left = deadline - now()
-      if (left <= 0) return { reason: 'expired', heldMs }
+      if (!bounded) return { reason: 'disabled', heldMs }
+      if (expireIfDue()) return { reason: 'expired', heldMs }
       if (!release) {
         release = hold.tryAcquire()
         if (!release) return { reason: 'full', heldMs }
       }
+      const left = remainingMs()
+      armExpiryTimer()
       timer = setTimeout(
         () => {
           timer = null
-          if (!ended) retry()
+          if (ended || expireIfDue()) return
+          retry()
         },
         Math.min(backoffMs, left)
       )
       backoffMs = Math.min(backoffMs * 2, HOLD_BACKOFF_MAX_MS)
       return null
+    },
+    /** Remaining hold budget in milliseconds, or Infinity when holding is disabled. */
+    remainingMs,
+    /** Expire the session when its deadline has passed. Returns whether it is expired. */
+    expireIfDue,
+    /** Register the callback run once when the hold deadline expires. */
+    onExpiry(callback) {
+      if (expired) {
+        callback(expiryVerdict())
+        return
+      }
+      expiryCallback = callback
+      armExpiryTimer()
+    },
+    /** Whether the hold deadline has expired. */
+    get expired() {
+      return expired
     },
     /** Whether the request currently occupies a hold slot. */
     get holding() {
@@ -132,18 +201,15 @@ export function startHoldSession(hold, now = Date.now) {
     },
     /** Give the hold slot back (the connect succeeded, or the request
      *  failed); later retries may take a slot again. */
-    releaseSlot() {
-      release?.()
-      release = null
-    },
-    /** Stop for good: cancel a pending retry and release the slot. Called
+    releaseSlot,
+    /** Stop for good: cancel pending timers and release the slot. Called
      *  when the request finishes or the client goes away. */
     end() {
       ended = true
-      if (timer) clearTimeout(timer)
-      timer = null
-      release?.()
-      release = null
+      clearRetryTimer()
+      clearExpiryTimer()
+      expiryCallback = null
+      releaseSlot()
     },
   }
 }

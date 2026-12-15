@@ -356,8 +356,8 @@ edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
-`r2`, `queues`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
-`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
+`r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
+`domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
 `containers`, `browser-run`, `notifications` and `observability`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
@@ -404,27 +404,29 @@ Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
 operation kind is the authorization boundary:
 
-| Operation kind                                                         | Required scope              |
-| ---------------------------------------------------------------------- | --------------------------- |
-| `KV_GET`, `KV_LIST`                                                    | `kv:read`                   |
-| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                 | `kv:write`                  |
-| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                             | `r2:read`                   |
-| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`             | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                | `d1:write`                  |
-| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`           | `queues:write`              |
-| `WF_GET`                                                               | `workflows:read`            |
-| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                      | `workflows:write`           |
-| `CRON_RUN`                                                             | `workers:write`             |
-| `CACHE_PURGE`                                                          | `teams:write`               |
-| `AE_QUERY`                                                             | `cells:read`                |
-| `DROP` with server-minted payload kind `d1` / `queue`                  | `d1:write` / `queues:write` |
-| `DROP` with server-minted payload kind `k2`; vectorize `STORAGE_PURGE` | `cells:write`               |
+| Operation kind                                               | Required scope              |
+| ------------------------------------------------------------ | --------------------------- |
+| `KV_GET`, `KV_LIST`                                          | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`       | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                   | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`   | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`      | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG` | `queues:write`              |
+| `WF_GET`                                                     | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`            | `workflows:write`           |
+| `CRON_RUN`                                                   | `workers:write`             |
+| `CACHE_PURGE`                                                | `teams:write`               |
+| `AE_QUERY`                                                   | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`        | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`                  | `k2:write`                  |
+| vectorize `STORAGE_PURGE`                                    | `cells:write`               |
 
 The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
 even for a SELECT because SQL parsing is not an authorization boundary.
 `QUEUE_PULL` leases messages and is therefore a mutation even though it returns
-them. K2 and Vectorize do not yet have first-class API-key resources, so their
-purge lifecycle remains under the existing broad cell-control scope.
+them. K2 has its own first-class API-key resource, so its purge lifecycle
+needs `k2:write`. Vectorize does not yet have one, so its purge lifecycle
+remains under the existing broad cell-control scope.
 
 `GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
 API-key caller the plane reads the stored op row first and requires the exact
@@ -740,6 +742,14 @@ Preview Workers (`pr-<n>--<worker>`) are excluded from Worker lists and
 refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 `docs/previews.md` for the lifecycle and safety model.
 
+Minting a share link is a sensitive-read step-up action
+(`workers.git.preview.link` for Workers, `containers.git.preview.link` for
+standalone apps; Recommended `grace`): for `TOKEN` previews the link carries
+the decrypted preview access token, so a console session must have confirmed
+its second factor within the grace window before the token is revealed. A
+`PUBLIC` preview's URL is also returned by the preview reads themselves and
+needs no link minting from the console.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
@@ -981,7 +991,9 @@ original addresses. A name-based R2 binding or a logical KV binding can
 contain different data from the management browser. Inspect both stores
 before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
-K2 streams are cell/team-scoped ownership records. The wrangler-facing
+K2 streams are cell/team-scoped ownership records. The stream routes have
+their own API-key scope: reads need `k2:read` and mutations (create,
+delete/purge) need `k2:write`. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns
@@ -1250,8 +1262,9 @@ Tenant isolation is enforced in the query layer rather than by trusting
 `ofw_` tokens are restricted to their own worker, and master-token callers
 may pass `team=`. The routes use the `observability:read` API-key scope.
 The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
-it reads the same store. New log batches are no longer written to the legacy
-PostgreSQL `plane_logs` table; the table remains for this release.
+it reads the same store and requires the same `observability:read` API-key
+scope. New log batches are no longer written to the legacy PostgreSQL
+`plane_logs` table; the table remains for this release.
 
 ### User-defined metric alert rules
 

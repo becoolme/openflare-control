@@ -560,6 +560,17 @@ await importLegacyGitHubApp(pool, {
   secrets,
   log: (message) => console.log(message),
 })
+// The legacy webhook fallback is useless without the App id it authenticates.
+// Keep an unreadable optional id from crash-looping the plane; the delivery
+// path fails closed instead.
+let githubAppId: string | undefined
+try {
+  githubAppId = envSecret('GITHUB_APP_ID')
+} catch {
+  console.log(
+    '[openflare-plane] GITHUB_APP_ID is unreadable; legacy GitHub webhook fallback disabled'
+  )
+}
 const certificateTakeoverDays = parseCertificateTakeoverDays()
 // Domain Connect stays disabled unless a signing key is configured; a partial
 // configuration fails at boot rather than emitting URLs providers reject.
@@ -748,6 +759,7 @@ const app = createApp({
   // envSecret(); when neither file nor env exists the fixed webhook path stays
   // disabled instead of failing closed for non-gitdeploy installations.
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
+  githubAppId,
   backupToken: backupToken || undefined,
   backupDir,
   backupAgeRecipients,
