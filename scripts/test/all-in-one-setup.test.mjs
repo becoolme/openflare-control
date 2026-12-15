@@ -118,6 +118,20 @@ test('a full rewrite under --force does not keep a permissive .env mode', () => 
   }
 })
 
+test('a --force rewrite of a read-only .env succeeds and leaves it owner-only', () => {
+  // tightening only after writing would fail here: a read-only pre-existing
+  // file cannot be overwritten until its mode is tightened first
+  const f = fixtureCheckout(0o444)
+  try {
+    const r = runSetup(f.dir, '--force')
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
+    assert.match(readFileSync(join(f.dir, '.env'), 'utf8'), /PLANE_ADMIN_TOKEN=[0-9a-f]{64}/)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('a freshly created .env is owner-only', () => {
   const f = fixtureCheckout(0o600)
   try {
