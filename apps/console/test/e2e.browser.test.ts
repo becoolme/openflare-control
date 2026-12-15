@@ -496,9 +496,15 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await first).status()).toBe(201)
       const panel = page.getByRole('region', { name: 'JSON variables', exact: true })
       await panel.getByRole('button', { name: 'Edit FEATURES' }).click()
-      await panel.getByLabel('JSON value', { exact: true }).fill('{')
-      expect(await panel.getByRole('button', { name: 'Apply variable' }).isDisabled()).toBe(true)
-      await panel.getByLabel('JSON value', { exact: true }).fill('false')
+      const jsonValue = panel.getByLabel('JSON value', { exact: true })
+      await jsonValue.fill('{')
+      // Invalid JSON is flagged on the field; Apply validates instead of
+      // being disabled, and keeps the editor open with the error shown.
+      expect(await jsonValue.getAttribute('aria-invalid')).toBe('true')
+      await panel.getByRole('button', { name: 'Apply variable' }).click()
+      expect(await jsonValue.isVisible()).toBe(true)
+      expect(await jsonValue.getAttribute('aria-invalid')).toBe('true')
+      await jsonValue.fill('false')
       await panel.getByRole('button', { name: 'Apply variable' }).click()
       const post = () =>
         page.waitForResponse(
