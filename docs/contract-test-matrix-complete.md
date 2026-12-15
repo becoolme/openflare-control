@@ -98,13 +98,20 @@ AE bootstrap 修复位于 Control 的 Compose 与 init-cell 脚本，也纳入 h
 - Workflow `runningInstances`、`waitingInstances`、`completedInstances`、`erroredInstances`：缺少 engine 状态索引。
 
 Container 统计场景需要 cell 宣告 `standaloneContainers`，并提供 `CONTRACT_CONTAINER_IMAGE`（按 digest 固定、监听 80 端口的 HTTP 镜像）。
-本地 Docker 没有注册 gVisor `runsc`，因此该场景应报告 blocked，严格 runner 返回非零；
+本地 Docker 没有注册 gVisor `runsc`，因此该场景在本地仍应报告 blocked，严格 runner 返回非零；
 这 7 个字段不会因为空数组、伪造 report 或替换 runtime 而通过。
 前置条件证据见 `contract/reports/container-runtime-prerequisite.json`。
 
+发布矩阵新增专用 `e2e-container-metrics` lane（#1706）：注册 gVisor `runsc`、启用 containers 与
+standalone overlays，并以 digest 固定的 nginx 作为 `CONTRACT_CONTAINER_IMAGE`，严格运行完整统计矩阵
+（不使用允许 Container 阻塞的本地 gate）。该 lane 首次通过时 16/16 场景通过，Container 场景从真实
+cgroup 样本（容器 agent 用量文件 → cell report → plane 入库 → 端点读回）得到实例与
+`memory_bytes` 序列；据此对账后 7 个 Container 字段与 usage series 的 `points[].subrequests`
+字段不再是 `legacy-gap`。本地无 gVisor 时仍按上述 blocked 口径报告，不计为通过。
+
 测试 overlay 中将磁盘告警阈值降低到 0.1%、持续时间 1 分钟，只作用于专用 Compose 项目；
 告警仍由真实主机样本和正常维护器生成，不直接写告警表。
-用户已确认没有其他 gVisor 测试 cell，继续本地验证并明确保留该阻塞。
+本地验证继续明确保留该阻塞；发布证据由专用 lane 提供。
 
 涉及 Workflow、Tail 等资源依赖的 recipe 使用整项目 teardown；中断或失败后同样需要清理项目和 volumes。
 复用 stack 时按 family 顺序运行，避免删除排空和后续业务断言争用发布窗口。

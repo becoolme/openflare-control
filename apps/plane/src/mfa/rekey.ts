@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { userHandle } from './passkeys.js'
-import type { MfaPrincipalKind } from './store.js'
+import { lockSecondFactors, type MfaPrincipalKind } from './store.js'
 
 /**
  * Moving a principal's second factors to a new `(kind, login)` key: a user
@@ -91,6 +91,13 @@ export async function rekeySecondFactors(
 ): Promise<RekeyResult> {
   if (from.kind === to.kind && from.login === to.login)
     return { passkeys: 0, recoveryCodes: 0, totp: 0 }
+  // Enrollment and recovery-code regeneration hold this lock, so nothing is
+  // added under `from` mid-move and stranded there. Taken in a fixed order
+  // so two moves never wait on each other.
+  for (const key of [from, to].sort((a, b) =>
+    `${a.kind}:${a.login}`.localeCompare(`${b.kind}:${b.login}`)
+  ))
+    await lockSecondFactors(db, key.kind, key.login)
   for (const table of [
     'plane_mfa_totp',
     'plane_mfa_recovery_codes',

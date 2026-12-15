@@ -35,7 +35,16 @@ const maybe = url ? describe : describe.skip
 const ADMIN = 'authz-admin-token-0123456789abcdef000'
 const PASSWORD = 'authz-console-password-0123456789abc'
 const CELL = 'authz-cell'
-const RESOURCE_NAMES = ['kv', 'edge', 'assets', 'domains', 'projects', 'backups', 'workers']
+const RESOURCE_NAMES = [
+  'kv',
+  'edge',
+  'assets',
+  'domains',
+  'projects',
+  'backups',
+  'workers',
+  'flagship',
+]
 
 class NoBundles implements BundleStore {
   async put() {
@@ -682,6 +691,101 @@ maybe('authorization negative matrix e2e', () => {
       const cellsLedger = await call('GET', ledgerPath, cellsWrite)
       expect(cellsLedger.status).toBe(200)
       expect(cellsLedger.body.data.ops.map((op: any) => op.id)).not.toContain(opId)
+    })
+  })
+
+  describe('API keys: flagship apps use the flagship scope', () => {
+    const base = `/api/v1/cells/${CELL}/teams/authz-a/flagship/apps`
+    const appPath = `${base}/checkout`
+    const config = { flags: {} }
+    const stored = async () =>
+      (
+        await pool.query('select config from plane_flagship_apps where team_id=$1 and app_id=$2', [
+          'authz-a',
+          'checkout',
+        ])
+      ).rows
+
+    beforeAll(async () => {
+      await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+        CELL,
+        JSON.stringify({ flagship: true }),
+      ])
+      await pool.query('delete from plane_flagship_apps where team_id=$1 and app_id=$2', [
+        'authz-a',
+        'checkout',
+      ])
+    })
+
+    afterAll(async () => {
+      await pool.query('delete from plane_flagship_apps where team_id=$1 and app_id=$2', [
+        'authz-a',
+        'checkout',
+      ])
+    })
+
+    it('a teams-scoped key cannot list, overwrite or delete another team flagship config', async () => {
+      expect((await call('PUT', appPath, admin, { config })).status).toBe(201)
+      const before = await stored()
+      expect(before).toHaveLength(1)
+
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        [
+          'PUT',
+          appPath,
+          {
+            config: {
+              flags: {
+                injected: {
+                  type: 'boolean',
+                  enabled: true,
+                  variants: { on: true },
+                  defaultVariant: 'on',
+                },
+              },
+            },
+          },
+        ],
+        ['DELETE', appPath],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['cells:read'], ['cells:write']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(JSON.stringify(res.body)).not.toContain('checkout')
+        }
+      }
+      // Refused calls never reached the handler: the stored config is unchanged.
+      expect(await stored()).toEqual(before)
+    })
+
+    it('flagship:read lists but cannot write; flagship:write writes and deletes', async () => {
+      const reader = await key(['flagship:read'])
+      const listed = await call('GET', base, reader)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.apps.map((app: any) => app.appId)).toContain('checkout')
+      expect((await call('PUT', appPath, reader, { config })).status).toBe(403)
+      expect((await call('DELETE', appPath, reader)).status).toBe(403)
+
+      const writer = await key(['flagship:write'])
+      expect((await call('GET', base, writer)).status).toBe(403)
+      expect((await call('PUT', appPath, writer, { config })).status).toBe(201)
+      expect((await call('DELETE', appPath, writer)).status).toBe(200)
+      expect(await stored()).toEqual([])
+
+      // The master token still drives the whole surface.
+      expect((await call('PUT', appPath, admin, { config })).status).toBe(201)
+      expect((await call('GET', base, admin)).status).toBe(200)
+      expect((await call('DELETE', appPath, admin)).status).toBe(200)
+    })
+
+    it('a wildcard key still reaches flagship routes', async () => {
+      const auth = await key(['*'])
+      expect((await call('PUT', appPath, auth, { config })).status).toBe(201)
+      expect((await call('GET', base, auth)).status).toBe(200)
+      expect((await call('DELETE', appPath, auth)).status).toBe(200)
     })
   })
 
