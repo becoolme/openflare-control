@@ -512,6 +512,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         FEATURES: { levels: [1, true] },
       })
       await panel.getByRole('button', { name: 'Remove FEATURES' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove FEATURES' }).click()
       const publish = post()
       await panel.getByRole('button', { name: 'Deploy changes' }).click()
       const receipt = await publish
@@ -2432,6 +2433,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .first()
       .getByRole('button', { name: /remove/i })
       .click()
+    await page.getByRole('button', { name: `Confirm remove ${freeHost}` }).click()
     const deadline = Date.now() + 10_000
     let gone = false
     while (Date.now() < deadline) {

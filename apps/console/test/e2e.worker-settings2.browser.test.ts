@@ -192,6 +192,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // Discard changes restores a removed key
       await panel.getByRole('button', { name: 'Remove BETA' }).click()
+      await panel.getByRole('button', { name: 'Confirm remove BETA' }).click()
       await rowText('BETA').waitFor({ state: 'detached' })
       await discard.click()
       await rowText('BETA').waitFor()
