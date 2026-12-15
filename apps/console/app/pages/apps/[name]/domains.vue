@@ -181,7 +181,7 @@ async function remove() {
 <template>
   <section class="card" style="padding: 0">
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Domains</span><span class="muted" style="font-size: 12px; margin-left: 8px">public HTTPS hostnames routed to an app port</span></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="!loaded" @click="load()">Retry</UiButton></p>
     <table class="tbl">
       <tbody>
         <tr v-if="!loaded && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiSkeleton :lines="1" label="Loading domains…" /></td></tr>

@@ -745,7 +745,17 @@ async function download(job: BackupJob) {
           <tbody>
             <UiSkeletonRows v-if="pending && !data" :cols="6" />
             <tr v-else-if="error">
-              <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+              <td colspan="6" style="padding: 18px; color: var(--err)">
+                <span role="alert">{{ error.message }}</span>
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  style="margin-left: 10px"
+                  :disabled="pending"
+                  @click="refresh()"
+                  >{{ t('common.retry') }}</UiButton
+                >
+              </td>
             </tr>
             <tr v-else-if="backups.length === 0">
               <td colspan="6" class="muted" style="padding: 18px">
