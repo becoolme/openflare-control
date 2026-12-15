@@ -7,10 +7,19 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { expandCatalogTemplate, resetCatalogCacheForTests } from './appCatalog.js'
+import {
+  catalogTemplateById,
+  catalogTemplateSummary,
+  expandCatalogStack,
+  expandCatalogTemplate,
+  resetCatalogCacheForTests,
+} from './appCatalog.js'
 
 const bundlePath = path.join(import.meta.dirname, 'appCatalog.default.v1.json')
 const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'))
+// Stack templates are covered by their own tests below; the generic checks
+// walk single-service recipes only.
+const singles = bundle.templates.filter((entry: { recipe?: unknown }) => entry.recipe)
 
 function withBundledCatalog(fn: () => void) {
   const previous = process.env.OPENFLARE_APP_CATALOG_FILE
@@ -41,14 +50,14 @@ test('bundled catalog carries unique template ids', () => {
 })
 
 test('every bundled template is compatible-current with a recipe', () => {
-  for (const template of bundle.templates) {
+  for (const template of singles) {
     expect(template.status, template.id).toBe('compatible-current')
     expect(template.recipe, template.id).toBeTruthy()
   }
 })
 
 test('every bundled image reference is pinned to an explicit tag', () => {
-  for (const template of bundle.templates) {
+  for (const template of singles) {
     const image = template.recipe.image as string
     const tag = image.slice(image.lastIndexOf(':') + 1)
     expect(image.includes(':'), `${template.id} image has no tag`).toBe(true)
@@ -57,7 +66,7 @@ test('every bundled image reference is pinned to an explicit tag', () => {
 })
 
 test('settings describe every env and secret key exactly once', () => {
-  for (const template of bundle.templates) {
+  for (const template of singles) {
     const recipe = template.recipe
     const keys = [
       ...(recipe.env ?? []).map((entry: { name: string }) => entry.name),
@@ -69,7 +78,7 @@ test('settings describe every env and secret key exactly once', () => {
 })
 
 test('every token referenced in values is declared in tokens', () => {
-  for (const template of bundle.templates) {
+  for (const template of singles) {
     const recipe = template.recipe
     const declared = new Set(recipe.tokens.map((entry: { token: string }) => entry.token))
     const referenced = new Set<string>()
@@ -89,7 +98,7 @@ test('every token referenced in values is declared in tokens', () => {
 })
 
 test('input placeholders are consistent between env, settings and the map', () => {
-  for (const template of bundle.templates) {
+  for (const template of singles) {
     const recipe = template.recipe
     for (const input of recipe.inputPlaceholders ?? []) {
       const setting = recipe.settings.find((entry: { key: string }) => entry.key === input.key)
@@ -106,7 +115,7 @@ test('input placeholders are consistent between env, settings and the map', () =
 
 test('every bundled template expands through the real recipe machinery', () => {
   withBundledCatalog(() => {
-    for (const template of bundle.templates) {
+    for (const template of singles) {
       const inputs: Record<string, string> = {}
       for (const setting of template.recipe.settings) {
         if (setting.inputPlaceholder === true && setting.required === true)
@@ -150,5 +159,63 @@ test('generated secrets survive expansion and are reported once per deployment',
     expect(firstToken!.value).not.toBe(secondToken!.value)
     const envSecret = first.body.secrets?.find((entry) => entry.name === 'ADMIN_TOKEN')
     expect(envSecret?.value).toBe(firstToken!.value)
+  })
+})
+
+test('bundled plausible is a three-service stack', () => {
+  withBundledCatalog(() => {
+    const template = bundle.templates.find((entry: { id: string }) => entry.id === 'plausible')
+    const services = template.stack.services as {
+      key: string
+      primary?: boolean
+      recipe: { image: string; ports: unknown[]; settings: { inputPlaceholder?: boolean }[] }
+    }[]
+    expect(services.map((s) => s.key).sort()).toEqual(['db', 'events-db', 'web'])
+    expect(services.filter((s) => s.primary).map((s) => s.key)).toEqual(['web'])
+    expect(services.find((s) => s.key === 'db')!.recipe.ports).toEqual([])
+    expect(services.find((s) => s.key === 'events-db')!.recipe.ports).toEqual([])
+    for (const service of services) {
+      expect(service.recipe.image.includes(':'), service.key).toBe(true)
+      expect(
+        service.recipe.settings.some((setting) => setting.inputPlaceholder),
+        `${service.key} must not ask for pasted connection strings`
+      ).toBe(false)
+    }
+    const summary = catalogTemplateSummary(catalogTemplateById('plausible')!, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+    })
+    expect(summary).toMatchObject({ multiService: true, serviceCount: 3, available: true })
+
+    const out = expandCatalogStack(
+      {
+        name: 'stats',
+        template: { source: 'catalog', id: 'plausible' },
+        templateInput: {},
+      } as never,
+      { managedHostnameFor: (_name, portName) => `stats-${portName}.example.com` }
+    )
+    expect(out.services.map((s) => s.key)).toEqual(['db', 'events-db', 'web'])
+    const body = (key: string) => out.services.find((s) => s.key === key)!.expanded.body
+    const web = body('web')
+    expect(web.name).toBe('stats')
+    const secret = (name: string) => web.secrets?.find((e) => e.name === name)?.value
+    const password = body('db').secrets?.find((e) => e.name === 'POSTGRES_PASSWORD')?.value
+    expect(password).toBeTruthy()
+    expect(secret('DATABASE_URL')).toBe(
+      `postgres://postgres:${password}@stats-db.internal:5432/plausible_db`
+    )
+    expect(web.env?.find((e) => e.name === 'CLICKHOUSE_DATABASE_URL')?.value).toBe(
+      'http://stats-events-db.internal:8123/plausible_events_db'
+    )
+    expect(secret('SECRET_KEY_BASE')).toBeTruthy()
+    expect(web.env?.find((e) => e.name === 'BASE_URL')?.value).toBe(
+      'https://stats-p8000.example.com'
+    )
+    expect(web.args?.join(' ')).toContain('db createdb')
+    for (const service of out.services)
+      expect(JSON.stringify(service.expanded.body)).not.toMatch(
+        /__OPENFLARE_GENERATED_\d+__|openflare-required-/
+      )
   })
 })
