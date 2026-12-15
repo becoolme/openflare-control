@@ -97,7 +97,7 @@ Optional parts of the stack are Compose *profiles* (opt-in groups of services: a
 | `tls` | `traefik` | Public HTTPS on ports 80 and 443. Needs rendered Traefik files and Cloudflare token files, see [Public TLS by hand](#public-tls-by-hand). |
 | `update` | `updater` | The in-console upgrader. Mounts the Docker socket; it expects the installer-managed external env-file layout, not the quickstart `.env`-in-checkout layout. |
 | `gitdeploy` | `git-runner` | GitHub push deploy. Mounts the Docker socket and launches build containers. See [Git push deploy](/docker/git-push-deploy/). |
-| `builds` | `build-registry`, `build-registry-upstream`, `build-runner` | First-party image builds. `build-registry` publishes a loopback port (default `127.0.0.1:5000`); `build-runner` mounts the Docker socket. |
+| `builds` | `build-registry`, `build-registry-upstream`, `build-runner` | First-party image builds. `build-registry` publishes a loopback port (default `127.0.0.1:5000`); `build-runner` mounts the Docker socket. This profile is not sufficient by itself: it also needs `PLANE_IMAGE_BUILDS=1`, a registry host and file-backed secret/TLS wiring. See [Containers, Apps and image builds](#containers-apps-and-image-builds). |
 
 ```bash
 # in .env
@@ -108,9 +108,15 @@ docker compose --project-directory . -f "$compose_file" --profile update up -d
 
 The compose file also defines a `failover` profile (a second SQL service used by the project's own CI). It is not intended for self-hosters; leave it off.
 
+### Containers, Apps and image builds
+
+Container workers and standalone containers (Projects/Apps) are **not** profile-only optional services. They need the Containers overlay, Docker Compose v2.24.4 or newer, host networking, `NET_ADMIN` in the container supervisors, the host Docker socket group, a digest-pinned egress interceptor and normally gVisor. Standalone containers need a second overlay, which carries their own enable switch into `cell-init`; image builds independently need the `builds` profile plus the registry hostname and file-backed token, credential-secret and TLS wiring.
+
 :::caution[Containers overlays are Linux-only]
-`docker-compose.all-in-one.containers.yml` and `docker-compose.all-in-one.standalone-containers.yml` are extra Compose overlays, not optional services included in the base loopback file. They are Linux-only opt-in overlays that move cell services into the host network namespace and require Docker bridge firewall control plus gVisor (or the explicit, unsandboxed `runc` development opt-in). They are not supported on macOS Docker services. Use the Linux installer, or read [Containers](/guides/containers/#manual-compose-overlay-on-a-linux-development-host) before layering them on a dedicated Linux development host.
+The control-plane all-in-one Containers/Standalone overlays are supported on Linux with a rootful Docker daemon. They are not supported on macOS Docker services — including the macOS/Docker Desktop loopback path and OrbStack or another VM-backed Docker service — even though the base manual-compose stack itself works there. Use a Linux host (the installer is the supported production path) when you need Container workers or Apps.
 :::
+
+Before enabling any of these, follow the complete manual contract in [Containers: Manual Compose, Apps and image builds](/guides/containers/#manual-compose-containers-apps-and-image-builds). It gives the exact overlay order, both enable switches, the exact interceptor image coordinate, the trust-mode/runtime requirements, the three file-backed build secret families and the private-CA/host-trust steps. Do not infer those values from installer scripts or stop after adding `--profile builds`/`--profile containers`.
 
 ## Step 4: start the stack
 

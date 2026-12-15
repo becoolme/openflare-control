@@ -1,34 +1,50 @@
 # All-in-one Containers overlay — OPT-IN. Enables the Container template
 # (per-tenant OCI containers behind a Durable Object) on the local cell.
 #
-# Platform boundary: this is a Linux Docker host capability. The supported
-# all-in-one path is the Linux installer with `--enable-containers` (add
-# `--enable-standalone-containers` for long-running Apps/Projects). Docker
-# Desktop/OrbStack on macOS are not supported: the overlay needs Linux host
-# networking, Docker bridge firewall access and a host-registered gVisor
-# runtime. On a manual Linux development run without gVisor, runc may be used
-# only with OF_CONTAINER_ALLOW_RUNC_DEV=1 on a dedicated single-owner host.
-#
 # Start the full layered Compose project (the base file plus this overlay),
 # not individual overlay services; of-host and its sidecars must be recreated
-# in the host network namespace, and dependencies span both files:
+# in the host network namespace, and dependencies span both files.
 #
+# Containers only:
 #   docker compose -f docker-compose.all-in-one.yml \
 #     -f docker-compose.all-in-one.containers.yml --profile containers up -d
+# Standalone containers (Apps) need the second overlay too:
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.containers.yml \
+#     -f docker-compose.all-in-one.standalone-containers.yml \
+#     --profile containers up -d
+#
+# Platform boundary: this is a Linux Docker host capability.
+# Supported host: Linux with a rootful Docker daemon and Docker Compose v2.24.4
+# or newer (this overlay uses !reset/!override merge semantics; the base stack
+# alone accepts v2.20). Docker Desktop/OrbStack on macOS are not supported:
+# the topology needs Linux host networking, Docker bridge firewall access, the
+# real Docker socket group, NET_ADMIN in the agent, and gVisor runsc registered
+# with `runsc install -- --network=host` (add `--allow-suid` when image builds
+# are enabled; rootless BuildKit needs it). On a manual Linux development run
+# without gVisor, runc may be used only with OF_CONTAINER_ALLOW_RUNC_DEV=1 on a
+# dedicated single-owner host.
 #
 # The installer does this for you with `--enable-containers`: it writes
 # OPENFLARE_ENABLE_CONTAINERS=1 + the keys below to .env, adds `containers`
 # to COMPOSE_PROFILES and passes this file to every compose call (the
 # updater does the same while the flag is set). Without this file the
-# default install is unchanged.
+# default install is unchanged. `--enable-standalone-containers` additionally
+# writes OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 and layers the standalone
+# overlay after this one.
 #
 # Required (.env):
-#   OPENFLARE_ENABLE_CONTAINERS=1
 #   OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
 #                                 egress interceptor (the installer's exact
 #                                 digest-pinned default; a mutable tag-only
 #                                 coordinate is rejected)
 #   OF_DOCKER_SOCKET_GID=<gid of /var/run/docker.sock>
+# Persist these feature switches in .env for installer/updater/reconcile
+# parity. The overlays hard-code them into cell-init; raw Compose does not
+# read these user values. The switches alone do not select an overlay, and
+# setting them to 0 does not disable an overlay that is still passed:
+#   OPENFLARE_ENABLE_CONTAINERS=1
+#   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1   (only with the second overlay)
 # Optional:
 #   OF_CONTAINER_RUNTIME=runsc            (default; gVisor must be registered
 #                                           with dockerd as runsc --network=host
@@ -38,6 +54,35 @@
 #   OF_CONTAINERS_HOST_ADDR=172.31.42.1   gateway of OF_NET_SUBNET
 #   OF_CONTAINERS_HOST_PORT=18080         of-host ingress on that gateway
 #   OF_CONTAINERS_{REDIS,SQL,SILO,SQL_FOLLOWER}_IP   pinned data-plane IPs
+#
+# The interceptor coordinate above is the exact installer default. It is the
+# Cloudflare egress proxy image, not a first-party
+# ghcr.io/becoolme/openflare-container-interceptor image (no such release
+# image exists). A mutable tag is rejected; keep the digest pin intact.
+#
+# Image builds are a separate opt-in. PLANE_IMAGE_BUILDS=1 is not enough: the
+# `builds` profile also needs a registry hostname and these file-backed secret
+# wires in .env (see the Containers guide for the full certificate and host
+# trust recipe before enabling it):
+#   COMPOSE_PROFILES=containers,builds
+#   PLANE_IMAGE_BUILDS=1
+#   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
+#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com   # when HOST has :port
+#   OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=/absolute/path/to/build_runner_token
+#   PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+#   OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=/absolute/path/to/build_registry_credential_secret
+#   PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret
+#   OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=/absolute/path/to/build_registry_tls_cert
+#   OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=/absolute/path/to/build_registry_tls_key
+#   OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=/absolute/path/to/build-runner-workspace
+#   OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=/absolute/path/to/build-runner-cache
+# The four secret OPENFLARE_*_SOURCE variables name host files mounted as
+# compose secrets; the two PLANE_*_FILE variables point at the mounts inside
+# the plane. The registry TLS certificate must cover the bare host in
+# PLANE_BUILD_REGISTRY_HOST and be trusted by the plane, build-runner and
+# dockerd. The runner workspace/cache variables are bind mounts, not secrets:
+# create those directories mode 0700 owned by uid 1000 at the same absolute
+# host path because the host Docker daemon resolves BuildKit bind sources.
 #
 # ---- Why host networking (the trade-off) --------------------------------
 # The container-agent publishes each container's sidecar on the Docker host

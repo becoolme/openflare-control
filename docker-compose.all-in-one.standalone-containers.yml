@@ -12,12 +12,19 @@
 #     -f docker-compose.all-in-one.standalone-containers.yml \
 #     --profile containers up -d
 #
+# Supported host: Linux with a rootful Docker daemon, Docker Compose v2.24.4
+# or newer, and the same host-network/NET_ADMIN/Docker-socket contract as the
+# Containers overlay. Docker Desktop/OrbStack on macOS are not supported; use
+# the Linux installer path or a dedicated Linux development host. gVisor must
+# be registered as `runsc --network=host` for the default runtime (add
+# `--allow-suid` when image builds share the host).
+#
 # The installer does this for you with `--enable-standalone-containers`
 # (which requires `--enable-containers`): it writes
-# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1, OPENFLARE_TRUST_MODE and the
-# generated OF_STANDALONE_* keys to .env, and passes this file after the
-# containers overlay to every compose call
-# (the updater and reconcile hook do the same while both flags are set).
+# OPENFLARE_ENABLE_CONTAINERS=1, OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1,
+# OPENFLARE_TRUST_MODE and the generated OF_STANDALONE_* keys to .env, and
+# passes both overlays in this order to every compose call (the updater and
+# reconcile hook do the same while both flags are set).
 #
 # Source builds: the runner ships in the container-agent image, so set
 #   OPENFLARE_CONTAINER_AGENT_IMAGE=openflare-container-agent:local
@@ -25,8 +32,16 @@
 # deliberately has no runner entry: on its own it would start a bare,
 # unconfigured runner whenever the containers profile is active.
 #
-# Required (.env): everything the containers overlay requires, plus
+# Required (.env): everything the containers overlay requires. Record both
+# separate feature switches explicitly for installer/updater/reconcile
+# parity. The overlays hard-code them into cell-init; raw Compose does not
+# read these user values. The switches alone do not select an overlay, and
+# setting them to 0 does not disable an overlay that is still passed:
+#   OPENFLARE_ENABLE_CONTAINERS=1
 #   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+# The containers overlay also requires the digest-pinned interceptor; the exact
+# installer default is:
+#   OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
 # Optional:
 #   OPENFLARE_TRUST_MODE=single-owner
 #                                   or shared. shared rejects runc and
@@ -39,6 +54,8 @@
 #                                   Installer-generated proof that the Docker
 #                                   data root is XFS with project quota. 1 adds
 #                                   --enforce-disk-quota; shared requires 1.
+#                                   Do not write 1 by hand unless that host
+#                                   fact is true.
 #   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
 #                                 Public TCP for standalone containers
 #                                 (containers-public-tcp-design). The installer
@@ -52,6 +69,29 @@
 #   OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
 #                                 Host port pool (default; >= 1024, at most
 #                                 8192 ports). Open it in the host firewall.
+#
+# Image builds for Apps are independent of this overlay and use the `builds`
+# profile. Setting only PLANE_IMAGE_BUILDS=1 leaves the plane, registry shim
+# or runner failing on the checked-in empty secret placeholder. The complete
+# wire set is:
+#   COMPOSE_PROFILES=containers,builds
+#   PLANE_IMAGE_BUILDS=1
+#   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
+#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com   # when HOST has :port
+#   OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=/absolute/path/to/build_runner_token
+#   PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+#   OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=/absolute/path/to/build_registry_credential_secret
+#   PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret
+#   OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=/absolute/path/to/build_registry_tls_cert
+#   OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=/absolute/path/to/build_registry_tls_key
+#   OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=/absolute/path/to/build-runner-workspace
+#   OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=/absolute/path/to/build-runner-cache
+# plus a certificate covering the bare registry host and trusted by the
+# plane, build-runner and dockerd. The four secret sources are compose
+# secrets; the runner workspace/cache variables are bind mounts, not secrets.
+# Create those directories mode 0700 owned by uid 1000 at the same absolute
+# host path because the host Docker daemon resolves BuildKit bind sources.
+# The Containers guide has the full manual recipe.
 #
 # ---- Privilege boundary (design §8.9) ------------------------------------
 #   * Only of-container-agent and of-container-runner see the real Docker
