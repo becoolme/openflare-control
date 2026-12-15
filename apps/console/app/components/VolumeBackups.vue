@@ -394,7 +394,13 @@ async function toggleProtected(b: VolumeBackup) {
     <template #title
       >Backup policy · {{ selected.length }} volume{{ selected.length === 1 ? '' : 's' }}</template
     >
-    <form ref="policyFormEl" class="dlg-body" data-policy-form @submit.prevent="savePolicy">
+    <form
+      ref="policyFormEl"
+      class="dlg-body"
+      data-policy-form
+      novalidate
+      @submit.prevent="savePolicy"
+    >
       <label class="chk-inline">
         <input v-model="form.enabled" type="checkbox" aria-label="Scheduled backups enabled" />
         <span>Scheduled backups enabled</span>

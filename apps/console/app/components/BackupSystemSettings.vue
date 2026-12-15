@@ -126,7 +126,7 @@ async function save() {
       >Backup settings could not be loaded: {{ error.message }}
       <UiButton size="sm" @click="refresh()">Retry</UiButton></p
     >
-    <form ref="settingsForm" class="pnl-form pnl-grid" @submit.prevent="save">
+    <form ref="settingsForm" class="pnl-form pnl-grid" novalidate @submit.prevent="save">
       <label class="control-field"
         >Back up every (hours, 0 = off)
         <input
