@@ -23,9 +23,11 @@ RUN apk add --no-cache git age ca-certificates
 # Pinned cosign verifier for release-evidence sigstore verification. The pin
 # is byte-identical to scripts/release/cosign-pin.env and the updater's
 # sigstorePin.mjs; the build fails closed when the downloaded bytes do not
-# match. The runtime re-verifies the same sha256 before every execution, so
-# the embedded binary never becomes a confused-deputy escalation path even
-# if an image layer were tampered after the digest-verified pull.
+# match. The download is also byte-capped while streaming because wget has no
+# response-size ceiling of its own. The runtime re-verifies the same sha256
+# before every execution, so the embedded binary never becomes a
+# confused-deputy escalation path even if an image layer were tampered after
+# the digest-verified pull.
 ARG OPENFLARE_COSIGN_VERSION=v3.1.6
 ARG OPENFLARE_COSIGN_LINUX_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG OPENFLARE_COSIGN_LINUX_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
@@ -36,7 +38,11 @@ RUN set -eux; \
       arm64) cosign_arch=arm64; cosign_sha="${OPENFLARE_COSIGN_LINUX_ARM64_SHA256}" ;; \
       *) echo "unsupported updater architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    wget -q -O /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-${cosign_arch}"; \
+    cosign_max_bytes=536870912; \
+    wget -q -O - "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-${cosign_arch}" | \
+      head -c "$((cosign_max_bytes + 1))" > /tmp/cosign; \
+    cosign_size=$(stat -c %s /tmp/cosign); \
+    [ "$cosign_size" -le "$cosign_max_bytes" ] || { echo "cosign download exceeded the ${cosign_max_bytes}-byte bound" >&2; exit 1; }; \
     echo "${cosign_sha}  /tmp/cosign" | sha256sum -c -; \
     install -m 0755 /tmp/cosign /usr/local/bin/cosign; \
     rm -f /tmp/cosign

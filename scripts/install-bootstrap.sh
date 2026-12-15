@@ -105,11 +105,12 @@ validate_release_base_or_die "$RELEASE_BASE"
 # Per-asset download ceilings and total-transfer deadlines: every asset is
 # verified only after the transfer completes, so an unbounded stream can fill
 # the bootstrap tempdir (or hang the operator host) before sha256/sigstore
-# ever rejects it. curl's --max-filesize is decorative against chunked
-# responses, so the transferred file is additionally stat-checked as the
-# authoritative byte bound; --max-time bounds the transfer duration either
-# way. wget has neither a size cap nor a total deadline — only per-read idle
-# timeouts — so its size enforcement is the same post-transfer stat check.
+# ever rejects it. The body therefore streams through a byte-capped sink that
+# accepts at most max_bytes + 1 bytes and then closes the pipe, cutting the
+# downloader off while the transfer is still in flight. curl's --max-filesize
+# remains only as cheap early evidence for responses honest enough to declare
+# a length; it does not apply to chunked bodies. --max-time bounds the
+# transfer duration for curl, and wget gets the same streaming byte cap.
 FETCH_LATEST_MAX_BYTES=1048576
 FETCH_SHA256_MAX_BYTES=65536
 FETCH_BUNDLE_MAX_BYTES=1048576
@@ -127,20 +128,44 @@ fetch() {
     file://*) proto='=file'; redir='=file'; wget_flags='' ;;
     *) die "refusing to fetch a non-https release asset: $url" ;;
   esac
+  status_file="$out.downloader-status"
+  capped_bytes=$((max_bytes + 1))
+  sink_rc=0
+  rm -f -- "$status_file"
   if command -v curl >/dev/null 2>&1; then
+    # POSIX sh reports only the sink's status for a pipeline, so curl records
+    # its own status in a side file. The byte-capped sink closes its input as
+    # soon as it has max_bytes + 1 bytes; an oversized stream therefore stops
+    # at the cap instead of being written until completion.
     # shellcheck disable=SC2086
-    curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 \
-      --max-time "$max_time" --max-filesize "$max_bytes" -o "$out" "$url" || return 1
+    (
+      curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 \
+        --max-time "$max_time" --max-filesize "$max_bytes" -o - "$url" ||
+        printf '%s' "$?" >"$status_file"
+    ) | head -c "$capped_bytes" >"$out" || sink_rc=$?
   elif command -v wget >/dev/null 2>&1; then
+    # wget has neither a response-size cap nor a total-transfer deadline, so
+    # the same byte-capped pipe is the enforcement point here as well.
     # shellcheck disable=SC2086
-    wget -q $wget_flags --timeout="$max_time" -O "$out" "$url" || return 1
+    (
+      wget -q $wget_flags --timeout="$max_time" -O - "$url" ||
+        printf '%s' "$?" >"$status_file"
+    ) | head -c "$capped_bytes" >"$out" || sink_rc=$?
   else
     die 'curl or wget is required'
   fi
+  downloader_rc=0
+  if [ -s "$status_file" ]; then
+    downloader_rc=$(cat "$status_file" 2>/dev/null || printf '1')
+  fi
+  rm -f -- "$status_file"
   size=$(stat -c %s "$out" 2>/dev/null || stat -f %z "$out" 2>/dev/null || echo 0)
   if [ "$size" -gt "$max_bytes" ]; then
     rm -f -- "$out"
     printf 'ofctl-bootstrap: error: download of %s exceeded the %s-byte asset bound; refusing to use it\n' "$url" "$max_bytes" >&2
+    return 1
+  fi
+  if [ "$downloader_rc" -ne 0 ] || [ "$sink_rc" -ne 0 ]; then
     return 1
   fi
 }

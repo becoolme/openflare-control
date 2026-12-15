@@ -342,6 +342,97 @@ test_cli_token_refusal_never_echoes_value() {
   fi
 }
 
+test_capped_download_streaming() {
+  test_begin 'capped curl downloads stream at most one byte past their bound'
+  local dir="$TEST_TMP/capped-download"
+  mkdir -p "$dir"
+  local rc size
+
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'abc' >"$out"
+    return 0
+  }
+  rc=0
+  installer_curl_download_capped 'https://example.test/small' "$dir/small" 4 "$dir/err" curl -fsS || rc=$?
+  assert_eq 0 "$rc" 'in-bound capped download status' || return 1
+  assert_eq abc "$(cat "$dir/small")" 'in-bound capped download content' || return 1
+
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'abcd' >"$out"
+    return 0
+  }
+  rc=0
+  installer_curl_download_capped 'https://example.test/exact' "$dir/exact" 4 "$dir/err" curl -fsS || rc=$?
+  assert_eq 0 "$rc" 'exact-bound capped download status' || return 1
+  assert_eq abcd "$(cat "$dir/exact")" 'exact-bound capped download content' || return 1
+
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    head -c 128 /dev/zero | tr '\0' 'x' >"$out"
+  }
+  rc=0
+  installer_curl_download_capped 'https://example.test/oversize' "$dir/oversize" 4 "$dir/err" curl -fsS || rc=$?
+  assert_eq 63 "$rc" 'oversize capped download status' || return 1
+  size=$(installer_file_size_bytes "$dir/oversize")
+  assert_eq 5 "$size" 'oversize capped download stops at bound plus one' || return 1
+
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'partial' >"$out"
+    return 22
+  }
+  rc=0
+  installer_curl_download_capped 'https://example.test/failing' "$dir/failing" 64 "$dir/err" curl -fsS || rc=$?
+  assert_eq 22 "$rc" 'downloader failure status is preserved' || return 1
+  assert_eq partial "$(cat "$dir/failing")" 'downloader failure keeps bounded partial evidence' || return 1
+
+  curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'ok' >"$out"
+    printf '200'
+    return 0
+  }
+  rc=0
+  local status
+  status=$(installer_curl_download_capped 'https://example.test/status' "$dir/status-body" 4 "$dir/err" curl -fsS -w '%{http_code}') || rc=$?
+  assert_eq 0 "$rc" 'status-capturing capped download status' || return 1
+  assert_eq 200 "$status" 'curl write-out stdout survives the capped sink' || return 1
+  assert_eq ok "$(cat "$dir/status-body")" 'status-capturing capped download body' || return 1
+  unset -f curl
+}
+
 test_validation_and_normalization() {
   test_begin 'input validation normalizes hostnames and rejects unsafe values'
   set_valid_inputs
@@ -4361,12 +4452,18 @@ cf_edge_fetch_case() {
         http://*|https://*) url=$arg ;;
       esac
     done
-    [[ -n $outfile && -n $url ]] || return 2
+    [[ -n $url ]] || return 2
+    local source=''
     case $url in
-      *'ips-v4') cat "$v4_file" >"$outfile" ;;
-      *'ips-v6') cat "$v6_file" >"$outfile" ;;
+      *'ips-v4') source=$v4_file ;;
+      *'ips-v6') source=$v6_file ;;
       *) return 2 ;;
     esac
+    if [[ -n $outfile ]]; then
+      cat "$source" >"$outfile"
+    else
+      cat "$source"
+    fi
   }
   INSTALLER_TMPDIR="$TEST_TMP/cf-edge-fetch"
   mkdir -p "$INSTALLER_TMPDIR"
@@ -7393,7 +7490,18 @@ test_release_image_digest_enforcement() {
   # instead of filling the installer tempdir before verification ever runs.
   compose_fetch_release_image_digests_oversize_fixture() {
     curl() {
-      head -c 262144 /dev/zero | tr '\0' 'x'
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift 2 ;;
+          *) shift ;;
+        esac
+      done
+      if [[ -n $out ]]; then
+        head -c 262144 /dev/zero | tr '\0' 'x' >"$out"
+      else
+        head -c 262144 /dev/zero | tr '\0' 'x'
+      fi
       return 0
     }
     compose_fetch_release_image_digests_or_die
@@ -8255,6 +8363,32 @@ EOF_FAKE_COSIGN
     test_fail 'pin-correct pre-staged cosign was rejected'
     return 1
   }
+
+  # The mirror-downloaded acquisition path streams through the shared capped
+  # sink and is pin-verified exactly like the pre-staged binary.
+  sigstore_downloaded_cosign_fixture() {
+    curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift 2 ;;
+          *) shift ;;
+        esac
+      done
+      [[ -n $out ]] || return 2
+      cat "$work/fake-cosign" >"$out"
+      return 0
+    }
+    unset OPENFLARE_COSIGN_BIN
+    OPENFLARE_COSIGN_URL='https://mirror.example.test/cosign'
+    OPENFLARE_COSIGN_SHA256=$fake_sha
+    SIGSTORE_COSIGN_BIN_RESOLVED=''
+    sigstore_acquire_cosign_or_die
+  }
+  if ! ( trap - EXIT; sigstore_downloaded_cosign_fixture ) >"$work/downloaded-cosign.out" 2>"$work/downloaded-cosign.err"; then
+    test_fail "pin-correct mirror-downloaded cosign was rejected: $(cat "$work/downloaded-cosign.err")"
+    return 1
+  fi
 
   # The acquisition smoke check is bounded too. This timeout double returns
   # the conventional status immediately, so the test exercises classification
@@ -10611,6 +10745,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 # INSTALLER_TEST_SHARD=<index>/<count> (1-based, round-robin); unset runs all.
 INSTALLER_TESTS=(
   test_cli_precedence
+  test_capped_download_streaming
   test_edge_https_probe_enforces_body_size_bound
   test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization

@@ -127,6 +127,36 @@ test('the cosign pin is byte-identical across installer, updater and pipeline', 
   )
 })
 
+test('pinned cosign shell download paths cap bytes while streaming', async () => {
+  const installCosign = await readFile(join(repoRoot, 'scripts/release/install-cosign.sh'), 'utf8')
+  assert.ok(
+    installCosign.includes('head -c "$((cosign_max_bytes + 1))"'),
+    'release install-cosign.sh must stream through its byte-capped sink'
+  )
+  assert.ok(
+    installCosign.includes('cosign_max_bytes=536870912'),
+    'release install-cosign.sh must keep the cosign byte ceiling explicit'
+  )
+
+  const dockerfile = await readFile(join(repoRoot, 'apps/updater/Dockerfile'), 'utf8')
+  assert.ok(
+    dockerfile.includes('head -c "$((cosign_max_bytes + 1))"'),
+    'updater Dockerfile must stream the cosign download through its byte-capped sink'
+  )
+
+  const sigstoreSh = await readFile(join(repoRoot, 'scripts/install/lib/sigstore.sh'), 'utf8')
+  assert.ok(
+    sigstoreSh.includes('installer_curl_download_capped "$url" "$download_file" 536870912 "$err"'),
+    'installer sigstore cosign acquisition must use the streaming byte-capped downloader'
+  )
+
+  const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
+  assert.ok(
+    bootstrap.includes('head -c "$capped_bytes"'),
+    'install-bootstrap.sh must stream downloads through its byte-capped sink'
+  )
+})
+
 async function acquireCosign(t) {
   if (process.env.OPENFLARE_COSIGN_BIN) {
     return process.env.OPENFLARE_COSIGN_BIN
