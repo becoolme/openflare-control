@@ -1250,8 +1250,9 @@ Tenant isolation is enforced in the query layer rather than by trusting
 `ofw_` tokens are restricted to their own worker, and master-token callers
 may pass `team=`. The routes use the `observability:read` API-key scope.
 The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
-it reads the same store. New log batches are no longer written to the legacy
-PostgreSQL `plane_logs` table; the table remains for this release.
+it reads the same store and requires the same `observability:read` API-key
+scope. New log batches are no longer written to the legacy PostgreSQL
+`plane_logs` table; the table remains for this release.
 
 ### User-defined metric alert rules
 
